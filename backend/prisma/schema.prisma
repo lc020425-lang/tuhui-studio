@@ -1,0 +1,299 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Admin {
+  id           String   @id @default(uuid())
+  username     String   @unique
+  password     String // bcrypt hash
+  tokenVersion Int      @default(0)
+  isBootstrap  Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model User {
+  id                   String                     @id @default(uuid())
+  username             String                     @unique
+  password             String // bcrypt hash
+  tokenVersion         Int                        @default(0)
+  isActive             Boolean                    @default(true)
+  dailyGenerationQuota Int                        @default(50)
+  canUseWorkspace      Boolean                    @default(true)
+  canUseProductTools   Boolean                    @default(true)
+  canUseProductSuite   Boolean                    @default(true)
+  canUseGallery        Boolean                    @default(true)
+  canUseSharedPresets  Boolean                    @default(true)
+  createdAt            DateTime                   @default(now())
+  updatedAt            DateTime                   @updatedAt
+  generations          GeneratedImage[]
+  videos               GeneratedVideo[]
+  dailyQuotas          UserDailyGenerationQuota[]
+  galleryGroups        GalleryGroup[]
+  ownedProjects        ProductProject[] @relation("ProjectOwner")
+  createdProjects      ProductProject[] @relation("ProjectCreator")
+  ownedSchemes         CreationScheme[] @relation("SchemeOwner")
+  createdSchemes       CreationScheme[] @relation("SchemeCreator")
+
+  @@index([createdAt])
+  @@index([isActive])
+}
+
+model UserDailyGenerationQuota {
+  id        String   @id @default(uuid())
+  userId    String
+  date      String // Server-local YYYY-MM-DD
+  count     Int      @default(0)
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+  @@index([date])
+}
+
+model ApiConfig {
+  id           String   @id @default(uuid())
+  provider     String   @unique // Built-in provider name or stable custom-<uuid> identifier
+  displayName  String?
+  apiProtocol  String   @default("openai-images")
+  apiKey       String
+  isActive     Boolean  @default(false)
+  models       String // JSON string of available models
+  capabilities String? // JSON object keyed by model for custom OpenAI-compatible providers
+  baseUrl      String?
+  proxyUrl     String? // encrypted Gemini-only HTTP(S) proxy URL
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model GeneratedImage {
+  id             String            @id @default(uuid())
+  prompt         String
+  negPrompt      String            @default("")
+  provider       String
+  model          String
+  style          String            @default("default")
+  width          Int               @default(1024)
+  height         Int               @default(1024)
+  quality        String            @default("standard")
+  imageUrl       String // local file path or remote URL
+  thumbnailUrl   String            @default("")
+  status         String            @default("completed") // "pending" | "running" | "completed" | "failed"
+  error          String?
+  diagnostics    String            @default("{}") // provider-safe diagnostic JSON
+  duration       Int               @default(0) // ms
+  ipAddress      String            @default("")
+  mode           String            @default("txt2img") // "txt2img" | "img2img"
+  sourceImageUrl String            @default("")
+  storageDir     String            @default("")
+  accessToken    String            @default("")
+  isPublic       Boolean           @default(true)
+  isFavorite     Boolean           @default(false)
+  tags           String            @default("") // comma separated
+  userId         String?
+  galleryGroupId String?
+  lifecycle      String            @default("active") // "active" | "kept" | "discarded"
+  keptAt         DateTime?
+  discardedAt    DateTime?
+  createdAt      DateTime          @default(now())
+  favorites      GalleryFavorite[]
+  user           User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  galleryGroup   GalleryGroup?     @relation(fields: [galleryGroupId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([provider])
+  @@index([status])
+  @@index([imageUrl])
+  @@index([thumbnailUrl])
+  @@index([userId])
+  @@index([userId, createdAt])
+  @@index([galleryGroupId])
+  @@index([userId, galleryGroupId, createdAt])
+  @@index([userId, status, galleryGroupId, createdAt])
+  @@index([isPublic, accessToken])
+  @@index([userId, style, status])
+  @@index([lifecycle])
+  @@index([status, lifecycle, createdAt])
+}
+
+model GeneratedVideo {
+  id                String    @id @default(uuid())
+  userId            String
+  provider          String
+  model             String
+  prompt            String
+  negativePrompt    String    @default("")
+  mode              String    @default("text") // "text" | "image" | "keyframes"
+  sourceImageUrl    String    @default("")
+  keyframeUrls      String    @default("[]")
+  remoteTaskId      String    @default("")
+  remoteVideoId     String    @default("")
+  status            String    @default("queued") // "queued" | "in_progress" | "completed" | "failed"
+  progress          Int       @default(0)
+  videoUrl          String    @default("")
+  storageDir        String    @default("")
+  error             String?
+  width             Int       @default(1152)
+  height            Int       @default(768)
+  numFrames         Int       @default(121)
+  frameRate         Int       @default(24)
+  numInferenceSteps Int?
+  seed              Int?
+  completedAt       DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([userId, status])
+  @@index([remoteVideoId])
+}
+
+model GalleryGroup {
+  id           String           @id @default(uuid())
+  userId       String
+  name         String
+  coverImageId String
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  images       GeneratedImage[]
+
+  @@index([userId, updatedAt])
+}
+
+model GalleryFavorite {
+  id        String         @id @default(uuid())
+  imageId   String
+  visitorId String
+  createdAt DateTime       @default(now())
+  image     GeneratedImage @relation(fields: [imageId], references: [id], onDelete: Cascade)
+
+  @@unique([imageId, visitorId])
+  @@index([visitorId])
+}
+
+model DailyGenerationQuota {
+  date      String   @id // Server-local YYYY-MM-DD
+  count     Int      @default(0)
+  updatedAt DateTime @updatedAt
+}
+
+model SiteConfig {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+model ProductSuitePreset {
+  id              String   @id @default(uuid())
+  name            String
+  region          String
+  platform        String
+  referenceImages String
+  templates       String
+  storageDir      String   @default("")
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([region])
+  @@index([platform])
+  @@index([isActive])
+}
+
+model ProductCategoryPreset {
+  id            String   @id @default(uuid())
+  name          String   @unique
+  templates     String
+  subcategories String   @default("[]")
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([isActive])
+}
+
+// Project foundation: existing images stay unassigned until explicitly organized.
+model CommercePlatform {
+  id              String           @id @default(uuid())
+  name            String           @unique
+  description     String           @default("")
+  rules           String           @default("{}")
+  rulesVersion    Int              @default(1)
+  sortOrder       Int              @default(0)
+  isActive        Boolean          @default(true)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  schemes         CreationScheme[]
+
+  @@index([isActive, sortOrder])
+}
+
+model ProductProject {
+  id              String           @id @default(uuid())
+  sku             String           @unique
+  name            String
+  description     String           @default("")
+  productRules    String           @default("{}")
+  visibility      String           @default("internal")
+  ownerId         String
+  createdById     String
+  revision        Int              @default(1)
+  archivedAt      DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  owner           User             @relation("ProjectOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  createdBy       User             @relation("ProjectCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  schemes         CreationScheme[]
+
+  @@index([ownerId, archivedAt])
+  @@index([visibility, updatedAt])
+}
+
+model CreationScheme {
+  id              String           @id @default(uuid())
+  projectId       String
+  platformId      String
+  name            String
+  ownerId         String
+  createdById     String
+  visibility      String           @default("inherit")
+  stage           String           @default("requirements")
+  revision        Int              @default(1)
+  requirements    String           @default("")
+  draft           String           @default("{}")
+  archivedAt      DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  project         ProductProject   @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  platform        CommercePlatform @relation(fields: [platformId], references: [id], onDelete: Restrict)
+  owner           User             @relation("SchemeOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  createdBy       User             @relation("SchemeCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([projectId, archivedAt, updatedAt])
+  @@index([platformId])
+  @@index([ownerId])
+}
+
+model UsageStat {
+  id          String @id @default(uuid())
+  date        String // YYYY-MM-DD
+  provider    String
+  count       Int    @default(0)
+  success     Int    @default(0)
+  failed      Int    @default(0)
+  avgDuration Float  @default(0)
+
+  @@unique([date, provider])
+  @@index([date])
+}

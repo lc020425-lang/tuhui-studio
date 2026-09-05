@@ -1,0 +1,8 @@
+.env
+logs/
+uploads/
+coverage/
+prisma/*.db
+prisma/*.db-journal
+src/
+tests/

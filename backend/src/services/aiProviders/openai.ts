@@ -1,0 +1,281 @@
+import OpenAI, { toFile } from 'openai';
+import sharp, { Metadata } from 'sharp';
+import {
+  AIProvider,
+  GenerateOptions,
+  GenerateResult,
+  ModelCapabilities,
+  ProviderCredentials,
+} from './types';
+import { applyImageStyle } from './imageStyles';
+import { modelListEndpoint, requestAvailableModels } from './modelDiscovery';
+import { outboundFetch } from './proxyFetch';
+
+const DEFAULT_BASE_URL = 'https://api.openai.com/v1/';
+const DALL_E_2_MAX_SOURCE_BYTES = 4 * 1024 * 1024;
+const GPT_IMAGE_MAX_SOURCE_BYTES = 25 * 1024 * 1024;
+
+type OpenAIImageModelKind = 'dall-e-2' | 'dall-e-3' | 'gpt-image';
+
+interface ResolvedOpenAIImageModel {
+  model: string;
+  kind: OpenAIImageModelKind;
+}
+
+interface SourceImage {
+  buffer: Buffer;
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+}
+
+interface OpenAIImageResponseItem {
+  b64_json?: string | null;
+  url?: string | null;
+}
+
+const DALL_E_2_CAPABILITIES: ModelCapabilities = Object.freeze({
+  textToImage: true,
+  imageToImage: true,
+  strength: false,
+});
+
+const DALL_E_3_CAPABILITIES: ModelCapabilities = Object.freeze({
+  textToImage: true,
+  imageToImage: false,
+  strength: false,
+});
+
+const GPT_IMAGE_CAPABILITIES: ModelCapabilities = Object.freeze({
+  textToImage: true,
+  imageToImage: true,
+  strength: false,
+});
+
+function isGptImageModel(model: string): boolean {
+  return /^gpt-image(?:-|$)/.test(model) || model === 'chatgpt-image-latest';
+}
+
+function resolveImageModel(value?: string): ResolvedOpenAIImageModel {
+  const model = (value || 'dall-e-3').trim().toLowerCase();
+  if (model === 'dall-e-2' || model === 'dall-e-3') return { model, kind: model };
+  if (isGptImageModel(model)) return { model, kind: 'gpt-image' };
+  throw new Error(`Unsupported OpenAI image model: ${value || model}`);
+}
+
+function normalizeDallE2Size(width?: number, height?: number): '256x256' | '512x512' | '1024x1024' {
+  const requested = `${width || 1024}:${height || 1024}`;
+  const sizes: Record<string, '256x256' | '512x512' | '1024x1024'> = {
+    '256:256': '256x256',
+    '512:512': '512x512',
+    '1024:1024': '1024x1024',
+  };
+  return sizes[requested] || '1024x1024';
+}
+
+function normalizeDallE3Size(width?: number, height?: number): '1024x1024' | '1792x1024' | '1024x1792' {
+  if ((width || 1024) > (height || 1024)) return '1792x1024';
+  if ((height || 1024) > (width || 1024)) return '1024x1792';
+  return '1024x1024';
+}
+
+function normalizeGptImageSize(width?: number, height?: number): '1024x1024' | '1536x1024' | '1024x1536' {
+  if ((width || 1024) > (height || 1024)) return '1536x1024';
+  if ((height || 1024) > (width || 1024)) return '1024x1536';
+  return '1024x1024';
+}
+
+export function gptImageQuality(quality?: string): 'low' | 'medium' | 'high' {
+  if (quality === 'hd' || quality === 'high') return 'high';
+  return quality === 'low' ? 'low' : 'medium';
+}
+
+function decodeSourceImage(dataUri: string): SourceImage {
+  const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(dataUri);
+  if (!match) throw new Error('sourceImage must be a PNG, JPEG, or WebP data URI');
+
+  const buffer = Buffer.from(match[2], 'base64');
+  if (buffer.length === 0) throw new Error('sourceImage must not be empty');
+
+  return {
+    buffer,
+    mimeType: match[1] as SourceImage['mimeType'],
+  };
+}
+
+function sourceExtension(mimeType: SourceImage['mimeType']): 'png' | 'jpg' | 'webp' {
+  if (mimeType === 'image/png') return 'png';
+  if (mimeType === 'image/webp') return 'webp';
+  return 'jpg';
+}
+
+async function validateMask(source: SourceImage, mask: SourceImage): Promise<void> {
+  if (mask.mimeType !== 'image/png') throw new Error('mask must be a PNG image');
+  let sourceMetadata: Metadata;
+  let maskMetadata: Metadata;
+  try {
+    [sourceMetadata, maskMetadata] = await Promise.all([sharp(source.buffer).metadata(), sharp(mask.buffer).metadata()]);
+  } catch {
+    throw new Error('sourceImage and mask must be valid images');
+  }
+  if (!sourceMetadata.width || !sourceMetadata.height || sourceMetadata.width !== maskMetadata.width || sourceMetadata.height !== maskMetadata.height) {
+    throw new Error('mask dimensions must match sourceImage dimensions');
+  }
+}
+
+async function validateEditSource(source: SourceImage, kind: OpenAIImageModelKind): Promise<void> {
+  const maxBytes = kind === 'dall-e-2' ? DALL_E_2_MAX_SOURCE_BYTES : GPT_IMAGE_MAX_SOURCE_BYTES;
+  if (source.buffer.length > maxBytes) {
+    throw new Error(`${kind} sourceImage must be smaller than ${maxBytes / (1024 * 1024)}MB`);
+  }
+
+  if (kind !== 'dall-e-2') return;
+  if (source.mimeType !== 'image/png') {
+    throw new Error('dall-e-2 image editing requires a square PNG sourceImage');
+  }
+
+  let metadata: Metadata;
+  try {
+    metadata = await sharp(source.buffer).metadata();
+  } catch {
+    throw new Error('dall-e-2 sourceImage must be a valid PNG image');
+  }
+  if (!metadata.width || !metadata.height || metadata.width !== metadata.height) {
+    throw new Error('dall-e-2 image editing requires a square PNG sourceImage');
+  }
+}
+
+function validatePrompt(prompt: string, kind: OpenAIImageModelKind): void {
+  const maxLength = kind === 'dall-e-2' ? 1000 : kind === 'dall-e-3' ? 4000 : 32_000;
+  if (prompt.length > maxLength) {
+    throw new Error(`${kind} prompts must be at most ${maxLength} characters`);
+  }
+}
+
+function resultFromImage(image: OpenAIImageResponseItem | undefined, startedAt: number): GenerateResult {
+  if (image?.b64_json) {
+    return {
+      imageUrl: `data:image/png;base64,${image.b64_json}`,
+      mimeType: 'image/png',
+      duration: Date.now() - startedAt,
+    };
+  }
+  if (image?.url) return { imageUrl: image.url, duration: Date.now() - startedAt };
+  throw new Error('OpenAI returned no image data');
+}
+
+function promptWithStyle(opts: GenerateOptions): string {
+  return applyImageStyle(opts.prompt, opts.style, opts.negPrompt);
+}
+
+export class OpenAIProvider implements AIProvider {
+  availableModels(): string[] {
+    return ['gpt-image-1', 'dall-e-3', 'dall-e-2'];
+  }
+
+  getModelCapabilities(model: string): ModelCapabilities | null {
+    try {
+      switch (resolveImageModel(model).kind) {
+        case 'dall-e-2': return DALL_E_2_CAPABILITIES;
+        case 'dall-e-3': return DALL_E_3_CAPABILITIES;
+        case 'gpt-image': return GPT_IMAGE_CAPABILITIES;
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  async listModels(credentials: ProviderCredentials): Promise<string[]> {
+    return requestAvailableModels(
+      'OpenAI',
+      modelListEndpoint(DEFAULT_BASE_URL, credentials.baseUrl),
+      { Authorization: `Bearer ${credentials.apiKey}` },
+      model => {
+        const id = model.id.toLowerCase();
+        return /^dall-e-[23]$/.test(id) || isGptImageModel(id);
+      },
+      outboundFetch,
+    );
+  }
+
+  async generate(opts: GenerateOptions, credentials: ProviderCredentials): Promise<GenerateResult> {
+    const startedAt = Date.now();
+    const client = new OpenAI({
+      apiKey: credentials.apiKey,
+      baseURL: credentials.baseUrl || undefined,
+      timeout: 120_000,
+      maxRetries: 2,
+      fetch: outboundFetch as typeof fetch,
+    });
+    const resolved = resolveImageModel(opts.model);
+    const prompt = promptWithStyle(opts);
+    validatePrompt(prompt, resolved.kind);
+
+    if (opts.sourceImage) {
+      if (resolved.kind === 'dall-e-3') {
+        throw new Error('dall-e-3 does not support image editing. Use dall-e-2 or a gpt-image model.');
+      }
+
+      const source = decodeSourceImage(opts.sourceImage);
+      const maskSource = opts.mask ? decodeSourceImage(opts.mask) : null;
+      await validateEditSource(source, resolved.kind);
+      if (maskSource) await validateMask(source, maskSource);
+      const image = await toFile(source.buffer, `source.${sourceExtension(source.mimeType)}`, { type: source.mimeType });
+      const mask = maskSource ? await toFile(maskSource.buffer, 'mask.png', { type: 'image/png' }) : undefined;
+
+      if (resolved.kind === 'gpt-image') {
+        const response = await client.images.edit({
+          model: resolved.model,
+          image,
+          ...(mask ? { mask } : {}),
+          prompt,
+          size: normalizeGptImageSize(opts.width, opts.height),
+          quality: gptImageQuality(opts.quality),
+        });
+        return resultFromImage(response.data?.[0], startedAt);
+      }
+
+      const response = await client.images.edit({
+        model: resolved.model,
+        image,
+        ...(mask ? { mask } : {}),
+        prompt,
+        n: 1,
+        size: normalizeDallE2Size(opts.width, opts.height),
+        response_format: 'b64_json',
+      });
+      return resultFromImage(response.data?.[0], startedAt);
+    }
+
+    if (resolved.kind === 'gpt-image') {
+      const response = await client.images.generate({
+        model: resolved.model,
+        prompt,
+        n: 1,
+        size: normalizeGptImageSize(opts.width, opts.height),
+        quality: gptImageQuality(opts.quality),
+        output_format: 'png',
+      });
+      return resultFromImage(response.data?.[0], startedAt);
+    }
+
+    if (resolved.kind === 'dall-e-3') {
+      const response = await client.images.generate({
+        model: resolved.model,
+        prompt,
+        n: 1,
+        size: normalizeDallE3Size(opts.width, opts.height),
+        quality: opts.quality === 'hd' || opts.quality === 'high' ? 'hd' : 'standard',
+        response_format: 'url',
+      });
+      return resultFromImage(response.data?.[0], startedAt);
+    }
+
+    const response = await client.images.generate({
+      model: resolved.model,
+      prompt,
+      n: 1,
+      size: normalizeDallE2Size(opts.width, opts.height),
+      response_format: 'url',
+    });
+    return resultFromImage(response.data?.[0], startedAt);
+  }
+}

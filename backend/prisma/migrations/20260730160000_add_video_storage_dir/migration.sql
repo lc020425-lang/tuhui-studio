@@ -1,0 +1,1 @@
+ALTER TABLE "GeneratedVideo" ADD COLUMN "storageDir" TEXT NOT NULL DEFAULT '';

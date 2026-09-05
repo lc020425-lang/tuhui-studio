@@ -1,0 +1,160 @@
+import { Request, Response, NextFunction } from 'express';
+import jwt from 'jsonwebtoken';
+import { getJwtSecret } from '../config/environment';
+import { prisma } from '../utils/prisma';
+
+export interface AuthRequest extends Request {
+  adminId?: string;
+}
+
+export interface UserAuthRequest extends Request {
+  userId?: string;
+  userPermissions?: UserPermissions;
+}
+
+export const USER_PERMISSION_KEYS = [
+  'canUseWorkspace',
+  'canUseProductTools',
+  'canUseProductSuite',
+  'canUseGallery',
+  'canUseSharedPresets',
+] as const;
+
+export type UserPermission = typeof USER_PERMISSION_KEYS[number];
+export type UserPermissions = Record<UserPermission, boolean>;
+
+export const USER_PERMISSION_SELECT = {
+  canUseWorkspace: true,
+  canUseProductTools: true,
+  canUseProductSuite: true,
+  canUseGallery: true,
+  canUseSharedPresets: true,
+} as const;
+
+export function userPermissionsFromRecord(record: Partial<UserPermissions>): UserPermissions {
+  return {
+    canUseWorkspace: record.canUseWorkspace !== false,
+    canUseProductTools: record.canUseProductTools !== false,
+    canUseProductSuite: record.canUseProductSuite !== false,
+    canUseGallery: record.canUseGallery !== false,
+    canUseSharedPresets: record.canUseSharedPresets !== false,
+  };
+}
+
+const PERMISSION_LABELS: Record<UserPermission, string> = {
+  canUseWorkspace: 'AI 工作台',
+  canUseProductTools: '产品工具',
+  canUseProductSuite: '主图＋子图',
+  canUseGallery: '画廊',
+  canUseSharedPresets: '管理员预设',
+};
+
+export async function authMiddleware(req: AuthRequest, res: Response, next: NextFunction) {
+  if (req.adminId) {
+    next();
+    return;
+  }
+  const authHeader = req.headers.authorization;
+  if (!authHeader?.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Missing or invalid authorization header' });
+    return;
+  }
+  const token = authHeader.slice(7);
+  let payload: { adminId?: unknown; tokenVersion?: unknown };
+  try {
+    payload = jwt.verify(token, getJwtSecret()) as { adminId?: unknown; tokenVersion?: unknown };
+  } catch {
+    res.status(401).json({ error: 'Invalid or expired token' });
+    return;
+  }
+
+  if (typeof payload.adminId !== 'string' || !Number.isInteger(payload.tokenVersion)) {
+    res.status(401).json({ error: 'Invalid or expired token' });
+    return;
+  }
+
+  try {
+    const admin = await prisma.admin.findUnique({
+      where: { id: payload.adminId },
+      select: { id: true, tokenVersion: true },
+    });
+    if (!admin || admin.tokenVersion !== payload.tokenVersion) {
+      res.status(401).json({ error: 'Invalid or expired token' });
+      return;
+    }
+    req.adminId = admin.id;
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function userAuthMiddleware(req: UserAuthRequest, res: Response, next: NextFunction) {
+  if (req.userId && req.userPermissions) {
+    next();
+    return;
+  }
+  const authHeader = req.headers.authorization;
+  if (!authHeader?.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Please sign in to continue' });
+    return;
+  }
+
+  const token = authHeader.slice(7);
+  let payload: { userId?: unknown; tokenVersion?: unknown; tokenType?: unknown };
+  try {
+    payload = jwt.verify(token, getJwtSecret()) as {
+      userId?: unknown;
+      tokenVersion?: unknown;
+      tokenType?: unknown;
+    };
+  } catch {
+    res.status(401).json({ error: 'Your session has expired. Please sign in again' });
+    return;
+  }
+
+  if (
+    typeof payload.userId !== 'string'
+    || !Number.isInteger(payload.tokenVersion)
+    || payload.tokenType !== 'user'
+  ) {
+    res.status(401).json({ error: 'Your session is invalid. Please sign in again' });
+    return;
+  }
+
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: payload.userId },
+      select: { id: true, tokenVersion: true, isActive: true, ...USER_PERMISSION_SELECT },
+    });
+    if (!user || !user.isActive || user.tokenVersion !== payload.tokenVersion) {
+      res.status(401).json({ error: 'Your session is no longer active. Please sign in again' });
+      return;
+    }
+    req.userId = user.id;
+    req.userPermissions = userPermissionsFromRecord(user);
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
+
+export function requireUserPermission(permission: UserPermission) {
+  return (req: UserAuthRequest, res: Response, next: NextFunction) => {
+    if (!req.userPermissions?.[permission]) {
+      res.status(403).json({ error: `当前账户没有${PERMISSION_LABELS[permission]}使用权限` });
+      return;
+    }
+    next();
+  };
+}
+
+export function requireAnyUserPermission(...permissions: UserPermission[]) {
+  return (req: UserAuthRequest, res: Response, next: NextFunction) => {
+    if (!permissions.some(permission => req.userPermissions?.[permission])) {
+      res.status(403).json({ error: '当前账户没有图像生成模块使用权限' });
+      return;
+    }
+    next();
+  };
+}

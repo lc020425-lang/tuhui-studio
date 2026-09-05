@@ -1,0 +1,408 @@
+import path from 'path';
+import { promises as fs } from 'fs';
+import { promises as dns } from 'dns';
+import type { LookupAddress } from 'dns';
+import { isIP } from 'net';
+import http, { IncomingMessage } from 'http';
+import https from 'https';
+import { randomUUID } from 'crypto';
+import sharp from 'sharp';
+import { environment } from '../config/environment';
+import { logger } from '../utils/logger';
+import { GenerateResult } from './aiProviders/types';
+
+const ALLOWED_IMAGE_FORMATS = new Set(['png', 'jpeg', 'webp']);
+const PUBLIC_PREFIX = '/uploads/';
+
+export interface StoredImage {
+  imageUrl: string;
+  thumbnailUrl: string;
+}
+
+export interface StorageRemovalResult {
+  failedPaths: string[];
+}
+
+interface ImageStorage {
+  ensureReady(): Promise<void>;
+  save(id: string, result: GenerateResult, requestedSize?: { width?: number; height?: number }): Promise<StoredImage>;
+  remove(urls: Array<string | null | undefined>): Promise<StorageRemovalResult>;
+}
+
+// 运行时缓存的上传目录（管理后台可配置）。优先级：DB 配置 > 环境变量 > 默认 ./uploads
+let configuredUploadDir: string | null = null;
+
+/** 供 admin 保存 upload_dir 后调用，热更新目录（无需重启） */
+export function setUploadDirectory(dir: string | null | undefined): void {
+  const trimmed = dir?.trim();
+  configuredUploadDir = trimmed ? path.resolve(trimmed) : null;
+}
+
+export function getUploadDirectory(): string {
+  if (configuredUploadDir) return configuredUploadDir;
+  return path.resolve(process.env.UPLOAD_DIR || './uploads');
+}
+
+/** Store project-local directories relative to the backend working directory. */
+export function storageDirectoryForRecord(directory = getUploadDirectory()): string {
+  const absolute = path.resolve(directory);
+  const relative = path.relative(path.resolve('.'), absolute);
+  if (!relative) return '.';
+  if (!relative.startsWith('..') && !path.isAbsolute(relative)) {
+    return `.${path.sep}${relative}`;
+  }
+  return absolute;
+}
+
+function localStoragePath(root: string, publicUrl: string): string | null {
+  const urlPath = publicUrl.split('?', 1)[0];
+  if (!urlPath.startsWith(PUBLIC_PREFIX)) return null;
+
+  let relativePath: string;
+  try {
+    relativePath = decodeURIComponent(urlPath.slice(PUBLIC_PREFIX.length));
+  } catch {
+    return null;
+  }
+
+  const resolvedRoot = path.resolve(root);
+  const target = path.resolve(resolvedRoot, relativePath);
+  return target.startsWith(`${resolvedRoot}${path.sep}`) ? target : null;
+}
+
+async function containsStoredFile(root: string, urls: string[]): Promise<boolean> {
+  for (const url of urls) {
+    const target = localStoragePath(root, url);
+    if (!target) continue;
+    try {
+      await fs.access(target);
+      return true;
+    } catch {
+      // Check the next URL before falling back to the active directory.
+    }
+  }
+  return false;
+}
+
+/**
+ * Resolve legacy absolute storage paths after a project is moved to another PC.
+ * If the old path no longer contains the recorded file, use the active upload root.
+ */
+export async function resolveImageStorageDirectory(
+  recordedDirectory: string | null | undefined,
+  urls: string[],
+): Promise<string> {
+  const activeDirectory = getUploadDirectory();
+  if (!recordedDirectory?.trim()) return activeDirectory;
+
+  const recorded = path.resolve(recordedDirectory);
+  if (recorded === activeDirectory || await containsStoredFile(recorded, urls)) return recorded;
+  if (await containsStoredFile(activeDirectory, urls)) return activeDirectory;
+  return recorded;
+}
+
+function isBlockedIpv4(address: string): boolean {
+  const octets = address.split('.').map(Number);
+  if (octets.length !== 4 || octets.some(octet => !Number.isInteger(octet) || octet < 0 || octet > 255)) {
+    return true;
+  }
+  const [first, second, third] = octets;
+  return first === 0
+    || first === 10
+    || first === 127
+    || (first === 100 && second >= 64 && second <= 127)
+    || (first === 169 && second === 254)
+    || (first === 172 && second >= 16 && second <= 31)
+    || (first === 192 && second === 0 && third === 0)
+    || (first === 192 && second === 0 && third === 2)
+    || (first === 192 && second === 168)
+    || (first === 198 && (second === 18 || second === 19))
+    || (first === 198 && second === 51 && third === 100)
+    || (first === 203 && second === 0 && third === 113)
+    || first >= 224;
+}
+
+function mappedIpv4Address(address: string): string | undefined {
+  const dotted = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(address);
+  if (dotted) return dotted[1];
+
+  const hexadecimal = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(address);
+  if (!hexadecimal) return undefined;
+  const high = Number.parseInt(hexadecimal[1], 16);
+  const low = Number.parseInt(hexadecimal[2], 16);
+  return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
+}
+
+function isBlockedIpAddress(address: string): boolean {
+  const normalized = address.toLowerCase().replace(/^\[|\]$/g, '');
+  const version = isIP(normalized);
+  if (version === 4) return isBlockedIpv4(normalized);
+  if (version !== 6) return true;
+
+  const mapped = mappedIpv4Address(normalized);
+  if (mapped) return isBlockedIpv4(mapped);
+  return normalized === '::1'
+    || normalized === '::'
+    || normalized.startsWith('fc')
+    || normalized.startsWith('fd')
+    || normalized.startsWith('fe')
+    || normalized.startsWith('ff');
+}
+
+function assertSafeRemoteUrl(url: URL): void {
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+    throw new Error('Remote image URL is not allowed');
+  }
+
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (hostname === 'localhost' || hostname.endsWith('.localhost')) {
+    throw new Error('Remote image URL is not allowed');
+  }
+  if (isIP(hostname)) {
+    if (isBlockedIpAddress(hostname)) throw new Error('Remote image URL is not allowed');
+    return;
+  }
+
+}
+
+// Node.js HTTP internals can call the lookup function in two modes:
+//   • normal  (all: false/undefined): callback(err, address: string, family: number)
+//   • all     (all: true)           : callback(err, addresses: LookupAddress[])
+// We must respond in whichever mode was requested, otherwise Node.js throws
+// "Invalid IP address: undefined" when it tries to read .address from a plain string.
+type LookupCallback =
+  | ((err: NodeJS.ErrnoException | null, address: string,         family: number) => void)
+  | ((err: NodeJS.ErrnoException | null, addresses: LookupAddress[])              => void);
+
+const safeLookup = ((hostname: string, options: unknown, callback: LookupCallback) => {
+  const opts = options as { family?: number; all?: boolean } | null;
+  const requestedAll    = opts?.all    === true;
+  const requestedFamily = opts?.family ?? 0;
+
+  void dns.lookup(hostname, { all: true, verbatim: true })
+    .then(addresses => {
+      // Block if any resolved address is private/reserved (prevents DNS-rebind)
+      if (addresses.length === 0 || addresses.some(r => isBlockedIpAddress(r.address))) {
+        if (requestedAll) {
+          (callback as (err: NodeJS.ErrnoException | null, a: LookupAddress[]) => void)(
+            new Error('Remote image URL is not allowed'), [],
+          );
+        } else {
+          (callback as (err: NodeJS.ErrnoException | null, a: string, f: number) => void)(
+            new Error('Remote image URL is not allowed'), '', 0,
+          );
+        }
+        return;
+      }
+
+      if (requestedAll) {
+        // Return all safe addresses, optionally filtered by family
+        const result = requestedFamily
+          ? addresses.filter(a => a.family === requestedFamily)
+          : addresses;
+        (callback as (err: null, a: LookupAddress[]) => void)(
+          null, result.length > 0 ? result : addresses,
+        );
+      } else {
+        // Return a single address matching the requested family (or first available)
+        const match  = requestedFamily ? addresses.find(a => a.family === requestedFamily) : undefined;
+        const chosen = match ?? addresses[0];
+        if (!chosen?.address) {
+          (callback as (err: NodeJS.ErrnoException | null, a: string, f: number) => void)(
+            new Error('Remote image URL is not allowed'), '', 0,
+          );
+          return;
+        }
+        (callback as (err: null, a: string, f: number) => void)(null, chosen.address, chosen.family);
+      }
+    })
+    .catch(err => {
+      if (requestedAll) {
+        (callback as (err: NodeJS.ErrnoException | null, a: LookupAddress[]) => void)(err as NodeJS.ErrnoException, []);
+      } else {
+        (callback as (err: NodeJS.ErrnoException | null, a: string, f: number) => void)(err as NodeJS.ErrnoException, '', 0);
+      }
+    });
+}) as NonNullable<http.RequestOptions['lookup']>;
+
+function requestRemoteImage(url: URL): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    const client = url.protocol === 'https:' ? https : http;
+    const request = client.get({
+      protocol: url.protocol,
+      hostname: url.hostname,
+      port: url.port || undefined,
+      path: `${url.pathname}${url.search}`,
+      headers: { Accept: 'image/png,image/jpeg,image/webp' },
+      lookup: safeLookup,
+      agent: false,
+    }, response => resolve(response));
+    request.setTimeout(30_000, () => request.destroy(new Error('Remote image request timed out')));
+    request.on('error', reject);
+  });
+}
+
+async function readLimitedBody(response: IncomingMessage, maxBytes: number): Promise<Buffer> {
+  const contentLength = response.headers['content-length'];
+  const declaredLength = Number(Array.isArray(contentLength) ? contentLength[0] : contentLength || 0);
+  if (declaredLength > maxBytes) throw new Error('Remote image exceeds the configured size limit');
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const value of response) {
+    const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value);
+    total += chunk.byteLength;
+    if (total > maxBytes) {
+      response.destroy();
+      throw new Error('Remote image exceeds the configured size limit');
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, total);
+}
+
+async function downloadImage(source: string): Promise<Buffer> {
+  let current = new URL(source);
+  for (let redirect = 0; redirect <= 3; redirect += 1) {
+    assertSafeRemoteUrl(current);
+    const response = await requestRemoteImage(current);
+    const status = response.statusCode || 0;
+
+    if (status >= 300 && status < 400) {
+      const header = response.headers.location;
+      const location = Array.isArray(header) ? header[0] : header;
+      response.resume();
+      if (!location || redirect === 3) throw new Error('Remote image redirected too many times');
+      current = new URL(location, current);
+      continue;
+    }
+    if (status < 200 || status >= 300) {
+      response.resume();
+      throw new Error(`Remote image request failed with HTTP ${status}`);
+    }
+
+    const header = response.headers['content-type'];
+    const contentType = (Array.isArray(header) ? header[0] : header || '').split(';')[0].trim();
+    if (contentType && !contentType.startsWith('image/') && contentType !== 'application/octet-stream') {
+      response.resume();
+      throw new Error(`Remote response is not an image (${contentType})`);
+    }
+    return readLimitedBody(response, environment.maxImageBytes);
+  }
+  throw new Error('Remote image download failed');
+}
+
+function decodeDataUrl(source: string): Buffer {
+  const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=\r\n]+)$/.exec(source);
+  if (!match) throw new Error('Invalid or unsupported image data URL');
+
+  const buffer = Buffer.from(match[2].replace(/[\r\n]/g, ''), 'base64');
+  if (buffer.length === 0 || buffer.length > environment.maxImageBytes) {
+    throw new Error('Image data exceeds the configured size limit');
+  }
+  return buffer;
+}
+
+export class LocalImageStorage implements ImageStorage {
+  private readonly root: string;
+  private readonly thumbnailRoot: string;
+
+  constructor(root = getUploadDirectory()) {
+    this.root = path.resolve(root);
+    this.thumbnailRoot = path.join(this.root, 'thumbnails');
+  }
+
+  async ensureReady(): Promise<void> {
+    await Promise.all([
+      fs.mkdir(this.root, { recursive: true }),
+      fs.mkdir(this.thumbnailRoot, { recursive: true }),
+    ]);
+  }
+
+  async save(id: string, result: GenerateResult, requestedSize?: { width?: number; height?: number }): Promise<StoredImage> {
+    await this.ensureReady();
+    const input = result.imageUrl.startsWith('data:')
+      ? decodeDataUrl(result.imageUrl)
+      : await downloadImage(result.imageUrl);
+
+    const metadata = await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' }).metadata();
+    if (!metadata.format || !ALLOWED_IMAGE_FORMATS.has(metadata.format)) {
+      throw new Error('Generated image format is not supported');
+    }
+
+    // 仅显式 4K 方图请求保留 4096px，其余请求仍限制为 2048px，不放大小图。
+    const maxDimension = requestedSize?.width === 4096 && requestedSize?.height === 4096 ? 4096 : 2048;
+    const originalName = `${id}.png`;
+    const thumbnailName = `${id}.webp`;
+    const originalPath = path.join(this.root, originalName);
+    const thumbnailPath = path.join(this.thumbnailRoot, thumbnailName);
+    const token = randomUUID();
+    const temporaryOriginal = `${originalPath}.${token}.tmp`;
+    const temporaryThumbnail = `${thumbnailPath}.${token}.tmp`;
+
+    try {
+      await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' })
+        .rotate()
+        .resize({ width: maxDimension, height: maxDimension, fit: 'inside', withoutEnlargement: true })
+        .png({ compressionLevel: 8, effort: 9 })
+        .toFile(temporaryOriginal);
+      await sharp(temporaryOriginal)
+        .resize({ width: 480, height: 480, fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 80 })
+        .toFile(temporaryThumbnail);
+      await fs.rename(temporaryOriginal, originalPath);
+      await fs.rename(temporaryThumbnail, thumbnailPath);
+    } catch (error) {
+      await Promise.allSettled([
+        fs.rm(temporaryOriginal, { force: true, maxRetries: 3, retryDelay: 100 }),
+        fs.rm(temporaryThumbnail, { force: true, maxRetries: 3, retryDelay: 100 }),
+        fs.rm(originalPath, { force: true, maxRetries: 3, retryDelay: 100 }),
+        fs.rm(thumbnailPath, { force: true, maxRetries: 3, retryDelay: 100 }),
+      ]);
+      throw error;
+    }
+
+    return {
+      imageUrl: `${PUBLIC_PREFIX}${originalName}`,
+      thumbnailUrl: `${PUBLIC_PREFIX}thumbnails/${thumbnailName}`,
+    };
+  }
+
+  async remove(urls: Array<string | null | undefined>): Promise<StorageRemovalResult> {
+    const targets = [...new Set(urls.flatMap(url => {
+      if (!url?.startsWith(PUBLIC_PREFIX)) return [];
+      let relativePath: string;
+      try {
+        relativePath = decodeURIComponent(url.slice(PUBLIC_PREFIX.length));
+      } catch {
+        return [];
+      }
+      const target = path.resolve(this.root, relativePath);
+      const rootPrefix = `${this.root}${path.sep}`;
+      return target.startsWith(rootPrefix) ? [target] : [];
+    }))];
+    const removals = await Promise.allSettled(targets.map(target => (
+      fs.rm(target, { force: true, maxRetries: 3, retryDelay: 100 })
+    )));
+    const failedPaths: string[] = [];
+    removals.forEach((result, index) => {
+      if (result.status === 'rejected') {
+        const target = targets[index];
+        failedPaths.push(target);
+        logger.warn(`Unable to remove stored image ${target}: ${String(result.reason)}`);
+      }
+    });
+    return { failedPaths };
+  }
+}
+
+let localStorage: LocalImageStorage | undefined;
+let localStorageRoot: string | undefined;
+
+export function getImageStorage(rootOverride?: string): LocalImageStorage {
+  const root = path.resolve(rootOverride || getUploadDirectory());
+  if (!localStorage || localStorageRoot !== root) {
+    localStorage = new LocalImageStorage(root);
+    localStorageRoot = root;
+  }
+  return localStorage;
+}

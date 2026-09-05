@@ -1,0 +1,105 @@
+import { Router, Response } from 'express';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import { body } from 'express-validator';
+import { prisma } from '../utils/prisma';
+import { getJwtSecret, isDefaultAdminPasswordConfigured } from '../config/environment';
+import { loginRateLimit } from '../middleware/rateLimits';
+import { handleValidationErrors } from '../middleware/validation';
+import { authMiddleware, AuthRequest } from '../middleware/auth';
+import { asyncHandler } from '../utils/asyncHandler';
+import { isLoopbackAddress } from '../utils/ipAddress';
+
+export const authRouter = Router();
+
+authRouter.post(
+  '/login',
+  loginRateLimit,
+  body('username')
+    .isString().withMessage('username must be a string')
+    .trim()
+    .isLength({ min: 1, max: 64 }).withMessage('username must contain 1 to 64 characters'),
+  body('password')
+    .isString().withMessage('password must be a string')
+    .isLength({ min: 1 }).withMessage('password must not be empty')
+    .custom(value => Buffer.byteLength(value, 'utf8') <= 72)
+    .withMessage('password must contain at most 72 UTF-8 bytes'),
+  handleValidationErrors,
+  asyncHandler(async (req, res: Response) => {
+    const { username, password } = req.body as { username: string; password: string };
+    const admin = await prisma.admin.findUnique({ where: { username } });
+
+    if (!admin || !(await bcrypt.compare(password, admin.password))) {
+      res.status(401).json({ error: 'Invalid username or password' });
+      return;
+    }
+
+    if (admin.isBootstrap && isDefaultAdminPasswordConfigured() && !isLoopbackAddress(req.ip)) {
+      res.status(403).json({
+        error: 'Default administrator credentials can only be used locally. Change the password locally before remote administration.',
+      });
+      return;
+    }
+
+    const token = jwt.sign(
+      { adminId: admin.id, tokenVersion: admin.tokenVersion },
+      getJwtSecret(),
+      { expiresIn: (process.env.JWT_EXPIRES_IN || '7d') as jwt.SignOptions['expiresIn'] },
+    );
+    res.json({ token, username: admin.username });
+  }),
+);
+
+authRouter.post(
+  '/change-password',
+  authMiddleware,
+  body('oldPassword')
+    .isString().withMessage('oldPassword must be a string')
+    .isLength({ min: 1 }).withMessage('oldPassword is invalid')
+    .custom(value => Buffer.byteLength(value, 'utf8') <= 72)
+    .withMessage('oldPassword must contain at most 72 UTF-8 bytes'),
+  body('newPassword')
+    .isString().withMessage('newPassword must be a string')
+    .isLength({ min: 12 }).withMessage('newPassword must contain at least 12 characters')
+    .custom(value => Buffer.byteLength(value, 'utf8') <= 72)
+    .withMessage('newPassword must contain at most 72 UTF-8 bytes')
+    .not().equals('admin123456').withMessage('newPassword must not use the default password')
+    .custom((value, { req }) => value !== req.body.oldPassword)
+    .withMessage('newPassword must differ from oldPassword'),
+  handleValidationErrors,
+  asyncHandler<AuthRequest>(async (req, res: Response) => {
+    const { oldPassword, newPassword } = req.body as { oldPassword: string; newPassword: string };
+    const admin = await prisma.admin.findUnique({ where: { id: req.adminId! } });
+
+    if (!admin || !(await bcrypt.compare(oldPassword, admin.password))) {
+      res.status(400).json({ error: 'Current password is incorrect' });
+      return;
+    }
+
+    const hash = await bcrypt.hash(newPassword, 12);
+    await prisma.$transaction([
+      prisma.admin.update({
+        where: { id: admin.id },
+        data: {
+          password: hash,
+          tokenVersion: { increment: 1 },
+          isBootstrap: false,
+        },
+      }),
+      prisma.user.updateMany({
+        where: { username: admin.username },
+        data: {
+          password: hash,
+          tokenVersion: { increment: 1 },
+          isActive: true,
+          canUseWorkspace: true,
+          canUseProductTools: true,
+          canUseProductSuite: true,
+          canUseGallery: true,
+          canUseSharedPresets: true,
+        },
+      }),
+    ]);
+    res.json({ success: true });
+  }),
+);

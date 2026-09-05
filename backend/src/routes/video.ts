@@ -1,0 +1,481 @@
+import { randomUUID } from 'crypto';
+import { Response, Router } from 'express';
+import type { GeneratedVideo } from '@prisma/client';
+import { body, param, query } from 'express-validator';
+import { generateRateLimit, videoImageUploadRateLimit } from '../middleware/rateLimits';
+import { handleValidationErrors } from '../middleware/validation';
+import { requireUserPermission, userAuthMiddleware, UserAuthRequest } from '../middleware/auth';
+import { asyncHandler } from '../utils/asyncHandler';
+import { prisma } from '../utils/prisma';
+import { HttpError } from '../utils/httpError';
+import { decryptApiKey } from '../utils/apiKeyCrypto';
+import {
+  isCustomProviderName,
+  isCustomVideoApiProtocol,
+  isSupportedProvider,
+  normalizeCustomApiProtocol,
+  normalizeProviderName,
+  parseCustomModelCapabilities,
+} from '../services/aiProviders';
+import type { CustomVideoApiProtocol } from '../services/aiProviders';
+import { AgnesVideoProvider, CreateVideoOptions, VideoMode } from '../services/agnesVideo';
+import { GrokVideoProvider, isGrokVideoModel, resolveGrokVideoAssetUrl } from '../services/grokVideo';
+import { withDatabaseRetry, withSerializedDatabaseWrite } from '../utils/databaseRetry';
+import { uploadImageToImgBB } from '../services/imageHosting';
+import { decryptSiteConfigSecret, IMAGE_HOSTING_KEYS } from '../utils/siteConfigSecret';
+import {
+  getVideoStorage,
+  getVideoUploadDirectory,
+  videoStorageDirectoryForRecord,
+} from '../services/videoStorage';
+import { logger } from '../utils/logger';
+import { videoUrlForAccess } from '../services/videoAccess';
+import { withAiConcurrencyLimit } from '../services/aiConcurrency';
+import {
+  VideoProviderError,
+  videoProviderClientStatus,
+} from '../services/videoProviderError';
+import { reserveGenerationSlot } from '../services/generationQuota';
+
+export const videoRouter = Router();
+
+const VIDEO_SIZES = new Set([
+  '1152x768',
+  '1152x648',
+  '648x1152',
+  '768x768',
+  '1024x768',
+  '768x1024',
+]);
+const isConfiguredProviderIdentifier = (value: string) => isSupportedProvider(value) || isCustomProviderName(value);
+const activeVideoPolls = new Map<string, Promise<GeneratedVideo>>();
+
+function isPublicHttpUrl(value: unknown): boolean {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  try {
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+function parseModels(value: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((model): model is string => typeof model === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseKeyframes(value: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((url): url is string => typeof url === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function serialiseVideo<T extends {
+  id: string;
+  userId: string;
+  videoUrl: string;
+  keyframeUrls: string;
+  createdAt: Date;
+  updatedAt: Date;
+  completedAt: Date | null;
+}>(video: T) {
+  return {
+    ...video,
+    videoUrl: videoUrlForAccess(video),
+    keyframeUrls: parseKeyframes(video.keyframeUrls),
+  };
+}
+
+function isPrivateHttpUrl(value: unknown): boolean {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  try {
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+function downloadableVideoUrl(remoteUrl: string, credentials?: { apiKey: string; baseUrl: string }): string {
+  if (!credentials) return remoteUrl;
+  return resolveGrokVideoAssetUrl(remoteUrl, credentials.baseUrl);
+}
+
+async function storeCompletedVideo(
+  id: string,
+  status: string,
+  remoteUrl: string,
+  credentials?: { apiKey: string; baseUrl: string },
+): Promise<{
+  videoUrl: string;
+  storageDir?: string;
+  storageRoot?: string;
+}> {
+  const downloadUrl = downloadableVideoUrl(remoteUrl, credentials);
+  if (status !== 'completed' || !isPrivateHttpUrl(downloadUrl)) return { videoUrl: remoteUrl };
+  const storageDirectory = getVideoUploadDirectory();
+  try {
+    const stored = await getVideoStorage(storageDirectory).save(id, downloadUrl, credentials ? {
+      headers: { Authorization: `Bearer ${credentials.apiKey}` },
+      allowPrivateHosts: true,
+    } : undefined);
+    return {
+      videoUrl: stored.videoUrl,
+      storageDir: videoStorageDirectoryForRecord(storageDirectory),
+      storageRoot: storageDirectory,
+    };
+  } catch (error) {
+    logger.warn(`Unable to store completed video ${id} locally; retaining remote URL: ${String(error)}`);
+    return { videoUrl: isPublicHttpUrl(downloadUrl) ? downloadUrl : remoteUrl };
+  }
+}
+
+interface RemoteVideoResult {
+  taskId: string;
+  videoId: string;
+  status: string;
+  progress: number;
+  videoUrl: string;
+  error: string;
+}
+
+async function persistRemoteVideoResult(
+  video: GeneratedVideo,
+  remote: RemoteVideoResult,
+  credentials?: { apiKey: string; baseUrl: string },
+): Promise<GeneratedVideo> {
+  const remoteUrl = remote.videoUrl || video.videoUrl;
+  const persistedRemote = await withSerializedDatabaseWrite('Persist remote video result', () => (
+    prisma.generatedVideo.update({
+      where: { id: video.id },
+      data: {
+        remoteTaskId: remote.taskId || video.remoteTaskId,
+        remoteVideoId: remote.videoId || video.remoteVideoId,
+        status: remote.status,
+        progress: remote.progress,
+        videoUrl: remoteUrl,
+        error: remote.error || null,
+        completedAt: remote.status === 'completed' ? new Date() : null,
+      },
+    })
+  ));
+
+  const stored = await storeCompletedVideo(video.id, remote.status, remoteUrl, credentials);
+  if (!stored.storageDir || !stored.storageRoot) return persistedRemote;
+
+  try {
+    return await withSerializedDatabaseWrite('Persist local video result', () => prisma.generatedVideo.update({
+      where: { id: video.id, user: { isActive: true } },
+      data: {
+        videoUrl: stored.videoUrl,
+        storageDir: stored.storageDir,
+      },
+    }));
+  } catch (error) {
+    await getVideoStorage(stored.storageRoot).remove(stored.videoUrl);
+    logger.warn(`Unable to persist local video path for ${video.id}; retaining remote URL: ${String(error)}`);
+    return persistedRemote;
+  }
+}
+
+async function loadVideoProvider(provider: string, model: string, mode: VideoMode) {
+  const config = await withDatabaseRetry('Load video provider', () => prisma.apiConfig.findUnique({ where: { provider } }));
+  if (!config || !config.isActive) throw new HttpError(400, '所选视频供应商未启用');
+  if (!parseModels(config.models).includes(model)) throw new HttpError(400, '所选视频模型未启用');
+
+  const capabilities = parseCustomModelCapabilities(config.capabilities)[model];
+  const supported = mode === 'text'
+    ? capabilities?.textToVideo
+    : mode === 'image' ? capabilities?.imageToVideo : capabilities?.keyframes;
+  if (!supported) throw new HttpError(400, '所选模型不支持当前视频生成模式');
+  if (!config.apiKey || !config.baseUrl) throw new HttpError(400, '视频供应商的 API 密钥或 Base URL 未配置');
+
+  const apiProtocol = normalizeCustomApiProtocol(config.apiProtocol);
+  if (!isCustomVideoApiProtocol(apiProtocol)) {
+    throw new HttpError(400, `API protocol ${apiProtocol} does not support video generation`);
+  }
+
+  return {
+    credentials: {
+      apiKey: decryptApiKey(config.apiKey, provider),
+      baseUrl: config.baseUrl,
+    },
+    apiProtocol,
+  };
+}
+
+function videoProviderForProtocol(apiProtocol: CustomVideoApiProtocol, model?: string) {
+  return apiProtocol === 'grok-video' || isGrokVideoModel(model)
+    ? new GrokVideoProvider()
+    : new AgnesVideoProvider();
+}
+
+function providerErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message.slice(0, 1000) : fallback;
+}
+
+function applyProviderRetryAfter(res: Response, error: unknown): void {
+  if (error instanceof VideoProviderError && error.retryAfter) {
+    res.set('Retry-After', error.retryAfter);
+  }
+}
+
+function isPermanentPollingError(error: unknown): boolean {
+  return (error instanceof VideoProviderError && !error.retryable)
+    || (error instanceof HttpError && error.statusCode >= 400 && error.statusCode < 500);
+}
+
+async function refreshRemoteVideo(video: GeneratedVideo): Promise<GeneratedVideo> {
+  try {
+    const configuredProvider = await loadVideoProvider(video.provider, video.model, video.mode as VideoMode);
+    const remote = await withAiConcurrencyLimit(() => (
+      videoProviderForProtocol(configuredProvider.apiProtocol, video.model).status({
+        videoId: video.remoteVideoId,
+        taskId: video.remoteTaskId,
+      }, configuredProvider.credentials)
+    ));
+    return await persistRemoteVideoResult(video, remote, configuredProvider.credentials);
+  } catch (error) {
+    if (!isPermanentPollingError(error)) throw error;
+    const message = providerErrorMessage(error, 'Unable to refresh remote video status');
+    return await withSerializedDatabaseWrite('Persist terminal video polling failure', () => (
+      prisma.generatedVideo.update({
+        where: { id: video.id },
+        data: { status: 'failed', error: message },
+      })
+    ));
+  }
+}
+
+async function ensureLocalCompletedVideo(video: GeneratedVideo): Promise<GeneratedVideo> {
+  if (video.status !== 'completed' || !video.videoUrl || video.videoUrl.startsWith('/videos/')) {
+    return video;
+  }
+  try {
+    const configuredProvider = await loadVideoProvider(video.provider, video.model, video.mode as VideoMode);
+    return await persistRemoteVideoResult(video, {
+      taskId: video.remoteTaskId,
+      videoId: video.remoteVideoId,
+      status: video.status,
+      progress: video.progress,
+      videoUrl: video.videoUrl,
+      error: video.error || '',
+    }, configuredProvider.credentials);
+  } catch (error) {
+    logger.warn(`Unable to materialize completed video ${video.id} locally: ${String(error)}`);
+    return video;
+  }
+}
+
+function pollRemoteVideo(video: GeneratedVideo): Promise<GeneratedVideo> {
+  const existing = activeVideoPolls.get(video.id);
+  if (existing) return existing;
+  const task = refreshRemoteVideo(video);
+  activeVideoPolls.set(video.id, task);
+  void task.then(
+    () => activeVideoPolls.delete(video.id),
+    () => activeVideoPolls.delete(video.id),
+  );
+  return task;
+}
+
+export async function recoverInterruptedVideoGenerations(): Promise<number> {
+  const result = await prisma.generatedVideo.updateMany({
+    where: {
+      status: 'queued',
+      remoteTaskId: '',
+      remoteVideoId: '',
+    },
+    data: {
+      status: 'failed',
+      error: 'Video generation was interrupted while the server was restarting',
+    },
+  });
+  if (result.count > 0) logger.warn(`Marked ${result.count} interrupted video generation(s) as failed`);
+  return result.count;
+}
+
+const providerValidator = body('provider')
+  .isString().withMessage('provider must be a string')
+  .customSanitizer(value => normalizeProviderName(String(value)))
+  .custom(isConfiguredProviderIdentifier).withMessage('provider is not supported');
+
+const videoIdValidator = param('id').isUUID().withMessage('id must be a UUID');
+
+videoRouter.post(
+  '/images',
+  videoImageUploadRateLimit,
+  body('image').isString().withMessage('image must be a data URL'),
+  body('name').optional().isString().trim().isLength({ max: 128 }).withMessage('name must contain at most 128 characters'),
+  handleValidationErrors,
+  userAuthMiddleware,
+  requireUserPermission('canUseWorkspace'),
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const config = await withDatabaseRetry('Load image-hosting configuration', () => prisma.siteConfig.findUnique({
+      where: { key: IMAGE_HOSTING_KEYS.apiKey },
+    }));
+    const apiKey = config ? decryptSiteConfigSecret(config.value, IMAGE_HOSTING_KEYS.apiKey) : '';
+    if (!apiKey) throw new HttpError(400, '管理员尚未配置 ImgBB API Key');
+    const image = await uploadImageToImgBB(req.body.image, apiKey, req.body.name);
+    res.status(201).json(image);
+  }),
+);
+
+videoRouter.post(
+  '/',
+  generateRateLimit,
+  body('prompt').isString().trim().isLength({ min: 1, max: 4000 }).withMessage('prompt must contain 1 to 4000 characters'),
+  body('negativePrompt').optional().isString().trim().isLength({ max: 2000 }).withMessage('negativePrompt must contain at most 2000 characters'),
+  providerValidator,
+  body('model').isString().trim().isLength({ min: 1, max: 128 }).withMessage('model must contain 1 to 128 characters'),
+  body('mode').isIn(['text', 'image', 'keyframes']).withMessage('mode must be text, image or keyframes'),
+  body('sourceImageUrl').optional().isString().trim().isLength({ max: 2048 }).custom(isPublicHttpUrl).withMessage('sourceImageUrl must be a public HTTP(S) URL'),
+  body('keyframeUrls').optional().isArray({ min: 2, max: 8 }).withMessage('keyframeUrls must contain 2 to 8 URLs'),
+  body('keyframeUrls.*').optional().isString().trim().isLength({ max: 2048 }).custom(isPublicHttpUrl).withMessage('each keyframe must be a public HTTP(S) URL'),
+  body('width').isInt({ min: 256, max: 2048 }).toInt().withMessage('width must be an integer from 256 to 2048'),
+  body('height').isInt({ min: 256, max: 2048 }).toInt().withMessage('height must be an integer from 256 to 2048'),
+  body('numFrames').isInt({ min: 1, max: 441 }).toInt().custom(value => (value - 1) % 8 === 0).withMessage('numFrames must be at most 441 and satisfy 8n + 1'),
+  body('frameRate').isInt({ min: 1, max: 60 }).toInt().withMessage('frameRate must be an integer from 1 to 60'),
+  body('numInferenceSteps').optional().isInt({ min: 1, max: 100 }).toInt().withMessage('numInferenceSteps must be an integer from 1 to 100'),
+  body('seed').optional().isInt({ min: 0, max: 2147483647 }).toInt().withMessage('seed must be a 32-bit non-negative integer'),
+  body().custom((_value, { req }) => VIDEO_SIZES.has(`${req.body.width}x${req.body.height}`)).withMessage('width and height combination is not supported'),
+  body().custom((_value, { req }) => {
+    if (req.body.mode === 'image') return isPublicHttpUrl(req.body.sourceImageUrl);
+    if (req.body.mode === 'keyframes') return Array.isArray(req.body.keyframeUrls) && req.body.keyframeUrls.length >= 2;
+    return true;
+  }).withMessage('the selected mode requires its source image URL(s)'),
+  handleValidationErrors,
+  userAuthMiddleware,
+  requireUserPermission('canUseWorkspace'),
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const mode = req.body.mode as VideoMode;
+    const configuredProvider = await loadVideoProvider(req.body.provider, req.body.model, mode);
+    const id = randomUUID();
+    const options: CreateVideoOptions = {
+      model: req.body.model,
+      prompt: req.body.prompt,
+      negativePrompt: req.body.negativePrompt || '',
+      mode,
+      sourceImageUrl: req.body.sourceImageUrl,
+      keyframeUrls: req.body.keyframeUrls,
+      width: req.body.width,
+      height: req.body.height,
+      numFrames: req.body.numFrames,
+      frameRate: req.body.frameRate,
+      numInferenceSteps: req.body.numInferenceSteps,
+      seed: req.body.seed,
+    };
+
+    const queuedVideo = await withSerializedDatabaseWrite('Queue video generation', () => prisma.$transaction(async tx => {
+      await reserveGenerationSlot(tx, req.userId!);
+      return tx.generatedVideo.create({
+        data: {
+          id,
+          userId: req.userId!,
+          provider: req.body.provider,
+          model: options.model,
+          prompt: options.prompt,
+          negativePrompt: options.negativePrompt || '',
+          mode,
+          sourceImageUrl: options.sourceImageUrl || '',
+          keyframeUrls: JSON.stringify(options.keyframeUrls || []),
+          width: options.width,
+          height: options.height,
+          numFrames: options.numFrames,
+          frameRate: options.frameRate,
+          numInferenceSteps: options.numInferenceSteps,
+          seed: options.seed,
+        },
+      });
+    }));
+
+    let remote: RemoteVideoResult;
+    try {
+      remote = await withAiConcurrencyLimit(() => (
+        videoProviderForProtocol(configuredProvider.apiProtocol, options.model)
+          .create(options, configuredProvider.credentials)
+      ));
+    } catch (error) {
+      const message = providerErrorMessage(error, 'Video generation request failed');
+      await withSerializedDatabaseWrite('Persist failed video request', () => prisma.generatedVideo.update({
+        where: { id },
+        data: { status: 'failed', error: message },
+      }));
+      applyProviderRetryAfter(res, error);
+      throw new HttpError(videoProviderClientStatus(error), message);
+    }
+
+    try {
+      const updated = await persistRemoteVideoResult(queuedVideo, remote, configuredProvider.credentials);
+      res.status(202).json(serialiseVideo(updated));
+    } catch (error) {
+      logger.error(`Video provider accepted ${id}, but its result could not be persisted`, error);
+      throw new HttpError(503, '视频任务已被供应商接受，但本地状态暂时无法保存，请检查服务日志');
+    }
+  }),
+);
+
+videoRouter.get(
+  '/',
+  query('limit').optional().isInt({ min: 1, max: 50 }).toInt().withMessage('limit must be from 1 to 50'),
+  handleValidationErrors,
+  userAuthMiddleware,
+  requireUserPermission('canUseWorkspace'),
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const limit = typeof req.query.limit === 'number' ? req.query.limit : 30;
+    const items = await withDatabaseRetry('List video generations', () => prisma.generatedVideo.findMany({
+      where: { userId: req.userId! },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+    }));
+    const materialized = await Promise.all(items.map(ensureLocalCompletedVideo));
+    res.json({ items: materialized.map(serialiseVideo) });
+  }),
+);
+
+videoRouter.get(
+  '/:id',
+  videoIdValidator,
+  handleValidationErrors,
+  userAuthMiddleware,
+  requireUserPermission('canUseWorkspace'),
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    let video = await withDatabaseRetry('Read video generation', () => prisma.generatedVideo.findFirst({
+      where: { id: req.params.id, userId: req.userId! },
+    }));
+    if (!video) throw new HttpError(404, 'Not found');
+
+    if (video.status === 'completed') {
+      video = await ensureLocalCompletedVideo(video);
+    }
+
+    if (!['completed', 'failed'].includes(video.status) && (video.remoteVideoId || video.remoteTaskId)) {
+      try {
+        video = await pollRemoteVideo(video);
+      } catch (error) {
+        const warning = error instanceof VideoProviderError
+          ? providerErrorMessage(error, 'Unable to refresh remote status')
+          : 'Unable to refresh remote status';
+        applyProviderRetryAfter(res, error);
+        res.status(videoProviderClientStatus(error)).json({
+          ...serialiseVideo(video),
+          pollWarning: warning,
+          ...(error instanceof VideoProviderError && error.retryAfter
+            ? { retryAfter: error.retryAfter }
+            : {}),
+        });
+        return;
+      }
+    }
+
+    res.json(serialiseVideo(video));
+  }),
+);

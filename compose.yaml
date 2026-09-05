@@ -1,0 +1,54 @@
+name: ai-drawing-platform
+
+services:
+  app:
+    image: ${APP_IMAGE:-ai-drawing-platform:local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:22-bookworm-slim}
+        DEBIAN_MIRROR: ${DEBIAN_MIRROR:-}
+        DEBIAN_SECURITY_MIRROR: ${DEBIAN_SECURITY_MIRROR:-}
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-3001}:3001"
+    environment:
+      NODE_ENV: production
+      BACKEND_HOST: 0.0.0.0
+      PORT: 3001
+      FRONTEND_PORT: ${APP_PORT:-3001}
+      FRONTEND_DIST_DIR: /app/frontend/dist
+      DATABASE_URL: file:/data/app.db
+      UPLOAD_DIR: /data/uploads
+      VIDEO_UPLOAD_DIR: /data/videos
+      LOG_DIR: /data/logs
+      LOG_TO_FILES: ${LOG_TO_FILES:-false}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the root .env file}
+      API_CONFIG_ENCRYPTION_KEY: ${API_CONFIG_ENCRYPTION_KEY:?Set API_CONFIG_ENCRYPTION_KEY in the root .env file}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in the root .env file}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-5}
+      GENERATE_RATE_LIMIT: ${GENERATE_RATE_LIMIT:-20}
+      MAX_IMAGE_BYTES: ${MAX_IMAGE_BYTES:-20971520}
+      MAX_VIDEO_BYTES: ${MAX_VIDEO_BYTES:-536870912}
+      AICAT_API_KEY: ${AICAT_API_KEY:-}
+      AICAT_PYTHON_EXECUTABLE: /usr/bin/python3
+      AICAT_JOB_ROOT: /tmp/ai-drawing-platform-aicat-jobs
+      AICAT_IMAGE_TIMEOUT_SECONDS: ${AICAT_IMAGE_TIMEOUT_SECONDS:-600}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      STABILITY_API_KEY: ${STABILITY_API_KEY:-}
+    volumes:
+      - app-data:/data
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 20s
+
+volumes:
+  app-data:
+    name: ${APP_DATA_VOLUME:-ai-drawing-platform-data}

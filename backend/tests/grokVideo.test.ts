@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import {
+  createGrokVideoPayload,
+  grokVideoAspectRatio,
+  isGrokVideoModel,
+  parseGrokVideoTask,
+  resolveGrokVideoAssetUrl,
+  withResolvedGrokVideoUrl,
+} from '../src/services/grokVideo';
+import type { CreateVideoOptions } from '../src/services/agnesVideo';
+
+const options = (overrides: Partial<CreateVideoOptions> = {}): CreateVideoOptions => ({
+  model: 'grok-imagine-video-1.5',
+  prompt: 'a cat walking',
+  mode: 'text',
+  width: 1152,
+  height: 768,
+  numFrames: 121,
+  frameRate: 24,
+  ...overrides,
+});
+
+describe('Grok video protocol helpers', () => {
+  it('recognizes grok imagine video models', () => {
+    expect(isGrokVideoModel('grok-imagine-video-1.5')).toBe(true);
+    expect(isGrokVideoModel('grok-imagine-video')).toBe(true);
+    expect(isGrokVideoModel('wan2.1')).toBe(false);
+  });
+
+  it('maps studio sizes onto Grok aspect ratios', () => {
+    expect(grokVideoAspectRatio(1152, 768)).toBe('16:9');
+    expect(grokVideoAspectRatio(1152, 648)).toBe('16:9');
+    expect(grokVideoAspectRatio(648, 1152)).toBe('9:16');
+    expect(grokVideoAspectRatio(768, 768)).toBe('1:1');
+    expect(grokVideoAspectRatio(1024, 768)).toBe('16:9');
+    expect(grokVideoAspectRatio(768, 1024)).toBe('9:16');
+  });
+
+  it('builds a Grok video request instead of Agnes fields', () => {
+    expect(createGrokVideoPayload(options())).toMatchObject({
+      model: 'grok-imagine-video-1.5',
+      prompt: 'a cat walking',
+      duration: 5,
+      aspect_ratio: '16:9',
+      resolution: '720p',
+    });
+    expect(createGrokVideoPayload(options())).not.toHaveProperty('num_frames');
+    expect(createGrokVideoPayload(options({ mode: 'image', sourceImageUrl: 'https://cdn.example/a.png' }))).toMatchObject({
+      image_url: 'https://cdn.example/a.png',
+      image: { url: 'https://cdn.example/a.png' },
+    });
+  });
+
+  it('parses xAI-style request_id responses that Agnes cannot read', () => {
+    expect(parseGrokVideoTask({
+      request_id: 'req_123',
+      status: 'pending',
+    })).toMatchObject({
+      taskId: 'req_123',
+      status: 'queued',
+      progress: 0,
+    });
+    expect(parseGrokVideoTask({
+      data: {
+        request_id: 'req_456',
+        status: 'succeeded',
+        video: { url: 'https://cdn.example/out.mp4' },
+      },
+    })).toMatchObject({
+      taskId: 'req_456',
+      status: 'completed',
+      videoUrl: 'https://cdn.example/out.mp4',
+      progress: 100,
+    });
+  });
+
+  it('rewrites relative Grok content URLs onto the provider Base URL', () => {
+    expect(resolveGrokVideoAssetUrl(
+      '/v1/videos/cd6b94ac-8c66-9255-8e6e-261545f82524/content',
+      'http://47.96.17.99:8080/v1',
+    )).toBe('http://127.0.0.1:8080/v1/videos/cd6b94ac-8c66-9255-8e6e-261545f82524/content');
+    expect(withResolvedGrokVideoUrl({
+      taskId: 'cd6b94ac-8c66-9255-8e6e-261545f82524',
+      videoId: '',
+      status: 'completed',
+      progress: 100,
+      videoUrl: '',
+      error: '',
+    }, 'http://47.96.17.99:8080/v1').videoUrl).toBe(
+      'http://127.0.0.1:8080/v1/videos/cd6b94ac-8c66-9255-8e6e-261545f82524/content',
+    );
+  });
+});

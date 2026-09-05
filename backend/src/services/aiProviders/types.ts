@@ -1,0 +1,88 @@
+export interface GenerateOptions {
+  prompt: string;
+  negPrompt?: string;
+  model: string;
+  style?: string;
+  width?: number;
+  height?: number;
+  quality?: string;
+  steps?: number;
+  /** Base64 data URI of the source image for img2img mode */
+  sourceImage?: string;
+  /** PNG data URI mask for inpainting; transparent pixels are editable. */
+  mask?: string;
+  /** How much to transform the source image: 0.0 (keep) → 1.0 (ignore). Default 0.75 */
+  strength?: number;
+  /** Sampling seed. Each generation should use a unique seed so batch results do not collapse. */
+  seed?: number;
+  /** Server-generated identifier used to isolate provider-side temporary work. */
+  jobId?: string;
+}
+
+export interface GenerationDiagnostics {
+  job_id?: string;
+  error_type?: string | null;
+  message?: string | null;
+  status_code?: number | null;
+  retryable?: boolean;
+  request_id?: string | null;
+  cf_ray?: string | null;
+  child_process_id?: number | null;
+  child_python_executable?: string | null;
+  elapsed_seconds?: number | null;
+  module_version?: string | null;
+  protocol?: string | null;
+  reference_count?: number | null;
+  process_isolated?: boolean;
+  isolation_bootstrap?: string | null;
+  isolation_result_source?: string | null;
+}
+
+export interface GenerateResult {
+  imageUrl: string;    // remote URL or base64 data URL
+  mimeType?: string;
+  duration: number;
+  diagnostics?: GenerationDiagnostics;
+}
+
+export class ProviderGenerationError extends Error {
+  constructor(
+    message: string,
+    public readonly diagnostics: GenerationDiagnostics = {},
+  ) {
+    super(message);
+    this.name = 'ProviderGenerationError';
+  }
+}
+
+export function diagnosticsFromProviderError(error: unknown): GenerationDiagnostics {
+  return error instanceof ProviderGenerationError ? error.diagnostics : {};
+}
+
+export interface ProviderCredentials {
+  apiKey: string;
+  baseUrl?: string | null;
+  proxyUrl?: string | null;
+}
+
+/**
+ * Capabilities exposed by one concrete image model. Providers use this both to
+ * reject impossible requests and to let callers choose an appropriate model.
+ */
+export interface ModelCapabilities {
+  textToImage: boolean;
+  imageToImage: boolean;
+  strength: boolean;
+  textToVideo?: boolean;
+  imageToVideo?: boolean;
+  keyframes?: boolean;
+  text?: boolean;
+  multimodal?: boolean;
+}
+
+export interface AIProvider {
+  generate(options: GenerateOptions, credentials: ProviderCredentials): Promise<GenerateResult>;
+  listModels(credentials: ProviderCredentials): Promise<string[]>;
+  availableModels(): string[];
+  getModelCapabilities(model: string): ModelCapabilities | null;
+}

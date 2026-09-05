@@ -1,0 +1,51 @@
+# Credentials and environment files (templates require separate review)
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+id_rsa*
+id_ed25519*
+.npmrc
+
+# Dependencies and build output
+node_modules/
+dist/
+dist-before-*/
+dist-release-*/
+*.tsbuildinfo
+
+# Runtime state and local database files
+/data/
+/.aiproject/
+/backend/uploads/
+/backend/videos/
+/backend/logs/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+
+# Backups and generated diagnostics
+/backups/
+change-backups/
+*.bak
+*.backup
+*.before-*
+*.tar
+*.tar.gz
+*.zip
+/frontend/public/control-center-health.json
+/backend/scripts/
+
+# Tooling and test artifacts
+coverage/
+.vite/
+.pytest_cache/
+__pycache__/
+*.pyc
+.DS_Store

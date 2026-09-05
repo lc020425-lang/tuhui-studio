@@ -1,0 +1,383 @@
+import { Router, Response } from 'express';
+import { body, param, query } from 'express-validator';
+import { Prisma } from '@prisma/client';
+import rateLimit from 'express-rate-limit';
+import { randomUUID } from 'crypto';
+import { prisma } from '../utils/prisma';
+import { asyncHandler } from '../utils/asyncHandler';
+import { handleValidationErrors } from '../middleware/validation';
+import { requireUserPermission, userAuthMiddleware, UserAuthRequest } from '../middleware/auth';
+import { HttpError } from '../utils/httpError';
+import { imageUrlForAccess, thumbnailUrlForAccess } from '../services/imageAccess';
+import { IMAGE_LIFECYCLE } from '../services/imageLifecycle';
+
+export const galleryRouter = Router();
+galleryRouter.use(userAuthMiddleware);
+galleryRouter.use(requireUserPermission('canUseGallery'));
+
+const MAX_IMAGES_PER_GROUP = 50;
+const MAX_GROUP_NAME_LENGTH = 80;
+const GALLERY_RETENTION_DAYS = 7;
+
+export function galleryWindowStart(now = new Date()): Date {
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - (GALLERY_RETENTION_DAYS - 1));
+  return start;
+}
+
+const galleryQueryValidation = [
+  query('page').optional().isInt({ min: 1, max: 100_000 }).withMessage('page must be a positive integer').toInt(),
+  query('limit').optional().isInt({ min: 1, max: 100 }).withMessage('limit must be between 1 and 100').toInt(),
+  query('search').optional().isString().trim().isLength({ max: 200 }).withMessage('search is too long'),
+  query('favorite').optional().isBoolean().withMessage('favorite must be a boolean').toBoolean(),
+  query('mine').optional().isBoolean().withMessage('mine must be a boolean').toBoolean(),
+  query('cursor').optional().isUUID().withMessage('cursor must be a UUID'),
+];
+
+const GALLERY_SELECT = {
+  id: true,
+  prompt: true,
+  style: true,
+  width: true,
+  height: true,
+  imageUrl: true,
+  thumbnailUrl: true,
+  provider: true,
+  createdAt: true,
+  lifecycle: true,
+  keptAt: true,
+  isPublic: true,
+  accessToken: true,
+  galleryGroupId: true,
+  userId: true,
+  tags: true,
+  user: { select: { username: true } },
+} as const;
+
+const favoriteRateLimit = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 120,
+  standardHeaders: 'draft-7' as const,
+  legacyHeaders: false,
+  message: { error: 'Too many favorite changes; try again later' },
+});
+
+function selectForOwner(userId: string) {
+  return {
+    ...GALLERY_SELECT,
+    favorites: { where: { visitorId: userId }, select: { id: true } },
+  } as const;
+}
+
+function withFavoriteState<T extends {
+  favorites: Array<unknown>;
+  isPublic: boolean;
+  accessToken: string;
+  imageUrl: string;
+  thumbnailUrl: string;
+  prompt: string;
+  style: string;
+  tags?: string;
+  lifecycle: string;
+  keptAt: Date | null;
+  userId: string | null;
+  user?: { username: string } | null;
+}>(image: T, currentUserId: string) {
+  const { favorites, isPublic: _isPublic, accessToken: _accessToken, user, tags: _tags, ...item } = image;
+  return {
+    ...item,
+    ownerName: user?.username || '未知用户',
+    isMine: image.userId === currentUserId,
+    imageUrl: imageUrlForAccess(image),
+    thumbnailUrl: thumbnailUrlForAccess(image),
+    kept: image.lifecycle === IMAGE_LIFECYCLE.kept,
+    isFavorite: favorites.length > 0,
+  };
+}
+
+function imageWhereFor(
+  userId: string,
+  queryValue: { search?: unknown; favorite?: unknown; mine?: unknown },
+): Prisma.GeneratedImageWhereInput {
+  const search = typeof queryValue.search === 'string' && queryValue.search ? queryValue.search : undefined;
+  const favorite = queryValue.favorite === true || queryValue.favorite === 'true';
+  const mine = queryValue.mine === true || queryValue.mine === 'true';
+  return {
+    status: 'completed',
+    lifecycle: { not: IMAGE_LIFECYCLE.discarded },
+    createdAt: { gte: galleryWindowStart() },
+    ...(mine ? { userId } : {}),
+    ...(search ? { prompt: { contains: search } } : {}),
+    ...(favorite ? { favorites: { some: { visitorId: userId } } } : {}),
+  };
+}
+
+const groupCreateValidation = [
+  body('name').optional().isString().trim().isLength({ min: 1, max: MAX_GROUP_NAME_LENGTH })
+    .withMessage(`name must contain 1 to ${MAX_GROUP_NAME_LENGTH} characters`),
+  body('imageIds').isArray({ min: 2, max: MAX_IMAGES_PER_GROUP })
+    .withMessage(`imageIds must contain 2 to ${MAX_IMAGES_PER_GROUP} IDs`),
+  body('imageIds.*').isUUID().withMessage('imageIds must contain UUIDs'),
+  body('imageIds').custom(value => Array.isArray(value) && new Set(value).size === value.length)
+    .withMessage('imageIds must not contain duplicates'),
+  body('coverImageId').optional().isUUID().withMessage('coverImageId must be a UUID'),
+  body().custom((value: unknown) => {
+    const payload = value as { imageIds?: string[]; coverImageId?: string };
+    if (payload.coverImageId && !payload.imageIds?.includes(payload.coverImageId)) {
+      throw new Error('coverImageId must be included in imageIds');
+    }
+    return true;
+  }),
+];
+
+const groupUpdateValidation = [
+  param('groupId').isUUID().withMessage('groupId must be a UUID'),
+  body().custom(value => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('request body must be an object');
+    }
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (entries.length < 1 || entries.length > 2 || entries.some(([key]) => !['name', 'coverImageId'].includes(key))) {
+      throw new Error('update name and/or coverImageId only');
+    }
+    return true;
+  }),
+  body('name').optional().isString().trim().isLength({ min: 1, max: MAX_GROUP_NAME_LENGTH })
+    .withMessage(`name must contain 1 to ${MAX_GROUP_NAME_LENGTH} characters`),
+  body('coverImageId').optional().isUUID().withMessage('coverImageId must be a UUID'),
+];
+
+galleryRouter.get(
+  '/',
+  galleryQueryValidation,
+  handleValidationErrors,
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const userId = req.userId!;
+    const page = typeof req.query.page === 'number' ? req.query.page : 1;
+    const limit = typeof req.query.limit === 'number' ? req.query.limit : 20;
+    const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
+    const baseWhere = imageWhereFor(userId, req.query);
+    const where: Prisma.GeneratedImageWhereInput = { ...baseWhere, galleryGroupId: null };
+
+    const [items, total] = await Promise.all([
+      prisma.generatedImage.findMany({
+        where,
+        take: limit,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : { skip: (page - 1) * limit }),
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: selectForOwner(userId),
+      }),
+      prisma.generatedImage.count({ where }),
+    ]);
+
+    const nextCursor = items.length === limit ? items[items.length - 1].id : null;
+    res.json({
+      items: items.map(item => withFavoriteState(item, userId)),
+      total,
+      page,
+      totalPages: Math.ceil(total / limit),
+      nextCursor,
+    });
+  }),
+);
+
+galleryRouter.get(
+  '/groups',
+  galleryQueryValidation,
+  handleValidationErrors,
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const userId = req.userId!;
+    const where = imageWhereFor(userId, req.query);
+    const groups = await prisma.galleryGroup.findMany({
+      where: { images: { some: where } },
+      orderBy: { updatedAt: 'desc' },
+      include: {
+        images: {
+          where,
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          select: selectForOwner(userId),
+        },
+      },
+    });
+    res.json(groups.map(group => {
+      const images = group.images.map(image => withFavoriteState(image, userId));
+      return {
+        id: group.id,
+        name: group.name,
+        coverImageId: group.coverImageId,
+        createdAt: group.createdAt,
+        updatedAt: group.updatedAt,
+        imageCount: images.length,
+        isMine: group.userId === userId,
+        cover: images.find(image => image.id === group.coverImageId) || images[0],
+        images,
+      };
+    }));
+  }),
+);
+
+galleryRouter.post(
+  '/groups',
+  groupCreateValidation,
+  handleValidationErrors,
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const { imageIds, name, coverImageId } = req.body as {
+      imageIds: string[];
+      name?: string;
+      coverImageId?: string;
+    };
+    const groupId = randomUUID();
+    const group = await prisma.$transaction(async tx => {
+      const images = await tx.generatedImage.findMany({
+        where: {
+          id: { in: imageIds },
+          userId: req.userId!,
+          status: 'completed',
+          lifecycle: { not: IMAGE_LIFECYCLE.discarded },
+          createdAt: { gte: galleryWindowStart() },
+          galleryGroupId: null,
+        },
+        select: { id: true },
+      });
+      if (images.length !== imageIds.length) {
+        throw new HttpError(409, 'One or more images are unavailable or already grouped');
+      }
+
+      const created = await tx.galleryGroup.create({
+        data: {
+          id: groupId,
+          userId: req.userId!,
+          name: name || 'Untitled group',
+          coverImageId: coverImageId || imageIds[0],
+        },
+      });
+      const assignment = await tx.generatedImage.updateMany({
+        where: {
+          id: { in: imageIds },
+          userId: req.userId!,
+          status: 'completed',
+          lifecycle: { not: IMAGE_LIFECYCLE.discarded },
+          createdAt: { gte: galleryWindowStart() },
+          galleryGroupId: null,
+        },
+        data: {
+          galleryGroupId: groupId,
+          lifecycle: IMAGE_LIFECYCLE.kept,
+          keptAt: new Date(),
+          discardedAt: null,
+        },
+      });
+      if (assignment.count !== imageIds.length) {
+        throw new HttpError(409, 'One or more images changed while the group was being created');
+      }
+      return created;
+    });
+    res.status(201).json(group);
+  }),
+);
+
+galleryRouter.patch(
+  '/groups/:groupId',
+  groupUpdateValidation,
+  handleValidationErrors,
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const group = await prisma.galleryGroup.findFirst({
+      where: { id: req.params.groupId, userId: req.userId! },
+      select: { id: true },
+    });
+    if (!group) throw new HttpError(404, 'Gallery group not found');
+
+    const data: { name?: string; coverImageId?: string } = {};
+    if (typeof req.body.name === 'string') data.name = req.body.name;
+    if (typeof req.body.coverImageId === 'string') {
+      const cover = await prisma.generatedImage.findFirst({
+        where: {
+          id: req.body.coverImageId,
+          userId: req.userId!,
+          galleryGroupId: group.id,
+          status: 'completed',
+        },
+        select: { id: true },
+      });
+      if (!cover) throw new HttpError(400, 'coverImageId must belong to this group');
+      data.coverImageId = cover.id;
+    }
+
+    const updated = await prisma.galleryGroup.update({ where: { id: group.id }, data });
+    res.json(updated);
+  }),
+);
+
+galleryRouter.delete(
+  '/groups/:groupId',
+  param('groupId').isUUID().withMessage('groupId must be a UUID'),
+  handleValidationErrors,
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const group = await prisma.galleryGroup.findFirst({
+      where: { id: req.params.groupId, userId: req.userId! },
+      select: { id: true },
+    });
+    if (!group) throw new HttpError(404, 'Gallery group not found');
+    await prisma.$transaction([
+      prisma.generatedImage.updateMany({
+        where: { userId: req.userId!, galleryGroupId: group.id },
+        data: { galleryGroupId: null },
+      }),
+      prisma.galleryGroup.delete({ where: { id: group.id } }),
+    ]);
+    res.json({ success: true });
+  }),
+);
+
+galleryRouter.get(
+  '/:id',
+  param('id').isUUID().withMessage('id must be a UUID'),
+  handleValidationErrors,
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const userId = req.userId!;
+    const image = await prisma.generatedImage.findFirst({
+      where: {
+        id: req.params.id,
+        status: 'completed',
+        createdAt: { gte: galleryWindowStart() },
+      },
+      select: selectForOwner(userId),
+    });
+    if (!image) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    res.json(withFavoriteState(image, userId));
+  }),
+);
+
+galleryRouter.patch(
+  '/:id/favorite',
+  favoriteRateLimit,
+  param('id').isUUID().withMessage('id must be a UUID'),
+  handleValidationErrors,
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const userId = req.userId!;
+    const image = await prisma.generatedImage.findFirst({
+      where: { id: req.params.id, status: 'completed' },
+      select: { id: true },
+    });
+    if (!image) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    const favorite = await prisma.galleryFavorite.findUnique({
+      where: { imageId_visitorId: { imageId: image.id, visitorId: userId } },
+      select: { id: true },
+    });
+    if (favorite) {
+      await prisma.galleryFavorite.delete({ where: { id: favorite.id } });
+      res.json({ isFavorite: false });
+      return;
+    }
+
+    await prisma.galleryFavorite.create({ data: { imageId: image.id, visitorId: userId } });
+    res.json({ isFavorite: true });
+  }),
+);
