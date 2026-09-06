@@ -12,7 +12,7 @@ services:
         DEBIAN_SECURITY_MIRROR: ${DEBIAN_SECURITY_MIRROR:-}
     restart: unless-stopped
     ports:
-      - "${APP_PORT:-3001}:3001"
+      - "${APP_BIND_HOST:-127.0.0.1}:${APP_PORT:-3001}:3001"
     environment:
       NODE_ENV: production
       BACKEND_HOST: 0.0.0.0

@@ -1,0 +1,8 @@
+﻿.trigger { color:#59667b; font-size:12px; font-weight:500; }
+.mobileText { display:none; }
+.details { display:flex; max-width:320px; flex-direction:column; gap:14px; color:#34445c; }
+.details p { margin:0; font-size:13px; line-height:1.65; }
+.details dl { display:grid; grid-template-columns:1fr auto; gap:8px 24px; margin:0; font-size:13px; }
+.details dt { color:#7b8596; }.details dd { margin:0; font-variant-numeric:tabular-nums; }
+.details small { color:#718098; }.details .note { color:#7b8596; font-size:12px; }
+@media(max-width:767px) { .desktopText { display:none; }.mobileText { display:inline; } }

@@ -29,6 +29,8 @@ export interface LanguageModelBinding {
   apiKey: string;
   baseUrl: string;
   apiProtocol: CustomLanguageApiProtocol;
+  /** Declared image-input capability; omitted means unclassified. Other language consumers may ignore it. */
+  supportsImages?: boolean;
 }
 
 export interface LanguageModelConfig {
@@ -93,6 +95,24 @@ function parseProtocolMap(value: string | undefined): Record<string, CustomLangu
   }
 }
 
+/** Preserve per-model declarations; group markers classify catalogs, not image-input support. */
+function declaredImageCapabilities(value: string | null): Record<string, boolean | undefined> {
+  if (!value) return {};
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).flatMap(([model, capability]) => {
+      if (model === LANGUAGE_GROUP_CAPABILITY_KEY || !capability || typeof capability !== 'object' || Array.isArray(capability)
+          || !Object.prototype.hasOwnProperty.call(capability, 'multimodal')) return [];
+      const multimodal = (capability as Record<string, unknown>).multimodal;
+      // Explicit false is retained; invalid declarations remain unknown rather than truthy opt-ins.
+      return [[model, typeof multimodal === 'boolean' ? multimodal : undefined]];
+    }));
+  } catch {
+    return {};
+  }
+}
+
 function languageModelsFromCapabilities(
   capabilities: ReturnType<typeof parseCustomModelCapabilities>,
   models: string[],
@@ -128,7 +148,10 @@ function bindingsFromApiConfigs(configs: Array<{
     const apiKey = decryptApiKey(config.apiKey, config.provider);
     const baseUrl = (config.baseUrl || '').replace(/\/$/, '');
     const models = languageModelsFromCapabilities(parseCustomModelCapabilities(config.capabilities), parseModelList(config.models));
+    const imageCapabilities = declaredImageCapabilities(config.capabilities);
     for (const model of models) {
+      const supportsImages = Object.prototype.hasOwnProperty.call(imageCapabilities, model)
+        ? imageCapabilities[model] : undefined;
       addBinding(bindings, languageModelSelection(config.provider, model), {
         provider: config.provider,
         providerLabel: config.displayName || config.provider,
@@ -136,6 +159,7 @@ function bindingsFromApiConfigs(configs: Array<{
         apiKey,
         baseUrl,
         apiProtocol: config.apiProtocol,
+        ...(supportsImages === undefined ? {} : { supportsImages }),
       });
     }
   }
@@ -177,7 +201,7 @@ function legacyBindings(values: Record<string, string>): { bindings: Record<stri
   for (const model of textModels) {
     const selection = languageModelSelection('legacy-text', model);
     addBinding(bindings, selection, {
-      provider: 'legacy-text', providerLabel: '原文本模型', model, apiKey: textApi, baseUrl: textBase,
+      provider: 'legacy-text', providerLabel: '原文本模型', model, apiKey: textApi, baseUrl: textBase, supportsImages: false,
       apiProtocol: protocolMap[model] || defaultProtocol,
     });
     if (model === textDefault) preferred.push(selection);
@@ -190,7 +214,7 @@ function legacyBindings(values: Record<string, string>): { bindings: Record<stri
   for (const model of visionModels) {
     const selection = languageModelSelection('legacy-multimodal', model);
     addBinding(bindings, selection, {
-      provider: 'legacy-multimodal', providerLabel: '原多模态模型', model, apiKey: visionApi, baseUrl: visionBase,
+      provider: 'legacy-multimodal', providerLabel: '原多模态模型', model, apiKey: visionApi, baseUrl: visionBase, supportsImages: true,
       apiProtocol: protocolMap[model] || defaultProtocol,
     });
     if (model === visionDefault) preferred.push(selection);

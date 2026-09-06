@@ -1,20 +1,19 @@
 import { Router, Response } from 'express';
-import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
+import { loginAccount, changeAccountPassword } from '../identity/session';
+import { rolesFromRows } from '../identity/types';
 import { body } from 'express-validator';
 import { prisma } from '../utils/prisma';
-import { getJwtSecret, isDefaultAdminPasswordConfigured } from '../config/environment';
 import { userLoginRateLimit } from '../middleware/rateLimits';
 import { handleValidationErrors } from '../middleware/validation';
 import {
   userAuthMiddleware,
+  identityActor,
   UserAuthRequest,
   USER_PERMISSION_SELECT,
   userPermissionsFromRecord,
 } from '../middleware/auth';
 import { asyncHandler } from '../utils/asyncHandler';
 import { HttpError } from '../utils/httpError';
-import { isLoopbackAddress } from '../utils/ipAddress';
 
 export const userAuthRouter = Router();
 
@@ -24,49 +23,6 @@ const usernameValidation = body('username')
   .isLength({ min: 3, max: 32 }).withMessage('username must contain 3 to 32 characters')
   .matches(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/)
   .withMessage('username may contain letters, numbers, dot, underscore, and hyphen');
-
-const ADMIN_USER_PERMISSIONS = {
-  canUseWorkspace: true,
-  canUseProductTools: true,
-  canUseProductSuite: true,
-  canUseGallery: true,
-  canUseSharedPresets: true,
-} as const;
-
-const tokenExpiry = () => (process.env.JWT_EXPIRES_IN || '7d') as jwt.SignOptions['expiresIn'];
-
-function createUserToken(user: { id: string; tokenVersion: number }): string {
-  return jwt.sign(
-    { userId: user.id, tokenVersion: user.tokenVersion, tokenType: 'user' },
-    getJwtSecret(),
-    { expiresIn: tokenExpiry() },
-  );
-}
-
-function createAdminToken(admin: { id: string; tokenVersion: number }): string {
-  return jwt.sign(
-    { adminId: admin.id, tokenVersion: admin.tokenVersion },
-    getJwtSecret(),
-    { expiresIn: tokenExpiry() },
-  );
-}
-
-async function ensureLinkedAdminUser(admin: { username: string; password: string }) {
-  return prisma.user.upsert({
-    where: { username: admin.username },
-    update: {
-      password: admin.password,
-      isActive: true,
-      ...ADMIN_USER_PERMISSIONS,
-    },
-    create: {
-      username: admin.username,
-      password: admin.password,
-      isActive: true,
-      ...ADMIN_USER_PERMISSIONS,
-    },
-  });
-}
 
 function currentLocalDay(): { date: string; start: Date; end: Date } {
   const start = new Date();
@@ -93,58 +49,8 @@ userAuthRouter.post(
   handleValidationErrors,
   asyncHandler(async (req, res: Response) => {
     const { username, password } = req.body as { username: string; password: string };
-    const [admin, existingUser] = await Promise.all([
-      prisma.admin.findUnique({ where: { username } }),
-      prisma.user.findUnique({ where: { username } }),
-    ]);
-
-    if (admin) {
-      const adminPasswordMatches = await bcrypt.compare(password, admin.password);
-      const userPasswordMatches = existingUser
-        ? await bcrypt.compare(password, existingUser.password)
-        : false;
-      if (!adminPasswordMatches && !userPasswordMatches) {
-        res.status(401).json({ error: 'Invalid username or password' });
-        return;
-      }
-      if (
-        adminPasswordMatches
-        && admin.isBootstrap
-        && isDefaultAdminPasswordConfigured()
-        && !isLoopbackAddress(req.ip)
-      ) {
-        res.status(403).json({
-          error: 'Default administrator credentials can only be used locally. Change the password locally before remote administration.',
-        });
-        return;
-      }
-
-      const currentAdmin = userPasswordMatches && !adminPasswordMatches
-        ? await prisma.admin.update({
-          where: { id: admin.id },
-          data: {
-            password: existingUser!.password,
-            tokenVersion: { increment: 1 },
-            isBootstrap: false,
-          },
-        })
-        : admin;
-      const user = await ensureLinkedAdminUser(currentAdmin);
-      res.json({
-        token: createUserToken(user),
-        adminToken: createAdminToken(currentAdmin),
-        username: currentAdmin.username,
-        isAdmin: true,
-      });
-      return;
-    }
-
-    const user = existingUser;
-    if (!user || !user.isActive || !(await bcrypt.compare(password, user.password))) {
-      res.status(401).json({ error: 'Invalid username or password' });
-      return;
-    }
-    res.json({ token: createUserToken(user), username: user.username, isAdmin: false });
+    res.set('Cache-Control','no-store');
+    res.json(await loginAccount(prisma,username,password,req.ip));
   }),
 );
 
@@ -156,6 +62,7 @@ userAuthRouter.get(
       where: { id: req.userId! },
       select: {
         id: true,
+        roles: true,
         username: true,
         dailyGenerationQuota: true,
         createdAt: true,
@@ -187,7 +94,9 @@ userAuthRouter.get(
       username: user.username,
       dailyGenerationQuota: user.dailyGenerationQuota,
       createdAt: user.createdAt,
-      permissions: userPermissionsFromRecord(user),
+      roles: rolesFromRows(user.roles),
+      isAdmin: user.roles.some(role => role.role === 'admin'),
+      permissions: user.roles.some(role => role.role === 'admin') ? userPermissionsFromRecord({}) : userPermissionsFromRecord(user),
       quota: {
         used,
         limit: user.dailyGenerationQuota,
@@ -218,46 +127,7 @@ userAuthRouter.post(
       currentPassword: string;
       newPassword: string;
     };
-    const user = await prisma.user.findUnique({ where: { id: req.userId! } });
-    if (!user || !(await bcrypt.compare(currentPassword, user.password))) {
-      throw new HttpError(400, 'Current password is incorrect');
-    }
-
-    const linkedAdmin = await prisma.admin.findUnique({ where: { username: user.username } });
-    if (linkedAdmin && newPassword.length < 12) {
-      throw new HttpError(400, 'Administrator password must contain at least 12 characters');
-    }
-
-    const hash = await bcrypt.hash(newPassword, 12);
-    if (linkedAdmin) {
-      await prisma.$transaction([
-        prisma.user.update({
-          where: { id: user.id },
-          data: {
-            password: hash,
-            tokenVersion: { increment: 1 },
-            isActive: true,
-            ...ADMIN_USER_PERMISSIONS,
-          },
-        }),
-        prisma.admin.update({
-          where: { id: linkedAdmin.id },
-          data: {
-            password: hash,
-            tokenVersion: { increment: 1 },
-            isBootstrap: false,
-          },
-        }),
-      ]);
-    } else {
-      await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          password: hash,
-          tokenVersion: { increment: 1 },
-        },
-      });
-    }
+    await changeAccountPassword(prisma,identityActor(req),currentPassword,newPassword);
     res.json({ success: true });
   }),
 );

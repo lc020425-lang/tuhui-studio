@@ -1,3 +1,4 @@
+import { MemberAdminPage } from './MemberAdminPage';
 import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { useNavigate, NavLink, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
@@ -22,7 +23,7 @@ import {
   ProductSuitePreset, ProductSuitePresetPayload, ProductSuitePlatform, ProductSuitePromptItem,
   createProductCategoryPreset, deleteProductCategoryPreset, getProductCategoryPresets, updateProductCategoryPreset,
   ProductCategoryPreset, ProductCategoryPresetPayload, ProductSubcategoryPreset,
-  changeAdminPassword, createManagedUser, getAccountUsage, AccountUsagePage, updateManagedUser, deleteManagedUser,
+  changeAdminPassword, getAccountUsage, AccountUsagePage, updateManagedUser,
   resetManagedUserPassword, CustomApiProtocol, LanguageApiProtocol, ModelCapabilities,
   AdminLanguageModelConfig, discoverAdminLanguageModels, getAdminLanguageModel, updateAdminLanguageModel,
   AdminLanguageProviderCatalog, getAdminLanguageProviders, updateAdminLanguageDefault,
@@ -39,8 +40,8 @@ import { ThemeModeControl } from '../components/layout/ThemeModeControl';
 import { notifyProviderCatalogUpdated } from '../providerCatalogEvents';
 import { UsageTrendChart } from '../components/admin/UsageTrendChart';
 
-type Tab = 'overview' | 'accounts' | 'providers' | 'prompt-library' | 'logs' | 'agent' | 'settings' | 'product-suite';
-const TAB_IDS: readonly Tab[] = ['overview', 'accounts', 'providers', 'prompt-library', 'logs', 'agent', 'settings'];
+type Tab = 'members' | 'overview' | 'accounts' | 'providers' | 'prompt-library' | 'logs' | 'agent' | 'settings' | 'product-suite';
+const TAB_IDS: readonly Tab[] = ['overview', 'members', 'accounts', 'providers', 'prompt-library', 'logs', 'agent', 'settings'];
 const isTab = (value: string | null): value is Tab => value !== null && TAB_IDS.includes(value as Tab);
 const MAX_PROVIDER_MODELS = 20;
 const LOG_PAGE_SIZE = 20;
@@ -787,7 +788,7 @@ function Sub2ApiSyncEditor({ config, syncing, importing, onChange, onSync, onImp
   );
 }
 
-function LanguageProviderEditor({ initial, onSave, onDelete }: {
+export function LanguageProviderEditor({ initial, onSave, onDelete }: {
   initial: ProviderRow;
   onSave: (provider: ProviderRow) => Promise<void> | void;
   onDelete: (provider: ProviderRow) => Promise<void> | void;
@@ -817,7 +818,7 @@ function LanguageProviderEditor({ initial, onSave, onDelete }: {
     imageToImage: false,
     strength: false,
     text: provider.capabilities?.[model]?.text !== false,
-    multimodal: provider.capabilities?.[model]?.multimodal !== false,
+    multimodal: provider.capabilities?.[model]?.multimodal === true,
   });
 
   const addModels = (models: string[]) => {
@@ -829,7 +830,7 @@ function LanguageProviderEditor({ initial, onSave, onDelete }: {
         capabilities: Object.fromEntries(nextModels.map(model => [model, {
           textToImage: false, imageToImage: false, strength: false,
           text: current.capabilities?.[model]?.text !== false,
-          multimodal: current.capabilities?.[model]?.multimodal !== false,
+          multimodal: current.capabilities?.[model]?.multimodal === true,
         }])),
       };
     });
@@ -900,10 +901,11 @@ function LanguageProviderEditor({ initial, onSave, onDelete }: {
     </div>
     <div className="border-t border-surface-border/60 pt-4">
       <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs" style={{ color: '#dea970' }}>语言模型（{provider.models.length}/{MAX_PROVIDER_MODELS}）</span><button type="button" onClick={() => void testConnection()} disabled={testing || saving} className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 text-xs">{testing ? <RefreshCw size={13} className="animate-spin" /> : <Wifi size={13} />}{testing ? '获取中' : '测试并获取模型'}</button></div>
+      <p className="mt-2 text-xs" style={{ color: '#dea970' }}>新增或导入模型默认不启用看图；请逐个确认支持图片后勾选。模型名称、协议或供应商分类不代表图片能力。</p>
       {discoveredModels.length > 0 && <div className="mt-3 max-h-48 space-y-1 overflow-y-auto rounded-md border border-surface-border/60 p-2">{importable.map(model => <label key={model} className="flex items-center gap-2 rounded px-2 py-1.5 text-xs"><input type="checkbox" checked={selection.includes(model)} onChange={event => setSelection(current => event.target.checked ? [...current, model] : current.filter(item => item !== model))} /><span className="min-w-0 flex-1 break-all font-mono">{model}</span></label>)}</div>}
       {selection.length > 0 && <button type="button" onClick={() => { addModels(selection); setSelection([]); }} className="btn-ghost mt-2 px-3 py-1.5 text-xs"><Plus size={13} className="mr-1 inline" />导入已选模型（{selection.length}）</button>}
       <div className="mt-3 flex gap-2"><input className="input-field min-w-0 flex-1 py-1.5 text-xs font-mono" value={manualModel} onChange={event => setManualModel(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); if (manualModel.trim()) addModels([manualModel.trim()]); setManualModel(''); } }} placeholder="手动添加模型 ID（保留完整前缀）" /><button type="button" onClick={() => { if (manualModel.trim()) addModels([manualModel.trim()]); setManualModel(''); }} className="btn-ghost px-3"><Plus size={14} /></button></div>
-      <div className="mt-3 space-y-2">{provider.models.map(model => <div key={model} className="flex flex-wrap items-center gap-3 rounded-md border border-surface-border/55 px-3 py-2 text-xs"><span className="min-w-0 flex-1 break-all font-mono">{model}</span><label className="flex items-center gap-1"><input type="checkbox" checked={provider.capabilities?.[model]?.text !== false} onChange={event => setProvider(current => ({ ...current, capabilities: { ...(current.capabilities || {}), [model]: { ...languageCapability(model), text: event.target.checked } } }))} />文本</label><label className="flex items-center gap-1"><input type="checkbox" checked={provider.capabilities?.[model]?.multimodal !== false} onChange={event => setProvider(current => ({ ...current, capabilities: { ...(current.capabilities || {}), [model]: { ...languageCapability(model), multimodal: event.target.checked } } }))} />看图</label><button type="button" onClick={() => removeModel(model)} className="text-red-400"><Trash2 size={13} /></button></div>)}</div>
+      <div className="mt-3 space-y-2">{provider.models.map(model => <div key={model} className="flex flex-wrap items-center gap-3 rounded-md border border-surface-border/55 px-3 py-2 text-xs"><span className="min-w-0 flex-1 break-all font-mono">{model}</span><label className="flex items-center gap-1"><input type="checkbox" checked={provider.capabilities?.[model]?.text !== false} onChange={event => setProvider(current => ({ ...current, capabilities: { ...(current.capabilities || {}), [model]: { ...languageCapability(model), text: event.target.checked } } }))} />文本</label><label className="flex items-center gap-1"><input type="checkbox" checked={provider.capabilities?.[model]?.multimodal === true} onChange={event => setProvider(current => ({ ...current, capabilities: { ...(current.capabilities || {}), [model]: { ...languageCapability(model), multimodal: event.target.checked } } }))} />看图</label><button type="button" onClick={() => removeModel(model)} className="text-red-400"><Trash2 size={13} /></button></div>)}</div>
     </div>
     <footer className="flex justify-end border-t border-surface-border/60 pt-4"><button type="button" onClick={() => void save()} disabled={saving || testing} className="btn-primary flex items-center gap-2 px-4 py-2 text-sm">{saving ? <RefreshCw size={14} className="animate-spin" /> : <Save size={14} />}保存供应商</button></footer>
   </section>;
@@ -1617,9 +1619,6 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
   const [selectedModelKey, setSelectedModelKey] = useState('');
   const [loadingModelUsage, setLoadingModelUsage] = useState(false);
   const [accountEdits, setAccountEdits] = useState<Record<string, { dailyGenerationQuota: string; isActive: boolean }>>({});
-  const [newUserUsername, setNewUserUsername] = useState('');
-  const [newUserPassword, setNewUserPassword] = useState('');
-  const [newUserQuota, setNewUserQuota] = useState('50');
   const [savingAccount, setSavingAccount] = useState<string | null>(null);
   const [passwordUser, setPasswordUser] = useState<AccountUsagePage['items'][number] | null>(null);
   const [resetPassword, setResetPassword] = useState('');
@@ -2034,33 +2033,6 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
     }
   };
 
-  const handleCreateUser = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const dailyGenerationQuota = Number(newUserQuota);
-    if (!Number.isInteger(dailyGenerationQuota) || dailyGenerationQuota < 0 || dailyGenerationQuota > 100_000) {
-      toast.error('每日额度必须是 0 到 100000 之间的整数');
-      return;
-    }
-    setSavingAccount('new');
-    try {
-      await createManagedUser({
-        username: newUserUsername.trim(),
-        password: newUserPassword,
-        dailyGenerationQuota,
-        isActive: true,
-      });
-      setNewUserUsername('');
-      setNewUserPassword('');
-      setNewUserQuota('50');
-      await loadAccountUsage(1);
-      toast.success('用户已新增');
-    } catch (error: unknown) {
-      toast.error(error instanceof Error ? error.message : '新增用户失败');
-    } finally {
-      setSavingAccount(null);
-    }
-  };
-
   const handleSaveUser = async (id: string) => {
     const edit = accountEdits[id];
     const dailyGenerationQuota = Number(edit?.dailyGenerationQuota);
@@ -2070,36 +2042,12 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
     }
     setSavingAccount(id);
     try {
-      await updateManagedUser(id, { dailyGenerationQuota, isActive: edit.isActive });
+      await updateManagedUser(id, { dailyGenerationQuota });
       dirtyAccountIds.current.delete(id);
       await loadAccountUsage(accountUsage.page);
       toast.success('用户配置已保存');
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : '保存用户配置失败');
-    } finally {
-      setSavingAccount(null);
-    }
-  };
-
-  const handleDeleteUser = async (item: AccountUsagePage['items'][number]) => {
-    if (!confirm(`确定删除用户「${item.username}」吗？该用户将立即无法登录，历史生成记录和图片会保留。`)) return;
-
-    setSavingAccount(`delete:${item.id}`);
-    try {
-      const result = await deleteManagedUser(item.id);
-      dirtyAccountIds.current.delete(item.id);
-      setAccountEdits(current => {
-        const next = { ...current };
-        delete next[item.id];
-        return next;
-      });
-      const nextPage = accountUsage.items.length === 1 && accountUsage.page > 1
-        ? accountUsage.page - 1
-        : accountUsage.page;
-      await loadAccountUsage(nextPage);
-      toast.success(`已删除 ${result.username}，保留 ${result.retainedImages} 条历史记录`);
-    } catch (error: unknown) {
-      toast.error(error instanceof Error ? error.message : '删除用户失败');
     } finally {
       setSavingAccount(null);
     }
@@ -2403,13 +2351,16 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
 
   const navItems: { id: Tab; label: string; icon: React.ElementType }[] = [
     { id: 'overview',  label: '数据概览', icon: LayoutDashboard },
-    { id: 'accounts', label: '账户消耗', icon: Users },
+    { id: 'members', label: '成员与邀请', icon: Users },
+    { id: 'accounts', label: '账户消耗与额度', icon: Users },
     { id: 'providers', label: 'API 配置',  icon: Key },
     { id: 'prompt-library', label: '提示词库', icon: BookOpen },
     { id: 'logs',      label: '生成日志',  icon: Image },
     { id: 'agent',      label: 'Agent 与 Skill', icon: PanelsTopLeft },
     { id: 'settings',  label: '站点设置',  icon: Settings },
   ];
+
+  if(tab==='members') return <MemberAdminPage standalone={!embedded} onBack={()=>setTab('overview')} />;
 
   return (
     <div className={`${embedded ? 'admin-shell admin-shell-embedded' : 'admin-shell'} relative flex min-h-screen flex-col md:h-screen md:flex-row`} data-mode={mode}>
@@ -2633,50 +2584,10 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
               )}
             </div>
 
-            <form onSubmit={handleCreateUser} className="card grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_130px_auto] sm:items-end">
-              <label className="block">
-                <span className="mb-1.5 block text-xs font-medium" style={{ color: '#dea970' }}>新增用户名</span>
-                <input
-                  value={newUserUsername}
-                  onChange={event => setNewUserUsername(event.target.value)}
-                  className="input-field h-10 text-sm"
-                  minLength={3}
-                  maxLength={32}
-                  pattern="[A-Za-z0-9][A-Za-z0-9_.-]*"
-                  autoComplete="off"
-                  required
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1.5 block text-xs font-medium" style={{ color: '#dea970' }}>初始密码</span>
-                <input
-                  type="password"
-                  value={newUserPassword}
-                  onChange={event => setNewUserPassword(event.target.value)}
-                  className="input-field h-10 text-sm"
-                  minLength={8}
-                  maxLength={72}
-                  autoComplete="new-password"
-                  required
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1.5 block text-xs font-medium" style={{ color: '#dea970' }}>每日额度</span>
-                <input
-                  type="number"
-                  value={newUserQuota}
-                  onChange={event => setNewUserQuota(event.target.value)}
-                  className="input-field h-10 text-sm"
-                  min="0"
-                  max="100000"
-                  required
-                />
-              </label>
-              <button type="submit" disabled={savingAccount === 'new'} className="btn-primary flex h-10 items-center justify-center gap-1.5 px-4 text-sm disabled:cursor-not-allowed disabled:opacity-60">
-                {savingAccount === 'new' ? <RefreshCw size={14} className="animate-spin" /> : <Plus size={14} />}
-                新增用户
-              </button>
-            </form>
+            <section className="card p-4">
+              <p className="text-sm">新增成员、角色和停用状态请在“成员与邀请”管理；此页保留用量和每日额度设置。</p>
+              <button type="button" className="btn-ghost mt-3 px-4 py-2 text-sm" onClick={()=>setTab('members')}>打开成员与邀请</button>
+            </section>
 
             <div className="card overflow-hidden">
               <div className="overflow-x-auto">
@@ -2708,15 +2619,7 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
                           <div className="mt-0.5 text-[11px]" style={{ color: '#8b6844' }}>注册于 {new Date(item.createdAt).toLocaleDateString()}</div>
                         </td>
                         <td className="px-4 py-3">
-                          <label className="inline-flex cursor-pointer items-center gap-2 text-xs" style={{ color: '#a89070' }}>
-                            <input
-                              type="checkbox"
-                              checked={accountEdits[item.id]?.isActive ?? item.isActive}
-                              onChange={event => updateAccountEdit(item, { isActive: event.target.checked })}
-                              className="h-4 w-4 accent-[#c9874c]"
-                            />
-                            {accountEdits[item.id]?.isActive ?? item.isActive ? '正常' : '停用'}
-                          </label>
+                          <span className="text-xs">{item.isActive ? '正常' : '停用'}</span>
                         </td>
                         <td className="px-4 py-3">
                           <input
@@ -2757,16 +2660,7 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
                           >
                             {savingAccount === item.id ? <RefreshCw size={15} className="animate-spin" /> : <Save size={15} />}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteUser(item)}
-                            disabled={savingAccount === `delete:${item.id}`}
-                            className="flex h-8 w-8 items-center justify-center rounded-md text-red-400 transition-colors hover:bg-red-950/30 disabled:cursor-not-allowed disabled:opacity-50"
-                            aria-label={`删除用户 ${item.username}`}
-                            title="删除用户"
-                          >
-                            {savingAccount === `delete:${item.id}` ? <RefreshCw size={15} className="animate-spin" /> : <Trash2 size={15} />}
-                          </button>
+
                           </div>
                         </td>
                       </tr>

@@ -1,3 +1,6 @@
+import { identityActor } from '../middleware/auth';
+import { resetAccountPassword } from '../identity/session';
+import { saveSiteConfigWithAssetRootGuard } from '../assets/storageConfiguration';
 import { Router, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { body, param, query } from 'express-validator';
@@ -672,47 +675,8 @@ adminRouter.get(
   }),
 );
 
-adminRouter.post(
-  '/users',
-  body('username')
-    .isString().withMessage('username must be a string')
-    .trim()
-    .isLength({ min: 3, max: 32 }).withMessage('username must contain 3 to 32 characters')
-    .matches(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/)
-    .withMessage('username may contain letters, numbers, dot, underscore, and hyphen'),
-  body('password')
-    .isString().withMessage('password must be a string')
-    .isLength({ min: 8 }).withMessage('password must contain at least 8 characters')
-    .custom(value => Buffer.byteLength(value, 'utf8') <= 72)
-    .withMessage('password must contain at most 72 UTF-8 bytes'),
-  body('dailyGenerationQuota')
-    .isInt({ min: 0, max: MAX_USER_DAILY_GENERATION_QUOTA })
-    .withMessage(`dailyGenerationQuota must be an integer between 0 and ${MAX_USER_DAILY_GENERATION_QUOTA}`)
-    .toInt(),
-  body('isActive').optional().isBoolean().withMessage('isActive must be a boolean').toBoolean(),
-  handleValidationErrors,
-  asyncHandler<AuthRequest>(async (req, res: Response) => {
-    const { username, password, dailyGenerationQuota, isActive = true } = req.body as {
-      username: string;
-      password: string;
-      dailyGenerationQuota: number;
-      isActive?: boolean;
-    };
-    const existing = await prisma.user.findUnique({ where: { username } });
-    if (existing) throw new HttpError(409, 'This username is already in use');
-
-    const user = await prisma.user.create({
-      data: {
-        username,
-        password: await bcrypt.hash(password, 12),
-        dailyGenerationQuota,
-        isActive,
-      },
-      select: MANAGED_USER_SELECT,
-    });
-    res.status(201).json(serializeManagedUser(user));
-  }),
-);
+// Members choose their own passwords through a single-use invitation.
+adminRouter.post('/users', (_req,res:Response)=>res.status(405).json({error:'请使用成员邀请创建账号。',code:'INVITATION_REQUIRED'}));
 
 adminRouter.patch(
   '/users/:id',
@@ -735,6 +699,7 @@ adminRouter.patch(
   body('isActive').optional().isBoolean().withMessage('isActive must be a boolean').toBoolean(),
   handleValidationErrors,
   asyncHandler<AuthRequest>(async (req, res: Response) => {
+    if (req.body.isActive !== undefined) throw new HttpError(405, '请在成员与邀请中执行停用/启用，保留角色检查、会话撤销和审计记录');
     const data: {
       dailyGenerationQuota?: number;
       isActive?: boolean;
@@ -813,93 +778,20 @@ adminRouter.post(
     .withMessage('newPassword must contain at most 72 UTF-8 bytes'),
   handleValidationErrors,
   asyncHandler<AuthRequest>(async (req, res: Response) => {
-    const user = await prisma.user.findUnique({
-      where: { id: req.params.id },
-      select: { id: true, username: true },
-    });
-    if (!user) throw new HttpError(404, 'User not found');
-
-    const linkedAdmin = await prisma.admin.findUnique({
-      where: { username: user.username },
-      select: { id: true },
-    });
-    if (linkedAdmin && String(req.body.newPassword).length < 12) {
-      throw new HttpError(400, 'Administrator password must contain at least 12 characters');
-    }
-
-    const hash = await bcrypt.hash(req.body.newPassword as string, 12);
-    await prisma.$transaction(async tx => {
-      await tx.user.update({
-        where: { id: user.id },
-        data: {
-          password: hash,
-          tokenVersion: { increment: 1 },
-        },
-      });
-      if (linkedAdmin) {
-        await tx.admin.update({
-          where: { id: linkedAdmin.id },
-          data: {
-            password: hash,
-            tokenVersion: { increment: 1 },
-            isBootstrap: false,
-          },
-        });
-      }
-    }).catch(error => {
-      if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') {
-        throw new HttpError(404, 'User not found');
-      }
-      throw error;
-    });
-
-    res.json({ success: true, username: user.username });
+    res.json(await resetAccountPassword(prisma,identityActor(req),req.params.id,req.body.newPassword));
   }),
 );
 
+// Accounts are deactivated and explicitly transferred, never hard-deleted.
+// Reject legacy clients before any account update, file removal or FK side effect.
 adminRouter.delete(
   '/users/:id',
   param('id').isUUID().withMessage('id must be a UUID'),
   handleValidationErrors,
-  asyncHandler<AuthRequest>(async (req, res: Response) => {
-    const user = await prisma.user.findUnique({
-      where: { id: req.params.id },
-      select: { id: true, username: true },
-    });
-    if (!user) throw new HttpError(404, 'User not found');
-
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        isActive: false,
-        tokenVersion: { increment: 1 },
-      },
-    }).catch(error => {
-      if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') {
-        throw new HttpError(404, 'User not found');
-      }
-      throw error;
-    });
-
-    const [retainedImages, localVideos] = await Promise.all([
-      prisma.generatedImage.count({ where: { userId: user.id } }),
-      prisma.generatedVideo.findMany({
-        where: { userId: user.id, videoUrl: { startsWith: '/videos/' } },
-        select: { videoUrl: true, storageDir: true },
-      }),
-    ]);
-    for (const video of localVideos) {
-      const storageDirectory = await resolveVideoStorageDirectory(video.storageDir, video.videoUrl);
-      if (!await getVideoStorage(storageDirectory).remove(video.videoUrl)) {
-        throw new HttpError(503, 'Unable to delete stored video files; retry the request');
-      }
-    }
-    await prisma.user.delete({ where: { id: user.id } }).catch(error => {
-      if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') return;
-      throw error;
-    });
-    res.json({ success: true, username: user.username, retainedImages });
-  }),
+  (_req, res: Response) => {
+    res.setHeader('Allow', 'PATCH');
+    res.status(405).json({ error: '账户不支持硬删除，请使用停用及明确交接操作。', code: 'ACCOUNT_HARD_DELETE_DISABLED' });
+  },
 );
 
 adminRouter.get(
@@ -1060,32 +952,26 @@ adminRouter.put(
       }
     }
 
-    // 保存前确认图片与视频目录可创建、可访问，避免热更新到无效目录。
-    for (const key of ['upload_dir', 'video_upload_dir']) {
-      if (key in updates) {
-        const dir = updates[key].trim();
-        if (dir) {
-          const resolved = path.resolve(dir);
-          try {
-            await fs.mkdir(resolved, { recursive: true });
-            await fs.access(resolved);
-          } catch {
-            res.status(400).json({ error: `无法创建或访问目录：${resolved}` });
-            return;
+    await validateDefaultImageModel(updates);
+
+    // The root guard and settings write share a SQLite writer reservation with
+    // first asset IO. A rejected batch must not create directories or mutate DB.
+    await saveSiteConfigWithAssetRootGuard(prisma, updates, async () => {
+      for (const key of ['upload_dir', 'video_upload_dir']) {
+        if (key in updates) {
+          const dir = updates[key].trim();
+          if (dir) {
+            const resolved = path.resolve(dir);
+            try {
+              await fs.mkdir(resolved, { recursive: true });
+              await fs.access(resolved);
+            } catch {
+              throw new HttpError(400, `无法创建或访问目录：${resolved}`);
+            }
           }
         }
       }
-    }
-
-    await validateDefaultImageModel(updates);
-
-    await prisma.$transaction(Object.entries(updates).map(([key, value]) => (
-      prisma.siteConfig.upsert({
-        where: { key },
-        update: { value },
-        create: { key, value },
-      })
-    )));
+    });
 
     // 热更新上传目录（无需重启）
     if ('upload_dir' in updates) {

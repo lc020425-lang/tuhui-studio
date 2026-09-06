@@ -1,8 +1,8 @@
 import { Navigate, Outlet } from 'react-router-dom';
-import { useAdminStore } from '../../store';
-
+import { useUserStore } from '../../store';
+/** Parent UserRoute must validate the current canonical account before this gate. */
 export function AdminRoute() {
-  const isAuthenticated = useAdminStore(s => s.isAuthenticated());
-  if (!isAuthenticated) return <Navigate to="/login?redirect=/admin/dashboard" replace />;
+  const isAdmin=useUserStore(state=>state.roles.includes('admin'));
+  if(!isAdmin) return <Navigate to="/no-access" replace />;
   return <Outlet />;
 }

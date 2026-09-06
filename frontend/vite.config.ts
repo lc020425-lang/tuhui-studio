@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const frontendRoot = fileURLToPath(new URL('.', import.meta.url));
@@ -35,6 +35,23 @@ function allowedHosts(value: string | undefined): string[] | undefined {
   return hosts.length ? hosts : undefined;
 }
 
+// Vite's public middleware does not serve directory indexes before SPA fallback.
+// Handle the embedded /canvas SPA route too; keep its theme/version query intact.
+export function rewriteCanvasRuntimeUrl(url: string): string {
+  return url.replace(/^\/canvas-runtime-v016(?:\/canvas)?\/?(?=\?|$)/, '/canvas-runtime-v016/index.html');
+}
+
+const canvasRuntimeDirectoryIndex: Plugin = {
+  name: 'local-canvas-directory-index',
+  apply: 'serve',
+  configureServer(server) {
+    server.middlewares.use((req, _res, next) => {
+      if (req.url) req.url = rewriteCanvasRuntimeUrl(req.url);
+      next();
+    });
+  },
+};
+
 export function createProxyConfiguration(backendPort: number) {
   const target = `http://127.0.0.1:${backendPort}`;
   return {
@@ -65,7 +82,7 @@ export default defineConfig(({ mode }) => {
   const proxy = createProxyConfiguration(backendPort);
 
   return {
-  plugins: [react()],
+  plugins: [react(), canvasRuntimeDirectoryIndex],
   server: {
     port: frontendPort,
     host,

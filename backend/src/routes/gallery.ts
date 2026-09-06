@@ -105,8 +105,11 @@ function imageWhereFor(
   const mine = queryValue.mine === true || queryValue.mine === 'true';
   return {
     status: 'completed',
-    lifecycle: { not: IMAGE_LIFECYCLE.discarded },
+    lifecycle: { in: [IMAGE_LIFECYCLE.active, IMAGE_LIFECYCLE.kept] },
+    imageUrl: { not: '' },
     createdAt: { gte: galleryWindowStart() },
+    // Authorization is part of every database query, including counts and nested groups.
+    OR: [{ userId }, { isPublic: true }],
     ...(mine ? { userId } : {}),
     ...(search ? { prompt: { contains: search } } : {}),
     ...(favorite ? { favorites: { some: { visitorId: userId } } } : {}),
@@ -159,6 +162,15 @@ galleryRouter.get(
     const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
     const baseWhere = imageWhereFor(userId, req.query);
     const where: Prisma.GeneratedImageWhereInput = { ...baseWhere, galleryGroupId: null };
+    // A private/nonmatching cursor must not become an ordering oracle for rows
+    // outside this user's authorized result set.
+    if (cursor) {
+      const anchor = await prisma.generatedImage.findFirst({
+        where: { AND: [where, { id: cursor }] },
+        select: { id: true },
+      });
+      if (!anchor) throw new HttpError(404, 'Gallery cursor not found');
+    }
 
     const [items, total] = await Promise.all([
       prisma.generatedImage.findMany({
@@ -202,15 +214,16 @@ galleryRouter.get(
     });
     res.json(groups.map(group => {
       const images = group.images.map(image => withFavoriteState(image, userId));
+      const cover = images.find(image => image.id === group.coverImageId) || images[0];
       return {
         id: group.id,
         name: group.name,
-        coverImageId: group.coverImageId,
+        coverImageId: cover?.id || null,
         createdAt: group.createdAt,
         updatedAt: group.updatedAt,
         imageCount: images.length,
         isMine: group.userId === userId,
-        cover: images.find(image => image.id === group.coverImageId) || images[0],
+        cover,
         images,
       };
     }));
@@ -234,7 +247,8 @@ galleryRouter.post(
           id: { in: imageIds },
           userId: req.userId!,
           status: 'completed',
-          lifecycle: { not: IMAGE_LIFECYCLE.discarded },
+          lifecycle: { in: [IMAGE_LIFECYCLE.active, IMAGE_LIFECYCLE.kept] },
+          imageUrl: { not: '' },
           createdAt: { gte: galleryWindowStart() },
           galleryGroupId: null,
         },
@@ -257,7 +271,8 @@ galleryRouter.post(
           id: { in: imageIds },
           userId: req.userId!,
           status: 'completed',
-          lifecycle: { not: IMAGE_LIFECYCLE.discarded },
+          lifecycle: { in: [IMAGE_LIFECYCLE.active, IMAGE_LIFECYCLE.kept] },
+          imageUrl: { not: '' },
           createdAt: { gte: galleryWindowStart() },
           galleryGroupId: null,
         },
@@ -338,9 +353,8 @@ galleryRouter.get(
     const userId = req.userId!;
     const image = await prisma.generatedImage.findFirst({
       where: {
+        ...imageWhereFor(userId, {}),
         id: req.params.id,
-        status: 'completed',
-        createdAt: { gte: galleryWindowStart() },
       },
       select: selectForOwner(userId),
     });
@@ -360,7 +374,7 @@ galleryRouter.patch(
   asyncHandler<UserAuthRequest>(async (req, res: Response) => {
     const userId = req.userId!;
     const image = await prisma.generatedImage.findFirst({
-      where: { id: req.params.id, status: 'completed' },
+      where: { ...imageWhereFor(userId, {}), id: req.params.id },
       select: { id: true },
     });
     if (!image) {

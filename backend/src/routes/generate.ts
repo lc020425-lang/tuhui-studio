@@ -150,6 +150,7 @@ generateRouter.get(
         select: {
           id: true,
           status: true,
+          lifecycle: true,
           imageUrl: true,
           error: true,
           diagnostics: true,
@@ -161,6 +162,14 @@ generateRouter.get(
     ));
     if (!image) {
       res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    if (image.lifecycle === 'discarded' || (image.status === 'completed' && !image.imageUrl)) {
+      res.status(410).json({
+        error: '该图片已清理或文件不可用；生成历史仍保留，系统不会自动重新生成。',
+        code: image.lifecycle === 'discarded' ? 'IMAGE_DISCARDED' : 'IMAGE_UNAVAILABLE',
+        generationStatus: image.status,
+      });
       return;
     }
     const { isPublic, accessToken, diagnostics, ...status } = image;

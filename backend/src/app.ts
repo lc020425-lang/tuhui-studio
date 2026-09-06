@@ -1,3 +1,8 @@
+import { createCreationRouter } from './routes/creation';
+import { createSkillsRouter } from './routes/skills';
+import { createIdentityRouter } from './routes/identity';
+import { createAssetService } from './assets/service';
+import { createAssetsRouter } from './routes/assets';
 import 'dotenv/config';
 import { existsSync } from 'fs';
 import path from 'path';
@@ -163,6 +168,11 @@ export function createApp(): express.Express {
     }));
   }
 
+  app.use(requestLogger);
+  // Personal declarations have their own authenticated, non-inflating 64 KiB parser.
+  app.use('/api/skills', createSkillsRouter());
+  app.use('/api/creation', createCreationRouter());
+
   // /api/generate 的图生图请求含 base64 图片，需要更大的 body 限制。
   // 必须在全局 64kb 限制之前挂载：body-parser 解析成功后设置 req._body=true，
   // 后续 parser 看到此标记会直接 next()，不会重复解析或降级拒绝。
@@ -182,7 +192,7 @@ export function createApp(): express.Express {
   app.use('/api/admin/product-suite-presets', authMiddleware, express.json({ limit: '32mb', strict: true }));
   app.use(express.json({ limit: '64kb', strict: true }));
   app.use(express.urlencoded({ extended: false, limit: '64kb', parameterLimit: 100 }));
-  app.use(requestLogger);
+
 
   app.use('/uploads', createUploadStaticMiddleware());
   app.use('/videos', createVideoStaticMiddleware());
@@ -207,11 +217,12 @@ export function createApp(): express.Express {
     }
   });
 
-  app.get('/api/runtime-status', (_req: Request, res: Response) => {
+  app.get('/api/runtime-status', userAuthMiddleware, (_req: Request, res: Response) => {
     res.json(getAiConcurrencyStatus());
   });
 
   app.use('/api/auth', authRouter);
+  app.use('/api/identity', createIdentityRouter());
   app.use('/api/user-auth', userAuthRouter);
   app.use('/api/generate', generateRouter);
   app.use('/api/videos', videoRouter);
@@ -222,6 +233,7 @@ export function createApp(): express.Express {
   app.use('/api/prompt', promptRouter);
   app.use('/api/prompt-library', promptLibraryRouter);
   app.use('/api/agent', agentRouter);
+  app.use('/api/assets', createAssetsRouter(createAssetService(prisma)));
   app.use('/api/platforms', createCommercePlatformsRouter(createPlatformRepository(prisma)));
   app.use('/api/projects', createProductProjectsRouter(createProductProjectService(prisma)));
   app.use('/api/schemes', createCreationSchemesRouter(createCreationSchemeService(prisma as unknown as SchemeDatabase)));

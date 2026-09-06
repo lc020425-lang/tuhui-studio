@@ -2,79 +2,24 @@ import bcrypt from 'bcryptjs';
 import { prisma } from './prisma';
 import { logger } from './logger';
 import { environment } from '../config/environment';
-
-const DEFAULT_ADMIN_USERNAME = 'admin';
+import { identityWrite } from '../identity/transaction';
+import { validatePassword, validateUsername } from '../identity/types';
 const DEFAULT_ADMIN_PASSWORD = 'admin123456';
-
-async function migrateLegacyDefaultAdmin() {
-  const legacyAdmin = await prisma.admin.findUnique({
-    where: { username: DEFAULT_ADMIN_USERNAME },
-  });
-  if (!legacyAdmin || !(await bcrypt.compare(DEFAULT_ADMIN_PASSWORD, legacyAdmin.password))) {
-    return null;
-  }
-
-  const migrated = await prisma.admin.update({
-    where: { id: legacyAdmin.id },
-    data: { isBootstrap: true },
-  });
-  logger.info(`Legacy default admin marked as bootstrap-managed: ${legacyAdmin.username}`);
-  return migrated;
-}
-
-async function synchronizeBootstrapAdmin(
-  admin: { id: string; username: string; password: string },
-  username: string,
-  password: string,
-): Promise<void> {
-  const passwordMatches = await bcrypt.compare(password, admin.password);
-  if (admin.username === username && passwordMatches) return;
-
-  const conflictingAdmin = await prisma.admin.findUnique({ where: { username } });
-  if (conflictingAdmin && conflictingAdmin.id !== admin.id) {
-    throw new Error(`Cannot update bootstrap admin: username ${username} is already in use`);
-  }
-
-  const data: {
-    username: string;
-    isBootstrap: boolean;
-    password?: string;
-    tokenVersion?: { increment: number };
-  } = {
-    username,
-    isBootstrap: true,
-  };
-  if (!passwordMatches) {
-    data.password = await bcrypt.hash(password, 12);
-    data.tokenVersion = { increment: 1 };
-  }
-
-  await prisma.admin.update({ where: { id: admin.id }, data });
-  logger.info(`Bootstrap admin credentials synchronized: ${username}`);
-}
-
-export async function seedAdmin(): Promise<void> {
-  const username = process.env.ADMIN_USERNAME || DEFAULT_ADMIN_USERNAME;
-  const password = process.env.ADMIN_PASSWORD || DEFAULT_ADMIN_PASSWORD;
-  let bootstrapAdmin = await prisma.admin.findFirst({ where: { isBootstrap: true } });
-
-  if (!bootstrapAdmin) {
-    bootstrapAdmin = await migrateLegacyDefaultAdmin();
-  }
-
-  if (bootstrapAdmin) {
-    await synchronizeBootstrapAdmin(bootstrapAdmin, username, password);
-  } else {
-    const existing = await prisma.admin.findUnique({ where: { username }, select: { id: true } });
-    if (!existing) {
-      const hash = await bcrypt.hash(password, 12);
-      await prisma.admin.create({
-        data: { username, password: hash, isBootstrap: true },
-      });
-      logger.info(`Bootstrap admin created: ${username}`);
+export async function seedAdmin():Promise<void> {
+  // Credentials initialize a completely empty installation ONCE. Existing members
+  // and legacy administrators are never joined, reactivated, or password-synced.
+  await identityWrite(prisma,async tx=>{
+    const [users,legacy]=await Promise.all([tx.user.count(),tx.admin.count()]);
+    if(users || legacy) {
+      if(!await tx.user.count({where:{isActive:true,roles:{some:{role:'admin'}}}})) logger.warn('No canonical administrator is mapped; explicit offline identity mapping is required. Existing accounts are unchanged.');
+      return;
     }
-  }
-
+    const username=validateUsername(process.env.ADMIN_USERNAME||'admin');
+    const password=validatePassword(process.env.ADMIN_PASSWORD,true);
+    const member=await tx.user.create({data:{username,password:await bcrypt.hash(password,12),isBootstrap:true,roles:{create:{role:'admin'}}}});
+    await tx.identityEvent.create({data:{type:'account.bootstrapped',actorId:member.id,subjectId:member.id,detail:JSON.stringify({source:'empty-installation'})}});
+    logger.info('Canonical administrator initialized for an empty installation');
+  });
   const defaults = [
     { key: 'site_name', value: 'AI Drawing Platform' },
     { key: 'site_desc', value: 'Explore AI-powered creativity' },
@@ -112,13 +57,10 @@ export async function seedAdmin(): Promise<void> {
   })));
 }
 
-export async function assertProductionAdminSecurity(): Promise<void> {
-  if (!environment.isProduction) return;
 
-  const admins = await prisma.admin.findMany({ select: { username: true, password: true } });
-  for (const admin of admins) {
-    if (await bcrypt.compare(DEFAULT_ADMIN_PASSWORD, admin.password)) {
-      throw new Error(`Admin ${admin.username} still uses the default password`);
-    }
-  }
+export async function assertProductionAdminSecurity():Promise<void> {
+  if(!environment.isProduction)return;
+  const admins=await prisma.user.findMany({where:{isActive:true,roles:{some:{role:'admin'}}},select:{password:true}});
+  if(!admins.length) throw new Error('An explicitly mapped canonical administrator is required');
+  for(const admin of admins) if(await bcrypt.compare(DEFAULT_ADMIN_PASSWORD,admin.password)) throw new Error('A canonical administrator still uses the default password');
 }

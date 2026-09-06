@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
-import type { UserPermissions } from '../api';
+import type { UserPermissions, AccountRole } from '../api';
 
 export function getUserScopedStorageKey(baseName: string, userId: string | null): string | null {
   const owner = userId?.trim();
@@ -33,11 +33,14 @@ interface UserState {
   username: string | null;
   userId: string | null;
   permissions: UserPermissions | null;
+  roles: AccountRole[];
   setAuth: (token: string, username: string) => void;
   applyProfile: (expectedToken: string, profile: {
     id: string;
     username: string;
     permissions: UserPermissions;
+    roles?: AccountRole[];
+    isAdmin?: boolean;
   }) => boolean;
   logout: () => void;
   isAuthenticated: () => boolean;
@@ -52,9 +55,11 @@ export const useUserStore = create<UserState>()(
       username: null,
       userId: null,
       permissions: null,
+      roles: [],
       setAuth: (token, username) => {
         deactivateGenerateWorkflowUser();
-        set({ token, username, userId: null, permissions: null });
+        useAdminStore.getState().logout();
+        set({ token, username, userId: null, permissions: null, roles: [] });
       },
       applyProfile: (expectedToken, profile) => {
         if (!expectedToken || get().token !== expectedToken) return false;
@@ -62,7 +67,10 @@ export const useUserStore = create<UserState>()(
           username: profile.username,
           userId: profile.id,
           permissions: profile.permissions,
+          roles: profile.roles || [],
         });
+        if (profile.isAdmin === true && profile.roles?.includes('admin')) useAdminStore.getState().setAuth(expectedToken, profile.username);
+        else useAdminStore.getState().logout();
         if (activeGenerateWorkflowUser !== profile.id) {
           activateGenerateWorkflowUser(profile.id);
         }
@@ -70,7 +78,7 @@ export const useUserStore = create<UserState>()(
       },
       logout: () => {
         deactivateGenerateWorkflowUser();
-        set({ token: null, username: null, userId: null, permissions: null });
+        set({ token: null, username: null, userId: null, permissions: null, roles: [] });
       },
       isAuthenticated: () => Boolean(get().token),
     }),

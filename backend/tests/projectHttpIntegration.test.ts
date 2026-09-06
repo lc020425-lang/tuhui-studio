@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { realpathSync } from 'node:fs';
+import { assertFoundationFixture } from './foundationFixture';
 import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
@@ -29,14 +29,10 @@ describe.skipIf(!directory)('project HTTP with real SQLite; authentication bound
   let sku: string;
   let app: express.Express;
   beforeAll(async () => {
-    const root = realpathSync(directory!);
-    if (!root.startsWith('/tmp/drawing-schema-check-')) throw new Error('Refusing non-test directory');
-    for (const name of ['client', 'platform-integration.db']) {
-      if (realpathSync(path.join(root, name)) !== path.join(root, name)) throw new Error('Unsafe fixture path');
-    }
+    const root = assertFoundationFixture(directory!);
     const require = createRequire(import.meta.url);
     const { PrismaClient } = require(path.join(root, 'client'));
-    db = new PrismaClient({ datasources: { db: { url: `file:${root}/platform-integration.db` } } });
+    db = new PrismaClient({ datasources: { db: { url: `file:${root.replace(/\\/g, '/')}/platform-integration.db` } } });
     const suffix = crypto.randomUUID();
     owner = (await db.user.create({ data: { username: `owner-${suffix}`, password: 'non-login-test-fixture' } })).id;
     other = (await db.user.create({ data: { username: `other-${suffix}`, password: 'non-login-test-fixture' } })).id;

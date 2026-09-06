@@ -1,14 +1,14 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { BrowserRouter } from 'react-router-dom';
+import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import App from './App';
 import './styles/globals.css';
 import './styles/studio.css';
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <BrowserRouter>
+// Data router owns push/replace/POP blocking for unsaved creation inputs.
+// Installed router API only; no dependency or browser-history monkeypatch.
+const router=createBrowserRouter([{path:'*',element:<>
       <App />
       <Toaster
         position="top-right"
@@ -23,6 +23,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           error:   { iconTheme: { primary: '#f87171', secondary: 'var(--theme-panel-strong)' } },
         }}
       />
-    </BrowserRouter>
-  </React.StrictMode>
+  </>}]);
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode><RouterProvider router={router} /></React.StrictMode>,
 );

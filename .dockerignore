@@ -27,3 +27,19 @@ desktop
 *.zip
 *.7z
 *.exe
+
+# Never send local data, credentials, fixtures, or worktrees to the builder
+.local
+.worktrees
+**/.npmrc
+**/*.db
+**/*.db-*
+**/*.sqlite
+**/*.sqlite3
+**/*.sqlite-*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/id_rsa*
+**/id_ed25519*

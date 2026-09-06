@@ -1,13 +1,39 @@
 import { existsSync } from 'fs';
 import { resolve } from 'path';
-import type { RequestHandler } from 'express';
+import type { RequestHandler, Response } from 'express';
 
 // The same project-relative path is used from src/services and dist/services.
 const marker = resolve(__dirname, '../../../.aiproject/maintenance.lock');
 let stopping = false;
 let requests = 0;
 let jobs = 0;
-let uncertain = false;
+interface RequestWorkState { pending: number; terminalKnown: boolean; closed: boolean; wireFinished: boolean }
+const requestWork = new WeakMap<Response, RequestWorkState>();
+const uncertainResponses = new Set<Response>();
+function reconcileResponse(res: Response, state: RequestWorkState): void {
+  if (state.closed && state.pending === 0 && (state.terminalKnown || state.wireFinished)) {
+    if (uncertainResponses.delete(res)) quietSince = Date.now();
+  }
+}
+
+/** Confirmation comes from observed handler completion, never merely a timer or socket close. */
+export function confirmMaintenanceResponseComplete(res: Response): void {
+  const state = requestWork.get(res);
+  if (state) { state.terminalKnown = true; reconcileResponse(res, state); }
+}
+
+/** Auxiliary auth middleware is not proof that downstream business work has completed. */
+export async function trackMaintenanceHandler<T>(res: Response, work: () => Promise<T>, terminal = true): Promise<T> {
+  const state = requestWork.get(res);
+  if (!state) return work(); // Pure allowed status polling must not reset the quiet period.
+  state.pending += 1;
+  try { return await trackMaintenanceWork(work); }
+  finally {
+    state.pending -= 1;
+    if (terminal || res.writableEnded) state.terminalKnown = true;
+    reconcileResponse(res, state);
+  }
+}
 let quietSince = Date.now();
 
 export function isMaintenanceActive(): boolean {
@@ -16,6 +42,7 @@ export function isMaintenanceActive(): boolean {
 export function beginMaintenance(): void { stopping = true; quietSince = Date.now(); }
 export function maintenanceStatus() {
   const enabled = isMaintenanceActive();
+  const uncertain = uncertainResponses.size > 0;
   return { enabled, requests, jobs, uncertain,
     drained: enabled && requests === 0 && jobs === 0 && !uncertain && Date.now() - quietSince >= 5000,
     scope: 'local-process-only' };
@@ -44,6 +71,8 @@ export const maintenanceGate: RequestHandler = (req, res, next) => {
   }
   requests += 1;
   quietSince = Date.now();
+  const state: RequestWorkState = { pending: 0, terminalKnown: false, closed: false, wireFinished: false };
+  requestWork.set(res, state);
   let finished = false;
   const release = () => {
     if (finished) return;
@@ -51,11 +80,13 @@ export const maintenanceGate: RequestHandler = (req, res, next) => {
     requests -= 1;
     quietSince = Date.now();
   };
-  res.once('finish', release);
+  res.once('finish', () => { state.wireFinished = true; release(); reconcileResponse(res, state); });
   res.once('close', () => {
     // A disconnected client does not imply its asynchronous handler has stopped.
-    if (!finished) uncertain = true;
+    state.closed = true;
+    if (!state.wireFinished && (!state.terminalKnown || state.pending > 0)) uncertainResponses.add(res);
     release();
+    reconcileResponse(res, state);
   });
   next();
 };

@@ -3,8 +3,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { AppLayout } from './components/layout/AppLayout';
 import { AdminRoute } from './components/layout/AdminRoute';
 import { UserRoute } from './components/layout/UserRoute';
-import { PermissionRoute } from './components/layout/PermissionRoute';
-import { RuntimeStatusBadge } from './components/layout/RuntimeStatusBadge';
+import { AnyPermissionRoute, PermissionRoute } from './components/layout/PermissionRoute';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { THEME_DEFINITIONS, useAdminStore, useThemeStore, useUserStore } from './store';
 import type { ThemeDefinition, ThemeId, ThemeMode } from './store';
@@ -23,6 +22,8 @@ const GalleryPage    = lazy(() => import('./pages/GalleryPage').then(m => ({ def
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard').then(m => ({ default: m.AdminDashboard })));
 const PlatformAdminPage = lazy(() => import('./pages/PlatformAdminPage').then(m => ({ default: m.PlatformAdminPage })));
 const EmbeddedAdminDashboard = lazy(() => import('./pages/AdminDashboard').then(m => ({ default: () => <m.AdminDashboard embedded /> })));
+const SkillsPage=lazy(()=>import('./pages/SkillsPage').then(m=>({default:m.SkillsPage})));
+const JoinPage = lazy(() => import('./pages/JoinPage').then(m => ({ default: m.JoinPage })));
 const UserLoginPage  = lazy(() => import('./pages/UserLoginPage').then(m => ({ default: m.UserLoginPage })));
 const NoAccessPage   = lazy(() => import('./pages/NoAccessPage').then(m => ({ default: m.NoAccessPage })));
 
@@ -125,11 +126,11 @@ export default function App() {
   return (
     <>
       <ThemeRuntime />
-      <RuntimeStatusBadge />
       <ErrorBoundary>
         <Suspense fallback={<PageLoader />}>
           <Routes>
           <Route path="/login" element={<UserLoginPage />} />
+          <Route path="/join" element={<JoinPage />} />
 
           {/* Authenticated user application */}
           <Route element={<UserRoute />}>
@@ -138,7 +139,6 @@ export default function App() {
               <Route element={<PermissionRoute permission="canUseWorkspace" />}>
                 <Route path="/create" element={<CreateStudioPage />} />
                 <Route path="/projects" element={<ProjectsPage />} />
-                <Route path="/asset-library" element={<AssetsPage />} />
                 <Route path="/workspace" element={<WorkspacePage />} />
                 <Route path="/canvas" element={<CanvasPage />} />
                 <Route path="/video" element={<VideoPage />} />
@@ -149,9 +149,13 @@ export default function App() {
               <Route element={<PermissionRoute permission="canUseProductSuite" />}>
                 <Route path="/product-suite" element={<ProductSuitePage />} />
               </Route>
+              <Route element={<AnyPermissionRoute permissions={['canUseWorkspace', 'canUseGallery']} />}>
+                <Route path="/asset-library" element={<AssetsPage />} />
+              </Route>
               <Route element={<PermissionRoute permission="canUseGallery" />}>
                 <Route path="/gallery" element={<GalleryPage />} />
               </Route>
+              <Route path="/skills" element={<SkillsPage />} />
               <Route path="/admin-embedded" element={<EmbeddedAdminRoute />} />
               <Route path="/platform-admin" element={<EmbeddedAdminRoute><PlatformAdminPage /></EmbeddedAdminRoute>} />
               <Route path="/no-access" element={<NoAccessPage />} />
@@ -160,9 +164,12 @@ export default function App() {
 
           {/* Admin */}
           <Route path="/admin/login" element={<Navigate to="/login?redirect=/admin/dashboard" replace />} />
+          <Route element={<UserRoute />}>
           <Route path="/admin/*" element={<AdminRoute />}>
             <Route index element={<Navigate to="/admin/dashboard" replace />} />
             <Route path="dashboard" element={<AdminDashboard />} />
+          </Route>
+
           </Route>
 
           <Route path="*" element={<Navigate to="/workspace" replace />} />

@@ -11,6 +11,7 @@ datasource db {
 }
 
 model Admin {
+  identity     LegacyAdminIdentity?
   id           String   @id @default(uuid())
   username     String   @unique
   password     String // bcrypt hash
@@ -42,6 +43,22 @@ model User {
   createdProjects      ProductProject[] @relation("ProjectCreator")
   ownedSchemes         CreationScheme[] @relation("SchemeOwner")
   createdSchemes       CreationScheme[] @relation("SchemeCreator")
+  ownedAssets          Asset[] @relation("AssetOwner")
+  createdAssets        Asset[] @relation("AssetCreator")
+  assetVersions        AssetVersion[]
+  assetReferences      AssetReference[]
+  identityRevision     Int                        @default(1)
+  isBootstrap          Boolean                    @default(false)
+  roles                UserRole[]
+  ownedSkills          PersonalSkill[] @relation("SkillOwner")
+  createdSkills        PersonalSkill[] @relation("SkillCreator")
+  authoredSkillVersions SkillVersion[]
+  preferences          PersonalPreference[]
+  creationPlanningRuns CreationPlanningRun[]
+  creationChoices      CreationDirectionChoice[]
+  legacyAdminIdentity  LegacyAdminIdentity?
+  invitationsCreated   MemberInvitation[] @relation("InvitationCreator")
+  invitationsAccepted  MemberInvitation[] @relation("InvitationMember")
 
   @@index([createdAt])
   @@index([isActive])
@@ -255,6 +272,7 @@ model ProductProject {
   owner           User             @relation("ProjectOwner", fields: [ownerId], references: [id], onDelete: Restrict)
   createdBy       User             @relation("ProjectCreator", fields: [createdById], references: [id], onDelete: Restrict)
   schemes         CreationScheme[]
+  assets          Asset[]
 
   @@index([ownerId, archivedAt])
   @@index([visibility, updatedAt])
@@ -280,6 +298,10 @@ model CreationScheme {
   owner           User             @relation("SchemeOwner", fields: [ownerId], references: [id], onDelete: Restrict)
   createdBy       User             @relation("SchemeCreator", fields: [createdById], references: [id], onDelete: Restrict)
 
+  workspace       CreationWorkspace?
+  assets          Asset[]
+  assetReferences AssetReference[]
+
   @@index([projectId, archivedAt, updatedAt])
   @@index([platformId])
   @@index([ownerId])
@@ -296,4 +318,223 @@ model UsageStat {
 
   @@unique([date, provider])
   @@index([date])
+}
+
+// Uploaded assets only. No generated-image imports or identity remapping.
+model Asset {
+  id          String @id @default(uuid())
+  name        String
+  description String @default("")
+  visibility  String @default("private")
+  ownerId     String
+  createdById String
+  projectId   String?
+  schemeId    String?
+  deletedAt   DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  owner       User @relation("AssetOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  createdBy   User @relation("AssetCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  project     ProductProject? @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  scheme      CreationScheme? @relation(fields: [schemeId], references: [id], onDelete: Restrict)
+  versions    AssetVersion[]
+
+  @@index([ownerId, deletedAt, createdAt])
+  @@index([visibility, deletedAt, createdAt])
+  @@index([projectId])
+  @@index([schemeId])
+}
+
+// File payload and metadata are immutable; replacement appends another version.
+model AssetVersion {
+  id          String @id @default(uuid())
+  assetId     String
+  number      Int
+  name        String
+  description String @default("")
+  mime        String
+  width       Int
+  height      Int
+  bytes       Int
+  checksum    String
+  storageKey  String @unique
+  previewKey  String @unique
+  createdById String
+  createdAt   DateTime @default(now())
+  asset       Asset @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  createdBy   User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  references  AssetReference[]
+
+  @@unique([assetId, number])
+  @@index([createdById])
+}
+
+// Per-use text and mutable asset labels are captured once, never edited in place.
+// The version FK supplies the remaining immutable file snapshot metadata.
+model AssetReference {
+  id               String @id @default(uuid())
+  assetVersionId   String
+  role             String
+  description      String @default("")
+  assetName        String
+  assetDescription String
+  assetOwnerId     String
+  assetProjectId   String?
+  assetSchemeId    String?
+  schemeId         String?
+  createdById      String
+  createdAt        DateTime @default(now())
+  version          AssetVersion @relation(fields: [assetVersionId], references: [id], onDelete: Restrict)
+  scheme           CreationScheme? @relation(fields: [schemeId], references: [id], onDelete: Restrict)
+  createdBy        User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([assetVersionId])
+  @@index([schemeId])
+  @@index([createdById, createdAt])
+}
+
+// Canonical account is User. Legacy Admin credentials never authenticate by name.
+model UserRole {
+  userId String
+  role String
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  @@id([userId, role])
+  @@index([role])
+}
+model LegacyAdminIdentity {
+  adminId String @id
+  userId String @unique
+  provenance String
+  createdAt DateTime @default(now())
+  admin Admin @relation(fields: [adminId], references: [id], onDelete: Restrict)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+}
+model MemberInvitation {
+  id String @id @default(uuid())
+  tokenHash String @unique
+  roles String
+  expiresAt DateTime
+  revokedAt DateTime?
+  usedAt DateTime?
+  usedById String? @unique
+  createdById String
+  createdAt DateTime @default(now())
+  creator User @relation("InvitationCreator", fields:[createdById], references:[id], onDelete:Restrict)
+  member User? @relation("InvitationMember", fields:[usedById], references:[id], onDelete:Restrict)
+  @@index([createdAt, id])
+}
+model IdentityEvent {
+  id String @id @default(uuid())
+  type String
+  actorId String
+  subjectId String?
+  detail String
+  createdAt DateTime @default(now())
+  @@index([subjectId, createdAt])
+  @@index([createdAt])
+}
+model IdentityWriteLock {
+  id String @id
+  revision Int @default(0)
+}
+
+model PersonalSkill {
+  id String @id @default(uuid())
+  ownerId String
+  createdById String
+  name String
+  description String @default("")
+  revision Int @default(1)
+  sourceSkillId String?
+  sourceVersionId String?
+  sourcePackageHash String?
+  archivedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  owner User @relation("SkillOwner",fields:[ownerId],references:[id],onDelete:Restrict)
+  creator User @relation("SkillCreator",fields:[createdById],references:[id],onDelete:Restrict)
+  versions SkillVersion[]
+  @@index([ownerId,updatedAt])
+}
+model SkillVersion {
+  id String @id @default(uuid())
+  skillId String
+  number Int
+  name String
+  description String
+  document String
+  createdById String
+  createdAt DateTime @default(now())
+  skill PersonalSkill @relation(fields:[skillId],references:[id],onDelete:Restrict)
+  creator User @relation(fields:[createdById],references:[id],onDelete:Restrict)
+  @@unique([skillId,number])
+}
+model PersonalPreference {
+  id String @id @default(uuid())
+  ownerId String
+  name String
+  rule String
+  revision Int @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  owner User @relation(fields:[ownerId],references:[id],onDelete:Restrict)
+  @@index([ownerId,updatedAt])
+}
+
+model CreationWorkspace {
+  schemeId String @id
+  revision Int @default(1)
+  inputRevision Int @default(1)
+  stage String @default("requirements")
+  input String
+  dependencyStamp String
+  selectedDirectionId String?
+  lastRunId String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  scheme CreationScheme @relation(fields:[schemeId],references:[id],onDelete:Restrict)
+  runs CreationPlanningRun[]
+  choices CreationDirectionChoice[]
+}
+model CreationPlanningRun {
+  id String @id @default(uuid())
+  schemeId String
+  inputRevision Int
+  requestKey String
+  requestFingerprint String
+  inputSnapshot String
+  modelSelection String
+  provider String
+  createdById String
+  sessionVersion Int
+  status String @default("running")
+  output String?
+  errorCode String?
+  errorMessage String?
+  leaseOwner String
+  leaseExpiresAt DateTime
+  createdAt DateTime @default(now())
+  finishedAt DateTime?
+  workspace CreationWorkspace @relation(fields:[schemeId],references:[schemeId],onDelete:Restrict)
+  creator User @relation(fields:[createdById],references:[id],onDelete:Restrict)
+  choices CreationDirectionChoice[]
+  @@unique([schemeId,createdById,requestKey])
+  @@index([status,leaseExpiresAt])
+  @@index([createdById,status])
+  @@index([schemeId,createdAt])
+}
+model CreationDirectionChoice {
+  id String @id @default(uuid())
+  schemeId String
+  runId String
+  directionId String
+  inputRevision Int
+  content String
+  createdById String
+  createdAt DateTime @default(now())
+  workspace CreationWorkspace @relation(fields:[schemeId],references:[schemeId],onDelete:Restrict)
+  run CreationPlanningRun @relation(fields:[runId],references:[id],onDelete:Restrict)
+  creator User @relation(fields:[createdById],references:[id],onDelete:Restrict)
+  @@index([schemeId,createdAt])
 }

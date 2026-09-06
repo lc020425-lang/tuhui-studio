@@ -557,7 +557,7 @@ configRouter.post(
       imageToImage: false,
       strength: false,
       text: true,
-      multimodal: true,
+      multimodal: false,
     };
     const capabilities = group === 'language' ? languageCapabilities : group === 'image' ? imageCapabilities : videoCapabilities;
     const displayName = `Sub2API · ${binding.keyName} · ${group === 'language' ? '语言' : group === 'image' ? '绘图' : '视频'}`.slice(0, 80);

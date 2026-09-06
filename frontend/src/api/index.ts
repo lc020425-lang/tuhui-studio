@@ -1,9 +1,18 @@
-import axios from 'axios';
+import axios, { AxiosHeaders } from 'axios';
 import { useAdminStore, useUserStore } from '../store';
 
-const api = axios.create({ baseURL: '/api', timeout: 120_000, withCredentials: true });
+export const api = axios.create({ baseURL: '/api', timeout: 120_000, withCredentials: true });
+
+const requestSessions = new WeakMap<object, { userToken: string | null; adminToken: string | null }>();
+function authorizationMatches(headers: unknown, token: string | null): boolean {
+  if (!token || !headers || typeof headers !== 'object') return false;
+  const sent = headers instanceof AxiosHeaders ? headers.get('Authorization')
+    : Reflect.get(headers, 'Authorization') ?? Reflect.get(headers, 'authorization');
+  return typeof sent === 'string' && sent === 'Bearer ' + token;
+}
 
 api.interceptors.request.use(cfg => {
+  requestSessions.set(cfg, { userToken: useUserStore.getState().token, adminToken: useAdminStore.getState().token });
   const path = cfg.url || '';
   const isAdminRequest = path.startsWith('/admin/')
     || path.startsWith('/config/admin/')
@@ -48,15 +57,21 @@ api.interceptors.response.use(
         || requestPath.startsWith('/projects/admin')
         || requestPath.startsWith('/schemes/admin')
         || requestPath === '/auth/change-password';
-      const onAdminPage = window.location.pathname.startsWith('/admin')
-        || window.location.pathname.startsWith('/admin-embedded');
-      if (isAdminRequest || onAdminPage) {
-        useAdminStore.getState().logout();
-        useUserStore.getState().logout();
-        window.location.href = `/login?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}`;
-      } else if (useUserStore.getState().token) {
-        useUserStore.getState().logout();
-        window.location.href = `/login?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+      const submitted = error.config && typeof error.config === 'object' ? requestSessions.get(error.config) : undefined;
+      const currentUser = useUserStore.getState().token;
+      const currentAdmin = useAdminStore.getState().token;
+      const currentToken = isAdminRequest ? currentAdmin : currentUser;
+      // A late response from a previous account must not invalidate the account now using the page.
+      if (authorizationMatches(error.config?.headers, currentToken)) {
+        if (isAdminRequest) {
+          useAdminStore.getState().logout();
+          if (submitted && currentUser === submitted.userToken) useUserStore.getState().logout();
+        } else {
+          useUserStore.getState().logout();
+          if (submitted && currentAdmin === submitted.adminToken) useAdminStore.getState().logout();
+        }
+        // UserRoute/AdminRoute own navigation in response to these store changes.
+        // Do not force a browser reload from a transport callback.
       }
     }
     return Promise.reject(error);
@@ -70,7 +85,10 @@ export const login = (username: string, password: string) =>
 export const changeAdminPassword = (oldPassword: string, newPassword: string) =>
   api.post<{ success: true }>('/auth/change-password', { oldPassword, newPassword }).then(r => r.data);
 
+export type AccountRole = 'operator'|'designer'|'reviewer'|'admin';
 export interface UserSession {
+  roles: AccountRole[];
+  userId: string;
   token: string;
   username: string;
   isAdmin: boolean;
@@ -88,6 +106,8 @@ export interface UserPermissions {
 }
 
 export interface CurrentUserProfile {
+  roles: AccountRole[];
+  isAdmin: boolean;
   id: string;
   username: string;
   dailyGenerationQuota: number;
@@ -145,11 +165,12 @@ export type CreationStage = 'requirements' | 'directions' | 'samples' | 'configu
 export interface CreationScheme {
   id: string; projectId: string; platformId: string; name: string; ownerId: string; createdById: string;
   visibility: 'inherit' | 'internal' | 'private'; stage: CreationStage; revision: number;
-  requirements: string; draft: Record<string, any>; createdAt: string; updatedAt: string;
+  managed: boolean; archivedAt: string | null; createdAt: string; updatedAt: string;
 }
 export const getCreationSchemes = (projectId: string) => api.get<{ items: CreationScheme[] }>('/schemes', { params: { projectId } }).then(r => r.data.items);
-export const createCreationScheme = (data: { projectId: string; platformId: string; name: string; visibility?: CreationScheme['visibility']; stage?: CreationStage; requirements?: string; draft?: Record<string, any> }) => api.post<CreationScheme>('/schemes', data).then(r => r.data);
-export const updateCreationScheme = (id: string, data: { name: string; visibility: CreationScheme['visibility']; stage: CreationStage; requirements: string; draft: Record<string, any>; revision: number }) => api.put<CreationScheme>(`/schemes/${encodeURIComponent(id)}`, data).then(r => r.data);
+export const createCreationScheme = (data: { projectId: string; platformId: string; name: string; visibility?: CreationScheme['visibility']; stage?: 'requirements'; requirements?: string; draft?: Record<string, unknown> }) => api.post<CreationScheme>('/schemes', data).then(r => r.data);
+/** Legacy metadata/draft edits only. Managed workspaces use /creation; stage changes are rejected. */
+export const updateCreationScheme = (id: string, data: { name?: string; visibility?: CreationScheme['visibility']; stage?: CreationStage; requirements?: string; draft?: Record<string, unknown>; revision: number }) => api.put<CreationScheme>(`/schemes/${encodeURIComponent(id)}`, data).then(r => r.data);
 
 // ─── Generate ─────────────────────────────────────────────────────────────────
 export interface GeneratePayload {
@@ -731,9 +752,6 @@ export const updateManagedUserPermissions = (id: string, permissions: UserPermis
 
 export const resetManagedUserPassword = (id: string, newPassword: string) =>
   api.post<{ success: true }>(`/admin/users/${id}/reset-password`, { newPassword }).then(r => r.data);
-
-export const deleteManagedUser = (id: string) =>
-  api.delete<{ success: true; username: string; retainedImages: number }>(`/admin/users/${id}`).then(r => r.data);
 
 export const getLogs = (params?: { page?: number; limit?: number }) =>
   api.get('/admin/logs', { params }).then(r => r.data);

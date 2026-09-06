@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { HttpError } from '../utils/httpError';
 
 // Actors must come from verified server authentication, never request body fields.
@@ -27,11 +28,11 @@ export function canReadProject(actor: ProjectActor, project: ProjectAccessRecord
 
 export function canReadScheme(actor: ProjectActor, scheme: SchemeAccessRecord): boolean {
   if (!actor.adminId && !actor.userId) return false;
-  if (actor.adminId || actor.userId === scheme.ownerId) return true;
+  if (actor.adminId) return true;
   // A shared project does not expose a private scheme. Sharing a scheme cannot
-  // expose a private parent project to unrelated users either.
+  // expose a private parent project, even to the scheme's owner.
   return canReadProject(actor, scheme.project)
-    && (scheme.visibility === 'internal' || scheme.visibility === 'inherit');
+    && (actor.userId === scheme.ownerId || scheme.visibility === 'internal' || scheme.visibility === 'inherit');
 }
 
 export function assertProjectAccess(actor: ProjectActor, project: ProjectAccessRecord | null, write = false): void {
@@ -56,17 +57,17 @@ export function assertSchemeAccess(actor: ProjectActor, scheme: SchemeAccessReco
 
 // List filters must use the same policy as detail routes. In particular, lists
 // must not fetch every private record and filter only after pagination.
-export function projectReadFilter(actor: ProjectActor) {
+export function projectReadFilter(actor: ProjectActor): Prisma.ProductProjectWhereInput {
   requireActor(actor);
   return actor.adminId ? {} : { OR: [{ ownerId: actor.userId! }, { visibility: 'internal' }] };
 }
 
-export function schemeReadFilter(actor: ProjectActor) {
+export function schemeReadFilter(actor: ProjectActor): Prisma.CreationSchemeWhereInput {
   requireActor(actor);
   return actor.adminId ? {} : {
-    OR: [
-      { ownerId: actor.userId! },
-      { visibility: { in: ['inherit', 'internal'] }, project: { is: projectReadFilter(actor) } },
+    AND: [
+      { project: { is: projectReadFilter(actor) } },
+      { OR: [{ ownerId: actor.userId! }, { visibility: { in: ['inherit', 'internal'] } }] },
     ],
   };
 }
