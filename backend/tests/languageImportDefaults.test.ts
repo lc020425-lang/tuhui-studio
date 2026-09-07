@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 /** Evaluate only the actual boolean-only default literal. Do not import the router,
  * construct an app/database, call a route, or run any Sub2API/remote operation. */
 function isolatedLanguageImportDefault(context: Record<string, unknown> = {}): unknown {
-  const filename = path.resolve(__dirname, '../src/routes/config.ts');
+  const filename = path.resolve(__dirname, '../src/sub2api/service.ts');
   const source = ts.createSourceFile(filename, readFileSync(filename, 'utf8'), ts.ScriptTarget.ES2020, true, ts.ScriptKind.TS);
   const initializers: ts.Expression[] = [];
   function visit(node: ts.Node) {

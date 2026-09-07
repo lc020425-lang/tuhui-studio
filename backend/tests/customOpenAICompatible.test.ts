@@ -13,7 +13,7 @@ const capabilities = {
 const sourceImage = 'data:image/png;base64,aGVsbG8=';
 const maskImage = 'data:image/png;base64,bWFzaw==';
 
-function mockFetch(body: BodyInit, contentType = 'application/json', status = 200) {
+function mockFetch(body: ConstructorParameters<typeof Response>[0], contentType = 'application/json', status = 200) {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(body, {
     status,
     headers: { 'content-type': contentType },
@@ -221,7 +221,7 @@ describe('Custom OpenAI images Grok base64 request', () => {
 
   it('materializes a Grok URL hosted on the provider itself', async () => {
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: Parameters<typeof fetch>[0]) => {
       const url = String(input);
       if (url.endsWith('/images/edits')) {
         return new Response(JSON.stringify({
@@ -246,7 +246,7 @@ describe('Custom OpenAI images Grok base64 request', () => {
     const throughProxy = vi.spyOn(proxyFetch, 'fetchThroughProxy').mockResolvedValue(
       new Response(png, { status: 200, headers: { 'content-type': 'image/png' } }),
     );
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: Parameters<typeof fetch>[0]) => {
       const url = String(input);
       if (url.endsWith('/images/generations')) {
         return new Response(JSON.stringify({
@@ -268,7 +268,7 @@ describe('Custom OpenAI images Grok base64 request', () => {
   });
 
   it('tells the operator to configure a proxy when a Grok CDN URL times out', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: Parameters<typeof fetch>[0]) => {
       const url = String(input);
       if (url.endsWith('/images/generations')) {
         return new Response(JSON.stringify({
@@ -285,5 +285,35 @@ describe('Custom OpenAI images Grok base64 request', () => {
       prompt: 'a product photo',
     }, credentials)).rejects.toThrow(/请在该渠道配置 HTTP\/SOCKS5 代理后重试/);
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2);
+  });
+});
+
+
+describe('paid image requests never replay an unknown outcome', () => {
+  afterEach(() => vi.useRealTimers());
+  it.each([429, 502, 503, 504])('sends a POST only once after HTTP %s', async status => {
+    vi.useFakeTimers(); mockFetch(JSON.stringify({ error: 'fixture transient response' }), 'application/json', status);
+    const provider = new CustomOpenAICompatibleProvider({ 'fixture-image': { textToImage: true, imageToImage: true, strength: false } }, 'openai-images');
+    const pending = provider.generate({ model: 'fixture-image', prompt: 'Synthetic connectivity check' }, credentials).catch(error => error);
+    await vi.advanceTimersByTimeAsync(20000); expect(await pending).toBeInstanceOf(Error);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+  it('does not replay an aborted image POST and describes its outcome as unknown', async () => {
+    vi.useFakeTimers(); vi.stubGlobal('fetch', vi.fn(async () => { const error = new Error('fixture abort'); error.name = 'AbortError'; throw error; }));
+    const provider = new CustomOpenAICompatibleProvider({ 'fixture-image': { textToImage: true, imageToImage: true, strength: false } }, 'openai-images');
+    const pending = provider.generate({ model: 'fixture-image', prompt: 'Synthetic connectivity check' }, credentials).catch(error => error);
+    await vi.advanceTimersByTimeAsync(20000); const error = await pending; expect(error.message).toContain('结果未知'); expect(fetch).toHaveBeenCalledTimes(1);
+  });
+  it('does not include reflected credentials or raw upstream errors in the user-facing error', async () => {
+    mockFetch(JSON.stringify({ error: 'private upstream detail ' + credentials.apiKey }), 'application/json', 400);
+    const provider = new CustomOpenAICompatibleProvider({ 'fixture-image': { textToImage: true, imageToImage: true, strength: false } }, 'openai-images');
+    const error = await provider.generate({ model: 'fixture-image', prompt: 'Synthetic connectivity check' }, credentials).catch(error => error);
+    expect(error.message).toContain('HTTP 400'); expect(error.message).not.toContain(credentials.apiKey); expect(error.message).not.toContain('private upstream detail');
+  });
+  it('rejects redirects for image generation rather than forwarding the request to another endpoint', async () => {
+    mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=' }] }));
+    const provider = new CustomOpenAICompatibleProvider({ 'fixture-image': { textToImage: true, imageToImage: true, strength: false } }, 'openai-images');
+    await provider.generate({ model: 'fixture-image', prompt: 'Synthetic connectivity check' }, credentials);
+    expect(vi.mocked(fetch).mock.calls[0][1]?.redirect).toBe('error');
   });
 });

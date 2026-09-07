@@ -19,6 +19,7 @@ import {
 } from '../middleware/auth';
 import { withDatabaseRetry } from '../utils/databaseRetry';
 import { setImagesKept } from '../services/imageLifecycle';
+import { verifiedImageSize } from '../services/generationImageSize';
 
 export const generateRouter = Router();
 
@@ -154,6 +155,8 @@ generateRouter.get(
           imageUrl: true,
           error: true,
           diagnostics: true,
+          width: true,
+          height: true,
           duration: true,
           isPublic: true,
           accessToken: true,
@@ -172,10 +175,11 @@ generateRouter.get(
       });
       return;
     }
-    const { isPublic, accessToken, diagnostics, ...status } = image;
+    const { isPublic, accessToken, diagnostics, width, height, ...status } = image;
     res.json({
       ...status,
       ...publicGenerationDiagnostics(diagnostics),
+      imageSize: verifiedImageSize(image),
       imageUrl: imageUrlForAccess(image),
     });
   }),

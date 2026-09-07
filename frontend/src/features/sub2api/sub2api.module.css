@@ -1,0 +1,76 @@
+.editor { display: grid; min-width: 0; gap: 16px; background: transparent; }
+.panel { min-width: 0; padding: 20px; border: 1px solid var(--studio-ui-border); border-radius: 10px; background: var(--studio-ui-surface); }
+.panel h3, .panel h4, .panel p { margin: 0; overflow-wrap: anywhere; }
+.panel h3 { font-size: 16px; font-weight: 600; }
+.panel h4 { font-weight: 600; }
+.panel > * + * { margin-top: 16px; }
+.header { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 12px; }
+.header > div { flex: 1 1 260px; min-width: 0; }
+.header h3 + p { margin-top: 6px; }
+.badge { display: inline-block; padding: 4px 8px; border: 1px solid var(--studio-ui-border); border-radius: 6px; font-size: 12px; }
+.fields, .catalog { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.actions > button { flex: 1 1 160px; }
+.muted { color: var(--studio-ui-muted); font-size: 13px; font-weight: 400; }
+.notice, .warning, .error { padding: 12px; border: 1px solid var(--studio-ui-border); border-radius: 6px; font-size: 13px; overflow-wrap: anywhere; }
+.notice { color: var(--studio-ui-text); background: var(--studio-ui-muted-surface); }
+.warning { color: #744210; background: #fffbeb; }
+.error { color: var(--studio-ui-danger); background: var(--studio-ui-danger-soft); }
+form > .warning { margin-top: 12px; }
+.stack { display: flex; min-width: 0; flex-direction: column; gap: 16px; }
+.candidates { display: flex; max-height: 430px; flex-direction: column; gap: 8px; overflow-y: auto; padding: 3px; }
+.candidate { display: flex; min-width: 0; width: 100%; flex-direction: column; align-items: stretch; gap: 4px; text-align: left; white-space: normal; }
+.candidate[aria-pressed='true'] { border-color: var(--studio-ui-accent); background: var(--studio-ui-accent-soft); }
+.model, .selection code { min-width: 0; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+.selection { padding: 12px; border: 1px solid var(--studio-ui-border); border-radius: 6px; }
+.capabilities { display: flex; min-width: 0; margin: 0; padding: 0; border: 0; flex-direction: column; gap: 8px; }
+.capabilities legend { margin-bottom: 8px; font-weight: 600; }
+.capabilities label { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.capabilities input { flex: 0 0 auto; width: 16px; height: 16px; }
+.capabilities input:focus-visible { outline: 2px solid var(--studio-ui-accent); outline-offset: 2px; }
+.capabilities:disabled { opacity: 0.55; }
+@media (min-width: 640px) {
+  .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .actions > button { flex: 0 1 auto; }
+}
+@media (min-width: 1024px) {
+  .catalog { grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr); }
+}
+
+/* Legacy host styles mark headings and input colors important. Keep the counter-rules
+   inside this editor; the extra local specificity also survives stylesheet load order. */
+.editor[data-studio-ui] .panel {
+  background: var(--studio-ui-surface);
+  color: var(--studio-ui-text);
+}
+.editor[data-studio-ui] .panel :is(h3, h4) { color: var(--studio-ui-text) !important; }
+.editor[data-studio-ui] .panel .muted { color: var(--studio-ui-muted); }
+.editor[data-studio-ui] .panel input:not([type='checkbox']):not([type='radio']):not([type='range']) {
+  background: var(--studio-ui-surface) !important;
+  color: var(--studio-ui-text) !important;
+  border: 1px solid var(--studio-ui-border) !important;
+  box-shadow: none !important;
+}
+.editor[data-studio-ui] .panel input::placeholder {
+  color: var(--studio-ui-muted) !important;
+  opacity: 1;
+}
+.editor[data-studio-ui] .panel input:not([type='checkbox']):not([type='radio']):not([type='range']):focus {
+  border-color: var(--studio-ui-accent) !important;
+  outline: 2px solid var(--studio-ui-accent) !important;
+  outline-offset: 2px;
+  box-shadow: none !important;
+}
+
+/* Invocation metadata stays in the shared light Studio surface, with bounded scroll areas. */
+.bindingGroups { display: grid; min-width: 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px; }
+.providerList { display: grid; gap: 8px; margin: 12px 0 0; padding-left: 20px; }
+.providerList li > span { display: block; overflow-wrap: anywhere; }
+.bindingCandidates { display: grid; min-width: 0; max-height: 430px; gap: 8px; margin: 0; padding: 4px; border: 0; overflow-y: auto; }
+.bindingCandidates legend { margin-bottom: 8px; font-weight: 600; }
+.bindingCandidate { display: flex; align-items: flex-start; min-width: 0; gap: 10px; padding: 12px; border: 1px solid var(--studio-ui-border); border-radius: 6px; }
+.bindingCandidate:has(input:checked) { border-color: var(--studio-ui-accent); background: var(--studio-ui-accent-soft); }
+.bindingCandidate:has(input:disabled) { color: var(--studio-ui-muted); }
+.bindingCandidate input { flex: 0 0 auto; width: 16px; height: 16px; margin-top: 3px; accent-color: var(--studio-ui-accent); }
+.bindingCandidate input:focus-visible { outline: 2px solid var(--studio-ui-accent); outline-offset: 2px; }
+.bindingMetadata { display: grid; min-width: 0; gap: 4px; overflow-wrap: anywhere; }

@@ -133,9 +133,9 @@ describe('正式创作：保存与文字策划', () => {
     await screen.findByRole('heading', { name: '留白主图' });
     respond('post', `/creation/schemes/${schemeId}/direction`, workspace({ revision: 2, stage: 'samples', runs: [run()], selectedDirection: { id: 'selection', runId, directionId, inputRevision: 1, content } }));
     fireEvent.click(screen.getByRole('button', { name: '采用此方向' }));
-    await screen.findByText('持久图片任务尚未接入');
+    await screen.findByRole('heading', { name: '持久图片试样' });
     expect(sent('post', `/creation/schemes/${schemeId}/direction`)[0].body).toEqual({ revision: 1, runId, directionId });
-    expect(screen.queryByRole('button', { name: /生成试样|配置整套|生成整套/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /配置整套|生成整套/ })).not.toBeInTheDocument();
     expect(requests.some(r => /\/generate|\/prompt\/multi-scene/.test(r.url))).toBe(false);
     expect(requests.filter(r => r.method !== 'get').every(r => !('stage' in r.body))).toBe(true);
   });
@@ -203,7 +203,7 @@ describe('正式创作：修订、取消与恢复保护', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '保存并采用此方向' }));
     await waitFor(() => expect(sent('post', `/creation/schemes/${schemeId}/direction`)).toHaveLength(1));
     expect(sent('post', `/creation/schemes/${schemeId}/direction`)[0].body).toEqual({ revision: 1, runId, directionId, edited });
-    await screen.findByText('持久图片任务尚未接入');
+    await screen.findByRole('heading', { name: '持久图片试样' });
   });
 
   it('脏输入切换必须确认，取消保持原稿和焦点；接受后才请求另一个方案', async () => {

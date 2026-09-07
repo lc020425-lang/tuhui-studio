@@ -27,10 +27,9 @@ import {
   resetManagedUserPassword, CustomApiProtocol, LanguageApiProtocol, ModelCapabilities,
   AdminLanguageModelConfig, discoverAdminLanguageModels, getAdminLanguageModel, updateAdminLanguageModel,
   AdminLanguageProviderCatalog, getAdminLanguageProviders, updateAdminLanguageDefault,
-  getSub2ApiSyncConfig, syncSub2ApiModels, importSub2ApiModel,
+  Sub2ApiImportResult,
   getAdminAgentSkills, updateAdminAgentSkills, updateAdminAgentSkill, downloadAdminAgentSkills,
   deleteAdminAgentSkill, importAdminSkillFromUrl,
-  Sub2ApiSyncConfig, Sub2ApiCatalogItem, Sub2ApiModelGroup, ImportSub2ApiModelPayload,
   EcommerceSkill,
   getModelUsageRankings, ModelUsageResponse, ModelUsageRanking, getModelTrends, ModelTrendResponse,
 } from '../api';
@@ -39,9 +38,12 @@ import { useAdminStore, useThemeStore, useUserStore } from '../store';
 import { ThemeModeControl } from '../components/layout/ThemeModeControl';
 import { notifyProviderCatalogUpdated } from '../providerCatalogEvents';
 import { UsageTrendChart } from '../components/admin/UsageTrendChart';
+import { Sub2ApiSyncEditor } from '../features/sub2api/Sub2ApiSyncEditor';
+import { ImageTaskContractEditor } from '../features/samples/ImageTaskContractEditor';
+import { UpdatePanel } from '../features/updates/UpdatePanel';
 
-type Tab = 'members' | 'overview' | 'accounts' | 'providers' | 'prompt-library' | 'logs' | 'agent' | 'settings' | 'product-suite';
-const TAB_IDS: readonly Tab[] = ['overview', 'members', 'accounts', 'providers', 'prompt-library', 'logs', 'agent', 'settings'];
+type Tab = 'updates' | 'members' | 'overview' | 'accounts' | 'providers' | 'prompt-library' | 'logs' | 'agent' | 'settings' | 'product-suite';
+const TAB_IDS: readonly Tab[] = ['updates', 'overview', 'members', 'accounts', 'providers', 'prompt-library', 'logs', 'agent', 'settings'];
 const isTab = (value: string | null): value is Tab => value !== null && TAB_IDS.includes(value as Tab);
 const MAX_PROVIDER_MODELS = 20;
 const LOG_PAGE_SIZE = 20;
@@ -187,10 +189,6 @@ const resolvedApiProtocol = (value: CustomApiProtocol | undefined, group: MediaM
   apiProtocolOptions(group).some(option => option.value === value) ? value! : defaultApiProtocol(group)
 );
 const uniqueModels = (models: string[]) => [...new Set(models)];
-
-function suggestedVideoApiProtocol(model: string): ImportSub2ApiModelPayload['apiProtocol'] {
-  return /grok[-_.]?imagine[-_.]?video/i.test(model) ? 'grok-video' : 'agnes-video';
-}
 
 function modelNameMatchesMediaGroup(model: string, group: MediaModelGroup): boolean {
   const name = model.trim().toLowerCase();
@@ -694,96 +692,6 @@ function ProviderEditor({ initial, mediaGroup, onSave, onDelete }: {
           保存配置
         </button>
       </div>
-    </div>
-  );
-}
-
-function Sub2ApiSyncEditor({ config, syncing, importing, onChange, onSync, onImport }: {
-  config: Sub2ApiSyncConfig;
-  syncing: boolean;
-  importing: boolean;
-  onChange: (patch: Partial<Sub2ApiSyncConfig>) => void;
-  onSync: () => void;
-  onImport: (payload: ImportSub2ApiModelPayload) => void;
-}) {
-  const [showKey, setShowKey] = useState(false);
-  const [search, setSearch] = useState('');
-  const [selectedId, setSelectedId] = useState('');
-  const selected = config.catalog.find(item => item.id === selectedId) || null;
-  const [group, setGroup] = useState<Sub2ApiModelGroup>('language');
-  const [apiProtocol, setApiProtocol] = useState<ImportSub2ApiModelPayload['apiProtocol']>('openai-messages');
-  const [capabilities, setCapabilities] = useState({
-    textToImage: true, imageToImage: false, strength: false,
-    textToVideo: true, imageToVideo: false, keyframes: false,
-  });
-  const filteredCatalog = config.catalog.filter(item => {
-    const query = search.trim().toLowerCase();
-    return !query || item.model.toLowerCase().includes(query) || item.keyName.toLowerCase().includes(query);
-  });
-  const groupLabel: Record<Sub2ApiModelGroup, string> = {
-    language: '语言模型', text: '语言模型', multimodal: '语言模型', image: '绘图模型', video: '视频模型',
-  };
-  const selectBinding = (item: Sub2ApiCatalogItem) => {
-    setSelectedId(item.id);
-    const nextGroup = item.suggestedGroup === 'text' || item.suggestedGroup === 'multimodal' ? 'language' : item.suggestedGroup;
-    setGroup(nextGroup);
-    setApiProtocol(nextGroup === 'image' ? 'openai-images' : nextGroup === 'video' ? suggestedVideoApiProtocol(item.model) : 'openai-messages');
-  };
-  const changeGroup = (nextGroup: Sub2ApiModelGroup) => {
-    const normalized = nextGroup === 'text' || nextGroup === 'multimodal' ? 'language' : nextGroup;
-    setGroup(normalized);
-    setApiProtocol(normalized === 'image' ? 'openai-images' : normalized === 'video' ? suggestedVideoApiProtocol(selected?.model || '') : 'openai-messages');
-  };
-  const importSelected = () => {
-    if (!selected) {
-      toast.error('请先选择一个模型候选');
-      return;
-    }
-    onImport({ bindingId: selected.id, group, apiProtocol, ...capabilities });
-  };
-
-  return (
-    <div className="space-y-4">
-      <section className="card space-y-4 p-5 sm:p-6">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-surface-border/60 pb-4">
-          <div>
-            <h3 className="text-base font-semibold text-white">Sub2API 模型中心</h3>
-            <p className="mt-1 text-xs leading-5" style={{ color: '#a89070' }}>
-              先同步全部候选，再确认模型板块和调用协议后导入。管理 Key 与运行 Key 始终仅在服务端使用。
-            </p>
-          </div>
-          <span className={`rounded-full border px-2.5 py-1 text-[11px] ${config.adminKeyConfigured ? 'border-emerald-500/25 bg-emerald-500/[0.08] text-emerald-300' : 'border-amber-500/25 bg-amber-500/[0.08] text-amber-300'}`}>
-            {config.adminKeyConfigured ? `已配置 · ${config.models.length} 个模型 · ${config.catalog.length} 个候选` : '待配置'}
-          </span>
-        </header>
-        <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_120px]">
-          <div><label className="mb-1.5 block text-xs font-medium" style={{ color: '#dea970' }}>Sub2API Base URL</label><input className="input-field text-sm font-mono" value={config.baseUrl} onChange={event => onChange({ baseUrl: event.target.value })} placeholder="https://api.example.com" autoComplete="url" /></div>
-          <div><label className="mb-1.5 block text-xs font-medium" style={{ color: '#dea970' }}>用户 ID</label><input className="input-field text-sm font-mono" type="number" min={1} step={1} value={config.userId} onChange={event => onChange({ userId: Math.max(1, Number(event.target.value) || 1) })} /></div>
-          <div className="relative sm:col-span-2"><label className="mb-1.5 block text-xs font-medium" style={{ color: '#dea970' }}>管理 Key</label><div className="relative"><input className="input-field pr-10 text-sm font-mono" type={showKey ? 'text' : 'password'} value={config.adminKey} onChange={event => onChange({ adminKey: event.target.value })} placeholder={config.adminKeyConfigured ? '留空使用已加密保存的管理 Key' : '输入 Sub2API 管理 Key'} autoComplete="new-password" data-lpignore="true" data-1p-ignore="true" /><button type="button" onClick={() => setShowKey(value => !value)} className="absolute right-3 top-1/2 -translate-y-1/2" style={{ color: '#dea970' }} aria-label={showKey ? '隐藏管理 Key' : '显示管理 Key'} title={showKey ? '隐藏管理 Key' : '显示管理 Key'}>{showKey ? <EyeOff size={14} /> : <Eye size={14} />}</button></div></div>
-        </div>
-        <div className="flex justify-end border-t border-surface-border/60 pt-4"><button type="button" onClick={onSync} disabled={syncing || importing} className="btn-primary flex min-h-10 items-center gap-2 px-4 text-sm disabled:opacity-60">{syncing ? <RefreshCw size={14} className="animate-spin" /> : <RefreshCw size={14} />}{syncing ? '同步中' : '同步模型目录'}</button></div>
-      </section>
-
-      {config.catalog.length > 0 && <section className="card grid gap-5 p-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(320px,.8fr)] sm:p-6">
-        <div className="min-w-0">
-          <div className="mb-3 flex items-center justify-between gap-3"><h3 className="font-semibold text-white">模型候选</h3><span className="text-xs" style={{ color: '#a89070' }}>{filteredCatalog.length}/{config.catalog.length}</span></div>
-          <input className="input-field mb-3 text-sm" value={search} onChange={event => setSearch(event.target.value)} placeholder="搜索模型或 Key 名称" />
-          <div className="max-h-[430px] space-y-1.5 overflow-y-auto pr-1">
-            {filteredCatalog.map(item => <button key={item.id} type="button" onClick={() => selectBinding(item)} className={`w-full rounded-md border px-3 py-2 text-left transition-colors ${selectedId === item.id ? 'border-[#c9874c]/60 bg-[#c9874c]/10' : 'border-surface-border/55 hover:bg-white/[0.03]'}`}><span className="block break-all font-mono text-xs text-white">{item.model}</span><span className="mt-1 flex flex-wrap gap-2 text-[10px]" style={{ color: '#a89070' }}><span>{item.keyName}</span><span>建议：{groupLabel[item.suggestedGroup]}</span></span></button>)}
-          </div>
-        </div>
-        <div className="min-w-0 border-t border-surface-border/60 pt-5 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
-          <h3 className="font-semibold text-white">导入设置</h3>
-          {!selected ? <p className="mt-4 text-sm" style={{ color: '#a89070' }}>请从左侧选择模型候选。相同模型可能由多个运行 Key 提供，可按 Key 名称分别选择。</p> : <div className="mt-4 space-y-4">
-            <div className="rounded-md border border-surface-border/55 p-3"><span className="block break-all font-mono text-xs text-white">{selected.model}</span><span className="mt-1 block text-[11px]" style={{ color: '#a89070' }}>{selected.keyName}</span></div>
-            <div><label className="mb-1.5 block text-xs" style={{ color: '#dea970' }}>目标板块</label><select className="input-field w-full text-sm" value={group === 'text' || group === 'multimodal' ? 'language' : group} onChange={event => changeGroup(event.target.value as Sub2ApiModelGroup)}>{(['language', 'image', 'video'] as const).map(value => <option key={value} value={value}>{groupLabel[value]}</option>)}</select></div>
-            <div><label className="mb-1.5 block text-xs" style={{ color: '#dea970' }}>调用协议</label><select className="input-field w-full text-sm" value={apiProtocol} onChange={event => setApiProtocol(event.target.value as ImportSub2ApiModelPayload['apiProtocol'])}>{group === 'language' || group === 'text' || group === 'multimodal' ? LANGUAGE_API_PROTOCOL_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>) : group === 'image' ? <><option value="openai-images">OpenAI Images</option><option value="openai-chat">OpenAI Chat 图像</option></> : <><option value="agnes-video">Agnes Video</option><option value="grok-video">Grok Video</option></>}</select></div>
-            {group === 'image' && <div className="space-y-2 text-xs" style={{ color: '#a89070' }}><label className="flex gap-2"><input type="checkbox" checked={capabilities.textToImage} onChange={event => setCapabilities(value => ({ ...value, textToImage: event.target.checked }))} />文生图</label><label className="flex gap-2"><input type="checkbox" checked={capabilities.imageToImage} onChange={event => setCapabilities(value => ({ ...value, imageToImage: event.target.checked, strength: event.target.checked ? value.strength : false }))} />真实图生图</label><label className="flex gap-2"><input type="checkbox" disabled={!capabilities.imageToImage} checked={capabilities.strength} onChange={event => setCapabilities(value => ({ ...value, strength: event.target.checked }))} />强度参数</label></div>}
-            {group === 'video' && <div className="space-y-2 text-xs" style={{ color: '#a89070' }}><label className="flex gap-2"><input type="checkbox" checked={capabilities.textToVideo} onChange={event => setCapabilities(value => ({ ...value, textToVideo: event.target.checked }))} />文生视频</label><label className="flex gap-2"><input type="checkbox" checked={capabilities.imageToVideo} onChange={event => setCapabilities(value => ({ ...value, imageToVideo: event.target.checked, keyframes: event.target.checked ? value.keyframes : false }))} />图生视频</label><label className="flex gap-2"><input type="checkbox" disabled={!capabilities.imageToVideo} checked={capabilities.keyframes} onChange={event => setCapabilities(value => ({ ...value, keyframes: event.target.checked }))} />关键帧</label></div>}
-            <button type="button" onClick={importSelected} disabled={importing || syncing} className="btn-primary flex min-h-10 w-full items-center justify-center gap-2 text-sm disabled:opacity-60">{importing ? <RefreshCw size={14} className="animate-spin" /> : <Plus size={14} />}{importing ? '导入中' : `添加到${groupLabel[group]}`}</button>
-          </div>}
-        </div>
-      </section>}
     </div>
   );
 }
@@ -1645,11 +1553,6 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
   const [languageProviderDraft, setLanguageProviderDraft] = useState<ProviderRow | null>(null);
   const [savingLanguageDefault, setSavingLanguageDefault] = useState(false);
   const [savingLanguageGroup, setSavingLanguageGroup] = useState(false);
-  const [sub2ApiConfig, setSub2ApiConfig] = useState<Sub2ApiSyncConfig>({
-    baseUrl: '', adminKey: '', adminKeyConfigured: false, userId: 1, models: [], catalog: [],
-  });
-  const [syncingSub2Api, setSyncingSub2Api] = useState(false);
-  const [importingSub2Api, setImportingSub2Api] = useState(false);
   const [promptSources, setPromptSources] = useState<PromptLibrarySourceConfig[]>([]);
   const [promptSourceStatuses, setPromptSourceStatuses] = useState<PromptLibrarySourceStatus[]>([]);
   const [promptFetchProxy, setPromptFetchProxy] = useState<PromptLibraryFetchProxyConfig>({ enabled: false, prefix: 'https://ghfast.top/' });
@@ -1795,19 +1698,17 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
         await loadLogs(1);
         return;
       } else if (t === 'providers') {
-        const [providerData, configData, languageConfig, languageProviders, sub2Api] = await Promise.all([
+        const [providerData, configData, languageConfig, languageProviders] = await Promise.all([
           getAdminProviders(),
           getSiteConfig(),
           getAdminLanguageModel('language'),
           getAdminLanguageProviders(),
-          getSub2ApiSyncConfig(),
         ]);
         if (requestVersion !== tabRequestVersion.current) return;
         setProviders(providerData);
         setSiteConf(configData);
         setLanguageModel({ ...languageConfig, apiProtocol: languageConfig.apiProtocol || 'openai-messages', protocols: languageConfig.protocols || {} });
         setLanguageCatalog(languageProviders);
-        setSub2ApiConfig(sub2Api);
       } else if (t === 'prompt-library') {
         const configured = await getAdminPromptLibrarySources();
         if (requestVersion !== tabRequestVersion.current) return;
@@ -2095,55 +1996,17 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
     }
   };
 
-  const handleSyncSub2Api = async () => {
-    if (!sub2ApiConfig.baseUrl.trim()) {
-      toast.error('请填写 Sub2API Base URL');
-      return;
-    }
-    if (!sub2ApiConfig.adminKey.trim() && !sub2ApiConfig.adminKeyConfigured) {
-      toast.error('请填写 Sub2API 管理 Key');
-      return;
-    }
-    setSyncingSub2Api(true);
-    try {
-      const result = await syncSub2ApiModels({
-        baseUrl: sub2ApiConfig.baseUrl.trim(),
-        apiKey: sub2ApiConfig.adminKey,
-        userId: sub2ApiConfig.userId,
-      });
-      const refreshedSub2Api = await getSub2ApiSyncConfig();
-      setSub2ApiConfig(refreshedSub2Api);
-      const warning = result.failedKeyCount > 0 ? `，${result.failedKeyCount} 个 Key 拉取失败` : '';
-      toast.success(`已从 ${result.activeKeyCount} 个启用 Key 同步 ${result.models.length} 个模型、${result.catalog.length} 个候选${warning}`);
-      if (result.warnings.length > 0) console.warn('Sub2API model sync warnings', result.warnings);
-    } catch (error: unknown) {
-      const responseData = axios.isAxiosError(error) ? error.response?.data as { error?: unknown } | undefined : undefined;
-      toast.error(typeof responseData?.error === 'string' ? responseData.error : 'Sub2API 模型同步失败');
-    } finally {
-      setSyncingSub2Api(false);
-    }
-  };
-
-  const handleImportSub2ApiModel = async (payload: ImportSub2ApiModelPayload) => {
-    setImportingSub2Api(true);
-    try {
-      const result = await importSub2ApiModel(payload);
-      if (result.group === 'language' || result.group === 'text' || result.group === 'multimodal') {
-        const [refreshed, catalog] = await Promise.all([getAdminLanguageModel('language'), getAdminLanguageProviders()]);
-        setLanguageModel({ ...refreshed, apiProtocol: refreshed.apiProtocol || 'openai-messages', protocols: refreshed.protocols || {} });
-        setLanguageCatalog(catalog);
-      } else {
-        setProviders(await getAdminProviders());
-      }
-      const labels: Record<Sub2ApiModelGroup, string> = {
-        language: '语言模型', text: '语言模型', multimodal: '语言模型', image: '绘图模型', video: '视频模型',
-      };
-      toast.success(`${result.model} 已添加到${labels[result.group]}`);
-    } catch (error: unknown) {
-      const responseData = axios.isAxiosError(error) ? error.response?.data as { error?: unknown } | undefined : undefined;
-      toast.error(typeof responseData?.error === 'string' ? responseData.error : 'Sub2API 模型导入失败');
-    } finally {
-      setImportingSub2Api(false);
+  const handleSub2ApiImported = async (result: Sub2ApiImportResult, isCurrent: () => boolean) => {
+    // The editor owns this request scope; never update another tab/account from a late refresh.
+    if (!isCurrent()) return;
+    if (result.group === 'language' || result.group === 'text' || result.group === 'multimodal') {
+      const [refreshed, catalog] = await Promise.all([getAdminLanguageModel('language'), getAdminLanguageProviders()]);
+      if (!isCurrent()) return;
+      setLanguageModel({ ...refreshed, apiProtocol: refreshed.apiProtocol || 'openai-messages', protocols: refreshed.protocols || {} });
+      setLanguageCatalog(catalog);
+    } else {
+      const refreshed = await getAdminProviders();
+      if (isCurrent()) setProviders(refreshed);
     }
   };
 
@@ -2358,6 +2221,7 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
     { id: 'logs',      label: '生成日志',  icon: Image },
     { id: 'agent',      label: 'Agent 与 Skill', icon: PanelsTopLeft },
     { id: 'settings',  label: '站点设置',  icon: Settings },
+    { id: 'updates',   label: '版本更新',  icon: Download },
   ];
 
   if(tab==='members') return <MemberAdminPage standalone={!embedded} onBack={()=>setTab('overview')} />;
@@ -2428,10 +2292,11 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
               <h1 className="admin-embedded-title">{navItems.find(item => item.id === tab)?.label || '管理后台'}</h1>
               <p className="admin-embedded-description">统一管理模型、用户、提示词库和电商视觉配置</p>
             </div>
-            <span className="admin-embedded-status"><span />系统运行正常</span>
+            {tab !== 'updates' && <span className="admin-embedded-status"><span />系统运行正常</span>}
           </header>
         )}
-        {loading && tab !== 'accounts' && (
+        {tab === 'updates' && <UpdatePanel />}
+        {loading && tab !== 'accounts' && tab !== 'updates' && (
           <div className="flex justify-center py-20">
             <RefreshCw size={32} className="animate-spin" style={{ color: '#c9874c' }} />
           </div>
@@ -2738,14 +2603,7 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
             </div>
 
             {apiModelGroup === 'sub2api' && (
-              <Sub2ApiSyncEditor
-                config={sub2ApiConfig}
-                syncing={syncingSub2Api}
-                importing={importingSub2Api}
-                onChange={patch => setSub2ApiConfig(current => ({ ...current, ...patch }))}
-                onSync={() => void handleSyncSub2Api()}
-                onImport={payload => void handleImportSub2ApiModel(payload)}
-              />
+              <Sub2ApiSyncEditor onImported={handleSub2ApiImported} />
             )}
 
             {apiModelGroup === 'language' && <div className="space-y-4">
@@ -2766,6 +2624,7 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
             </div>}
 
             {isGenerationGroup && <>
+            {apiModelGroup === 'image' && <ImageTaskContractEditor deferRead />}
             <div className="flex flex-wrap justify-end gap-2">
               <button
                 type="button"

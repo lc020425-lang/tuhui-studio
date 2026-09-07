@@ -42,13 +42,14 @@ import { PromptLibraryDialog } from '../components/workspace/PromptLibraryDialog
 import { subscribeProviderCatalogUpdates } from '../providerCatalogEvents';
 import { usePreviewImageZoom } from '../hooks/usePreviewImageZoom';
 import { AppleHelloOverlay } from '../components/auth/AppleHelloOverlay';
+import { GenerationResultSize, projectGeneratedImageSize } from '../features/generation/GenerationResultSize';
 
 const SIZES = [
   { label: '1024×1024', w: 1024, h: 1024 },
   { label: '2048×2048', w: 2048, h: 2048 },
   { label: '4096×4096', w: 4096, h: 4096 },
-  { label: '16:9', w: 1792, h: 1024 },
-  { label: '9:16', w: 1024, h: 1792 },
+  { label: '1792×1024（7:4）', w: 1792, h: 1024 },
+  { label: '1024×1792（4:7）', w: 1024, h: 1792 },
 ];
 
 const MAX_IMG2IMG_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -329,7 +330,10 @@ export function WorkspacePage() {
           if (!current()) return;
           failures = 0;
           if (st.status === 'completed' && st.imageUrl) {
-            updateTaskResult(task.id, result.id, { imageUrl: st.imageUrl, status: 'completed', error: undefined });
+            updateTaskResult(task.id, result.id, {
+              imageUrl: st.imageUrl, status: 'completed', error: undefined,
+              imageSize: projectGeneratedImageSize(st.imageSize),
+            });
             pushHistory({ id: result.id, imageUrl: st.imageUrl, prompt: result.scenePrompt || task.params.prompt, createdAt: new Date().toISOString() });
           } else if (st.status === 'failed') {
             updateTaskResult(task.id, result.id, { status: 'failed', error: st.error || '生成失败' });
@@ -595,6 +599,7 @@ export function WorkspacePage() {
                         <button onClick={() => setPreviewResult(result)} className="block w-full"><img src={result.imageUrl} className="max-h-[520px] w-full object-contain" /></button>
                       )
                     )}
+                    {result.status === 'completed' && <GenerationResultSize imageSize={result.imageSize} />}
                     {(result.scenePrompt || params.prompt) && (
                       <div className="space-y-1 border-t px-3 py-2">
                         {result.sceneGoal && <div className="text-[10px] text-[var(--theme-text-faint)]">{result.sceneGoal}</div>}

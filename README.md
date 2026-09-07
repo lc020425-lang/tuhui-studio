@@ -1,5 +1,49 @@
 # AI 产品图创作平台 — 本地重构中
 
+## 命令部署：源码入口与未来 Release bundle
+
+**尚无首个正式 Release，也没有已发布正式镜像/安装 URL 的承诺。** 当前交付目标是 `codex/command-deployment` 开发分支；只有维护者确认并推送后才能按下列分支命令取得源码。发布版本 tag、镜像和真实服务器安装仍需单独确认，源码推送不是生产上线。
+
+### 源码入口（维护者推送该分支后）
+
+```bash
+git clone --branch codex/command-deployment --single-branch https://github.com/lc020425-lang/ai-drawing-platform.git
+cd ai-drawing-platform
+bash deploy.sh --help
+# 在已确认的 Linux 目标上检查已有 Docker/Compose/Bash；不安装系统软件
+sudo bash deploy.sh doctor
+```
+
+服务器运行部署命令只需 Linux/amd64 的 **Bash、已有的 rootful 本机 Docker 和 Compose**，不需要宿主机 Node/npm。Git clone 可在工作机完成后复制入口和 `deploy/` 到服务器。私有仓库使用本机安全 Git 认证，不把令牌放进 URL。已有 root 会话可省略示例中的 `sudo`。
+
+### 将来的正式发布包（首次 Release 后才可使用）
+
+从**同一个已确认的稳定 Release**取得 `ai-drawing-platform-deploy.tar.gz`、`release-manifest.json`、`SHA256SUMS`，放进全新项目专属暂存目录；现在不要猜测下载地址。可先在工作机完成校验/解包再复制到服务器：
+
+```bash
+sha256sum --check SHA256SUMS &&
+  tar -xzf ai-drawing-platform-deploy.tar.gz
+bash deploy.sh --help
+sudo bash deploy.sh doctor
+
+# 只有真实清单及固定摘要镜像可用后，才在已确认目标上首次安装
+# /opt/ai-drawing-platform 需预先建立，app 目录必须不存在
+sudo bash deploy.sh install --dir /opt/ai-drawing-platform/app --port 3001 \
+  --repo lc020425-lang/ai-drawing-platform --manifest "$PWD/release-manifest.json"
+```
+
+上面无认证的安装例子仅适用于可公开读取的 Release/镜像，**不是当前镜像公开的声明**。私有镜像需先用 `docker --config "$HOME/.config/ai-drawing-platform/registry" login ghcr.io` 在专用目录登录，再给 `install` 显式传 `--registry-config DIR`；私有 Release 的安装及后续更新还需 `--github-token-file FILE`。秘密只能由你在本机私下写入 `0600` 文件，**不要发送到聊天、命令参数或 Git**，不读取全局 Docker 凭证。
+
+默认入口 **`127.0.0.1:3001`**，目录 `/opt/ai-drawing-platform/app`。`--url ORIGIN` 仅指定已配置反向代理的访问 origin，不开启公网端口。安装依次选择 `--manifest FILE`、bundle 同目录清单、`--repo OWNER/REPO` 的稳定 Release；首个 Release 不存在时应明确失败，不创建应用数据库或声称安装成功。已有目录一律拒绝覆盖。
+
+安装后可用 `status`、`check`、`update`、`logs`、`rollback`；例如先查看状态：
+
+```bash
+sudo bash /opt/ai-drawing-platform/app/deploy.sh status --dir /opt/ai-drawing-platform/app
+```
+
+更新/回滚先显示确切版本并确认，已获批的非交互操作可加 `--yes`；不会重装数据库或自动升级更新器自身。完整可复制命令、私有认证及所有参数见 **[命令式部署指南](docs/release/command-deployment.md)**。原有[低层部署/更新说明](docs/release/docker-updates.md)与下文历史参考继续保留。
+
 **不是完整重构完成或生产发布声明。** 当前落地了可重复的本地验证基础、新壳层与部分 UI 基础、图片隐私/保留保护，以及正式素材的上传、版本、权限和管理。此次继续实现了统一身份、邀请/停用/明确交接、个人 Skill 与手工偏好。正式需求/素材/Skill与文字策划、方向选择已接通；图片试样、整套持久任务、审核导出等仍未完成。
 
 最新交付与验证：`docs/refactor/02-authoritative-planning-delivery.md`。身份与技能记录见01文档。成员/邀请/交接入口 `/admin-embedded?tab=members`，个人技能入口 `/skills`。
@@ -63,3 +107,7 @@ npm.cmd run build
 ## 正式创作入口
 
 `/create` 可建立私有SKU、选择平台和方案、保存需求/产品事实、选择正式素材版本与个人Skill。没有支持看图的规划模型时可以先保存，不能请求文字策划。规划与采用方向受服务端修订/权限控制；历史结果和输入快照保留。持久图片任务尚未接入，不显示假试样或整套结果。
+
+## GitHub / Docker 版本更新
+
+新的独立更新器、首次安装和兼容回滚流程见 [部署与更新说明](docs/release/docker-updates.md)，本轮实际验证范围见 [交付记录](docs/refactor/08-release-updates.md)。生产更新为短暂停机的镜像替换，不是 Vite HMR；发布前需完成 Docker 和服务器验收，不要覆盖已有数据库或上传真实秘密。

@@ -1,4 +1,3 @@
-import { randomInt } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
@@ -36,6 +35,7 @@ import {
 import { localDayBounds, releaseGenerationSlot, reserveGenerationSlot } from './generationQuota';
 
 import { trackMaintenanceWork } from './maintenance';
+import { measuredImageSize } from './generationImageSize';
 
 const activeGenerations = new Map<string, Promise<void>>();
 const STALE_GENERATION_AGE_MS = 2 * 60 * 60 * 1000;
@@ -71,9 +71,10 @@ export interface GenerateImageRequest extends GenerateOptions {
   seed?: number;
 }
 
-function resolveGenerationSeed(seed?: number): number {
-  if (Number.isInteger(seed) && seed! >= 0 && seed! <= 2_147_483_647) return seed!;
-  return randomInt(0, 2_147_483_648);
+function resolveGenerationSeed(seed?: number): number | undefined {
+  if (seed === undefined) return undefined;
+  if (Number.isInteger(seed) && seed >= 0 && seed <= 2_147_483_647) return seed;
+  throw new HttpError(400, 'seed 必须是 0–2147483647 的整数；未填写时不会发送。');
 }
 
 export interface GenerateImageResponse {
@@ -176,6 +177,7 @@ async function runGeneration(
       return;
     }
     stored = await storage.save(id, result, { width: request.width, height: request.height });
+    const imageSize = measuredImageSize(request, stored);
 
     await withSerializedDatabaseWrite('Persist completed generation', () => (
       prisma.$transaction(async tx => {
@@ -186,7 +188,8 @@ async function runGeneration(
             imageUrl: stored!.imageUrl,
             thumbnailUrl: stored!.thumbnailUrl,
             duration: result.duration,
-            diagnostics: JSON.stringify(result.diagnostics || {}),
+            ...(imageSize ? { width: imageSize.actualWidth, height: imageSize.actualHeight } : {}),
+            diagnostics: JSON.stringify({ ...(result.diagnostics || {}), image_size: imageSize }),
           },
         });
         if (!changed.count) throw new Error('Generation ended before its result could be saved');
@@ -284,6 +287,7 @@ export async function generateImage(
   userId: string,
 ): Promise<GenerateImageResponse> {
   // ─── 前置校验（同步，快速失败）──────────────────────────────────────────────
+  const seed = resolveGenerationSeed(request.seed);
   const providerName = normalizeProviderName(request.provider);
   if (!isSupportedProvider(providerName) && !isCustomProviderName(providerName)) {
     throw new HttpError(400, 'Unsupported AI provider');
@@ -345,7 +349,7 @@ export async function generateImage(
   logger.info(`Generation queued [${providerName}] id=${id} mode=${request.sourceImage ? 'img2img' : 'txt2img'}`);
   const task = trackMaintenanceWork(() => runGeneration(
     id,
-    { ...request, provider: providerName, model: configuredModel, seed: resolveGenerationSeed(request.seed) },
+    { ...request, provider: providerName, model: configuredModel, seed },
     providerName,
     provider,
     apiKey,

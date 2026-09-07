@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
 import type { UserPermissions, AccountRole } from '../api';
+import type { GeneratedImageSize } from '../features/generation/GenerationResultSize';
 
 export function getUserScopedStorageKey(baseName: string, userId: string | null): string | null {
   const owner = userId?.trim();
@@ -223,6 +224,7 @@ export interface GenerateResult {
   scene?: string;
   sceneGoal?: string;
   scenePrompt?: string;
+  imageSize?: GeneratedImageSize | null;
 }
 
 export type GenerateTaskStatus = 'draft' | 'generating' | 'completed' | 'partial' | 'failed';

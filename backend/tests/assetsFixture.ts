@@ -4,7 +4,7 @@ import { allocateDatabaseFixture, DatabaseFixture, migrateDatabaseFixture } from
 const foundation = '20260906000000_add_asset_foundation';
 export type AssetsFixture = DatabaseFixture;
 export function allocateAssetsFixture(includeFoundation = true): AssetsFixture {
-  return allocateDatabaseFixture({ excludeMigrations: includeFoundation ? [] : [foundation] });
+  return allocateDatabaseFixture({ excludeMigrations: includeFoundation ? [] : [foundation, '20260906233000_generated_asset_limits'] });
 }
 export function migrateAssetsFixture(fixture: AssetsFixture, addFoundation = false) {
   migrateDatabaseFixture(fixture, addFoundation ? [foundation] : []);

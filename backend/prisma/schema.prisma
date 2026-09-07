@@ -54,8 +54,11 @@ model User {
   createdSkills        PersonalSkill[] @relation("SkillCreator")
   authoredSkillVersions SkillVersion[]
   preferences          PersonalPreference[]
+  imageJobBatches ImageJobBatch[]
+  imageJobTurns ImageJobTurn[]
   creationPlanningRuns CreationPlanningRun[]
   creationChoices      CreationDirectionChoice[]
+  sampleChoices CreationSampleChoice[]
   legacyAdminIdentity  LegacyAdminIdentity?
   invitationsCreated   MemberInvitation[] @relation("InvitationCreator")
   invitationsAccepted  MemberInvitation[] @relation("InvitationMember")
@@ -363,6 +366,9 @@ model AssetVersion {
   createdAt   DateTime @default(now())
   asset       Asset @relation(fields: [assetId], references: [id], onDelete: Restrict)
   createdBy   User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  imageJobResults ImageJob[]
+  storedJobResult ImageJobStoredResult?
+  sampleChoices CreationSampleChoice[]
   references  AssetReference[]
 
   @@unique([assetId, number])
@@ -494,6 +500,9 @@ model CreationWorkspace {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   scheme CreationScheme @relation(fields:[schemeId],references:[id],onDelete:Restrict)
+  imageJobBatches ImageJobBatch[]
+  sampleChoices CreationSampleChoice[]
+  sampleCursor CreationSampleCursor?
   runs CreationPlanningRun[]
   choices CreationDirectionChoice[]
 }
@@ -536,5 +545,109 @@ model CreationDirectionChoice {
   workspace CreationWorkspace @relation(fields:[schemeId],references:[schemeId],onDelete:Restrict)
   run CreationPlanningRun @relation(fields:[runId],references:[id],onDelete:Restrict)
   creator User @relation(fields:[createdById],references:[id],onDelete:Restrict)
+  imageJobBatches ImageJobBatch[]
+  sampleChoices CreationSampleChoice[]
   @@index([schemeId,createdAt])
+}
+
+// Internal durable execution foundation; no public submission route is enabled yet.
+model ImageJobBatch {
+  id String @id @default(uuid())
+  schemeId String
+  inputRevision Int
+  directionChoiceId String
+  createdById String
+  sessionVersion Int
+  requestKey String
+  requestFingerprint String
+  inputSnapshot String
+  createdAt DateTime @default(now())
+  workspace CreationWorkspace @relation(fields:[schemeId],references:[schemeId],onDelete:Restrict)
+  direction CreationDirectionChoice @relation(fields:[directionChoiceId],references:[id],onDelete:Restrict)
+  creator User @relation(fields:[createdById],references:[id],onDelete:Restrict)
+  jobs ImageJob[]
+  @@unique([schemeId,createdById,requestKey])
+  @@index([schemeId,createdAt])
+}
+model ImageJob {
+  id String @id @default(uuid())
+  batchId String
+  ownerId String
+  ordinal Int
+  provider String
+  descriptor String
+  status String @default("queued")
+  holdsModelSlot Boolean @default(false)
+  modelAttempts Int @default(0)
+  storageAttempts Int @default(0)
+  leaseToken String?
+  leaseExpiresAt DateTime?
+  modelStartedAt DateTime?
+  notBefore DateTime
+  stagingReceipt String?
+  resultAssetVersionId String?
+  errorCode String?
+  createdAt DateTime @default(now())
+  finishedAt DateTime?
+  batch ImageJobBatch @relation(fields:[batchId],references:[id],onDelete:Restrict)
+  storedResult ImageJobStoredResult?
+  sampleChoices CreationSampleChoice[]
+  resultVersion AssetVersion? @relation(fields:[resultAssetVersionId],references:[id],onDelete:Restrict)
+  @@unique([batchId,ordinal])
+  @@index([status,notBefore,createdAt])
+  @@index([holdsModelSlot,provider,ownerId])
+  @@index([status,leaseExpiresAt])
+}
+model ImageQueuePolicy {
+  id String @id
+  globalLimit Int @default(3)
+  providerLimit Int @default(2)
+  userLimit Int @default(1)
+  storageLimit Int @default(2)
+  leaseMs Int @default(120000)
+  maxStorageAttempts Int @default(3)
+  dispatchSequence Int @default(0)
+}
+model ImageProviderCapacity {
+  provider String @id
+  limit Int
+}
+model ImageJobTurn {
+  ownerId String @id
+  sequence Int @default(0)
+  owner User @relation(fields:[ownerId],references:[id],onDelete:Restrict)
+}
+
+model ImageJobStoredResult {
+  jobId String @id
+  assetVersionId String @unique
+  receiptKey String
+  checksum String
+  createdAt DateTime @default(now())
+  job ImageJob @relation(fields:[jobId],references:[id],onDelete:Restrict)
+  version AssetVersion @relation(fields:[assetVersionId],references:[id],onDelete:Restrict)
+}
+model CreationSampleChoice {
+  id String @id @default(uuid())
+  schemeId String
+  jobId String
+  assetVersionId String
+  inputRevision Int
+  directionChoiceId String
+  createdById String
+  createdAt DateTime @default(now())
+  workspace CreationWorkspace @relation(fields:[schemeId],references:[schemeId],onDelete:Restrict)
+  job ImageJob @relation(fields:[jobId],references:[id],onDelete:Restrict)
+  version AssetVersion @relation(fields:[assetVersionId],references:[id],onDelete:Restrict)
+  direction CreationDirectionChoice @relation(fields:[directionChoiceId],references:[id],onDelete:Restrict)
+  creator User @relation(fields:[createdById],references:[id],onDelete:Restrict)
+  cursor CreationSampleCursor?
+  @@index([schemeId,createdAt])
+}
+model CreationSampleCursor {
+  schemeId String @id
+  choiceId String @unique
+  updatedAt DateTime @updatedAt
+  workspace CreationWorkspace @relation(fields:[schemeId],references:[schemeId],onDelete:Restrict)
+  choice CreationSampleChoice @relation(fields:[choiceId],references:[id],onDelete:Restrict)
 }

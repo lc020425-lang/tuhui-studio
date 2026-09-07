@@ -30,6 +30,92 @@ function Assert-OwnedProcess($Entry) {
     return $current
 }
 
+function ConvertTo-NativePathArgument([string]$Path) {
+    # All arguments are fixed project file paths, not shell fragments. Reject the
+    # characters and trailing separators that could break a quoted Windows argv.
+    if ([string]::IsNullOrWhiteSpace($Path) -or $Path -match '["\x00-\x1f]' -or
+        $Path.EndsWith('\') -or $Path.EndsWith('/') -or
+        -not [IO.Path]::IsPathRooted($Path) -or [IO.Path]::GetFullPath($Path) -ne $Path) {
+        throw 'Expected an absolute, safely quotable local file path'
+    }
+    return '"' + $Path + '"'
+}
+
+function Start-LocalServiceProcess {
+    param(
+        [ValidateSet('backend', 'frontend')][string]$Name,
+        [string]$Stdout,
+        [string]$Stderr
+    )
+    $commandLine = @(
+        (ConvertTo-NativePathArgument $Node)
+        (ConvertTo-NativePathArgument $Launcher)
+        $Name
+        (ConvertTo-NativePathArgument $Stdout)
+        (ConvertTo-NativePathArgument $Stderr)
+    ) -join ' '
+    try {
+        $currentUserSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        if (-not $currentUserSid) { throw 'Could not determine the current user SID' }
+        # The WMI provider, rather than the terminal/tool host, creates the node
+        # launcher. CREATE_BREAKAWAY_FROM_JOB (0x01000000) | CREATE_NO_WINDOW
+        # (0x08000000) avoids a terminal-owned job and a visible console. Node owns
+        # the log sinks; no PowerShell redirection reader must survive this call.
+        $startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{
+            ShowWindow = [uint16]0
+            CreateFlags = [uint32]0x09000000
+        } -ErrorAction Stop
+        $result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+            CommandLine = $commandLine
+            CurrentDirectory = $Root
+            ProcessStartupInformation = $startup
+        } -ErrorAction Stop
+    } catch {
+        throw "CIM launch of local $Name failed; no shell fallback was attempted. $($_.Exception.Message)"
+    }
+    if ($null -eq $result -or $null -eq $result.ReturnValue) {
+        throw "CIM launch of local $Name failed: missing ReturnValue; no shell fallback was attempted."
+    }
+    if ($result.ReturnValue -ne 0) {
+        throw "CIM launch of local $Name failed (ReturnValue=$($result.ReturnValue)); no shell fallback was attempted."
+    }
+    [uint32]$processId = 0
+    if (-not [uint32]::TryParse([string]$result.ProcessId, [ref]$processId) -or $processId -eq 0) {
+        throw "CIM launch of local $Name returned an invalid ProcessId; no shell fallback was attempted."
+    }
+    try {
+        $createdProcess = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $processId" -ErrorAction Stop
+        if (-not $createdProcess -or $createdProcess.CreationDate -isnot [DateTime]) {
+            throw 'The launcher exited or its creation timestamp is unavailable'
+        }
+        if ($createdProcess.ProcessId -ne $processId -or $createdProcess.Name -ne 'node.exe' -or
+            $createdProcess.CommandLine -cne $commandLine) {
+            throw 'The returned PID does not match the requested launcher command'
+        }
+        $owner = Invoke-CimMethod -InputObject $createdProcess -MethodName GetOwnerSid -ErrorAction Stop
+        if ($null -eq $owner -or $null -eq $owner.ReturnValue -or $owner.ReturnValue -ne 0 -or $owner.Sid -ne $currentUserSid) {
+            throw 'Could not verify that the launcher belongs to the current user'
+        }
+        $entry = [pscustomobject]@{
+            Name = $Name
+            ProcessId = $processId
+            StartedAtUtc = $createdProcess.CreationDate.ToUniversalTime().ToString('o')
+            Stdout = $Stdout
+            Stderr = $Stderr
+        }
+        # Recheck after the owner lookup, using the same guard as Status/Stop.
+        # Do not journal a disappeared or reused PID, even within its tolerance.
+        $verified = Assert-OwnedProcess $entry
+        if (-not $verified -or $verified.CreationDate -ne $createdProcess.CreationDate -or
+            $verified.CommandLine -cne $commandLine) {
+            throw 'The launcher identity changed before it could be recorded'
+        }
+        return $entry
+    } catch {
+        throw "CIM launch of local $Name (PID $processId) could not be verified. No unverified process was stopped or recorded; inspect retained logs before retrying. $($_.Exception.Message)"
+    }
+}
+
 if ($Action -eq 'Stop') {
     if (-not (Test-Path -LiteralPath $StatePath)) { Write-Output 'No recorded local services.'; return }
     $state = Get-Content -LiteralPath $StatePath -Raw | ConvertFrom-Json
@@ -67,7 +153,7 @@ if (Test-Path -LiteralPath $StatePath) {
 }
 $occupied = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -in $ports })
 if ($occupied.Count) { throw 'A configured port is occupied; no process was stopped or changed' }
-$Node = (Get-Command node.exe).Source
+$Node = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $logs = Join-Path $Root '.local\logs'
 New-Item -ItemType Directory -Path $logs -Force | Out-Null
@@ -75,8 +161,7 @@ $services = @()
 foreach ($name in @('backend', 'frontend')) {
     $stdout = Join-Path $logs "$name-$stamp.stdout.log"
     $stderr = Join-Path $logs "$name-$stamp.stderr.log"
-    $process = Start-Process -FilePath $Node -ArgumentList @('"' + $Launcher + '"', $name, '"' + $stdout + '"', '"' + $stderr + '"') -WorkingDirectory $Root -WindowStyle Hidden -PassThru
-    $services += [pscustomobject]@{ Name = $name; ProcessId = $process.Id; StartedAtUtc = $process.StartTime.ToUniversalTime().ToString('o'); Stdout = $stdout; Stderr = $stderr }
+    $services += Start-LocalServiceProcess -Name $name -Stdout $stdout -Stderr $stderr
     [pscustomobject]@{ Root = $Root; Services = $services } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $StatePath -Encoding UTF8
 }
 $ready = $false

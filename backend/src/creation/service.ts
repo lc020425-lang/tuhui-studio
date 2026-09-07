@@ -1,6 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {CreationPlanningRun,CreationWorkspace,Prisma,PrismaClient} from '@prisma/client';
 import {HttpError} from '../utils/httpError';
+import {samplesSchemaReady} from '../samples/schema';
 import {IdentityActor,objectFields} from '../identity/types';
 import {identityWrite,requireCurrentAccount} from '../identity/transaction';
 import {canReadScheme} from '../services/projectAccess';
@@ -50,7 +51,7 @@ export function createCreationService(db:PrismaClient,adapter:PlanningAdapter,op
   const checked=await inspect(tx,ctx);const {scheme,workspace}=ctx;
   const rows=workspace?await tx.creationPlanningRun.findMany({where:{schemeId:scheme.id},orderBy:[{createdAt:'desc'},{id:'desc'}],take:6}):[];
   const choice=workspace?.selectedDirectionId?await tx.creationDirectionChoice.findFirst({where:{id:workspace.selectedDirectionId,schemeId:scheme.id,inputRevision:workspace.inputRevision}}):null;
-  return {scheme:{id:scheme.id,name:scheme.name,projectId:scheme.projectId,platformId:scheme.platformId,visibility:scheme.visibility as WorkspaceView['scheme']['visibility'],ownerId:scheme.ownerId,createdById:scheme.createdById},managed:Boolean(workspace),legacyDraftPresent:legacyPresent(scheme),revision:workspace?.revision||0,inputRevision:workspace?.inputRevision||0,stage:checked.warnings.length?'requirements':workspace?.stage as WorkspaceView['stage']||'requirements',inputs:checked.values?.values||emptyInputs(scheme),references:checked.materials,skill:checked.skill,dependencyWarnings:checked.warnings,selectedDirection:choice&&!checked.warnings.length?{id:choice.id,runId:choice.runId,directionId:choice.directionId,inputRevision:choice.inputRevision,content:JSON.parse(choice.content)}:null,runs:rows.slice(0,5).map(run=>runView(run,workspace?.inputRevision||0,checked.warnings.length>0)),runsHasMore:rows.length>5,nextPhaseAvailable:false};
+  return {scheme:{id:scheme.id,name:scheme.name,projectId:scheme.projectId,platformId:scheme.platformId,visibility:scheme.visibility as WorkspaceView['scheme']['visibility'],ownerId:scheme.ownerId,createdById:scheme.createdById},managed:Boolean(workspace),legacyDraftPresent:legacyPresent(scheme),revision:workspace?.revision||0,inputRevision:workspace?.inputRevision||0,stage:checked.warnings.length?'requirements':workspace?.stage as WorkspaceView['stage']||'requirements',inputs:checked.values?.values||emptyInputs(scheme),references:checked.materials,skill:checked.skill,dependencyWarnings:checked.warnings,selectedDirection:choice&&!checked.warnings.length?{id:choice.id,runId:choice.runId,directionId:choice.directionId,inputRevision:choice.inputRevision,content:JSON.parse(choice.content)}:null,runs:rows.slice(0,5).map(run=>runView(run,workspace?.inputRevision||0,checked.warnings.length>0)),runsHasMore:rows.length>5,nextPhaseAvailable:await samplesSchemaReady(tx)};
  }
  async function recoverExpired(){
   const now=new Date();if(!await db.creationPlanningRun.findFirst({where:{status:'running',leaseExpiresAt:{lte:now}},select:{id:true}}))return 0;

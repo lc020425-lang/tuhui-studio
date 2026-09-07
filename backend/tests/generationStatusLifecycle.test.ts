@@ -38,3 +38,18 @@ describe('generation status preserves execution history but denies discarded med
   expect((await get(image.id)).status).toBe(410);expect(await prisma.generatedImage.count()).toBe(1);
  });
 });
+
+
+describe('generation status exposes only verified, internally consistent dimensions',()=>{
+ it('distinguishes an actual file size mismatch from a failed generation',async()=>{
+  const image=await fixtureImage(prisma,sandbox.uploads,owner,{width:1254,height:1254,diagnostics:JSON.stringify({image_size:{version:1,requestedWidth:1024,requestedHeight:1024,actualWidth:1254,actualHeight:1254}})});
+  const res=await get(image.id);expect(res.status).toBe(200);expect(res.body.status).toBe('completed');
+  expect(res.body.imageSize).toEqual({requestedWidth:1024,requestedHeight:1024,actualWidth:1254,actualHeight:1254,matchesRequest:false});
+ });
+ it('does not label legacy request dimensions as measured file dimensions',async()=>{
+  const image=await fixtureImage(prisma,sandbox.uploads,owner,{diagnostics:'{}'});expect((await get(image.id)).body.imageSize).toBeNull();
+ });
+ it.each(['not-json',JSON.stringify({image_size:{version:1,requestedWidth:1024,requestedHeight:1024,actualWidth:'fixture-private-text',actualHeight:1254}}),JSON.stringify({image_size:{version:1,requestedWidth:1024,requestedHeight:1024,actualWidth:1254,actualHeight:1254}})])('does not reflect malformed or stale size metadata %s',async diagnostics=>{
+  const image=await fixtureImage(prisma,sandbox.uploads,owner,{width:512,height:512,diagnostics});const res=await get(image.id);expect(res.body.imageSize).toBeNull();expect(JSON.stringify(res.body)).not.toContain('fixture-private-text');
+ });
+});

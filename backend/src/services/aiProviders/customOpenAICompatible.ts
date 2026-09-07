@@ -165,12 +165,15 @@ function readSourceImage(sourceImage: string): SourceImage {
 
 async function requestJson(url: URL, init: RequestInit, proxyUrl?: string | null): Promise<unknown> {
   const retryableStatuses = new Set([429, 502, 503, 504]);
+  // An Idempotency-Key header does not prove upstream replay support.
+  const readOnly = ['GET', 'HEAD'].includes((init.method || 'GET').toUpperCase());
+  const maxAttempts = readOnly ? 3 : 1;
   let lastError: Error | undefined;
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 120_000);
     try {
-      const response = await outboundFetch(url, { ...init, signal: controller.signal }, proxyUrl);
+      const response = await outboundFetch(url, { ...init, redirect: 'error', signal: controller.signal }, proxyUrl);
       const contentType = response.headers.get('content-type')?.toLowerCase() || '';
       const responseBytes = Buffer.from(await response.arrayBuffer());
       const payload = /^image\/(?:png|jpeg|webp)/i.test(contentType)
@@ -183,9 +186,9 @@ async function requestJson(url: URL, init: RequestInit, proxyUrl?: string | null
           ? '绘图上游账号池繁忙，暂无可用兼容账号'
           : response.status === 504
             ? '绘图上游响应超时'
-            : `绘图上游暂时不可用（HTTP ${response.status}）${compact ? `：${compact}` : ''}`;
+            : `绘图上游暂时不可用（HTTP ${response.status}）${!readOnly && response.status >= 500 ? '；结果可能未知，请先核对，系统不会自动重发' : ''}`;
         lastError = new Error(message);
-        if (retryableStatuses.has(response.status) && attempt < 3) {
+        if (retryableStatuses.has(response.status) && attempt < maxAttempts) {
           await new Promise(resolve => setTimeout(resolve, attempt === 1 ? 5_000 : 12_000));
           continue;
         }
@@ -216,8 +219,8 @@ async function requestJson(url: URL, init: RequestInit, proxyUrl?: string | null
       }
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
-        lastError = new Error('绘图上游请求超过 120 秒');
-        if (attempt < 3) {
+        lastError = new Error(readOnly ? '绘图上游请求超过 120 秒' : '绘图请求已中断或超时，结果未知；请先核对，系统不会自动重发');
+        if (attempt < maxAttempts) {
           await new Promise(resolve => setTimeout(resolve, attempt === 1 ? 5_000 : 12_000));
           continue;
         }

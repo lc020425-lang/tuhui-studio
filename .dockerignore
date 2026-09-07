@@ -43,3 +43,13 @@ desktop
 **/*.pfx
 **/id_rsa*
 **/id_ed25519*
+
+# Private release installation material is never sent to image builds
+**/*.env
+deploy/**/secrets
+deploy/private
+deploy/data
+deploy/control
+
+# Include .sqlite3 WAL/SHM/journal sidecars as well
+**/*.sqlite3-*

@@ -10,6 +10,7 @@ const icons = { create: Sparkles, quick: Wand2, canvas: Aperture, projects: Fold
 const adminSections = [
   ['overview', '数据概览'], ['members', '成员与邀请'], ['accounts', '消耗与额度'], ['providers', '模型配置'],
   ['prompt-library', '提示词库'], ['logs', '生成记录'], ['agent', 'Agent 与 Skill'], ['settings', '站点设置'],
+  ['updates', '版本更新'],
 ] as const;
 export interface StudioShellProps {
   siteName: string; title: string; username: string;

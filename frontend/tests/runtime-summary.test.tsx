@@ -22,4 +22,9 @@ describe('authenticated runtime summary does not turn missing information into z
     expect(screen.getByRole('button',{name:'任务状态'})).toHaveTextContent('状态未知');
     expect(screen.getByRole('button',{name:'任务状态'})).not.toHaveTextContent('排队 0');
   });
+ it('distinguishes durable image children from legacy requests without double-counting them',async()=>{
+  vi.mocked(getRuntimeStatus).mockResolvedValue({active:1,limit:4,queued:0,images:{generating:2,queued:3,saving:1,unknown:0,mine:2,updatedAt:'2026-09-06T00:00:00Z'}});
+  render(<RuntimeStatusSummary/>);await act(async()=>{await Promise.resolve();});expect(screen.getByRole('button',{name:'任务状态'})).toHaveTextContent('试样 2');expect(screen.getByRole('button',{name:'任务状态'})).toHaveTextContent('兼容请求 1');
+ });
+
 });

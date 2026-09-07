@@ -61,3 +61,15 @@ __pycache__/
 !/.env.example
 !/backend/.env.example
 !/frontend/.env.example
+
+# Private release installations (even if copied into deploy by hand)
+*.env
+/deploy/**/secrets/
+/deploy/private/
+/deploy/data/
+/deploy/control/
+
+# SQLite sidecars are private even for .sqlite3 or alternate journal names
+*.db-*
+*.sqlite-*
+*.sqlite3-*

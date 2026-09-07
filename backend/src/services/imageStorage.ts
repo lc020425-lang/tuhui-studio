@@ -15,6 +15,9 @@ const ALLOWED_IMAGE_FORMATS = new Set(['png', 'jpeg', 'webp']);
 const PUBLIC_PREFIX = '/uploads/';
 
 export interface StoredImage {
+  /** Decoded dimensions of the committed file; never copied from requested parameters. */
+  width?: number;
+  height?: number;
   imageUrl: string;
   thumbnailUrl: string;
 }
@@ -340,7 +343,7 @@ export class LocalImageStorage implements ImageStorage {
     const temporaryThumbnail = `${thumbnailPath}.${token}.tmp`;
 
     try {
-      await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' })
+      const output = await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' })
         .rotate()
         .resize({ width: maxDimension, height: maxDimension, fit: 'inside', withoutEnlargement: true })
         .png({ compressionLevel: 8, effort: 9 })
@@ -351,6 +354,7 @@ export class LocalImageStorage implements ImageStorage {
         .toFile(temporaryThumbnail);
       await fs.rename(temporaryOriginal, originalPath);
       await fs.rename(temporaryThumbnail, thumbnailPath);
+      return { imageUrl: `${PUBLIC_PREFIX}${originalName}`, thumbnailUrl: `${PUBLIC_PREFIX}thumbnails/${thumbnailName}`, width: output.width, height: output.height };
     } catch (error) {
       await Promise.allSettled([
         fs.rm(temporaryOriginal, { force: true, maxRetries: 3, retryDelay: 100 }),
@@ -361,10 +365,6 @@ export class LocalImageStorage implements ImageStorage {
       throw error;
     }
 
-    return {
-      imageUrl: `${PUBLIC_PREFIX}${originalName}`,
-      thumbnailUrl: `${PUBLIC_PREFIX}thumbnails/${thumbnailName}`,
-    };
   }
 
   async remove(urls: Array<string | null | undefined>): Promise<StorageRemovalResult> {

@@ -1,0 +1,24 @@
+# Future Git text handling/checkouts only. This does not rewrite the current
+# working tree or alter checksums already recorded in an existing SQLite DB.
+# Do NOT run git renormalize or rewrite historical SQL as part of this change.
+backend/prisma/migrations/**/migration.sql text eol=lf
+# Immutable legacy history: preserve its exact stored bytes, never normalize.
+# Strict release validation pins this migration name AND its SHA256 checksum.
+backend/prisma/migrations/20260822120000_remove_sales_analysis/migration.sql -text
+
+# Keep executable/build inputs and release policy/metadata tooling stable on
+# Windows -> GitHub -> Linux without a blanket repository normalization rule.
+.gitattributes text eol=lf
+*.sh text eol=lf
+Dockerfile text eol=lf
+deploy/updater/Dockerfile text eol=lf
+docker/*.cjs text eol=lf
+docker/ops/*.cjs text eol=lf
+docker/ops/*.py text eol=lf
+deploy/**/*.cjs text eol=lf
+deploy/*.yaml text eol=lf
+deploy/*.yml text eol=lf
+scripts/release/** text eol=lf
+scripts/testing/release*.test.cjs text eol=lf
+release/compatibility.json text eol=lf
+.github/workflows/** text eol=lf

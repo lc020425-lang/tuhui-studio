@@ -9,6 +9,7 @@ import { assetMime } from './validation';
 
 export const MAX_ASSET_BYTES = 5 * 1024 * 1024;
 export const MAX_ASSET_PIXELS = 20_000_000;
+export const MAX_GENERATED_ASSET_BYTES = 64 * 1024 * 1024;
 interface ValidatedImage {
   original: Buffer; preview: Buffer; mime: AssetMime; extension: string;
   width: number; height: number; bytes: number; checksum: string;
@@ -19,9 +20,18 @@ export interface StoredAssetFile {
 }
 export interface AssetFileLease { file: StoredAssetFile; rollback(): Promise<void> }
 
-export async function validateAssetImage(upload: AssetUpload): Promise<ValidatedImage> {
+export function validateAssetImage(upload: AssetUpload): Promise<ValidatedImage> {
+  return validateImage(upload, MAX_ASSET_BYTES, 'File exceeds 5 MB');
+}
+
+/** Server-only generated output; ordinary multipart uploads still use validateAssetImage. */
+export function validateGeneratedAssetImage(upload: AssetUpload): Promise<ValidatedImage> {
+  return validateImage(upload, MAX_GENERATED_ASSET_BYTES, 'Generated image exceeds 64 MiB');
+}
+
+async function validateImage(upload: AssetUpload, maxBytes: number, sizeError: string): Promise<ValidatedImage> {
   if (!Buffer.isBuffer(upload.bytes) || !upload.bytes.length) throw new HttpError(400, 'A non-empty image is required');
-  if (upload.bytes.length > MAX_ASSET_BYTES) throw new HttpError(413, 'File exceeds 5 MB');
+  if (upload.bytes.length > maxBytes) throw new HttpError(413, sizeError);
   const mime = assetMime(upload.mime);
   try {
     const image = sharp(upload.bytes, { limitInputPixels: MAX_ASSET_PIXELS, failOn: 'warning', animated: true });
@@ -102,15 +112,27 @@ export function createAssetStorage(uploadDir: string) {
   async function read(key: string, expectedBytes?: number, checksum?: string): Promise<Buffer> {
     if (!/^[0-9a-f-]{36}\/(original\.(png|jpg|webp)|preview\.webp)$/.test(key)) throw new HttpError(404, 'Asset content not found');
     try {
+      // Only an exact, trusted DB byte count opts generated originals into the larger cap.
+      if (expectedBytes !== undefined && (!Number.isSafeInteger(expectedBytes) || expectedBytes < 1 || expectedBytes > MAX_GENERATED_ASSET_BYTES)) throw new Error('Invalid expected size');
+      const limit = expectedBytes === undefined ? MAX_ASSET_BYTES : MAX_GENERATED_ASSET_BYTES;
       await checkDirectory(root);
       const filename = path.join(root, key);
       await checkDirectory(path.dirname(filename));
       const stat = await lstat(filename, { bigint: true });
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.size <= 0 || stat.size > BigInt(MAX_ASSET_BYTES)) throw new Error('Invalid stored file');
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size <= 0 || stat.size > BigInt(limit) || (expectedBytes !== undefined && stat.size !== BigInt(expectedBytes))) throw new Error('Invalid stored file');
       const handle = await open(filename, 'r');
       try {
         if (!sameFile(stat, await handle.stat({ bigint: true }))) throw new Error('Replaced file');
-        const bytes = await handle.readFile();
+        // Bound allocation and IO even if a corrupt file grows after lstat.
+        const buffer = Buffer.alloc(Number(stat.size) + 1);
+        let length = 0;
+        while (length < buffer.length) {
+          const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
+          if (!bytesRead) break;
+          length += bytesRead;
+        }
+        if (BigInt(length) !== stat.size || (await handle.stat({ bigint: true })).size !== stat.size) throw new Error('File changed during read');
+        const bytes = buffer.subarray(0, length);
         if (expectedBytes !== undefined && bytes.length !== expectedBytes) throw new Error('File size mismatch');
         if (checksum && createHash('sha256').update(bytes).digest('hex') !== checksum) throw new Error('File checksum mismatch');
         return bytes;

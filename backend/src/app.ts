@@ -34,8 +34,13 @@ import { resolveVideoStorageDirectory } from './services/videoStorage';
 import { prisma } from './utils/prisma';
 import { logger } from './utils/logger';
 import { getAiConcurrencyStatus } from './services/aiConcurrency';
-import { authMiddleware, userAuthMiddleware } from './middleware/auth';
+import { authMiddleware, userAuthMiddleware, identityActor, UserAuthRequest } from './middleware/auth';
+import { asyncHandler } from './utils/asyncHandler';
+import { samplesSchemaReady } from './samples/schema';
+import { createImageJobService } from './imageJobs/service';
 import { isValidVideoAccessToken } from './services/videoAccess';
+import { createInternalUpdatesRouter, createUpdatesRouter } from './routes/updates';
+import { currentBuildInfo } from './updates/buildInfo';
 
 function corsOptions(): CorsOptions {
   const allowedOrigins = new Set([
@@ -147,6 +152,9 @@ export function createApp(): express.Express {
   app.disable('x-powered-by');
   app.set('trust proxy', getTrustProxySetting());
   app.use(cors(corsOptions()));
+  // Fixed, independently authenticated update routes must remain reachable under a durable hold.
+  app.use('/api/internal/update', createInternalUpdatesRouter());
+  app.use('/api/admin/updates', createUpdatesRouter());
   app.use(maintenanceGate);
   app.get('/api/maintenance-status', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -204,7 +212,7 @@ export function createApp(): express.Express {
         service: 'ai-drawing-platform-backend',
         status: 'ok',
         timestamp: new Date().toISOString(),
-        version: '1.0.0',
+        version: currentBuildInfo().version,
       });
     } catch (error) {
       logger.error('Database health check failed', error);
@@ -212,14 +220,16 @@ export function createApp(): express.Express {
         service: 'ai-drawing-platform-backend',
         status: 'unavailable',
         timestamp: new Date().toISOString(),
-        version: '1.0.0',
+        version: currentBuildInfo().version,
       });
     }
   });
 
-  app.get('/api/runtime-status', userAuthMiddleware, (_req: Request, res: Response) => {
-    res.json(getAiConcurrencyStatus());
-  });
+  app.get('/api/runtime-status', userAuthMiddleware, asyncHandler<UserAuthRequest>(async (req, res) => {
+    res.set('Cache-Control','private, no-store');res.vary('Authorization');
+    const images=await samplesSchemaReady(prisma)?await createImageJobService(prisma).summary(identityActor(req)):undefined;
+    res.json({...getAiConcurrencyStatus(),...(images?{images}:{})});
+  }));
 
   app.use('/api/auth', authRouter);
   app.use('/api/identity', createIdentityRouter());

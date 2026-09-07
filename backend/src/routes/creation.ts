@@ -5,10 +5,16 @@ import {objectFields} from '../identity/types';
 import {prisma} from '../utils/prisma';
 import {createCreationService,CreationService} from '../creation/service';
 import {createDefaultPlanningAdapter} from '../creation/planner';
+import {createSamplesService} from '../samples/service';
+import {sampleBatchesRouter} from './samples';
 export function createCreationRouter(service:CreationService=createCreationService(prisma,createDefaultPlanningAdapter())) {
  const router=Router();router.use(userAuthMiddleware,requireUserPermission('canUseWorkspace'));
  router.use((_req,res,next)=>{res.set('Cache-Control','private, no-store');res.vary('Authorization');next();});
  router.use(json({limit:'64kb',strict:true,inflate:false}));
+ const samples=createSamplesService(prisma);
+ router.use('/schemes/:id/samples',sampleBatchesRouter(samples));
+ router.post('/schemes/:id/sample-selection',asyncHandler<UserAuthRequest>(async(req,res)=>res.json(await samples.select(identityActor(req),req.params.id,req.body))));
+ router.post('/image-jobs/:jobId/reconcile',asyncHandler<UserAuthRequest>(async(req,res)=>res.json(await samples.reconcile(identityActor(req),req.params.jobId,req.body))));
  router.use((req,_res,next)=>{try{objectFields(req.query,req.method==='GET'&&/^\/schemes\/[^/]+\/plans$/.test(req.path)?['page','pageSize']:[]);next();}catch(error){next(error);}});
  router.get('/catalog',asyncHandler<UserAuthRequest>(async(req,res)=>res.json(await service.catalog(identityActor(req)))));
  router.get('/schemes/:id',asyncHandler<UserAuthRequest>(async(req,res)=>res.json(await service.get(identityActor(req),req.params.id))));

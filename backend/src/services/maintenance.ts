@@ -1,5 +1,5 @@
-import { existsSync } from 'fs';
-import { resolve } from 'path';
+import { existsSync, lstatSync } from 'fs';
+import { dirname, resolve } from 'path';
 import type { RequestHandler, Response } from 'express';
 
 // The same project-relative path is used from src/services and dist/services.
@@ -37,7 +37,15 @@ export async function trackMaintenanceHandler<T>(res: Response, work: () => Prom
 let quietSince = Date.now();
 
 export function isMaintenanceActive(): boolean {
-  return stopping || existsSync(marker);
+  if (stopping || existsSync(marker)) return true;
+  const sharedMarker = process.env.UPDATE_MAINTENANCE_FILE?.trim();
+  if (!sharedMarker) return false;
+  try { lstatSync(sharedMarker); return true; }
+  catch (error) {
+    // An unreadable control mount is not evidence that a durable hold was removed.
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return true;
+    try { return !lstatSync(dirname(sharedMarker)).isDirectory(); } catch { return true; }
+  }
 }
 export function beginMaintenance(): void { stopping = true; quietSince = Date.now(); }
 export function maintenanceStatus() {
@@ -56,13 +64,14 @@ export async function trackMaintenanceWork<T>(work: () => Promise<T>): Promise<T
 
 export function isMaintenanceRead(method: string, path: string): boolean {
   if (method !== 'GET' && method !== 'HEAD') return false;
-  return ['/api/health', '/api/runtime-status', '/api/maintenance-status'].includes(path)
+  return ['/api/health', '/api/runtime-status', '/api/maintenance-status', '/api/user-auth/me'].includes(path)
     || /^\/api\/generate\/status\/[a-f0-9-]+$/i.test(path)
     || /^\/api\/agent\/ecommerce\/[a-f0-9-]+$/i.test(path);
 }
 
 export const maintenanceGate: RequestHandler = (req, res, next) => {
-  if (!req.path.startsWith('/api/')) { next(); return; }
+  // Express routes are case-insensitive by default; admission must not be bypassed with /API/.
+  if (!req.path.toLowerCase().startsWith('/api/')) { next(); return; }
   if (isMaintenanceRead(req.method, req.path)) { next(); return; }
   if (isMaintenanceActive()) {
     res.setHeader('Retry-After', '30');

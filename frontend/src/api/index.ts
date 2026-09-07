@@ -1,5 +1,6 @@
 import axios, { AxiosHeaders } from 'axios';
 import { useAdminStore, useUserStore } from '../store';
+import type { GeneratedImageSize } from '../features/generation/GenerationResultSize';
 
 export const api = axios.create({ baseURL: '/api', timeout: 120_000, withCredentials: true });
 
@@ -127,6 +128,7 @@ export const changeUserPassword = (currentPassword: string, newPassword: string)
   api.post<{ success: true }>('/user-auth/change-password', { currentPassword, newPassword }).then(r => r.data);
 
 export interface RuntimeStatus {
+  images?: {generating:number;queued:number;saving:number;unknown:number;mine:number;updatedAt:string};
   active: number;
   limit: number;
   queued: number;
@@ -248,6 +250,7 @@ export interface GenerateStatus {
   errorType?: string | null;
   statusCode?: number | null;
   retryable?: boolean;
+  imageSize?: GeneratedImageSize | null;
 }
 export const getGenerateStatus = (id: string) =>
   api.get<GenerateStatus>(`/generate/status/${id}`, { timeout: 10_000 }).then(r => r.data);
@@ -494,37 +497,43 @@ export type Sub2ApiModelGroup = 'language' | 'text' | 'multimodal' | 'image' | '
 
 export interface Sub2ApiCatalogItem {
   id: string;
-  keyName: string;
+  groupId: number;
+  groupName: string;
   model: string;
   suggestedGroup: Sub2ApiModelGroup;
+  source: 'admin-group-candidates';
+  availability: 'unverified';
 }
 
 export interface Sub2ApiSyncConfig {
   baseUrl: string;
-  adminKey: string;
+  adminKey: '';
   adminKeyConfigured: boolean;
-  userId: number;
+  revision: string;
   models: string[];
   catalog: Sub2ApiCatalogItem[];
-}
-
-export interface Sub2ApiSyncResult {
-  success: true;
-  models: string[];
-  catalog: Sub2ApiCatalogItem[];
-  activeKeyCount: number;
-  failedKeyCount: number;
+  lastSyncedAt: string | null;
   warnings: string[];
+  catalogCurrent: boolean;
 }
 
-export const getSub2ApiSyncConfig = () =>
-  api.get<Sub2ApiSyncConfig>('/config/admin/sub2api').then(r => r.data);
+export interface Sub2ApiSyncResult extends Sub2ApiSyncConfig {
+  success: true;
+  activeGroupCount: number;
+  failedGroupCount: number;
+}
 
-export const syncSub2ApiModels = (data: { baseUrl: string; apiKey: string; userId: number }) =>
-  api.post<Sub2ApiSyncResult>('/config/admin/sub2api/sync', data).then(r => r.data);
+export const getSub2ApiSyncConfig = (signal?: AbortSignal) =>
+  api.get<Sub2ApiSyncConfig>('/config/admin/sub2api', { signal }).then(r => r.data);
+
+export const syncSub2ApiModels = (
+  { baseUrl, apiKey, revision }: { baseUrl: string; apiKey: string; revision: string },
+  signal?: AbortSignal,
+) => api.post<Sub2ApiSyncResult>('/config/admin/sub2api/sync', { baseUrl, apiKey, revision }, { signal }).then(r => r.data);
 
 export interface ImportSub2ApiModelPayload {
   bindingId: string;
+  revision: string;
   group: Sub2ApiModelGroup;
   apiProtocol: LanguageApiProtocol | 'openai-images' | 'openai-chat' | 'agnes-video' | 'grok-video';
   textToImage?: boolean;
@@ -535,10 +544,22 @@ export interface ImportSub2ApiModelPayload {
   keyframes?: boolean;
 }
 
-export const importSub2ApiModel = (data: ImportSub2ApiModelPayload) =>
-  api.post<{ success: true; group: Sub2ApiModelGroup; model: string; provider: string }>(
-    '/config/admin/sub2api/import', data,
-  ).then(r => r.data);
+export interface Sub2ApiImportResult {
+  success: true;
+  group: Sub2ApiModelGroup;
+  model: string;
+  provider: string;
+  requiresApiKey: boolean;
+  isActive: boolean;
+  alreadyImported: boolean;
+}
+
+export const importSub2ApiModel = (
+  { bindingId, revision, group, apiProtocol, textToImage, imageToImage, strength, textToVideo, imageToVideo, keyframes }: ImportSub2ApiModelPayload,
+  signal?: AbortSignal,
+) => api.post<Sub2ApiImportResult>('/config/admin/sub2api/import', {
+  bindingId, revision, group, apiProtocol, textToImage, imageToImage, strength, textToVideo, imageToVideo, keyframes,
+}, { signal }).then(r => r.data);
 
 export interface CustomProviderPayload {
   displayName: string;

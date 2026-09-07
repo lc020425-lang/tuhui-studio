@@ -64,7 +64,22 @@ export const SUB2API_MODEL_SYNC_KEYS = {
   catalog: 'sub2api_model_sync_catalog',
 } as const;
 
+/** Read-only administrator catalog. Deliberately separate from legacy invocation bindings. */
+export const SUB2API_CATALOG_KEYS = {
+  baseUrl: 'sub2api_catalog_base_url',
+  adminKey: 'sub2api_catalog_admin_key',
+  catalog: 'sub2api_catalog_entries',
+  metadata: 'sub2api_catalog_metadata',
+} as const;
+
+export const SUB2API_INVOCATION_KEY = 'sub2api_invocation_bindings';
+export const SUB2API_IMPORT_REGISTRY_KEY = 'sub2api_import_registry';
+
 const SITE_CONFIG_SECRET_KEYS = [
+  SUB2API_INVOCATION_KEY,
+  SUB2API_IMPORT_REGISTRY_KEY,
+  SUB2API_CATALOG_KEYS.adminKey,
+  SUB2API_CATALOG_KEYS.catalog,
   LEGACY_DOUBAO_API_KEY,
   TEXT_MODEL_KEYS.apiKey,
   MULTIMODAL_MODEL_KEYS.apiKey,

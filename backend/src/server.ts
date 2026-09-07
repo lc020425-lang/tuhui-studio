@@ -15,12 +15,15 @@ import { getAiConcurrencyStatus, initializeAiConcurrencyLimit } from './services
 import { getVideoStorage, getVideoUploadDirectory, setVideoUploadDirectory } from './services/videoStorage';
 import { recoverInterruptedVideoGenerations } from './routes/video';
 import { applyOutboundProxyFromDatabase } from './services/outboundProxy';
+import { startSampleWorkers } from './samples/runtime';
+import { startMaintenanceAwareWorkers } from './updates/startup';
 
 import { beginMaintenance, isMaintenanceActive, maintenanceStatus, trackMaintenanceWork } from './services/maintenance';
 
 let server: Server | undefined;
 let staleGenerationCleanup: ReturnType<typeof setInterval> | undefined;
 let shuttingDown = false;
+let sampleWorkers: Awaited<ReturnType<typeof startMaintenanceAwareWorkers>> | null = null;
 
 async function listen(): Promise<Server> {
   return new Promise((resolve, reject) => {
@@ -36,6 +39,12 @@ export async function bootstrap(): Promise<Server> {
   const { warnings } = validateEnvironment();
   warnings.forEach(warning => logger.warn(warning));
 
+  let recovered = false;
+  let cleaned = false;
+  const recoverModels = async () => {
+    await Promise.all([recoverInterruptedGenerations(), recoverInterruptedVideoGenerations()]);
+    recovered = true;
+  };
   const storageConfig = await withDatabaseRetry('Database startup', async () => {
     await prisma.$connect();
     await applySqlitePragmas();
@@ -47,10 +56,8 @@ export async function bootstrap(): Promise<Server> {
     if (migratedPrivateImageTokens > 0) {
       logger.info(`Issued access tokens for ${migratedPrivateImageTokens} existing private image(s)`);
     }
-    await Promise.all([
-      recoverInterruptedGenerations(),
-      recoverInterruptedVideoGenerations(),
-    ]);
+    // Seed/security/storage checks still run under a hold; model recovery does not.
+    if (!isMaintenanceActive()) await recoverModels();
     await seedAdmin();
     await assertProductionAdminSecurity();
     const [uploadDirCfg, videoUploadDirCfg] = await Promise.all([
@@ -83,7 +90,7 @@ export async function bootstrap(): Promise<Server> {
     void trackMaintenanceWork(cleanupStaleGenerations).catch(error => logger.error('Stale generation cleanup failed', error));
   }, 15 * 60 * 1000);
   staleGenerationCleanup.unref();
-  await cleanupStaleGenerations();
+  if (!isMaintenanceActive()) { await cleanupStaleGenerations(); cleaned = true; }
 
   // Apply the configured storage directory only after its database value is read successfully.
   if (storageConfig.uploadDir) {
@@ -97,6 +104,11 @@ export async function bootstrap(): Promise<Server> {
   await getImageStorage().ensureReady();
   await getVideoStorage().ensureReady();
 
+  sampleWorkers = await startMaintenanceAwareWorkers(async () => {
+    if (!recovered) await withDatabaseRetry('Generation startup recovery', recoverModels);
+    if (!cleaned) { await cleanupStaleGenerations(); cleaned = true; }
+    return startSampleWorkers(prisma);
+  }, () => logger.error('Deferred model startup failed; maintenance remains enabled and no automatic retry will occur'));
   server = await listen();
   logger.info(`Server listening on ${environment.host}:${environment.port}`);
   logger.info(`Environment: ${process.env.NODE_ENV || 'development'}`);
@@ -119,6 +131,7 @@ export async function shutdown(signal: string): Promise<void> {
     return;
   }
   clearInterval(staleGenerationCleanup);
+  await sampleWorkers?.stop();
 
   try {
     if (server) {

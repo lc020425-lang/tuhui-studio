@@ -13,9 +13,10 @@ import type { SkillSnapshot } from './types';
 import { useCreationScope, type CreationScope } from './scope';
 import type { CommercePlatform, DirectionContent, PlanningCatalog, PlanningDirection, PlanningRunView, SchemeSummary, WorkspaceDraft, WorkspaceView } from './types';
 import { Choice, creationError, dependencyLabel, Notice } from './ui';
+import { SamplesPanel } from '../samples/SamplesPanel';
 import styles from './creation.module.css';
 
-const stages = [['requirements', '需求与资料'], ['directions', '文字方向'], ['samples', '试样准备'], ['configuration', '整套配置'], ['results', '整套结果']] as const;
+const stages = [['requirements', '需求与资料'], ['directions', '文字方向'], ['samples', '图片试样'], ['configuration', '整套配置准备'], ['results', '整套结果']] as const;
 const draftOf = (view: WorkspaceView): WorkspaceDraft => ({ name: view.scheme.name, visibility: view.scheme.visibility, platformId: view.scheme.platformId, inputs: { requirements: view.inputs.requirements, productFacts: view.inputs.productFacts, modelSelection: view.inputs.modelSelection, references: view.inputs.references.map(ref => ({ assetVersionId: ref.assetVersionId, role: ref.role, description: ref.description })), skill: view.inputs.skill ? { skillId: view.inputs.skill.skillId, versionId: view.inputs.skill.versionId } : null } });
 interface Props { identity: string; schemeId: string; projectId: string; platforms: CommercePlatform[]; catalog: PlanningCatalog | null; catalogError: string; onScope: (scope: CreationScope) => void; onDirty: (dirty: boolean) => void; confirmDiscard: (action: () => void) => void; onScheme: (scheme: SchemeSummary) => void; refreshCatalog: () => void }
 export function WorkspaceEditor({ identity, schemeId, projectId, platforms, catalog, catalogError, onScope, onDirty, confirmDiscard, onScheme, refreshCatalog }: Props) {
@@ -163,7 +164,21 @@ export function WorkspaceEditor({ identity, schemeId, projectId, platforms, cata
     </section>
     <div><Button variant="secondary" onClick={() => setHistoryOpen(true)}>策划历史与快照</Button>{view.runsHasMore && <span className={styles.muted}> 还有更早的策划记录</span>}</div>
     <Directions key={focusedRun?.id || 'recent'} workspace={focusedRun ? { ...view, runs: [focusedRun, ...view.runs.filter(run => run.id !== focusedRun.id)] } : view} blocked={dirty || !!busy || needsRefresh || reading} onSelect={(run, direction) => void select(run, direction)} onEdit={(run, direction) => { if (!scope.isCurrent() || editingOpen.current) return; draftEpoch.current++; editingOpen.current = true; setEditing({ run, direction }); }} />
-    {view.selectedDirection && <section className={`${styles.panel} ${styles.stack}`}><h2>已采用方向 · 试样准备</h2><article className={styles.card}><h3>{view.selectedDirection.content.title}</h3><DirectionDetails content={view.selectedDirection.content} /></article><Notice><strong>持久图片任务尚未接入</strong><p>当前仅保存文字方向选择，不会生成试样、配置整套或推进图片结果。产品事实与场景参考保持独立。</p></Notice></section>}
+    {view.selectedDirection && <section className={`${styles.panel} ${styles.stack}`}><h2>已采用方向</h2><article className={styles.card}><h3>{view.selectedDirection.content.title}</h3><DirectionDetails content={view.selectedDirection.content} /></article></section>}
+    {view.managed && <SamplesPanel schemeId={schemeId} identity={identity} revision={view.revision} inputRevision={view.inputRevision}
+      parentBlocked={{ dirty: dirty || editDirty.current || !!editing, busy: !!busy || running, needsRefresh, read: reading }}
+      onWorkspaceChanged={async () => {
+        if (!scope.isCurrent()) return;
+        // read(true) is also used for confirmed discards. A child success is NOT discard consent.
+        // Recheck live refs before calling it, then read's draftEpoch protects edits during the GET.
+        if (dirtyRef.current || editDirty.current || editingOpen.current || mutation.current || readRequest.current) {
+          setNeedsRefresh(true); setMessage('试样已采用，已保留未保存输入或正在处理的工作区；请核对后明确刷新，不会自动覆盖。'); return;
+        }
+        const outcome = await read(true);
+        if (outcome !== 'applied' && scope.isCurrent()) {
+          setNeedsRefresh(true); setMessage(outcome === 'deferred' ? '试样已采用，已保留未保存输入；请核对后明确刷新。' : '试样已采用，但工作区刷新失败；已保留现有输入，请手动刷新核对。');
+        }
+      }} />}
     {picker === 'asset' && <AssetPicker identity={identity} projectId={projectId} selectedIds={draft.inputs.references.map(ref => ref.assetVersionId)} onClose={() => setPicker(null)} onChoose={(reference, version) => { if (draft.inputs.references.length >= 8 || draft.inputs.references.some(ref => ref.assetVersionId === reference.assetVersionId)) return; setVersions(values => ({ ...values, [version.id]: version })); update({ ...draft, inputs: { ...draft.inputs, references: [...draft.inputs.references, reference] } }); setPicker(null); }} />}
     {picker === 'skill' && <SkillPicker identity={identity} onClose={() => setPicker(null)} onChoose={(skill, version) => { setRulesOpen(false); setChosenSkill(version); update({ ...draft, inputs: { ...draft.inputs, skill } }); setPicker(null); }} />}
     {historyOpen && <HistoryDialog identity={identity} schemeId={schemeId} onClose={() => setHistoryOpen(false)} onView={setFocusedRun} />}
