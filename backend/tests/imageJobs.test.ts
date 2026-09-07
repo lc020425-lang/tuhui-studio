@@ -1,6 +1,7 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 const fixture = await vi.hoisted(async () => (await import('./databaseFixture')).allocateDatabaseFixture());
 import {PrismaClient} from '@prisma/client';
+import {sqliteDatasourceUrl} from '../src/utils/sqliteConnection';
 import {copyFileSync,constants} from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -12,7 +13,7 @@ let service:ReturnType<typeof createImageJobService>,queue:ReturnType<typeof cre
 const descriptor = () => ({provider:'fixture-a',model:'fixture::image',prompt:'SYNTHETIC TEST ONLY',width:1024,height:1024,quality:'medium'});
 beforeEach(async()=>{
  const file=path.join(fixture.fixture,'image-case-'+randomUUID()+'.db');copyFileSync(path.join(fixture.fixture,'fixture.db'),file,constants.COPYFILE_EXCL);
- db=new PrismaClient({datasources:{db:{url:'file:'+file.replace(/\\/g,'/')}}});other=new PrismaClient({datasources:{db:{url:'file:'+file.replace(/\\/g,'/')}}});
+ db=new PrismaClient({datasources:{db:{url:sqliteDatasourceUrl('file:'+file.replace(/\\/g,'/'))}}});other=new PrismaClient({datasources:{db:{url:sqliteDatasourceUrl('file:'+file.replace(/\\/g,'/'))}}});
  now=new Date('2026-09-06T12:00:00Z');service=createImageJobService(db);queue=createImageScheduler(db,{now:()=>now});
  const u=await db.user.create({data:{username:'fixture-admin',password:'not-a-login',roles:{create:{role:'admin'}}}});admin={userId:u.id,tokenVersion:0};
  await queue.configure(admin,{global:2,provider:1,user:1,storage:2,leaseMs:2000,maxStorageAttempts:3});

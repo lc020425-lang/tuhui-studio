@@ -2,9 +2,9 @@
 
 ## 命令部署：源码入口与未来 Release bundle
 
-**尚无首个正式 Release，也没有已发布正式镜像/安装 URL 的承诺。** 当前交付目标是 `codex/command-deployment` 开发分支；只有维护者确认并推送后才能按下列分支命令取得源码。发布版本 tag、镜像和真实服务器安装仍需单独确认，源码推送不是生产上线。
+**尚无首个正式 Release，也没有已发布正式镜像/安装 URL 的承诺。** 已推送的源码开发分支是 `codex/command-deployment`，可按下列命令取得；没有合并到 `main`。发布版本 tag、镜像和真实服务器安装仍需单独确认，源码推送不是生产上线。
 
-### 源码入口（维护者推送该分支后）
+### 已推送的源码入口
 
 ```bash
 git clone --branch codex/command-deployment --single-branch https://github.com/lc020425-lang/ai-drawing-platform.git
@@ -36,17 +36,26 @@ sudo bash deploy.sh install --dir /opt/ai-drawing-platform/app --port 3001 \
 
 默认入口 **`127.0.0.1:3001`**，目录 `/opt/ai-drawing-platform/app`。`--url ORIGIN` 仅指定已配置反向代理的访问 origin，不开启公网端口。安装依次选择 `--manifest FILE`、bundle 同目录清单、`--repo OWNER/REPO` 的稳定 Release；首个 Release 不存在时应明确失败，不创建应用数据库或声称安装成功。已有目录一律拒绝覆盖。
 
-安装后可用 `status`、`check`、`update`、`logs`、`rollback`；例如先查看状态：
+以下命令仅用于完成首次正式安装后的项目目录；`update` 和 `rollback` 会先显示目标版本并要求确认：
 
 ```bash
-sudo bash /opt/ai-drawing-platform/app/deploy.sh status --dir /opt/ai-drawing-platform/app
+cd /opt/ai-drawing-platform/app
+sudo bash deploy.sh status
+sudo bash deploy.sh check
+sudo bash deploy.sh update
+sudo bash deploy.sh logs
+sudo bash deploy.sh rollback
 ```
 
 更新/回滚先显示确切版本并确认，已获批的非交互操作可加 `--yes`；不会重装数据库或自动升级更新器自身。完整可复制命令、私有认证及所有参数见 **[命令式部署指南](docs/release/command-deployment.md)**。原有[低层部署/更新说明](docs/release/docker-updates.md)与下文历史参考继续保留。
 
+最新命令部署与 Linux 并发修复的验证记录见 [统一部署命令交付记录](docs/refactor/10-command-deployment.md)。下文保留各阶段记录，其中早期数据库路径、未完成项和「未做 Docker 验收」等描述不是当前发布状态；当前服务路径以 `npm.cmd run dev:status` 为准。
+
+## 早期重构记录（历史状态）
+
 **不是完整重构完成或生产发布声明。** 当前落地了可重复的本地验证基础、新壳层与部分 UI 基础、图片隐私/保留保护，以及正式素材的上传、版本、权限和管理。此次继续实现了统一身份、邀请/停用/明确交接、个人 Skill 与手工偏好。正式需求/素材/Skill与文字策划、方向选择已接通；图片试样、整套持久任务、审核导出等仍未完成。
 
-最新交付与验证：`docs/refactor/02-authoritative-planning-delivery.md`。身份与技能记录见01文档。成员/邀请/交接入口 `/admin-embedded?tab=members`，个人技能入口 `/skills`。
+该阶段交付与验证：`docs/refactor/02-authoritative-planning-delivery.md`。身份与技能记录见01文档。成员/邀请/交接入口 `/admin-embedded?tab=members`，个人技能入口 `/skills`。
 
 ## GitHub 检查点与部署
 
@@ -60,7 +69,7 @@ sudo bash /opt/ai-drawing-platform/app/deploy.sh status --dir /opt/ai-drawing-pl
 - 进度/未完成项：`docs/refactor/progress.md`
 - 本地验证入口：`docs/refactor/local-verification.md`
 
-## 当前本机环境
+## 早期本机环境（当前路径以 dev:status 为准）
 
 项目根目录：`D:\Projects\ai-drawing-platform`。
 

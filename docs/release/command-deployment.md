@@ -2,7 +2,7 @@
 
 ## 发布状态与适用范围
 
-**尚无首个正式 Release，也没有可承诺现在就能拉取的正式应用/更新器镜像。** 当前只授权维护者交付 `codex/command-deployment` 开发分支；首次版本 tag、镜像发布、GitHub Release 和真实服务器安装仍需单独确认。不要把源码分支、离线测试或这份文档当作已经上线的证明，不改变仓库或镜像可见性。
+**尚无首个正式 Release，也没有可承诺现在就能拉取的正式应用/更新器镜像。** 源码已推送至 `codex/command-deployment` 开发分支，未合并到 `main`；首次版本 tag、镜像发布、GitHub Release 和真实服务器安装仍需单独确认。不要把源码分支、离线测试或这份文档当作已经上线的证明，不改变仓库或镜像可见性。
 
 这里统一使用 `bash deploy.sh doctor/install/status/check/update/logs/rollback`。服务器只需已有的 Linux/amd64、Bash、rootful 本机 Docker Engine 和 Docker Compose 插件；不需要安装宿主机 Node/npm。小型校验程序在固定摘要的官方 Node 22 容器内运行，应用与更新器也在容器内运行。脚本不会安装系统软件、自动启动 Docker daemon、修改防火墙或试探其他服务器。
 
@@ -12,7 +12,7 @@
 
 ## 1. 从开发分支取得入口（不是下载一个已发布安装器）
 
-维护者推送该分支后，在有 Git 和仓库读取权限的工作机执行；这里的分支名是本次交付目标，不是远端已经推送成功的声明。私有仓库使用你已有的安全 Git 认证，不把令牌嵌进 URL。
+在有 Git 和仓库读取权限的工作机执行，可取得已推送的开发分支。私有仓库使用你已有的安全 Git 认证，不把令牌嵌进 URL。
 
 ```bash
 git clone --branch codex/command-deployment --single-branch https://github.com/lc020425-lang/ai-drawing-platform.git
