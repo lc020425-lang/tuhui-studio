@@ -32,7 +32,8 @@ for (const suite of suites) {
   fs.writeFileSync(path.join(directory, suite.name + '.log'), output);
   const passed = result.status === 0 && !result.error;
   report.suites.push({ name: suite.name, passed, exitCode: result.status, filters: files, log: path.relative(root, path.join(directory, suite.name + '.log')) });
-  console.log(output.split(/\r?\n/).slice(-14).join('\n'));
+  // Keep the error header as well as the stack trace on CI; output is already redacted.
+  console.log(output.split(/\r?\n/).slice(passed ? -14 : -200).join('\n'));
   if (!passed) process.exitCode = 1;
 }
 report.finishedAt = new Date().toISOString();
