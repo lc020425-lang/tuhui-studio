@@ -1,5 +1,8 @@
 # Windows 本地开发环境
 
+> 历史机器/profile 记录，不是新 clone 的默认账号、数据库或当前发布状态。请先读[当前 Windows 开发指南](development.md)和[配置说明](configuration.md)。原文保留用于追溯。
+
+
 本文件只描述 `D:\Projects\ai-drawing-platform` 的本地环境，不是生产部署说明。未操作 WSL、Docker、sub2api、数据卷或其他项目，未提交或推送 Git。
 
 ## 访问与账户

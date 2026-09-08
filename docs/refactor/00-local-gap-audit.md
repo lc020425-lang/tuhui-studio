@@ -1,5 +1,8 @@
 ﻿# P0：本地项目地图与差距核对
 
+> 历史阶段记录：下文描述当时的实现与验证，不是当前环境或发布状态。当前功能见[功能状态](../features.md)，正式发布见[v1.0.0 记录](11-first-release.md)；凭据、账号、目录与测试数字不能跨阶段套用。
+
+
 ## 核对基线
 
 - HEAD：`3c73b2c92f163633454a378914d900080ffaad97`，唯一提交是“import current source baseline (refactor in progress)”。没有依据服务器口头进度假定本地已实现。

@@ -2,7 +2,9 @@
   "name": "ai-drawing-platform-local",
   "version": "1.0.0",
   "private": true,
-  "engines": { "node": ">=20.19.0" },
+  "engines": {
+    "node": ">=20.19.0"
+  },
   "scripts": {
     "test": "node scripts/test-local.cjs",
     "test:backend": "node scripts/test-local.cjs backend",
@@ -13,6 +15,7 @@
     "init:local": "node scripts/init-local.cjs",
     "dev": "powershell.exe -NoProfile -File scripts/local-dev.ps1 Start",
     "dev:status": "powershell.exe -NoProfile -File scripts/local-dev.ps1 Status",
-    "dev:stop": "powershell.exe -NoProfile -File scripts/local-dev.ps1 Stop"
+    "dev:stop": "powershell.exe -NoProfile -File scripts/local-dev.ps1 Stop",
+    "docs:check": "node scripts/docs/check.cjs"
   }
 }

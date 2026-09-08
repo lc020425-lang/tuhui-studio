@@ -1,44 +1,72 @@
-# AI 产品图创作平台 — 本地重构中
+# AI 产品图创作平台
 
-## v1.0.0 Docker 命令部署
+围绕产品项目、平台规范、正式素材和个人创作规则，组织文字策划、方向试样与图片任务的 Web 应用。
 
-**v1.0.0 已正式发布（2026-09-08）**，对应源码 `90955da`。应用镜像、独立更新器镜像、发布清单和部署包已由 GitHub 流水线构建并完成校验。**服务器安装和健康验收尚未完成，发布不等于服务器安装成功。** 开发分支仍为 `codex/command-deployment`，没有合并到 `main`，没有主动更改仓库或镜像可见性。
+**v1.0.0 已正式发布（2026-09-08）**，发布源码为 `90955da`。应用镜像、独立更新器及部署包已通过 GitHub 构建与发布校验。**发布不等于服务器安装成功：目标服务器安装和健康验收尚未完成。**
 
-### 已发布版本的源码入口
+> 当前文档维护在 `codex/command-deployment` 分支；`main` 尚未合入本轮成果。已发布的 `v1.0.0` 标签不随文档更新移动。没有自动改变仓库或镜像可见性，也没有自动选择开源许可证。
 
-```bash
-git clone --branch v1.0.0 --single-branch https://github.com/lc020425-lang/ai-drawing-platform.git
-cd ai-drawing-platform
-bash deploy.sh --help
-# 在已确认的 Linux 目标上检查已有 Docker/Compose/Bash；不安装系统软件
-sudo bash deploy.sh doctor
-```
+## 项目概览
 
-服务器运行部署命令只需 Linux/amd64 的 **Bash、已有的 rootful 本机 Docker 和 Compose**，不需要宿主机 Node/npm。Git clone 可在工作机完成后复制入口和 `deploy/` 到服务器。私有仓库使用本机安全 Git 认证，不把令牌放进 URL。已有 root 会话可省略示例中的 `sudo`。
+| 项目 | 说明 |
+| --- | --- |
+| 前端 | React、TypeScript、Vite；Windows 本地热更新 |
+| 后端 | Express、TypeScript、Prisma 5、SQLite |
+| 图片任务 | 服务端持久化试样任务、租约、分阶段保存与恢复 |
+| 模型接入 | 管理后台配置；Sub2API 目录同步与集中调用绑定 |
+| 发布部署 | GitHub → GHCR → Linux/amd64 Docker；独立更新器 |
+| 验证基线 | Windows Node 24.18.0；Linux CI/Docker Node 22 |
 
-### v1.0.0 正式部署包（推荐）
+**已接通**：登录与成员管理、产品项目/平台/方案、正式素材与版本、个人 Skill、文字策划、方向试样、Sub2API 接入、版本管理。
 
-从 [v1.0.0 正式发布页](https://github.com/lc020425-lang/ai-drawing-platform/releases/tag/v1.0.0) 取得 `ai-drawing-platform-deploy.tar.gz`、`release-manifest.json`、`SHA256SUMS`，三者必须来自同一次发布。私有仓库需先用有权限的 GitHub 账号登录。放进全新项目专属暂存目录，可先在工作机校验/解包再复制到服务器：
+**仍有边界**：新工作流的整套生成、精修审核、导出尚未形成完整闭环；旧画布/图库/产品工具入口不等于这些新流程已经完成。详见[功能状态](docs/features.md)，不要把发布版本号当作全部规划功能的完成证明。
+
+## 快速开始：Docker 部署
+
+### 1. 取得已发布入口
+
+优先从 [v1.0.0 正式发布页](https://github.com/lc020425-lang/ai-drawing-platform/releases/tag/v1.0.0) 下载同一版本的三个文件：
+
+- `ai-drawing-platform-deploy.tar.gz`
+- `release-manifest.json`
+- `SHA256SUMS`
+
+私有仓库需使用有权限的 GitHub 账号。只在全新的专用暂存目录校验和解包：
 
 ```bash
 sha256sum --check SHA256SUMS &&
   tar -xzf ai-drawing-platform-deploy.tar.gz
 bash deploy.sh --help
 sudo bash deploy.sh doctor
+```
 
-# 先按部署指南私下准备只读 GitHub/GHCR 凭证，确认系统与端口后再安装
-# /opt/ai-drawing-platform 需预先建立，app 目录必须不存在
-sudo bash deploy.sh install --dir /opt/ai-drawing-platform/app --port 3001 \
-  --repo lc020425-lang/ai-drawing-platform --manifest "$PWD/release-manifest.json" \
+也可以取得该版本源码；单独 clone 不包含发布时生成的清单：
+
+```bash
+git clone --branch v1.0.0 --single-branch https://github.com/lc020425-lang/ai-drawing-platform.git
+cd ai-drawing-platform
+bash deploy.sh --help
+```
+
+### 2. 首次安装
+
+**以下安装命令仅在已校验并解包的部署包目录运行。** 如果选择源码 clone 安装，必须先从同版 v1.0.0 Release 取得三个资产，完成校验后把可信 `release-manifest.json` 放到 clone 根目录，再继续；只有源码时不能直接执行带 `--manifest` 的安装命令。推荐直接使用部署包，不必重复 clone。
+
+目标需已有 **Linux/amd64、rootful 本机 Docker、Compose 和 Bash**。不需要服务器安装 Node/npm。先按[部署指南](docs/release/command-deployment.md)准备专用只读认证文件、确认父目录用途及端口；`app` 目录必须不存在。
+
+```bash
+sudo bash deploy.sh install \
+  --dir /opt/ai-drawing-platform/app \
+  --port 3001 \
+  --repo lc020425-lang/ai-drawing-platform \
+  --manifest "$PWD/release-manifest.json" \
   --registry-config "$HOME/.config/ai-drawing-platform/registry" \
   --github-token-file "$HOME/.config/ai-drawing-platform/github-token"
 ```
 
-上面按私有访问准备，**不是镜像公开的声明**。私有镜像需先用 `docker --config "$HOME/.config/ai-drawing-platform/registry" login ghcr.io` 在专用目录登录，再给 `install` 显式传 `--registry-config DIR`；私有 Release 的安装及后续更新还需 `--github-token-file FILE`。秘密只能由你在本机私下写入 `0600` 文件，**不要发送到聊天、命令参数或 Git**，不读取全局 Docker 凭证。
+默认仅监听 **`127.0.0.1:3001`**。域名、HTTPS 由你已有的反向代理配置；脚本不改防火墙、不开放公网管理端口、不操作其他项目。密钥只通过私有文件提供，不能填入命令参数、Git URL 或聊天。
 
-默认入口 **`127.0.0.1:3001`**，目录 `/opt/ai-drawing-platform/app`。`--url ORIGIN` 仅指定已配置反向代理的访问 origin，不开启公网端口。安装依次选择 `--manifest FILE`、bundle 同目录清单、`--repo OWNER/REPO` 的稳定 Release；Release 不存在或无法验证时应明确失败，不创建应用数据库或声称安装成功。已有目录一律拒绝覆盖。
-
-以下命令仅用于完成首次正式安装后的项目目录；`update` 和 `rollback` 会先显示目标版本并要求确认：
+### 3. 安装后的日常命令
 
 ```bash
 cd /opt/ai-drawing-platform/app
@@ -49,76 +77,63 @@ sudo bash deploy.sh logs
 sudo bash deploy.sh rollback
 ```
 
-更新/回滚先显示确切版本并确认，已获批的非交互操作可加 `--yes`；不会重装数据库或自动升级更新器自身。完整可复制命令、私有认证及所有参数见 **[命令式部署指南](docs/release/command-deployment.md)**。原有[低层部署/更新说明](docs/release/docker-updates.md)与下文历史参考继续保留。
+更新/回滚先显示目标版本并要求确认；不存在兼容回滚目标时会拒绝。生产更新是受控替换应用容器，可能短暂停机，**不是 Vite HMR，也不承诺零停机**。不可用 `down -v`、重新初始化或删除数据库代替更新。
 
-首发状态与固定摘要见 [v1.0.0 发布记录](docs/refactor/11-first-release.md)；命令部署与 Linux 并发修复的验证记录见 [统一部署命令交付记录](docs/refactor/10-command-deployment.md)。下文保留各阶段记录，其中早期数据库路径、未完成项和「未做 Docker 验收」等描述不是当前发布状态；当前服务路径以 `npm.cmd run dev:status` 为准。
+## 快速开始：Windows 开发
 
-## 早期重构记录（历史状态）
-
-**不是完整重构完成或生产发布声明。** 当前落地了可重复的本地验证基础、新壳层与部分 UI 基础、图片隐私/保留保护，以及正式素材的上传、版本、权限和管理。此次继续实现了统一身份、邀请/停用/明确交接、个人 Skill 与手工偏好。正式需求/素材/Skill与文字策划、方向选择已接通；图片试样、整套持久任务、审核导出等仍未完成。
-
-该阶段交付与验证：`docs/refactor/02-authoritative-planning-delivery.md`。身份与技能记录见01文档。成员/邀请/交接入口 `/admin-embedded?tab=members`，个人技能入口 `/skills`。
-
-## GitHub 检查点与部署
-
-本次已获得源代码推送授权，按开发分支交付；部署目标需单独确认。参见 `docs/release/preview-checkpoint.md`。历史进度文档中的“未推送/禁止提交”记录的是当时状态，本检查点不等于生产发布。
-
-## 先读
-
-- 完整规格：`docs/specs/product-visual-refactor-handoff.md`
-- 实施计划：`docs/plans/product-visual-refactor.md`
-- 实际版本与差距：`docs/refactor/00-local-gap-audit.md`
-- 进度/未完成项：`docs/refactor/progress.md`
-- 本地验证入口：`docs/refactor/local-verification.md`
-
-## 早期本机环境（当前路径以 dev:status 为准）
-
-项目根目录：`D:\Projects\ai-drawing-platform`。
+**已有已初始化的开发分支工作区**，在项目根目录执行（后加的 `docs:check` 不在已发布的旧标签中）：
 
 ```powershell
 npm.cmd run dev:status
-npm.cmd run dev:stop
 npm.cmd run dev
 npm.cmd test
 npm.cmd run build
+npm.cmd run docs:check
+# 按需停止，只管理本项目的开发进程
+npm.cmd run dev:stop
 ```
 
-- Vite：`http://127.0.0.1:5173`
+- 前端：`http://127.0.0.1:5173`
 - 后端健康：`http://127.0.0.1:3001/api/health`
-- 当前库：`.local/data/refactor-20260906.db`（新建独立重构库，33 个迁移）。
-- 当前上传/视频/应用日志：`.local/profiles/refactor-20260906/`。
-- 原开发库 `.local/data/windows-dev-20260906.db` 原地保留；原配置备份位于新 profile 的 `previous-profile/`，没有 reset/覆盖或猜测历史图片归属。
-- 账号 `localadmin`；密码只在当前 `backend/.env` 的 `ADMIN_PASSWORD`，请在本机编辑器私下查看。切换新库时生成了新的本地秘密，不要把旧密码当作新密码。
-- 全部秘密、数据库、上传、日志与测试产物被 Git/Docker 上下文排除；源代码推送不包含本地秘密与数据，生产环境未操作。
+- 日志：`.local/logs/`
 
-**已有环境不要重跑初始化。** 新 clone 的安全配置入口是 `node scripts/init-local.cjs`，需在任何 `.local` 工作目录建立前执行；它只生成配置，不创建/迁移数据库，遇到已有配置/数据直接拒绝。依赖分别在 backend/frontend 以 `npm.cmd ci --ignore-scripts` 安装，必要脚本按已审查版本单独处理，不全局放开。
+**新 clone 不能直接跳到启动。** 请按[Windows 开发指南](docs/development.md)依次完成安全初始化、锁定依赖及必要脚本审查、新建 SQLite 库迁移。不要在当前已有环境上重复初始化。没有模型 Key 时，可先验收登录、项目、页面与资料保存；不要提交模型任务冒充生成成功。
 
-## 正式素材范围
+## 项目目录
 
-`/asset-library` 使用新的 `/api/assets`，不是把旧图库当成已完成资产迁移。私有默认、服务端权限过滤、受保护 Blob 预览、原始文件版本、元数据编辑、搜索、上传新版本和引用保护已接入。旧生成图片仍走独立历史图库。
+```text
+ai-drawing-platform/
+├── .github/             # CI、发布流水线、Issue/PR 与安全报告模板
+├── backend/             # API、权限、任务调度、Prisma 与后端测试
+├── frontend/            # 页面、业务功能、样式与前端测试
+├── deploy/              # 首次安装、独立更新器与生产 Compose 模板
+├── docker/              # 镜像入口、依赖脚本策略、SQLite 维护工具
+├── release/             # 发布数据兼容性声明
+├── scripts/             # 开发、测试、构建、文档与发布工具
+├── docs/                # 使用/开发文档及分区保存的历史记录
+├── deploy.sh            # 统一 Linux 部署命令
+├── Dockerfile           # 应用生产镜像构建
+├── compose.yaml         # 本地容器参考，不是正式安装入口
+├── package.json         # 根级开发/验证命令，无项目安装依赖
+├── CHANGELOG.md         # 版本变更
+└── CONTRIBUTING.md      # 贡献与发布约束
+```
 
-创作页已接入结构化引用和当前授权检查；新图床适配及完整引用释放流程仍未完成。旧实验创作页已替换为服务端权威工作区。当前只到文字方向/试样准备边界，不应将其视为已完成整套生图。
+运行态 `.local/`、`node_modules/`、真实环境文件、数据库和日志不进入 Git。完整说明见[目录地图](docs/project-structure.md)。
 
-## 本轮浏览器验收边界
+## 先读
 
-真实浏览器已验证新导航/弹窗、素材列表、认证 Blob 预览、元数据改名、刷新后保留、v1/v2 历史选择与手机抽屉边界。新库中的示例是清楚标注的本地合成测试输入，不是 AI 出图。
+| 你要做什么 | 文档 |
+| --- | --- |
+| 找到所有文档 | [文档中心](docs/README.md) |
+| 本地开发或新建测试库 | [Windows 开发](docs/development.md) |
+| Docker 安装、更新和回滚 | [命令部署](docs/release/command-deployment.md) |
+| 确认变量放在哪里 | [配置说明](docs/configuration.md) |
+| 配置 Sub2API / 排查重复要 Key | [模型接入](docs/models.md) |
+| 了解模块与 API | [架构](docs/architecture.md) · [API 地图](docs/api-map.md) |
+| 运行安全验证 | [测试指南](docs/testing.md) |
+| 排障或判断完成范围 | [故障排查](docs/troubleshooting.md) · [功能状态](docs/features.md) |
+| 提交代码、报告问题 | [贡献指南](CONTRIBUTING.md) · [安全报告](.github/SECURITY.md) |
+| 看版本或历史证据 | [变更记录](CHANGELOG.md) · [首发记录](docs/refactor/11-first-release.md) · [历史索引](docs/history/README.md) |
 
-此前 Chrome 扩展文件选择受权限限制；本轮已通过内置浏览器完成真实 filechooser → 上传 → 引用 → 保存 → 授权预览，并核对原文件字节。没有修改 Chrome 扩展权限，不能称为该权限问题已修复。此前部分素材截图和本次技能手机长表单截图捕获超时，未将缺失截图记为通过；本次成员页、手机邀请弹窗与技能历史版本截图已实际保存。
-
-没有调用真实付费模型，没有进行 30 用户全工作流压测，没有完成 Docker 运行/更新演练，也没有生产发布。
-
-## 素材目录保护
-
-素材目录在首次文件 I/O 前按有效配置固定到数据库；之后直接改动上传目录不会静默把旧版本指向另一位置，而是拒绝不兼容变更。迁移根目录需单独维护流程，详见 `backend/src/assets/STORAGE.md`。
-
-## 本次新增身份与技能边界
-
-登录只使用统一 User 身份，不再按同名关联旧 Admin。旧库必须明确映射；启动不会重新同步已有密码。个人 Skill 已有真实版本/导出导入/归档与交接，并通过明确选择的版本进入文字策划快照；不会自动应用或修改长期偏好。成员页和技能页独立于旧暗色全局样式。Windows 终端日志现在由 Node 启动器直接持有并脱敏，不依赖启动 PowerShell 存活。
-
-## 正式创作入口
-
-`/create` 可建立私有SKU、选择平台和方案、保存需求/产品事实、选择正式素材版本与个人Skill。没有支持看图的规划模型时可以先保存，不能请求文字策划。规划与采用方向受服务端修订/权限控制；历史结果和输入快照保留。持久图片任务尚未接入，不显示假试样或整套结果。
-
-## GitHub / Docker 版本更新
-
-新的独立更新器、首次安装和兼容回滚流程见 [部署与更新说明](docs/release/docker-updates.md)，本轮实际验证范围见 [交付记录](docs/refactor/08-release-updates.md)。生产更新为短暂停机的镜像替换，不是 Vite HMR；发布前需完成 Docker 和服务器验收，不要覆盖已有数据库或上传真实秘密。
+不把真实 `.env`、模型 Key、SSH 私钥、生产数据库、用户图片或部署凭据放进 Issue/PR。目录和文档整理不代表已经完成生产验收或新增任何模型能力。

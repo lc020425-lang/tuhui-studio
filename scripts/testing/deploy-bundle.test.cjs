@@ -324,6 +324,8 @@ test('README documents the verified first release and preserves private, scoped 
     assert.match(text, /发布不等于服务器安装成功/);
     assert.doesNotMatch(text, /尚无首个正式 Release|首次 Release 后才可使用|目前没有可用的首发资产下载地址/);
   }
+  assert.match(lead, /以下安装命令仅在已校验并解包的部署包目录运行/);
+  assert.match(lead, /源码 clone[\s\S]*同版[\s\S]*release-manifest\.json/);
   assert.match(lead, /bash deploy\.sh --help/);
   assert.match(lead, /tar -xzf ai-drawing-platform-deploy\.tar\.gz/);
   assert.match(lead, /sha256sum --check SHA256SUMS/);

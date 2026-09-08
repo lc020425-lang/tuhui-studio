@@ -1,5 +1,8 @@
 # 发布与受限更新链路交付记录
 
+> 历史阶段记录：下文描述当时的实现与验证，不是当前环境或发布状态。当前功能见[功能状态](../features.md)，正式发布见[v1.0.0 记录](11-first-release.md)；凭据、账号、目录与测试数字不能跨阶段套用。
+
+
 > 后续更新：用户启动Docker后，真实本地Linux容器验收已完成，见 [09-docker-container-acceptance.md](09-docker-container-acceptance.md)。下面保留本阶段当时的历史状态；目标服务器和远程发布仍未执行。
 
 日期：2026-09-07。执行目录：D:/Projects/ai-drawing-platform。
