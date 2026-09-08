@@ -1,13 +1,13 @@
 # AI 产品图创作平台 — 本地重构中
 
-## 命令部署：源码入口与未来 Release bundle
+## v1.0.0 Docker 命令部署
 
-**尚无首个正式 Release，也没有已发布正式镜像/安装 URL 的承诺。** 已推送的源码开发分支是 `codex/command-deployment`，可按下列命令取得；没有合并到 `main`。发布版本 tag、镜像和真实服务器安装仍需单独确认，源码推送不是生产上线。
+**v1.0.0 已正式发布（2026-09-08）**，对应源码 `90955da`。应用镜像、独立更新器镜像、发布清单和部署包已由 GitHub 流水线构建并完成校验。**服务器安装和健康验收尚未完成，发布不等于服务器安装成功。** 开发分支仍为 `codex/command-deployment`，没有合并到 `main`，没有主动更改仓库或镜像可见性。
 
-### 已推送的源码入口
+### 已发布版本的源码入口
 
 ```bash
-git clone --branch codex/command-deployment --single-branch https://github.com/lc020425-lang/ai-drawing-platform.git
+git clone --branch v1.0.0 --single-branch https://github.com/lc020425-lang/ai-drawing-platform.git
 cd ai-drawing-platform
 bash deploy.sh --help
 # 在已确认的 Linux 目标上检查已有 Docker/Compose/Bash；不安装系统软件
@@ -16,9 +16,9 @@ sudo bash deploy.sh doctor
 
 服务器运行部署命令只需 Linux/amd64 的 **Bash、已有的 rootful 本机 Docker 和 Compose**，不需要宿主机 Node/npm。Git clone 可在工作机完成后复制入口和 `deploy/` 到服务器。私有仓库使用本机安全 Git 认证，不把令牌放进 URL。已有 root 会话可省略示例中的 `sudo`。
 
-### 将来的正式发布包（首次 Release 后才可使用）
+### v1.0.0 正式部署包（推荐）
 
-从**同一个已确认的稳定 Release**取得 `ai-drawing-platform-deploy.tar.gz`、`release-manifest.json`、`SHA256SUMS`，放进全新项目专属暂存目录；现在不要猜测下载地址。可先在工作机完成校验/解包再复制到服务器：
+从 [v1.0.0 正式发布页](https://github.com/lc020425-lang/ai-drawing-platform/releases/tag/v1.0.0) 取得 `ai-drawing-platform-deploy.tar.gz`、`release-manifest.json`、`SHA256SUMS`，三者必须来自同一次发布。私有仓库需先用有权限的 GitHub 账号登录。放进全新项目专属暂存目录，可先在工作机校验/解包再复制到服务器：
 
 ```bash
 sha256sum --check SHA256SUMS &&
@@ -26,15 +26,17 @@ sha256sum --check SHA256SUMS &&
 bash deploy.sh --help
 sudo bash deploy.sh doctor
 
-# 只有真实清单及固定摘要镜像可用后，才在已确认目标上首次安装
+# 先按部署指南私下准备只读 GitHub/GHCR 凭证，确认系统与端口后再安装
 # /opt/ai-drawing-platform 需预先建立，app 目录必须不存在
 sudo bash deploy.sh install --dir /opt/ai-drawing-platform/app --port 3001 \
-  --repo lc020425-lang/ai-drawing-platform --manifest "$PWD/release-manifest.json"
+  --repo lc020425-lang/ai-drawing-platform --manifest "$PWD/release-manifest.json" \
+  --registry-config "$HOME/.config/ai-drawing-platform/registry" \
+  --github-token-file "$HOME/.config/ai-drawing-platform/github-token"
 ```
 
-上面无认证的安装例子仅适用于可公开读取的 Release/镜像，**不是当前镜像公开的声明**。私有镜像需先用 `docker --config "$HOME/.config/ai-drawing-platform/registry" login ghcr.io` 在专用目录登录，再给 `install` 显式传 `--registry-config DIR`；私有 Release 的安装及后续更新还需 `--github-token-file FILE`。秘密只能由你在本机私下写入 `0600` 文件，**不要发送到聊天、命令参数或 Git**，不读取全局 Docker 凭证。
+上面按私有访问准备，**不是镜像公开的声明**。私有镜像需先用 `docker --config "$HOME/.config/ai-drawing-platform/registry" login ghcr.io` 在专用目录登录，再给 `install` 显式传 `--registry-config DIR`；私有 Release 的安装及后续更新还需 `--github-token-file FILE`。秘密只能由你在本机私下写入 `0600` 文件，**不要发送到聊天、命令参数或 Git**，不读取全局 Docker 凭证。
 
-默认入口 **`127.0.0.1:3001`**，目录 `/opt/ai-drawing-platform/app`。`--url ORIGIN` 仅指定已配置反向代理的访问 origin，不开启公网端口。安装依次选择 `--manifest FILE`、bundle 同目录清单、`--repo OWNER/REPO` 的稳定 Release；首个 Release 不存在时应明确失败，不创建应用数据库或声称安装成功。已有目录一律拒绝覆盖。
+默认入口 **`127.0.0.1:3001`**，目录 `/opt/ai-drawing-platform/app`。`--url ORIGIN` 仅指定已配置反向代理的访问 origin，不开启公网端口。安装依次选择 `--manifest FILE`、bundle 同目录清单、`--repo OWNER/REPO` 的稳定 Release；Release 不存在或无法验证时应明确失败，不创建应用数据库或声称安装成功。已有目录一律拒绝覆盖。
 
 以下命令仅用于完成首次正式安装后的项目目录；`update` 和 `rollback` 会先显示目标版本并要求确认：
 
@@ -49,7 +51,7 @@ sudo bash deploy.sh rollback
 
 更新/回滚先显示确切版本并确认，已获批的非交互操作可加 `--yes`；不会重装数据库或自动升级更新器自身。完整可复制命令、私有认证及所有参数见 **[命令式部署指南](docs/release/command-deployment.md)**。原有[低层部署/更新说明](docs/release/docker-updates.md)与下文历史参考继续保留。
 
-最新命令部署与 Linux 并发修复的验证记录见 [统一部署命令交付记录](docs/refactor/10-command-deployment.md)。下文保留各阶段记录，其中早期数据库路径、未完成项和「未做 Docker 验收」等描述不是当前发布状态；当前服务路径以 `npm.cmd run dev:status` 为准。
+首发状态与固定摘要见 [v1.0.0 发布记录](docs/refactor/11-first-release.md)；命令部署与 Linux 并发修复的验证记录见 [统一部署命令交付记录](docs/refactor/10-command-deployment.md)。下文保留各阶段记录，其中早期数据库路径、未完成项和「未做 Docker 验收」等描述不是当前发布状态；当前服务路径以 `npm.cmd run dev:status` 为准。
 
 ## 早期重构记录（历史状态）
 

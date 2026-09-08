@@ -312,13 +312,18 @@ test('release packaging and all three explicit attachments stay behind fail-clos
     `gh release create "$RELEASE_TAG" .local/release/release-manifest.json .local/release/${archiveName} .local/release/SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag --title "$RELEASE_TAG" --generate-notes`);
 });
 
-test('README leads with honest source and future-bundle paths and documentation uses only the approved install flags', () => {
+test('README documents the verified first release and preserves private, scoped installation boundaries', () => {
   const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
   const guide = fs.readFileSync(path.join(root, 'docs/release/command-deployment.md'), 'utf8');
   const lead = readme.slice(0, readme.indexOf('## 先读'));
-  assert.match(lead, /git clone --branch codex\/command-deployment/);
+  assert.match(lead, /git clone --branch v1\.0\.0/);
   assert.match(lead, /git clone[^\n]*https:\/\/github\.com\/lc020425-lang\/ai-drawing-platform\.git/);
-  assert.match(lead, /尚无首个正式 Release/);
+  assert.match(lead, /v1\.0\.0 已正式发布/);
+  for (const text of [lead, guide]) {
+    assert.match(text, /releases\/tag\/v1\.0\.0/);
+    assert.match(text, /发布不等于服务器安装成功/);
+    assert.doesNotMatch(text, /尚无首个正式 Release|首次 Release 后才可使用|目前没有可用的首发资产下载地址/);
+  }
   assert.match(lead, /bash deploy\.sh --help/);
   assert.match(lead, /tar -xzf ai-drawing-platform-deploy\.tar\.gz/);
   assert.match(lead, /sha256sum --check SHA256SUMS/);

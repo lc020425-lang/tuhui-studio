@@ -2,7 +2,7 @@
 
 ## 发布状态与适用范围
 
-**尚无首个正式 Release，也没有可承诺现在就能拉取的正式应用/更新器镜像。** 源码已推送至 `codex/command-deployment` 开发分支，未合并到 `main`；首次版本 tag、镜像发布、GitHub Release 和真实服务器安装仍需单独确认。不要把源码分支、离线测试或这份文档当作已经上线的证明，不改变仓库或镜像可见性。
+**v1.0.0 已正式发布（2026-09-08）**，对应已测试源码 `90955da`；应用/更新器镜像、同版清单及部署包已生成并校验。**服务器安装和健康验收尚未完成，发布不等于服务器安装成功。** 开发分支为 `codex/command-deployment`，未合并到 `main`；没有主动更改仓库或镜像可见性。首发资产及固定摘要见 [v1.0.0 发布记录](../refactor/11-first-release.md)。
 
 这里统一使用 `bash deploy.sh doctor/install/status/check/update/logs/rollback`。服务器只需已有的 Linux/amd64、Bash、rootful 本机 Docker Engine 和 Docker Compose 插件；不需要安装宿主机 Node/npm。小型校验程序在固定摘要的官方 Node 22 容器内运行，应用与更新器也在容器内运行。脚本不会安装系统软件、自动启动 Docker daemon、修改防火墙或试探其他服务器。
 
@@ -10,12 +10,12 @@
 
 以下 `sudo` 表示已获得目标主机 root 权限；若已登录 root，可省略 `sudo`。先确认独立服务器、父目录、端口和权限，不在未知服务器、现有开发库或其他项目的数据目录试运行安装。Git、归档解包及校验可在操作工作机完成后复制到服务器；它们不是应用运行时的 Node/npm 依赖。
 
-## 1. 从开发分支取得入口（不是下载一个已发布安装器）
+## 1. 从已发布标签取得源码入口（安装推荐下一节的部署包）
 
-在有 Git 和仓库读取权限的工作机执行，可取得已推送的开发分支。私有仓库使用你已有的安全 Git 认证，不把令牌嵌进 URL。
+在有 Git 和仓库读取权限的工作机执行，可取得首发版本对应源码；单独 clone 源码不包含发布时生成的清单。私有仓库使用你已有的安全 Git 认证，不把令牌嵌进 URL。
 
 ```bash
-git clone --branch codex/command-deployment --single-branch https://github.com/lc020425-lang/ai-drawing-platform.git
+git clone --branch v1.0.0 --single-branch https://github.com/lc020425-lang/ai-drawing-platform.git
 cd ai-drawing-platform
 bash deploy.sh --help
 ```
@@ -28,11 +28,11 @@ sudo bash deploy.sh doctor
 
 `--help` 不需要 Docker，也不会安装任何东西。`doctor` 用于核查运行前提，不代表应用已经安装或生产验收通过。不要用根目录的开发 `compose.yaml` 替代部署命令。
 
-**首个正式 Release 尚未发布时，只有源码而没有可信清单的 `install` 应清楚失败，不会因此创建应用数据库或报告部署成功。** 不要编造版本号、镜像摘要或“最新安装脚本”URL来绕过这个边界。
+**无法读取可信清单或固定摘要镜像时，`install` 应清楚失败，不会因此创建应用数据库或报告部署成功。** 不要编造版本号、镜像摘要或“最新安装脚本”URL来绕过这个边界。
 
-## 2. 将来的正式 Release bundle（首次正式发布后才可使用）
+## 2. 正式 Release bundle（v1.0.0）
 
-从目标仓库同一个、已确认的稳定 GitHub Release，通过你有权限的发布页面取得以下三个资产；目前没有可用的首发资产下载地址：
+从 [v1.0.0 正式发布页](https://github.com/lc020425-lang/ai-drawing-platform/releases/tag/v1.0.0) 取得以下三个同版资产；私有仓库需先登录有读取权限的 GitHub 账号：
 
 - `ai-drawing-platform-deploy.tar.gz`
 - `release-manifest.json`
