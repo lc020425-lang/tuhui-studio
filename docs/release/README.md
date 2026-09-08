@@ -8,7 +8,7 @@
 | 理解更新控制、存储、迁移和回滚协议 | [底层发布/更新说明](docker-updates.md) |
 | 查看 v1.0.0 的实际源码、摘要、资产与边界 | [首发记录](../refactor/11-first-release.md) |
 | 维护发布元数据/脚本 | [release 策略目录](../../release/README.md) · [发布工具](../../scripts/release/README.md) |
-| 修改 GitHub 流水线 | [工作流说明](../../.github/README.md) |
+| 修改 GitHub 流水线 | [工作流说明](../../.github/WORKFLOWS.md) |
 | 查看旧源码预览检查点 | [历史检查点](preview-checkpoint.md)，不是当前部署状态 |
 
 ## 四种不同状态

@@ -5,7 +5,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const REQUIRED_DOCUMENTS = Object.freeze([
   'README.md', 'CHANGELOG.md', 'CONTRIBUTING.md',
-  '.github/README.md', '.github/SECURITY.md', '.github/PULL_REQUEST_TEMPLATE.md',
+  '.github/WORKFLOWS.md', '.github/SECURITY.md', '.github/PULL_REQUEST_TEMPLATE.md',
   '.github/ISSUE_TEMPLATE/bug_report.md', '.github/ISSUE_TEMPLATE/feature_request.md',
   'backend/README.md', 'frontend/README.md', 'deploy/README.md', 'docker/README.md',
   'release/README.md', 'scripts/README.md', 'docs/README.md',
@@ -106,6 +106,10 @@ function checkDocuments(root, { documentPaths, repositoryPaths }) {
   }
   return { documentsChecked, errors };
 }
+// GitHub prefers .github/README over the root README; keep workflow notes under a different name.
+function homepageReadmeConflicts(repositoryPaths) {
+  return [...new Set(repositoryPaths.filter(name => /^\.github\/readme(?:\.[^/]+)?$/i.test(name)))].sort();
+}
 function checkRepository(root) {
   root = fs.realpathSync(root);
   const env = { ...process.env };
@@ -116,6 +120,7 @@ function checkRepository(root) {
   const documentPaths = repositoryPaths.filter(name => /\.md$/i.test(name) && !isPrivate(name));
   const result = checkDocuments(root, { documentPaths, repositoryPaths });
   for (const file of REQUIRED_DOCUMENTS) if (!documentPaths.includes(file)) result.errors.push({ file, line: 1, code: 'REQUIRED_DOCUMENT_MISSING' });
+  for (const file of homepageReadmeConflicts(repositoryPaths)) result.errors.push({ file, line: 1, code: 'HOMEPAGE_README_SHADOWED' });
   return result;
 }
 if (require.main === module) {
@@ -126,4 +131,4 @@ if (require.main === module) {
     if (result.errors.length) process.exitCode = 1;
   } catch { console.error('Documentation check could not complete; no file contents or credentials were printed.'); process.exitCode = 1; }
 }
-module.exports = { REQUIRED_DOCUMENTS, checkDocuments, checkRepository };
+module.exports = { REQUIRED_DOCUMENTS, checkDocuments, checkRepository, homepageReadmeConflicts };

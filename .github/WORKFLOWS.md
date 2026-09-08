@@ -29,6 +29,6 @@
 - [PR 模板](PULL_REQUEST_TEMPLATE.md)
 - [安全报告说明](SECURITY.md)
 
-这些文件要在 GitHub 默认分支包含它们后，才作为默认协作入口生效。目前文档工作在开发分支，未自动合并 `main`；文件已存在不代表默认分支模板已经启用。
+这些文件随默认分支 `main` 提供，GitHub 依据仓库功能设置和访问权限展示协作入口。工作流说明特意使用 `WORKFLOWS.md`：不要在 `.github/` 放 README，否则它会优先于根目录项目 README 被选为仓库首页。
 
 本轮没有配置新机器人、自动依赖升级、远程部署密钥或收费服务。维护规范见[CONTRIBUTING](../CONTRIBUTING.md)。

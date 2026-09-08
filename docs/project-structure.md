@@ -6,7 +6,7 @@
 
 | 路径 | 职责 | 注意事项 |
 | --- | --- | --- |
-| [.github/](../.github/README.md) | 验证/发布工作流、协作模板 | 普通 push 不部署服务器 |
+| [.github/](../.github/WORKFLOWS.md) | 验证/发布工作流、协作模板 | 普通 push 不部署服务器 |
 | [backend/](../backend/README.md) | API、业务约束、存储、任务与测试 | Prisma schema/迁移在此维护 |
 | [frontend/](../frontend/README.md) | SPA、功能模块和前端测试 | 前端配置不能含服务端秘密 |
 | [deploy/](../deploy/README.md) | 首次安装、独立更新器 | 不给 Web 应用挂载 Docker socket |

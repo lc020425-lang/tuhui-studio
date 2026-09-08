@@ -1,6 +1,6 @@
 # Windows 本地开发
 
-本指南面向当前开发分支，不把某台机器上的数据库路径、账号或测试数量当作通用默认值。已发布 `v1.0.0` 的后端依赖基线为 Prisma 5；Windows 已验证 Node 24.18.0/npm 11.16.0，Linux 发布使用 Node 22。不会要求卸载或替换现有 Node。
+本指南面向当前 main 及从其创建的开发分支，不把某台机器上的数据库路径、账号或测试数量当作通用默认值。已发布 `v1.0.0` 的后端依赖基线为 Prisma 5；Windows 已验证 Node 24.18.0/npm 11.16.0，Linux 发布使用 Node 22。不会要求卸载或替换现有 Node。
 
 ## 1. 选择已有工作区还是新 clone
 
@@ -12,17 +12,17 @@ npm.cmd run dev:status
 
 确认配置用途、服务状态和当前数据库后再继续日常开发。不要删除旧文件来绕过初始化拒绝。
 
-新 clone 在新的个人工作目录中取得当前开发分支：
+新 clone 在新的个人工作目录中取得当前主分支，再为自己的修改创建工作分支：
 
 ```powershell
-git clone --branch codex/command-deployment --single-branch https://github.com/lc020425-lang/ai-drawing-platform.git
+git clone --branch main --single-branch https://github.com/lc020425-lang/ai-drawing-platform.git
 cd ai-drawing-platform
 node --version
 npm.cmd --version
 git status --short
 ```
 
-开发分支包含后续文档检查命令。若检出 `v1.0.0` 标签，应使用该标签已有的命令，不假设后加的 `docs:check` 也在旧标签中。
+当前 main 与后续开发分支包含文档检查命令。若检出 `v1.0.0` 标签，应使用该标签已有的命令，不假设后加的 `docs:check` 也在旧标签中。
 
 ## 2. 全新环境初始化：必须先于创建 .local
 

@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
-const {checkDocuments,checkRepository,REQUIRED_DOCUMENTS}=require('../docs/check.cjs');
+const {checkDocuments,checkRepository,REQUIRED_DOCUMENTS,homepageReadmeConflicts}=require('../docs/check.cjs');
 function fixture(files){const root=fs.mkdtempSync(path.join(os.tmpdir(),'aip-docs-'));for(const [name,text] of Object.entries(files)){const file=path.join(root,name);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,text,{flag:'wx'});}return root;}
 const check=(root,files)=>checkDocuments(root,{documentPaths:files.filter(x=>x.endsWith('.md')),repositoryPaths:files});
 test('relative, encoded, directory and reference-style targets are checked without following web links',()=>{
@@ -76,4 +76,13 @@ test('CRLF or CR documentation is parsed in memory without rewriting source byte
   const root=fixture({'README.md':contents}),file=path.join(root,'README.md');const before=fs.readFileSync(file);
   assert.deepEqual(check(root,['README.md']).errors,[]);assert.ok(fs.readFileSync(file).equals(before));
  }
+});
+
+
+test('a workflow manual cannot shadow the project README on the GitHub homepage',()=>{
+ const paths=['README.md','docs/README.md','.github/WORKFLOWS.md','.github/PULL_REQUEST_TEMPLATE.md','.github/README.md','.github/readme.txt','.github/README'];
+ assert.deepEqual(homepageReadmeConflicts(paths),['.github/README','.github/README.md','.github/readme.txt']);
+ assert.deepEqual(homepageReadmeConflicts(['README.md','docs/README.md','.github/WORKFLOWS.md']),[]);
+ const result=checkRepository(path.resolve(__dirname,'../..'));
+ assert.ok(!result.errors.some(error=>error.code==='HOMEPAGE_README_SHADOWED'));
 });

@@ -20,7 +20,7 @@
 
 ## 模块入口
 
-[后端](../backend/README.md) · [前端](../frontend/README.md) · [部署](../deploy/README.md) · [Docker](../docker/README.md) · [发布策略](../release/README.md) · [脚本](../scripts/README.md) · [GitHub 工作流/模板](../.github/README.md)
+[后端](../backend/README.md) · [前端](../frontend/README.md) · [部署](../deploy/README.md) · [Docker](../docker/README.md) · [发布策略](../release/README.md) · [脚本](../scripts/README.md) · [GitHub 工作流/模板](../.github/WORKFLOWS.md)
 
 ## 规格、计划与历史记录
 
