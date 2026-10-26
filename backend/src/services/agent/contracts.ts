@@ -49,7 +49,7 @@ export interface AgentChatMessageView {
   status: AgentMessageStatus;
   error: string;
   images: AgentChatImageView[];
-  attachments?: import('../chatAttachments').ChatAttachmentView[];
+  attachments?: ChatAttachmentView[];
   imageCount: number;
   provider: string;
   model: string;
@@ -75,3 +75,5 @@ export interface AgentChatSessionDetail {
   messages: AgentChatMessageView[];
   imageModels: Array<{ provider: string; model: string; label: string }>;
 }
+import type { ChatAttachmentView } from '../chatAttachments';
+

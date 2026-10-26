@@ -95,7 +95,7 @@ npm --prefix frontend test
 node --test maintenance/image-retention.test.cjs
 ```
 
-完整构建和测试需先安装依赖；迁移检查需独立测试库。已有质量与镜像工作流，是否成功以对应提交的 Actions 结果为准。镜像由版本标签或手动触发，本次导入不创建新版本标签。
+完整构建和测试需先安装依赖；迁移检查需独立测试库。安全检查使用 Gitleaks 与 Semgrep CE，说明和报告位置见[安全检查](docs/SECURITY_CHECKS.md)。已有质量与镜像工作流，是否成功以对应提交的 Actions 结果为准。镜像由版本标签或手动触发，本次导入不创建新版本标签。
 
 ## 目录与文档
 

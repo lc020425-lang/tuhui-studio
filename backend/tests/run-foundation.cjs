@@ -22,7 +22,7 @@ try {
   run(prisma, ['generate', '--schema', path.join(root, 'after.prisma')]);
   run(prisma, ['db', 'push', '--schema', path.join(root, 'after.prisma'), '--skip-generate']);
   run(path.join(backend, 'node_modules/vitest/vitest.mjs'), ['run', '--root', backend, '--config', path.join(backend, 'vitest.config.ts'),
-    'tests/platformIntegration.test.ts', 'tests/projectHttpIntegration.test.ts', 'tests/productProjects.test.ts', 'tests/platformRepository.test.ts', 'tests/commercePlatforms.test.ts', 'tests/projectAccess.test.ts', 'tests/creationWorkflow.test.ts']);
+    'tests/platformIntegration.test.ts', 'tests/projectHttpIntegration.test.ts', 'tests/productProjects.test.ts', 'tests/platformRepository.test.ts', 'tests/commercePlatforms.test.ts', 'tests/projectAccess.test.ts', 'tests/creationWorkflow.test.ts', 'tests/accountDeletionIntegration.test.ts']);
   console.log('PASS: isolated foundation suite. Temporary fixture retained at:', root);
 } catch (error) {
   console.error(error.message);

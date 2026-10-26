@@ -146,6 +146,59 @@ describe('profile PATCH contract', () => {
   });
 });
 
+describe('managed account deletion contract', () => {
+  const userId = 'f484815e-6f3b-4f46-9aeb-0f50a5d98a01';
+  const receiverId = '7ddf9d74-e31c-434f-a9fd-b6cbdf15be02';
+
+  beforeEach(() => {
+    useAdminStore.getState().setAuth('admin-current', 'admin');
+    useUserStore.getState().setAuth('ordinary-user', 'user');
+  });
+
+  it('preserves DELETE without transfer parameters and uses the administrator token', async () => {
+    adapter.mockImplementation(config => Promise.resolve(response(config, { success: true, username: 'alpha', retainedImages: 2 })));
+    expect(await api.deleteManagedUser(userId)).toEqual({ success: true, username: 'alpha', retainedImages: 2 });
+    const config = adapter.mock.calls[0][0];
+    expect(config.method).toBe('delete');
+    expect(config.url).toBe(`/admin/users/${userId}`);
+    expect(config.params).toBeUndefined();
+    expect(config.headers.get('Authorization')).toBe('Bearer admin-current');
+  });
+
+  it('sends only the explicitly supplied transfer receiver as a DELETE query parameter', async () => {
+    adapter.mockImplementation(config => Promise.resolve(response(config, { success: true, username: 'alpha', retainedImages: 2 })));
+    await api.deleteManagedUser(userId, receiverId);
+    const config = adapter.mock.calls[0][0];
+    expect(config.method).toBe('delete');
+    expect(config.url).toBe(`/admin/users/${userId}`);
+    expect(config.params).toEqual({ transferToUserId: receiverId });
+    expect(config.data).toBeUndefined();
+    expect(config.headers.get('Authorization')).toBe('Bearer admin-current');
+  });
+
+  it('loads receiver options with a trimmed search and administrator token', async () => {
+    const data = { references: { projects: 2, schemes: 3 }, candidates: [{ id: receiverId, username: 'beta' }], hasMore: false };
+    adapter.mockImplementation(config => Promise.resolve(response(config, data)));
+    expect(await api.getManagedUserDeletionOptions(userId, ' beta ')).toEqual(data);
+    const config = adapter.mock.calls[0][0];
+    expect(config.method).toBe('get');
+    expect(config.url).toBe(`/admin/users/${userId}/deletion-options`);
+    expect(config.params).toEqual({ search: 'beta' });
+    expect(config.headers.get('Authorization')).toBe('Bearer admin-current');
+    await api.getManagedUserDeletionOptions(userId);
+    expect(adapter.mock.calls[1][0].params).toBeUndefined();
+  });
+
+  it('preserves the transfer-required code and reference counts when DELETE returns 409', async () => {
+    const data = { error: '请先移交关联项目与创作方案', code: 'ACCOUNT_TRANSFER_REQUIRED', references: { projects: 2, schemes: 3 } };
+    adapter.mockImplementation(config => Promise.reject(rejected(config, 409, data)));
+    const error = await api.deleteManagedUser(userId).catch(cause => cause);
+    expect(error.message).toBe(data.error);
+    expect(error.response.data).toEqual(data);
+    expect(useAdminStore.getState().token).toBe('admin-current');
+  });
+});
+
 describe('runtime status session selection', () => {
   it.each([[null, 'admin-only'], ['user-current', 'user-current']] as const)('uses the correct status token with user token %s', async (user, expected) => {
     useAdminStore.getState().setAuth('admin-only', 'admin');

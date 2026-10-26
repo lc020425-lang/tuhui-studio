@@ -1,3 +1,4 @@
+import type * as ActualApi from '../src/api';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
@@ -6,7 +7,7 @@ import { handOffToMaskEdit, maskEditingProviders, maskEditAspectRatio, readMaskE
 import type { CanvasImageMaskEditPayload } from '../src/infinite-canvas/components/canvas/canvas-node-mask-edit-dialog';
 
 const api = vi.hoisted(() => ({ providers: vi.fn(), config: vi.fn(), generate: vi.fn(), status: vi.fn(), keep: vi.fn(), profile: vi.fn(), error: vi.fn(), normalize: vi.fn() }));
-vi.mock('../src/api', async original => ({ ...await original<typeof import('../src/api')>(), getImageModelProviders: api.providers, getPublicSiteConfig: api.config, generate: api.generate, getGenerateStatus: api.status, keepGeneratedImage: api.keep, getCurrentUser: api.profile }));
+vi.mock('../src/api', async original => ({ ...await original<typeof ActualApi>(), getImageModelProviders: api.providers, getPublicSiteConfig: api.config, generate: api.generate, getGenerateStatus: api.status, keepGeneratedImage: api.keep, getCurrentUser: api.profile }));
 vi.mock('react-hot-toast', () => ({ default: { error: api.error, success: vi.fn() } }));
 vi.mock('../src/services/referenceImages', () => ({ isAcceptedReferenceType: () => true, toReferenceDataUrl: api.normalize }));
 vi.mock('../src/infinite-canvas/components/canvas/canvas-node-mask-edit-dialog', () => ({ ImageMaskEditor: ({ dataUrl, busy, generateDisabled, onConfirm, controls }: { dataUrl: string; busy: boolean; generateDisabled: boolean; onConfirm: (edit: CanvasImageMaskEditPayload) => void; controls: React.ReactNode }) => <div>

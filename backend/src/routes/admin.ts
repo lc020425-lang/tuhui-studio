@@ -26,7 +26,7 @@ import { HttpError } from '../utils/httpError';
 import { environment } from '../config/environment';
 import { readableProviderName } from '../services/providerLabels';
 import { listUserImageApiKeys, normalizeImageExecution, saveUserImageApiKey } from '../services/userImageApiKeys';
-import { ACCOUNT_CLEANUP_PREFIX, deleteAccount } from '../services/accountDeletion';
+import { ACCOUNT_CLEANUP_PREFIX, AccountTransferRequiredError, deleteAccount, getAccountDeletionOptions } from '../services/accountDeletion';
 import { imageUrlForAccess, thumbnailUrlForAccess } from '../services/imageAccess';
 import { videoUrlForAccess } from '../services/videoAccess';
 import {
@@ -926,13 +926,31 @@ adminRouter.post(
   }),
 );
 
+adminRouter.get(
+  '/users/:id/deletion-options',
+  param('id').isUUID().withMessage('id must be a UUID'),
+  query('search').optional().isString().trim().isLength({ max: 64 }),
+  handleValidationErrors,
+  asyncHandler<AuthRequest>(async (req, res: Response) => {
+    const search = typeof req.query.search === 'string' ? req.query.search : '';
+    res.set('Cache-Control', 'no-store').json(await getAccountDeletionOptions(req.params.id, search));
+  }),
+);
+
 adminRouter.delete(
   '/users/:id',
   param('id').isUUID().withMessage('id must be a UUID'),
+  query('transferToUserId').optional().isUUID().withMessage('transferToUserId must be a UUID'),
   handleValidationErrors,
   asyncHandler<AuthRequest>(async (req, res: Response) => {
-    const result = await deleteAccount(req.params.id);
-    res.status(result.success ? 200 : 503).json(result);
+    try {
+      const recipient = typeof req.query.transferToUserId === 'string' ? req.query.transferToUserId : undefined;
+      const result = await deleteAccount(req.params.id, recipient);
+      res.status(result.success ? 200 : 503).json(result);
+    } catch (error) {
+      if (!(error instanceof AccountTransferRequiredError)) throw error;
+      res.status(error.statusCode).json({ error: error.message, code: error.code, references: error.references });
+    }
   }),
 );
 

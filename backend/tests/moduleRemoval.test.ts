@@ -1,7 +1,8 @@
+import type * as ActualAuth from '../src/middleware/auth';
 import express from 'express';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
-vi.mock('../src/middleware/auth', async original => ({ ...await original<typeof import('../src/middleware/auth')>(), userAuthMiddleware: (_req: unknown, _res: unknown, next: () => void) => next() }));
+vi.mock('../src/middleware/auth', async original => ({ ...await original<typeof ActualAuth>(), userAuthMiddleware: (_req: unknown, _res: unknown, next: () => void) => next() }));
 import { promptRouter } from '../src/routes/prompt';
 const app = express(); app.use(express.json()); app.use('/api/prompt', promptRouter);
 describe('retired multi-scene prompt endpoint', () => {

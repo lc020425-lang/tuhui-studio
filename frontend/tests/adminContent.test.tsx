@@ -1,3 +1,4 @@
+import type * as ActualApi from '../src/api';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,7 +8,7 @@ const api = vi.hoisted(() => ({
   logs: vi.fn(), removeImage: vi.fn(), removeVideo: vi.fn(),
 }));
 vi.mock('../src/api', async original => ({
-  ...await original<typeof import('../src/api')>(),
+  ...await original<typeof ActualApi>(),
   getAdminPromptLibrarySources: api.prompts, updateAdminPromptLibrarySources: api.savePrompts,
   updateAdminPromptLibraryFetchProxy: api.saveProxy, refreshAdminPromptLibrary: api.refresh,
   getAdminAgentSkills: api.skills, updateAdminAgentSkill: api.saveSkill, updateAdminAgentSkills: api.saveSkills,

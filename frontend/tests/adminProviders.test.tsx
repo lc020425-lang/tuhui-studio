@@ -1,3 +1,4 @@
+import type * as ActualApi from '../src/api';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ImageModelPreset } from '../src/api';
@@ -10,7 +11,7 @@ const api = vi.hoisted(() => ({
   upsert: vi.fn(), updateCustom: vi.fn(), createCustom: vi.fn(),
 }));
 vi.mock('../src/api', async original => ({
-  ...await original<typeof import('../src/api')>(),
+  ...await original<typeof ActualApi>(),
   testCustomProviderConnection: api.test, testNewCustomProviderConnection: api.testNew,
   testProviderConnection: api.testBuiltIn,
   getSub2ApiSyncConfig: api.syncConfig, syncSub2ApiModels: api.sync, importSub2ApiModel: api.importModel,

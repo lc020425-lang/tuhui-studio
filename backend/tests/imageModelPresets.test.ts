@@ -1,3 +1,6 @@
+import type * as ActualEnvironment from '../src/config/environment';
+import type * as ActualSiteConfigSecret from '../src/utils/siteConfigSecret';
+import type * as ActualModelRouting from '../src/services/modelRouting';
 import type { Router } from 'express';
 import jwt from 'jsonwebtoken';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,19 +18,19 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('../src/utils/prisma', () => ({ prisma: mocks.db }));
 vi.mock('../src/config/environment', async original => ({
-  ...await original<typeof import('../src/config/environment')>(), getJwtSecret: () => 'provider-key-test-secret',
+  ...await original<typeof ActualEnvironment>(), getJwtSecret: () => 'provider-key-test-secret',
 }));
 vi.mock('../src/utils/apiKeyCrypto', () => ({
   encryptApiKey: (value: string) => `enc:${value}`, decryptApiKey: (value: string) => value.replace(/^enc:/, ''),
   maskApiKey: () => 'masked', decryptProxyUrl: () => '', encryptProxyUrl: () => '',
 }));
 vi.mock('../src/utils/siteConfigSecret', async importOriginal => ({
-  ...await importOriginal<typeof import('../src/utils/siteConfigSecret')>(),
+  ...await importOriginal<typeof ActualSiteConfigSecret>(),
   decryptSiteConfigSecret: (value: string) => value,
 }));
 vi.mock('../src/services/languageClient', () => ({ normalizeLanguageApiProtocol: (value: string) => value }));
 vi.mock('../src/services/languageModelConfig', () => ({ loadLanguageModelConfig: vi.fn() }));
-vi.mock('../src/services/modelRouting', async original => ({ ...await original<typeof import('../src/services/modelRouting')>(), logicalCatalog: mocks.catalog, loadModelRoutingSettings: mocks.routingSettings, syncLogicalModelsSafely: vi.fn() }));
+vi.mock('../src/services/modelRouting', async original => ({ ...await original<typeof ActualModelRouting>(), logicalCatalog: mocks.catalog, loadModelRoutingSettings: mocks.routingSettings, syncLogicalModelsSafely: vi.fn() }));
 vi.mock('../src/services/sub2apiModelSync', () => ({ syncSub2ApiModels: vi.fn() }));
 vi.mock('../src/services/aiProviders', async () => {
   const custom = await import('../src/services/aiProviders/customOpenAICompatible');

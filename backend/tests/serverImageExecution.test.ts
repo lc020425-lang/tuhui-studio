@@ -1,3 +1,4 @@
+import type * as ActualImageStorage from '../src/services/imageStorage';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,7 +18,7 @@ vi.mock('../src/services/userImageApiKeys', () => ({
   getUserImageExecution: mocks.execution,
 }));
 vi.mock('../src/services/imageStorage', async original => ({
-  ...await original<typeof import('../src/services/imageStorage')>(),
+  ...await original<typeof ActualImageStorage>(),
   getUploadDirectory: () => './uploads', getImageStorage: () => ({ save: mocks.save, remove: mocks.remove }),
 }));
 vi.mock('../src/services/usageStats', () => ({ recordGenerationSuccess: vi.fn() }));

@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type * as ActualApi from '../src/api';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import type { AccountUsagePage, ModelUsageResponse } from '../src/api';
@@ -6,16 +7,16 @@ import type { AccountUsagePage, ModelUsageResponse } from '../src/api';
 const api = vi.hoisted(() => ({
   accounts: vi.fn(), models: vi.fn(), logs: vi.fn(), skills: vi.fn(),
   dashboard: vi.fn(), trends: vi.fn(),
-  site: vi.fn(), storage: vi.fn(), proxy: vi.fn(), removeUser: vi.fn(), createUser: vi.fn(), saveUser: vi.fn(), savePermissions: vi.fn(), resetPassword: vi.fn(),
+  site: vi.fn(), storage: vi.fn(), proxy: vi.fn(), removeUser: vi.fn(), deletionOptions: vi.fn(), createUser: vi.fn(), saveUser: vi.fn(), savePermissions: vi.fn(), resetPassword: vi.fn(),
   providers: vi.fn(), language: vi.fn(), catalog: vi.fn(), sub2api: vi.fn(), prompts: vi.fn(),
   experience: vi.fn(), feedback: vi.fn(),
   error: vi.fn(), success: vi.fn(),
 }));
 vi.mock('../src/api', async original => ({
-  ...await original<typeof import('../src/api')>(),
+  ...await original<typeof ActualApi>(),
   getAccountUsage: api.accounts, getModelUsageRankings: api.models, getLogs: api.logs,
   getAdminAgentSkills: api.skills, getSiteConfig: api.site, getStorageInfo: api.storage,
-  getOutboundProxy: api.proxy, deleteManagedUser: api.removeUser,
+  getOutboundProxy: api.proxy, deleteManagedUser: api.removeUser, getManagedUserDeletionOptions: api.deletionOptions,
   createManagedUser: api.createUser, updateManagedUser: api.saveUser, resetManagedUserPassword: api.resetPassword,
   updateManagedUserPermissions: api.savePermissions, getGenerationExperience: api.experience,
   getAdminProviders: api.providers, getAdminLanguageModel: api.language,
@@ -47,8 +48,14 @@ function deferred<T>() {
   const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
   return { promise, resolve, reject };
 }
-const backendError = (message: string, extra = {}) => Object.assign(new Error('Request failed with status code 503'), {
-  isAxiosError: true, response: { status: 503, data: { error: message, ...extra } },
+const backendError = (message: string, extra = {}, status = 503) => Object.assign(new Error(`Request failed with status code ${status}`), {
+  isAxiosError: true, response: { status, data: { error: message, ...extra } },
+});
+const transferRequired = () => backendError('请先选择接收用户，移交关联项目与创作方案后删除账号', {
+  code: 'ACCOUNT_TRANSFER_REQUIRED', references: { projects: 2, schemes: 3 },
+}, 409);
+const deletionOptions = (username = 'beta', id = 'user-2', hasMore = false) => ({
+  references: { projects: 2, schemes: 3 }, candidates: [{ id, username }], hasMore,
 });
 function mount(tab = 'accounts') {
   const router = createMemoryRouter([{ path: '/admin', element: <AdminDashboard /> }], {
@@ -80,6 +87,7 @@ describe('real admin tab request lifecycle', () => {
     api.storage.mockReset().mockResolvedValue({ uploadDir: '/images', videoUploadDir: '/videos' });
     api.proxy.mockReset().mockResolvedValue({ url: '', username: '', enabled: false, passwordConfigured: false });
     api.removeUser.mockReset().mockResolvedValue({ success: true, username: 'alpha', retainedImages: 1 });
+    api.deletionOptions.mockReset().mockResolvedValue(deletionOptions());
     api.createUser.mockReset().mockResolvedValue({ id: 'created' });
     api.saveUser.mockReset().mockResolvedValue({ success: true });
     api.feedback.mockReset().mockResolvedValue({ items: [] });
@@ -301,6 +309,113 @@ describe('real admin tab request lifecycle', () => {
       canUseGallery: false,
       canUseSharedPresets: true,
     }));
+  });
+
+  it('deletes an unrelated account with the original one-argument request and filters a stale list refresh', async () => {
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '删除用户 alpha' }));
+    await waitFor(() => expect(api.removeUser.mock.calls).toEqual([['user-1']]));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '删除用户 alpha' })).toBeNull());
+    expect(api.deletionOptions).not.toHaveBeenCalled();
+    expect(api.success).toHaveBeenCalledWith('已删除 alpha，保留 1 条历史记录');
+  });
+
+  it('does not delete when the original confirmation is cancelled', async () => {
+    vi.mocked(window.confirm).mockReturnValue(false);
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '删除用户 alpha' }));
+    expect(api.removeUser).not.toHaveBeenCalled();
+    expect(api.deletionOptions).not.toHaveBeenCalled();
+  });
+
+  it('requires an explicit receiver after 409 and cancellation sends no transfer deletion', async () => {
+    api.removeUser.mockRejectedValueOnce(transferRequired());
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '删除用户 alpha' }));
+    const dialog = await screen.findByRole('dialog', { name: '移交并删除用户' });
+    expect(within(dialog).getByText(/关联 2 个项目、3 个创作方案/)).toBeInTheDocument();
+    await within(dialog).findByRole('option', { name: 'beta' });
+    expect(within(dialog).getByRole('combobox', { name: '接收用户' })).toHaveValue('');
+    expect(within(dialog).getByRole('button', { name: '移交并删除' })).toBeDisabled();
+    expect(api.deletionOptions).toHaveBeenCalledWith('user-1');
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(api.removeUser.mock.calls).toEqual([['user-1']]);
+    expect(screen.getByRole('button', { name: '删除用户 alpha' })).toBeInTheDocument();
+  });
+
+  it('searches receivers then transfers and deletes only after the administrator selects and confirms', async () => {
+    api.removeUser.mockRejectedValueOnce(transferRequired());
+    api.deletionOptions.mockResolvedValueOnce(deletionOptions('beta', 'user-2', true)).mockResolvedValueOnce(deletionOptions('gamma', 'user-3'));
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '删除用户 alpha' }));
+    const dialog = await screen.findByRole('dialog', { name: '移交并删除用户' });
+    await within(dialog).findByText(/前 50 个候选/);
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '搜索接收用户' }), { target: { value: ' gamma ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '搜索', exact: true }));
+    await within(dialog).findByRole('option', { name: 'gamma' });
+    expect(api.deletionOptions).toHaveBeenLastCalledWith('user-1', 'gamma');
+    expect(within(dialog).getByRole('button', { name: '移交并删除' })).toBeDisabled();
+    fireEvent.change(within(dialog).getByRole('combobox', { name: '接收用户' }), { target: { value: 'user-3' } });
+    expect(api.removeUser).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: '移交并删除' }));
+    await waitFor(() => expect(api.removeUser.mock.calls).toEqual([['user-1'], ['user-1', 'user-3']]));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByRole('button', { name: '删除用户 alpha' })).toBeNull();
+    expect(window.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a rejected transfer visible when the receiver becomes inactive and allows choosing a new receiver', async () => {
+    api.removeUser.mockRejectedValueOnce(transferRequired()).mockRejectedValueOnce(backendError('接收用户已停用，请重新选择', {}, 409));
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '删除用户 alpha' }));
+    const dialog = await screen.findByRole('dialog', { name: '移交并删除用户' });
+    await within(dialog).findByRole('option', { name: 'beta' });
+    fireEvent.change(within(dialog).getByRole('combobox', { name: '接收用户' }), { target: { value: 'user-2' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '移交并删除' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('接收用户已停用，请重新选择');
+    expect(screen.getByRole('button', { name: '删除用户 alpha' })).toBeInTheDocument();
+    api.deletionOptions.mockResolvedValueOnce(deletionOptions('gamma', 'user-3'));
+    fireEvent.click(within(dialog).getByRole('button', { name: '搜索', exact: true }));
+    await within(dialog).findByRole('option', { name: 'gamma' });
+    expect(within(dialog).getByRole('combobox', { name: '接收用户' })).toHaveValue('');
+    expect(within(dialog).getByRole('button', { name: '移交并删除' })).toBeDisabled();
+    fireEvent.change(within(dialog).getByRole('combobox', { name: '接收用户' }), { target: { value: 'user-3' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '移交并删除' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.removeUser.mock.calls).toEqual([['user-1'], ['user-1', 'user-2'], ['user-1', 'user-3']]);
+  });
+
+  it('retries receiver loading errors without deleting or choosing a receiver automatically', async () => {
+    api.removeUser.mockRejectedValueOnce(transferRequired());
+    api.deletionOptions.mockRejectedValueOnce(backendError('接收用户暂时无法加载'));
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '删除用户 alpha' }));
+    const dialog = await screen.findByRole('dialog', { name: '移交并删除用户' });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('接收用户暂时无法加载');
+    fireEvent.click(within(dialog).getByRole('button', { name: '重试接收用户' }));
+    await within(dialog).findByRole('option', { name: 'beta' });
+    expect(within(dialog).getByRole('combobox', { name: '接收用户' })).toHaveValue('');
+    expect(within(dialog).getByRole('button', { name: '移交并删除' })).toBeDisabled();
+    expect(api.removeUser.mock.calls).toEqual([['user-1']]);
+  });
+
+  it('ignores a stale receiver search response and an options response after cancellation', async () => {
+    api.removeUser.mockRejectedValueOnce(transferRequired());
+    const old = deferred<ReturnType<typeof deletionOptions>>();
+    const latest = deferred<ReturnType<typeof deletionOptions>>();
+    api.deletionOptions.mockReturnValueOnce(old.promise).mockReturnValueOnce(latest.promise);
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '删除用户 alpha' }));
+    const dialog = await screen.findByRole('dialog', { name: '移交并删除用户' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '搜索接收用户' }), { target: { value: 'gamma' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '搜索', exact: true }));
+    await act(async () => { latest.resolve(deletionOptions('gamma', 'user-3')); });
+    expect(within(dialog).getByRole('option', { name: 'gamma' })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    await act(async () => { old.resolve(deletionOptions()); });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(api.removeUser.mock.calls).toEqual([['user-1']]);
   });
 
   it('a 503 after account deletion removes active actions and retries cleanup with the same ID', async () => {

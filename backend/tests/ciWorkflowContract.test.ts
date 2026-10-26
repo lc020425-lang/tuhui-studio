@@ -42,13 +42,25 @@ describe('CI workflow contract', () => {
     expect(runs).toContain('npm test');
   });
 
-  it.each(['quality.yml', 'docker-image.yml'])('keeps secret scanning and CodeQL enabled in %s', file => {
+  it.each(['quality.yml', 'docker-image.yml'])('keeps secret scanning and private-repository static analysis enabled in %s', file => {
     const steps = workflowJobs(file).security.steps;
     const scan = steps.find((step: any) => step.name === 'Scan committed secrets');
     expect(scan.uses).toMatch(/^gitleaks\/gitleaks-action@[0-9a-f]{40}$/);
     expect(scan.env.GITLEAKS_CONFIG).toBe('.gitleaks.toml');
     expect(scan['continue-on-error']).not.toBe(true);
-    expect(steps.some((step: any) => step.name === 'Analyze JavaScript and TypeScript')).toBe(true);
+    const staticScan = steps.find((step: any) => step.name === 'Scan source security');
+    expect(staticScan.run).toBe('python security/run_semgrep.py');
+    expect(staticScan.if).toContain('!cancelled()');
+    expect(staticScan['continue-on-error']).not.toBe(true);
+    expect(steps.some((step: any) => String(step.uses || '').startsWith('github/codeql-action/'))).toBe(false);
+    expect(steps.some((step: any) => step.run === 'python security/run_semgrep.py --self-test')).toBe(true);
+    expect(steps.some((step: any) => step.run === "python -m unittest discover -s security -p 'test_*.py'")).toBe(true);
+    const report = steps.find((step: any) => step.name === 'Save static security reports');
+    expect(report.if).toBe('${{ always() }}');
+    expect(report.uses).toMatch(/^actions\/upload-artifact@[0-9a-f]{40}$/);
+    expect(report.with.path).toBe('security-reports/');
+    expect(report.with['retention-days']).toBe(7);
+    expect(report.with['if-no-files-found']).toBe('error');
 
     const config = readFileSync(path.join(root, '.gitleaks.toml'), 'utf8');
     expect(config).toContain('useDefault = true');
@@ -58,6 +70,45 @@ describe('CI workflow contract', () => {
       expect(section).toContain('regexes =');
       expect(section).toContain('paths =');
     }
+  });
+
+  it.each(['quality.yml', 'docker-image.yml'])('grants scanner metadata reads without PR comment writes in %s', file => {
+    const document = parseDocument(workflow(file)).toJS();
+    const job = document.jobs.security;
+    const scan = job.steps.find((step: any) => step.name === 'Scan committed secrets');
+    // Job permissions replace workflow permissions. Gitleaks reads PR commits
+    // before scanning, even when comments are disabled.
+    expect(document.permissions).toEqual({ contents: 'read' });
+    expect(job.permissions.contents).toBe('read');
+    expect(job.permissions.actions).toBeUndefined();
+    expect(job.permissions['security-events']).toBeUndefined();
+    if (Object.hasOwn(document.on, 'pull_request')) {
+      expect(job.permissions['pull-requests']).toBe('read');
+    } else {
+      expect(job.permissions['pull-requests']).toBeUndefined();
+    }
+    // Comments are optional; do not require PR/issue write access to scan.
+    expect(scan.env.GITLEAKS_ENABLE_COMMENTS).toBe('false');
+    expect(job.permissions.issues).toBeUndefined();
+  });
+
+  it('pins the CE engine and rule archive, retaining strict scan failure gates', () => {
+    const lock = JSON.parse(readFileSync(path.join(root, 'security/semgrep-lock.json'), 'utf8'));
+    expect(lock.rules_commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(lock.archive_sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(lock.archive_url).toBe(`https://codeload.github.com/semgrep/semgrep-rules/tar.gz/${lock.rules_commit}`);
+    expect(lock.config_files).toBeGreaterThan(400);
+    expect(lock.rules).toBeGreaterThan(400);
+    const guide = readFileSync(path.join(root, 'docs/SECURITY_CHECKS.md'), 'utf8');
+    expect(guide).toContain(lock.rules_commit);
+    expect(guide).toContain(lock.archive_sha256);
+    expect(guide).toContain(lock.engine_version);
+    expect(readFileSync(path.join(root, 'security/requirements.txt'), 'utf8')).toBe(`semgrep==${lock.engine_version}\n`);
+    const runner = readFileSync(path.join(root, 'security/run_semgrep.py'), 'utf8');
+    for (const flag of ['--oss-only', '--strict', '--error', '--disable-nosem', '--metrics=off', '--disable-version-check']) expect(runner).toContain(flag);
+    expect(runner).not.toContain('upload-sarif');
+    const ignore = readFileSync(path.join(root, '.semgrepignore'), 'utf8');
+    expect(ignore).not.toMatch(/^\s*(?:tests|vendor|frontend|backend)(?:\/|\s*$)/m);
   });
 
   it('gates the release image behind quality and security and signs immutable digests', () => {

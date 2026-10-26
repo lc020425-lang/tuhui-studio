@@ -1,9 +1,10 @@
+import type * as ActualImageCompression from '../src/utils/imageCompression';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 const fixture = vi.hoisted(() => ({ owner: 'compress-user-a', compress: vi.fn() }));
 vi.mock('../src/store', () => ({ useUserStore: (select: (value: {userId:string}) => unknown) => select({userId:fixture.owner}) }));
 vi.mock('file-saver', () => ({ saveAs: vi.fn() }));
-vi.mock('../src/utils/imageCompression', async original => ({ ...await original<typeof import('../src/utils/imageCompression')>(), compressImage: fixture.compress }));
+vi.mock('../src/utils/imageCompression', async original => ({ ...await original<typeof ActualImageCompression>(), compressImage: fixture.compress }));
 import { ImageCompressPage } from '../src/pages/ImageCompressPage';
 const originalUrl = URL;
 let urlSequence = 0;

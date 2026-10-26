@@ -1,8 +1,9 @@
+import type * as ActualApi from '../src/api';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGenerateStore, useUserStore } from '../src/store';
 const api = vi.hoisted(() => ({ providers: vi.fn(), config: vi.fn(), skills: vi.fn(), generate: vi.fn(), status: vi.fn(), profile: vi.fn(), lookup: vi.fn() }));
-vi.mock('../src/api', async original => ({ ...await original<typeof import('../src/api')>(), getImageModelProviders: api.providers, getPublicSiteConfig: api.config, getAgentSkills: api.skills, generate: api.generate, getGenerateStatus: api.status, getCurrentUser: api.profile, getGenerationByIdempotencyKey: api.lookup }));
+vi.mock('../src/api', async original => ({ ...await original<typeof ActualApi>(), getImageModelProviders: api.providers, getPublicSiteConfig: api.config, getAgentSkills: api.skills, generate: api.generate, getGenerateStatus: api.status, getCurrentUser: api.profile, getGenerationByIdempotencyKey: api.lookup }));
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }));
 import { ProductImagePage as WorkspacePage } from '../src/pages/ProductImagePage';
 import { productCreationPrompt } from '../src/services/productCreation';

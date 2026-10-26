@@ -12,6 +12,21 @@ async function body(req, limit = 65536) {
 const json = (res, value, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(value)); };
 const event = (res, name, value) => res.write('event: ' + name + '\ndata: ' + JSON.stringify(value) + '\n\n');
 function fileViews(ids = []) { return ids.map(id => { const value = attachments.get(id); if (!value) throw new Error('演示附件已失效，请重新上传'); return value.view; }); }
+function applyPreviewSessionPatch(session, input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('无效的会话修改');
+  if (Object.hasOwn(input, 'title')) {
+    if (typeof input.title !== 'string') throw new Error('会话名称必须是文本');
+  }
+  if (Object.hasOwn(input, 'provider')) {
+    if (typeof input.provider !== 'string') throw new Error('供应商必须是文本');
+  }
+  if (Object.hasOwn(input, 'model')) {
+    if (typeof input.model !== 'string') throw new Error('模型必须是文本');
+  }
+  if (Object.hasOwn(input, 'title')) session.title = input.title;
+  if (Object.hasOwn(input, 'provider')) session.provider = input.provider;
+  if (Object.hasOwn(input, 'model')) session.model = input.model;
+}
 async function handleChatPreview(req, res, agentSessions, agentDetail) {
   const url = new URL(req.url, 'http://localhost'); const route = url.pathname;
   const uploads = route.startsWith('/api/chat-attachments');
@@ -38,7 +53,7 @@ async function handleChatPreview(req, res, agentSessions, agentDetail) {
       agentSessions.unshift(session); sessions.set(session.id, []); json(res, session, 201); return true;
     }
     const sessionId = route.split('/')[4]; const detail = agentDetail(sessionId); const session = detail.session;
-    if (req.method === 'PATCH') { Object.assign(session, input); json(res, session); return true; }
+    if (req.method === 'PATCH') { applyPreviewSessionPatch(session, input); json(res, session); return true; }
     if (route.endsWith('/messages')) {
       const files = fileViews(input.attachmentIds); const content = input.content || '请查看我上传的附件';
       const base = { status: 'completed', error: '', images: [], imageCount: 0, createdAt: new Date().toISOString(), completedAt: new Date().toISOString(), provider: '', model: '' };
@@ -53,4 +68,4 @@ async function handleChatPreview(req, res, agentSessions, agentDetail) {
   } catch (error) { json(res, { error: error.message }, 400); }
   return true;
 }
-module.exports = { handleChatPreview, sessions, fileViews };
+module.exports = { handleChatPreview, sessions, fileViews, applyPreviewSessionPatch };

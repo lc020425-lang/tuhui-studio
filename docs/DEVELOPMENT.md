@@ -120,7 +120,7 @@ npm --prefix backend run test:foundation
 
 该命令从当前 schema 生成临时 SQLite 测试库，验证选定基础业务与 HTTP 路由，不读取 `.env`。这是一种测试夹具，不能用来推断生产数据库支持 SQLite。Windows PowerShell 脚本测试在非 Windows 平台会跳过；真实 PostgreSQL 迁移验证由 `.github/workflows/quality.yml` 的独立服务执行。
 
-`.github/workflows/quality.yml` 对前后端分别执行依赖安装、构建和单元测试，并含迁移与安全扫描步骤。私有仓库的部分安全扫描能力是否可用取决于 GitHub 账户/仓库设置。
+`.github/workflows/quality.yml` 对前后端分别执行依赖安装、构建和单元测试，并含迁移与安全扫描步骤。安全检查使用 Gitleaks 与 Semgrep CE，报告保存为私有仓库 Actions artifact，不依赖 Code Scanning；详见 [安全检查](SECURITY_CHECKS.md)。
 
 ## 生产运行
 

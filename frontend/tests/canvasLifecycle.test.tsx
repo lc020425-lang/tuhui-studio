@@ -1,3 +1,5 @@
+import type * as ActualCanvasGenerationHelpers from '../src/infinite-canvas/lib/canvas/canvas-generation-helpers';
+import type * as ActualAntd from 'antd';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -9,7 +11,7 @@ vi.mock('@ic/lib/localforage-storage', () => ({
   createAccountFileStore: () => ({ getItem: async () => null, setItem: vi.fn(), removeItem: vi.fn(), iterate: vi.fn() }),
 }));
 vi.mock('@ic/lib/canvas/canvas-generation-helpers', async importOriginal => ({
-  ...await importOriginal<typeof import('../src/infinite-canvas/lib/canvas/canvas-generation-helpers')>(),
+  ...await importOriginal<typeof ActualCanvasGenerationHelpers>(),
   hydrateCanvasImages: seam.hydrate,
 }));
 vi.mock('@ic/services/api/image', () => ({ requestGeneration: seam.request, requestEdit: seam.request, requestImageQuestion: seam.request }));
@@ -19,7 +21,7 @@ vi.mock('@ic/services/image-storage', () => ({
   cleanupUnusedImages: vi.fn(), imageToDataUrl: vi.fn(),
 }));
 vi.mock('antd', async importOriginal => ({
-  ...await importOriginal<typeof import('antd')>(),
+  ...await importOriginal<typeof ActualAntd>(),
   App: { useApp: () => ({ message: { error: vi.fn(), warning: vi.fn(), success: vi.fn() }, modal: { confirm: ({ onOk }: { onOk: () => void }) => onOk() } }) },
   Modal: () => null,
 }));

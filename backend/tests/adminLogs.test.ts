@@ -1,3 +1,4 @@
+import type * as ActualEnvironment from '../src/config/environment';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ images: vi.fn(), videos: vi.fn(), configs: vi.fn(), site: vi.fn(), page: vi.fn(), imageCount: vi.fn(), videoCount: vi.fn() }));
@@ -11,7 +12,7 @@ vi.mock('../src/utils/prisma', () => ({ prisma: {
 vi.mock('../src/services/imageAccess', () => ({ imageUrlForAccess: () => '/image.png', thumbnailUrlForAccess: () => '/thumbnail.png' }));
 vi.mock('../src/services/videoAccess', () => ({ videoUrlForAccess: () => '/video.mp4' }));
 vi.mock('../src/services/imageLifecycle', () => ({ getKeepRateStats: async () => ({}) }));
-vi.mock('../src/config/environment', async original => ({ ...await original<typeof import('../src/config/environment')>(), environment: { isProduction: false, loginRateLimit: 100, generateRateLimit: 500 } }));
+vi.mock('../src/config/environment', async original => ({ ...await original<typeof ActualEnvironment>(), environment: { isProduction: false, loginRateLimit: 100, generateRateLimit: 500 } }));
 import { adminRouter } from '../src/routes/admin';
 import { readableProviderName } from '../src/services/providerLabels';
 
