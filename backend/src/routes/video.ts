@@ -187,10 +187,25 @@ async function persistRemoteVideoResult(
   remote: RemoteVideoResult,
   credentials?: { apiKey: string; baseUrl: string },
 ): Promise<GeneratedVideo> {
+  // A provider can report a terminal failure in an otherwise successful HTTP
+  // response. It must use the same atomic transition/refund as request errors.
+  if (remote.status === 'failed') {
+    const failed = await failVideoGeneration(video.id, remote.error || 'Video generation failed', {
+      remoteTaskId: remote.taskId || video.remoteTaskId,
+      remoteVideoId: remote.videoId || video.remoteVideoId,
+      progress: remote.progress,
+    });
+    if (failed) return failed;
+    const current = await withDatabaseRetry('Read terminal video generation', () => prisma.generatedVideo.findUnique({ where: { id: video.id } }));
+    if (!current) throw new HttpError(404, 'Not found');
+    return current;
+  }
   const remoteUrl = remote.videoUrl || video.videoUrl;
-  const persistedRemote = await withSerializedDatabaseWrite('Persist remote video result', () => (
-    prisma.generatedVideo.update({
-      where: { id: video.id },
+  const persisted = await withSerializedDatabaseWrite('Persist remote video result', async () => {
+    // Polls are coordinated only within one API process. A slower response from
+    // another process must never move a completed/failed task back to running.
+    const changed = await prisma.generatedVideo.updateMany({
+      where: { id: video.id, status: { in: ['queued', 'in_progress'] } },
       data: {
         remoteTaskId: remote.taskId || video.remoteTaskId,
         remoteVideoId: remote.videoId || video.remoteVideoId,
@@ -200,15 +215,22 @@ async function persistRemoteVideoResult(
         error: remote.error || null,
         completedAt: remote.status === 'completed' ? new Date() : null,
       },
-    })
-  ));
+    });
+    const current = await prisma.generatedVideo.findUnique({ where: { id: video.id } });
+    if (!current) throw new HttpError(404, 'Not found');
+    return { video: current, changed: changed.count === 1 };
+  });
+  const persistedRemote = persisted.video;
+
+  if (persistedRemote.status !== 'completed' || remote.status !== 'completed') return persistedRemote;
+  if ((!persisted.changed && video.status !== 'completed') || persistedRemote.videoUrl.startsWith('/videos/')) return persistedRemote;
 
   const stored = await storeCompletedVideo(video.id, remote.status, remoteUrl, credentials);
   if (!stored.storageDir || !stored.storageRoot) return persistedRemote;
 
   try {
     return await withSerializedDatabaseWrite('Persist local video result', () => prisma.generatedVideo.update({
-      where: { id: video.id, user: { isActive: true } },
+      where: { id: video.id, status: 'completed', user: { isActive: true } },
       data: {
         videoUrl: stored.videoUrl,
         storageDir: stored.storageDir,

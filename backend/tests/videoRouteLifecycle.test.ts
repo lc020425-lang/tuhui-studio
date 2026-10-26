@@ -1,0 +1,161 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  record: null as Record<string, any> | null,
+  firstRead: null as Record<string, any> | null,
+  createRemote: vi.fn(), statusRemote: vi.fn(), reserve: vi.fn(), release: vi.fn(),
+  updateMany: vi.fn(), saveVideo: vi.fn(),
+}));
+
+vi.mock('../src/utils/prisma', () => {
+  const generatedVideo = {
+    findFirst: vi.fn(async () => mocks.firstRead || mocks.record),
+    findUnique: vi.fn(async () => mocks.record ? { ...mocks.record } : null),
+    create: vi.fn(async ({ data }: { data: Record<string, any> }) => {
+      mocks.record = {
+        ...data, status: 'queued', remoteTaskId: '', remoteVideoId: '', videoUrl: '',
+        progress: 0, error: null, storageDir: '', completedAt: null,
+        createdAt: new Date('2026-10-26T01:00:00Z'), updatedAt: new Date('2026-10-26T01:00:00Z'),
+      };
+      return { ...mocks.record };
+    }),
+    updateMany: mocks.updateMany,
+  };
+  const prisma = {
+    generatedVideo,
+    apiConfig: { findUnique: vi.fn(async () => ({
+      isActive: true, models: '["wan2.1"]', capabilities: '{}',
+      apiKey: 'encrypted-test-fixture', baseUrl: 'https://video.example.invalid/v1', apiProtocol: 'agnes-video',
+    })) },
+    $transaction: async (action: (tx: unknown) => Promise<unknown>) => action({ generatedVideo }),
+  };
+  return { prisma };
+});
+vi.mock('../src/middleware/auth', () => ({
+  userAuthMiddleware: (req: any, _res: unknown, next: () => void) => { req.userId = 'user-1'; next(); },
+  requireUserPermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
+vi.mock('../src/middleware/rateLimits', () => ({
+  generateRateLimit: (_req: unknown, _res: unknown, next: () => void) => next(),
+  videoImageUploadRateLimit: (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
+vi.mock('../src/utils/apiKeyCrypto', () => ({ decryptApiKey: () => 'test-fixture-key' }));
+vi.mock('../src/utils/databaseRetry', () => ({
+  withDatabaseRetry: async (_name: string, action: () => Promise<unknown>) => action(),
+  withSerializedDatabaseWrite: async (_name: string, action: () => Promise<unknown>) => action(),
+}));
+vi.mock('../src/services/aiProviders', () => ({
+  isCustomProviderName: () => true, isSupportedProvider: () => false,
+  normalizeCustomApiProtocol: (value: string) => value,
+  isCustomVideoApiProtocol: () => true, normalizeProviderName: (value: string) => value,
+  parseCustomModelCapabilities: () => ({ 'wan2.1': { textToVideo: true } }),
+}));
+vi.mock('../src/services/agnesVideo', () => ({
+  AgnesVideoProvider: class { create = mocks.createRemote; status = mocks.statusRemote; },
+}));
+vi.mock('../src/services/grokVideo', () => ({
+  GrokVideoProvider: class {}, isGrokVideoModel: () => false,
+  resolveGrokVideoAssetUrl: (url: string) => url,
+}));
+vi.mock('../src/services/aiConcurrency', () => ({ withAiConcurrencyLimit: (action: () => unknown) => action() }));
+vi.mock('../src/services/generationQuota', () => ({ reserveGenerationSlot: mocks.reserve, releaseGenerationSlot: mocks.release }));
+vi.mock('../src/services/videoStorage', () => ({
+  getVideoUploadDirectory: () => '/test-videos', videoStorageDirectoryForRecord: (value: string) => value,
+  getVideoStorage: () => ({ save: mocks.saveVideo, remove: vi.fn() }),
+}));
+vi.mock('../src/utils/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
+
+import { videoRouter } from '../src/routes/video';
+
+const id = '6f1b6d0e-8c1f-4a52-9c55-2f4a7a3c9e10';
+const createdAt = new Date('2026-10-26T01:00:00Z');
+const remoteFailure = { taskId: 'remote-task', videoId: 'remote-video', status: 'failed', progress: 37, videoUrl: '', error: 'Upstream render failed' };
+
+function dispatch(method: string, url: string, body: Record<string, unknown> = {}): Promise<{ status: number; body: any }> {
+  return new Promise((resolve, reject) => {
+    const req: any = { method, url, originalUrl: url, body, query: {}, params: {}, headers: {}, ip: '127.0.0.1', get: () => undefined };
+    const res: any = {
+      statusCode: 200,
+      status(code: number) { this.statusCode = code; return this; },
+      set() { return this; },
+      json(value: unknown) { resolve({ status: this.statusCode, body: value }); return this; },
+    };
+    (videoRouter as any).handle(req, res, (error: any) => {
+      if (error) res.status(error.statusCode || 500).json({ error: error.message });
+      else reject(new Error(`${method} ${url} was not handled`));
+    });
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.firstRead = null;
+  mocks.record = {
+    id, userId: 'user-1', provider: 'custom-video', model: 'wan2.1', mode: 'text',
+    status: 'in_progress', remoteTaskId: 'remote-task', remoteVideoId: 'remote-video',
+    videoUrl: '', keyframeUrls: '[]', progress: 0, error: null, storageDir: '',
+    createdAt, updatedAt: createdAt, completedAt: null,
+  };
+  mocks.updateMany.mockImplementation(async ({ where, data }: { where: any; data: any }) => {
+    if (!mocks.record || mocks.record.id !== where.id) return { count: 0 };
+    const allowed = typeof where.status === 'string' ? [where.status] : where.status.in;
+    if (!allowed.includes(mocks.record.status)) return { count: 0 };
+    Object.assign(mocks.record, data);
+    return { count: 1 };
+  });
+  mocks.statusRemote.mockResolvedValue({ ...remoteFailure });
+  mocks.createRemote.mockResolvedValue({ ...remoteFailure });
+});
+
+describe('video route terminal result lifecycle', () => {
+  it('refunds a provider-reported failure returned by a successful create response', async () => {
+    const response = await dispatch('POST', '/', {
+      provider: 'custom-video', model: 'wan2.1', prompt: 'product display', mode: 'text',
+      width: 1152, height: 768, numFrames: 121, frameRate: 24,
+    });
+    expect(response.status).toBe(202);
+    expect(response.body).toMatchObject({ status: 'failed', error: remoteFailure.error, remoteTaskId: 'remote-task', remoteVideoId: 'remote-video', progress: 37 });
+    expect(mocks.reserve).toHaveBeenCalledTimes(1);
+    expect(mocks.release).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'user-1', createdAt);
+  });
+
+  it('refunds a polled terminal failure exactly once, including repeated stale polls', async () => {
+    mocks.firstRead = { ...mocks.record };
+    const first = await dispatch('GET', `/${id}`);
+    expect(first.body).toMatchObject({ status: 'failed', error: remoteFailure.error, progress: 37 });
+    const repeated = await dispatch('GET', `/${id}`);
+    expect(repeated.body.status).toBe('failed');
+    expect(mocks.release).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'user-1', createdAt);
+  });
+
+  it('uses a useful fallback when the provider failure has no message', async () => {
+    mocks.statusRemote.mockResolvedValue({ ...remoteFailure, error: '' });
+    const response = await dispatch('GET', `/${id}`);
+    expect(response.body).toMatchObject({ status: 'failed', error: 'Video generation failed' });
+    expect(mocks.release).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['failed', 'in_progress', 'completed'])('does not replace a completed record with a late %s response', async status => {
+    mocks.firstRead = { ...mocks.record };
+    mocks.record!.status = 'completed';
+    mocks.record!.videoUrl = '/videos/completed.mp4';
+    mocks.record!.completedAt = createdAt;
+    mocks.statusRemote.mockResolvedValue({ ...remoteFailure, status, videoUrl: 'https://video.example.invalid/late.mp4' });
+    const response = await dispatch('GET', `/${id}`);
+    expect(response.body.status).toBe('completed');
+    expect(response.body.videoUrl).toContain('/videos/completed.mp4');
+    expect(mocks.record!.error).toBeNull();
+    expect(mocks.release).not.toHaveBeenCalled();
+    expect(mocks.saveVideo).not.toHaveBeenCalled();
+  });
+
+  it('does not revive a failed task when another process returns an older running result', async () => {
+    mocks.firstRead = { ...mocks.record };
+    mocks.record!.status = 'failed';
+    mocks.record!.error = 'Already failed';
+    mocks.statusRemote.mockResolvedValue({ ...remoteFailure, status: 'in_progress', error: '' });
+    const response = await dispatch('GET', `/${id}`);
+    expect(response.body).toMatchObject({ status: 'failed', error: 'Already failed' });
+    expect(mocks.release).not.toHaveBeenCalled();
+  });
+});

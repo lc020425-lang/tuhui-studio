@@ -55,6 +55,10 @@ describe('CI workflow contract', () => {
     expect(steps.some((step: any) => String(step.uses || '').startsWith('github/codeql-action/'))).toBe(false);
     expect(steps.some((step: any) => step.run === 'python security/run_semgrep.py --self-test')).toBe(true);
     expect(steps.some((step: any) => step.run === "python -m unittest discover -s security -p 'test_*.py'")).toBe(true);
+    const updater = steps.find((step: any) => step.name === 'Test independent updater boundaries');
+    expect(updater.run).toBe("python -m unittest discover -s updater -p 'test_*.py'");
+    expect(updater.if).toBe("${{ !cancelled() && steps.security-python.outcome == 'success' }}");
+    expect(updater['continue-on-error']).not.toBe(true);
     const report = steps.find((step: any) => step.name === 'Save static security reports');
     expect(report.if).toBe('${{ always() }}');
     expect(report.uses).toMatch(/^actions\/upload-artifact@[0-9a-f]{40}$/);

@@ -74,7 +74,7 @@ describe('real-router account redirects', () => {
     expect(router.state.location.search).toBe('?mine=1');
     expect(router.state.location.hash).toBe('#recent');
   });
-  it.each(['/mask-edit'])('preserves the creative conversation redirect %s', async target => {
+  it.each(['/mask-edit', '/agent?session=existing-conversation'])('preserves the creative conversation redirect %s', async target => {
     user();
     const router = routerAt('/login?redirect=' + encodeURIComponent(target));
     await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe(target));
@@ -110,6 +110,30 @@ describe('real-router account redirects', () => {
     await screen.findByRole('dialog', { name: '登录成功' });
     act(() => { fireEvent.keyDown(window, { key: 'Enter' }); });
     await waitFor(() => expect(router.state.location.pathname).toBe(isAdmin ? '/admin/dashboard' : '/no-access'));
+  });
+
+  it.each(['超', 'it', 'legacy-admin-'.padEnd(64, 'x')])('allows the browser to submit the existing administrator name %s', async username => {
+    adapter.mockImplementation(config => Promise.resolve({ config, headers: {}, status: 200, statusText: 'OK',
+      data: (config.url || '').includes('/user-auth/login')
+        ? { token: 'compatible-admin-user', username, isAdmin: true, adminToken: 'compatible-admin' }
+        : {},
+    }));
+    const router = routerAt('/login?redirect=/admin/dashboard');
+    const usernameInput = screen.getByLabelText('用户名') as HTMLInputElement;
+    fireEvent.change(usernameInput, { target: { value: username } });
+    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'password' } });
+    const form = usernameInput.closest('form')!;
+    // fireEvent.submit bypasses native validation; explicitly check the real
+    // input/form constraints so a browser-only lockout cannot pass this test.
+    expect(usernameInput.checkValidity()).toBe(true);
+    expect(form.checkValidity()).toBe(true);
+    fireEvent.submit(form);
+    await screen.findByRole('dialog', { name: '登录成功' });
+    expect(useAdminStore.getState().username).toBe(username);
+    expect(adapter.mock.calls.some(([config]) => (config.url || '').includes('/user-auth/login')
+      && JSON.parse(config.data).username === username)).toBe(true);
+    act(() => { fireEvent.keyDown(window, { key: 'Enter' }); });
+    await waitFor(() => expect(router.state.location.pathname).toBe('/admin/dashboard'));
   });
 
   it.each(['resolve', 'reject'] as const)('ignores a late login %s after a different session is established', async outcome => {

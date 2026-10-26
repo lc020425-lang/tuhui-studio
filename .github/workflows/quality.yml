@@ -12,6 +12,23 @@ permissions:
   contents: read
 
 jobs:
+  updater-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Verify isolated Docker rollback and PostgreSQL restoration
+        run: sudo python3 updater/smoke_docker.py --revision "$GITHUB_SHA"
+      - name: Save isolated updater verification
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: updater-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: updater-smoke-report.json
+          if-no-files-found: error
+          retention-days: 7
+
   backend:
     runs-on: ubuntu-latest
     services:
@@ -106,6 +123,9 @@ jobs:
       - name: Test security runner boundaries
         if: ${{ !cancelled() && steps.security-python.outcome == 'success' }}
         run: python -m unittest discover -s security -p 'test_*.py'
+      - name: Test independent updater boundaries
+        if: ${{ !cancelled() && steps.security-python.outcome == 'success' }}
+        run: python -m unittest discover -s updater -p 'test_*.py'
       - name: Verify security gate
         if: ${{ !cancelled() && steps.security-install.outcome == 'success' }}
         run: python security/run_semgrep.py --self-test

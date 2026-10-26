@@ -1,0 +1,27 @@
+# Optional override for the existing deployment/compose.yaml layout. This does
+# not rename the draw-local-new project, replace runtime.env, or create volumes.
+services:
+  app:
+    environment:
+      UPDATE_SOCKET_PATH: /run/tuhui-update/updater.sock
+      UPDATE_TOKEN_FILE: /run/tuhui-update/token
+      UPDATE_MAINTENANCE_FILE: /run/tuhui-update/maintenance.lock
+      UPDATE_GITHUB_TOKEN_FILE: /run/tuhui-update/github-token
+      UPDATE_GITHUB_REPOSITORY: ${UPDATE_GITHUB_REPOSITORY:-lc020425-lang/ai-drawing-platform}
+    volumes:
+      - type: bind
+        source: ${TUHUI_UPDATE_RUN_DIR:-/var/lib/tuhui-updater/run}
+        target: /run/tuhui-update
+        read_only: true
+        bind:
+          create_host_path: false
+  worker:
+    environment:
+      UPDATE_MAINTENANCE_FILE: /run/tuhui-update/maintenance.lock
+    volumes:
+      - type: bind
+        source: ${TUHUI_UPDATE_RUN_DIR:-/var/lib/tuhui-updater/run}
+        target: /run/tuhui-update
+        read_only: true
+        bind:
+          create_host_path: false

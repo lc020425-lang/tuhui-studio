@@ -30,6 +30,21 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('production axios session interception', () => {
+  it.each([
+    ['user', () => api.getCurrentUser(), 'user-old'],
+    ['admin', () => api.getDashboard(), 'admin-old'],
+  ] as const)('captures the calling %s session before a synchronous account switch', async (_kind, request, expected) => {
+    useUserStore.getState().setAuth('user-old', 'alice');
+    useAdminStore.getState().setAuth('admin-old', 'alice');
+    adapter.mockImplementation(config => Promise.resolve(response(config, {})));
+    const pending = request();
+    // No microtask gap: queued interceptors must not substitute Bob's credentials.
+    useUserStore.getState().setAuth('user-new', 'bob');
+    useAdminStore.getState().setAuth('admin-new', 'bob');
+    await pending;
+    expect(adapter.mock.calls[0][0].headers.get('Authorization')).toBe('Bearer ' + expected);
+  });
+
   it('ignores a late user 401 after switching accounts, using the actual request Authorization', async () => {
     useUserStore.getState().setAuth('user-old', 'old');
     let fail!: () => void;

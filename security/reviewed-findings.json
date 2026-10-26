@@ -592,7 +592,7 @@
       "guards": [
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "19c535689e6ba097eb0e5a916603b0cd7e265ec3db6a774e02cd5fa4aec15bab"
+          "sha256": "5e84c974240efb7b1aad76a1c39f915d938f46cc911f8a52258d8c29a99ac0a4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
@@ -610,7 +610,7 @@
       "guards": [
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "19c535689e6ba097eb0e5a916603b0cd7e265ec3db6a774e02cd5fa4aec15bab"
+          "sha256": "5e84c974240efb7b1aad76a1c39f915d938f46cc911f8a52258d8c29a99ac0a4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
@@ -767,7 +767,7 @@
       "guards": [
         {
           "path": "backend/src/routes/video.ts",
-          "sha256": "7d1e6de7e757b198f2d0f8f813cd31150adf6fc538e8ebcf5644170585cc1c34"
+          "sha256": "0d98eddcfc7c5b44c3bee48af794ab420412222cc043ac5f78394a80e527756e"
         }
       ]
     },
@@ -947,7 +947,7 @@
       "path": "security/run_semgrep.py",
       "start_line": 202,
       "end_line": 203,
-      "source_sha256": "46143d85870da958e849c15b819fa380771240080fb09fee0fcdd7968bbb0c81",
+      "source_sha256": "ca3fdef3b2d49f0a4fbae8822e3f4de5b5c9826846b763fd3a5d75fa5c7d4461",
       "reason": "仅由维护者或CI调用的安全检查工具：下载地址来自仓库内固定规则锁文件，归档必须通过固定SHA-256才会解压；子进程为显式指定的本地Semgrep二进制与独立argv，无shell拼接，参数不来自业务HTTP接口。版本调用的env只设置禁用联网版本检查/metrics，不使用环境值拼接命令。",
       "guards": [
         {
@@ -965,7 +965,7 @@
       "path": "security/run_semgrep.py",
       "start_line": 248,
       "end_line": 249,
-      "source_sha256": "46143d85870da958e849c15b819fa380771240080fb09fee0fcdd7968bbb0c81",
+      "source_sha256": "ca3fdef3b2d49f0a4fbae8822e3f4de5b5c9826846b763fd3a5d75fa5c7d4461",
       "reason": "仅由维护者或CI调用的安全检查工具：下载地址来自仓库内固定规则锁文件，归档必须通过固定SHA-256才会解压；子进程为显式指定的本地Semgrep二进制与独立argv，无shell拼接，参数不来自业务HTTP接口。版本调用的env只设置禁用联网版本检查/metrics，不使用环境值拼接命令。",
       "guards": [
         {
@@ -983,7 +983,7 @@
       "path": "security/run_semgrep.py",
       "start_line": 248,
       "end_line": 248,
-      "source_sha256": "46143d85870da958e849c15b819fa380771240080fb09fee0fcdd7968bbb0c81",
+      "source_sha256": "ca3fdef3b2d49f0a4fbae8822e3f4de5b5c9826846b763fd3a5d75fa5c7d4461",
       "reason": "仅由维护者或CI调用的安全检查工具：下载地址来自仓库内固定规则锁文件，归档必须通过固定SHA-256才会解压；子进程为显式指定的本地Semgrep二进制与独立argv，无shell拼接，参数不来自业务HTTP接口。版本调用的env只设置禁用联网版本检查/metrics，不使用环境值拼接命令。",
       "guards": [
         {
@@ -1049,7 +1049,7 @@
       "path": "security/run_semgrep.py",
       "start_line": 152,
       "end_line": 152,
-      "source_sha256": "46143d85870da958e849c15b819fa380771240080fb09fee0fcdd7968bbb0c81",
+      "source_sha256": "ca3fdef3b2d49f0a4fbae8822e3f4de5b5c9826846b763fd3a5d75fa5c7d4461",
       "reason": "仅由维护者或CI调用的安全检查工具：下载地址来自仓库内固定规则锁文件，归档必须通过固定SHA-256才会解压；子进程为显式指定的本地Semgrep二进制与独立argv，无shell拼接，参数不来自业务HTTP接口。版本调用的env只设置禁用联网版本检查/metrics，不使用环境值拼接命令。",
       "guards": [
         {
@@ -1059,6 +1059,206 @@
         {
           "path": "security/semgrep-lock.json",
           "sha256": "ffcabe8e01161fdd728df0abae39190f293224b174bb1835ef7ae250f9d37933"
+        }
+      ]
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.detect-non-literal-fs-filename",
+      "path": "backend/src/services/buildInfo.ts",
+      "start_line": 53,
+      "end_line": 53,
+      "source_sha256": "8f68902d4774849b1a3634a426bd408503a908963a58d2a41704ce74ea42f283",
+      "reason": "回退源码元数据时仅枚举固定项目 prisma/migrations 根目录下的 Dirent 目录名，name 来自文件系统目录项，不接收 HTTP 参数或上传文件名；仅读取固定 migration.sql 计算指纹，不把文件内容或路径返回给用户。正式发布使用镜像内固定 release.json，发布构建另外拒绝符号链接迁移。",
+      "guards": [
+        {
+          "path": "backend/src/routes/updates.ts",
+          "sha256": "2007c5890de40f837e1659cc3a44a6359d68e9183e88f4647d551927e8e96d08"
+        },
+        {
+          "path": "scripts/release-metadata.cjs",
+          "sha256": "085a27c4082b6ce62d84d5c9d394246d96ee9324547798fd753db06da80221c9"
+        },
+        {
+          "path": "backend/tests/releaseMetadata.test.ts",
+          "sha256": "fba007fdd227ed158ffdb9ad281b24a6beee570c06ff28c7758b0c86a54d6001"
+        },
+        {
+          "path": "backend/src/services/releaseCatalogue.ts",
+          "sha256": "f4f6c5cd68b1b327ba63ec67625a3466a48e4d00d1684d26915fa3e1e7779946"
+        },
+        {
+          "path": "backend/tests/releaseCatalogue.test.ts",
+          "sha256": "b1cdb41ebd525a3fc4627cf7180d1ecb0d398de61c05099e870a69b0739d6d9e"
+        }
+      ]
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
+      "path": "backend/src/services/buildInfo.ts",
+      "start_line": 53,
+      "end_line": 53,
+      "source_sha256": "8f68902d4774849b1a3634a426bd408503a908963a58d2a41704ce74ea42f283",
+      "reason": "回退源码元数据时仅枚举固定项目 prisma/migrations 根目录下的 Dirent 目录名，name 来自文件系统目录项，不接收 HTTP 参数或上传文件名；仅读取固定 migration.sql 计算指纹，不把文件内容或路径返回给用户。正式发布使用镜像内固定 release.json，发布构建另外拒绝符号链接迁移。",
+      "guards": [
+        {
+          "path": "backend/src/routes/updates.ts",
+          "sha256": "2007c5890de40f837e1659cc3a44a6359d68e9183e88f4647d551927e8e96d08"
+        },
+        {
+          "path": "scripts/release-metadata.cjs",
+          "sha256": "085a27c4082b6ce62d84d5c9d394246d96ee9324547798fd753db06da80221c9"
+        },
+        {
+          "path": "backend/tests/releaseMetadata.test.ts",
+          "sha256": "fba007fdd227ed158ffdb9ad281b24a6beee570c06ff28c7758b0c86a54d6001"
+        },
+        {
+          "path": "backend/src/services/releaseCatalogue.ts",
+          "sha256": "f4f6c5cd68b1b327ba63ec67625a3466a48e4d00d1684d26915fa3e1e7779946"
+        },
+        {
+          "path": "backend/tests/releaseCatalogue.test.ts",
+          "sha256": "b1cdb41ebd525a3fc4627cf7180d1ecb0d398de61c05099e870a69b0739d6d9e"
+        }
+      ]
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
+      "path": "backend/src/services/updateStorage.ts",
+      "start_line": 12,
+      "end_line": 12,
+      "source_sha256": "c4b6b8ab0c813bf52428c6e31ae4c2c9622fe20bbc40c6f7fe1bb415db34fc61",
+      "reason": "此函数对受管理配置/历史媒体路径做只读安全判定：path.resolve 后立即要求完整 /data 目录边界，再以 realpath 校验实际目标及不存在叶子的现存祖先；逃逸、符号链接外指、权限或未知错误均返回 false。这里没有文件内容读取、写入或删除，判定失败阻止自动更新。",
+      "guards": [
+        {
+          "path": "backend/tests/updateStorage.test.ts",
+          "sha256": "ccf88a7f503cf7a25195abc6671e005f0126bac5c7e2ed7b41b369ea40508a10"
+        },
+        {
+          "path": "backend/src/services/updateReadiness.ts",
+          "sha256": "5536b646b30959813003532c204bf9b976b03f99d222c1455931c419b588edce"
+        }
+      ]
+    },
+    {
+      "rule_id": "python.lang.security.audit.insecure-file-permissions",
+      "path": "updater/daemon.py",
+      "start_line": 854,
+      "end_line": 854,
+      "source_sha256": "b4b01c9134a04e2da3c9764fb38ae7fea46e43a97c008bb80c6eda56d47815f4",
+      "reason": "0o660 用于 Unix socket 而非普通文件，应用专用 GID 需要写权限才能 connect；socket 位于 root 所有且组不可写的 0750 控制目录。应用只有该目录的只读绑定，不持有 Docker socket；每个请求仍须常量时间比较独立机器令牌，帧长度/路径/方法/并发均受限。不能按普通文件建议改成允许所有人读取的 0644。",
+      "guards": [
+        {
+          "path": "updater/security.py",
+          "sha256": "11803d660aabff3211137f8c852d655f0d5eb71074bdc6eb62889b41ed8a8495"
+        },
+        {
+          "path": "updater/install.py",
+          "sha256": "d64d97b4991e5d411eba3376b68f22e05dbd0d7028e7148578b69c73ac06ce18"
+        },
+        {
+          "path": "updater/test_daemon.py",
+          "sha256": "e3fd8f3e0924ab9efe4b4f4d14f4b076b23e15b22a6c77bba2fbe5fd73a5954c"
+        },
+        {
+          "path": "updater/test_permissions.py",
+          "sha256": "b94160392c9dd2f5b81433301ebf211b85b1c8dda8fff36157a1169353a5bd9a"
+        },
+        {
+          "path": "compose.updater.yaml",
+          "sha256": "2c9cbe589a31f8a1088967a598586c810fb954d3f91d1dbfd204e7360bcab9b0"
+        },
+        {
+          "path": "deployment/compose.updater.yaml",
+          "sha256": "77b723ce3cd742f7451423a1ebb3a79b8fa3d9731877a5e2339ab32f866b58ac"
+        }
+      ]
+    },
+    {
+      "rule_id": "python.lang.security.audit.insecure-file-permissions",
+      "path": "updater/install.py",
+      "start_line": 51,
+      "end_line": 51,
+      "source_sha256": "d64d97b4991e5d411eba3376b68f22e05dbd0d7028e7148578b69c73ac06ce18",
+      "reason": "0o755 仅赋给固定名称的 daemon.py/security.py/ctl.py 安装副本，让解释器/维护者可读执行；代码不含运行密钥。安装须 Linux root，安装目录、文件及祖先均验证 root 所有且组/其他用户不可写；独立令牌为 0640、配置/封存状态为 0600，不使用该模式保存凭据。",
+      "guards": [
+        {
+          "path": "updater/security.py",
+          "sha256": "11803d660aabff3211137f8c852d655f0d5eb71074bdc6eb62889b41ed8a8495"
+        },
+        {
+          "path": "updater/test_permissions.py",
+          "sha256": "b94160392c9dd2f5b81433301ebf211b85b1c8dda8fff36157a1169353a5bd9a"
+        },
+        {
+          "path": "updater/test_daemon.py",
+          "sha256": "e3fd8f3e0924ab9efe4b4f4d14f4b076b23e15b22a6c77bba2fbe5fd73a5954c"
+        }
+      ]
+    },
+    {
+      "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
+      "path": "updater/smoke_docker.py",
+      "start_line": 89,
+      "end_line": 89,
+      "source_sha256": "70836f05299725d717629dcefb5284f1d2796a837c7b7749b4995a57c6baeb8f",
+      "reason": "仅限一次性隔离 CI 验收的 Docker 编排。可执行文件只允许 /usr/bin/docker 或 /usr/local/bin/docker；subprocess 使用独立 argv、无 shell，调用参数来自固定源码、已校验的40位提交、随机测试项目与本次生成的路径，不接收 HTTP 命令/镜像/路径输入。环境显式隔离 Docker 配置且无 push/login；清理前验证项目、/srv 同名根目录、两个本机标签与专用卷，失败保留证据。 诊断适配器仍执行原始 argv/超时/环境，仅捕获已允许的 Node 错误名称和代码及固定步骤、命令类别；测试验证原始 stderr/stdout、参数和环境不进入日志。",
+      "guards": [
+        {
+          "path": ".github/workflows/quality.yml",
+          "sha256": "68dfce25241d454086b3dba1c283088e54f49c2298cd49d636acb941ea89ab6e"
+        },
+        {
+          "path": "updater/test_smoke_docker.py",
+          "sha256": "475a32d1f0160e339138553fdab97351a5187bd1f5267323d11cc3a779206910"
+        },
+        {
+          "path": "updater/daemon.py",
+          "sha256": "b4b01c9134a04e2da3c9764fb38ae7fea46e43a97c008bb80c6eda56d47815f4"
+        }
+      ]
+    },
+    {
+      "rule_id": "python.lang.security.audit.insecure-file-permissions",
+      "path": "updater/smoke_docker.py",
+      "start_line": 257,
+      "end_line": 257,
+      "source_sha256": "70836f05299725d717629dcefb5284f1d2796a837c7b7749b4995a57c6baeb8f",
+      "reason": "这是私有临时 Unix socket 的连接权限，不是普通配置文件。socket root:1000、0660，run 目录 root:1000 0750，应用只读绑定；复用生产机器令牌鉴权并在实际 Docker 任务断言错误令牌返回401，再执行合法回退。没有宿主 TCP 端口或其他用户权限。此记录不代表真实 Docker 任务已通过。",
+      "guards": [
+        {
+          "path": ".github/workflows/quality.yml",
+          "sha256": "68dfce25241d454086b3dba1c283088e54f49c2298cd49d636acb941ea89ab6e"
+        },
+        {
+          "path": "updater/test_smoke_docker.py",
+          "sha256": "475a32d1f0160e339138553fdab97351a5187bd1f5267323d11cc3a779206910"
+        },
+        {
+          "path": "updater/daemon.py",
+          "sha256": "b4b01c9134a04e2da3c9764fb38ae7fea46e43a97c008bb80c6eda56d47815f4"
+        }
+      ]
+    },
+    {
+      "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
+      "path": "updater/smoke_docker.py",
+      "start_line": 123,
+      "end_line": 123,
+      "source_sha256": "70836f05299725d717629dcefb5284f1d2796a837c7b7749b4995a57c6baeb8f",
+      "reason": "这是隔离 CI 的固定 Docker 命令封装：允许列表中的 Docker 可执行文件与独立 argv 直接交给 subprocess.run，不调用 shell，不接收业务 HTTP 命令、镜像或路径输入。参数来自固定源码、已校验提交和本次生成的项目、卷、目录及标签；环境显式隔离 registry 配置。stdout/stderr 被捕获而不直接打印，清理仅作用于验证后的本次实例。实际回退调用使用另有测试的诊断执行器，测试确保敏感参数和输出不进入日志。",
+      "guards": [
+        {
+          "path": ".github/workflows/quality.yml",
+          "sha256": "68dfce25241d454086b3dba1c283088e54f49c2298cd49d636acb941ea89ab6e"
+        },
+        {
+          "path": "updater/test_smoke_docker.py",
+          "sha256": "475a32d1f0160e339138553fdab97351a5187bd1f5267323d11cc3a779206910"
+        },
+        {
+          "path": "updater/daemon.py",
+          "sha256": "b4b01c9134a04e2da3c9764fb38ae7fea46e43a97c008bb80c6eda56d47815f4"
         }
       ]
     }

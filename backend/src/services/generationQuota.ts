@@ -46,7 +46,7 @@ async function existingGenerationCount(
 
 export async function releaseGenerationSlot(
   tx: Prisma.TransactionClient,
-  userId: string,
+  userId: string | null,
   now = new Date(),
 ): Promise<void> {
   const day = localDayBounds(now);
@@ -55,10 +55,12 @@ export async function releaseGenerationSlot(
       where: { date: day.date, count: { gt: 0 } },
       data: { count: { decrement: 1 } },
     }),
-    tx.userDailyGenerationQuota.updateMany({
+    // Retained image tasks survive account deletion with userId = null. Their
+    // site reservation still exists even though the personal quota row does not.
+    ...(userId ? [tx.userDailyGenerationQuota.updateMany({
       where: { userId, date: day.date, count: { gt: 0 } },
       data: { count: { decrement: 1 } },
-    }),
+    })] : []),
   ]);
 }
 

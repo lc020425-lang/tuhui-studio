@@ -1,0 +1,40 @@
+# Optional override for an existing root Compose installation. Install the host
+# updater first. Keep the ordinary Compose file, project name, env and volumes.
+# Host control files persist across reboot; application receives read-only access.
+x-update-build-args: &update-build-args
+  APP_REVISION: ${APP_REVISION:-unknown}
+  APP_BUILD_TIME: ${APP_BUILD_TIME:-}
+  APP_VERSION: ${APP_VERSION:-}
+  APP_BUILD_TYPE: ${APP_BUILD_TYPE:-source}
+services:
+  app:
+    build:
+      args: *update-build-args
+    environment:
+      UPDATE_SOCKET_PATH: /run/tuhui-update/updater.sock
+      UPDATE_TOKEN_FILE: /run/tuhui-update/token
+      UPDATE_MAINTENANCE_FILE: /run/tuhui-update/maintenance.lock
+      UPDATE_GITHUB_TOKEN_FILE: /run/tuhui-update/github-token
+      UPDATE_GITHUB_REPOSITORY: ${UPDATE_GITHUB_REPOSITORY:-lc020425-lang/ai-drawing-platform}
+    volumes:
+      - type: bind
+        source: ${TUHUI_UPDATE_RUN_DIR:-/var/lib/tuhui-updater/run}
+        target: /run/tuhui-update
+        read_only: true
+        bind:
+          create_host_path: false
+  worker:
+    build:
+      args: *update-build-args
+    environment:
+      UPDATE_MAINTENANCE_FILE: /run/tuhui-update/maintenance.lock
+    volumes:
+      - type: bind
+        source: ${TUHUI_UPDATE_RUN_DIR:-/var/lib/tuhui-updater/run}
+        target: /run/tuhui-update
+        read_only: true
+        bind:
+          create_host_path: false
+  migrate:
+    build:
+      args: *update-build-args

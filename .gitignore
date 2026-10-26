@@ -57,3 +57,6 @@ __pycache__/
 
 # Local static security reports
 /security-reports/
+
+# Isolated CI updater verification
+/updater-smoke-report.json

@@ -34,13 +34,15 @@ export function SettingsTab() {
   const [feedback, setFeedback] = useState<AdminFeedback[]>([]);
   const request = useAdminRequest('站点设置加载失败');
   const storageRequest = useAdminRequest('存储信息加载失败');
+  const feedbackRequest = useAdminRequest('用户反馈加载失败');
   const saving = useAdminRequest('保存站点设置失败');
   const load = () => request.run(getSiteConfig, setConfig);
   const loadStorage = () => storageRequest.run(getStorageInfo, setStorage);
+  const loadFeedback = () => feedbackRequest.run(getAdminFeedback, result => setFeedback(result.items));
   useEffect(() => {
     void load();
     void loadStorage();
-    getAdminFeedback().then(result => setFeedback(result.items)).catch(() => {});
+    void loadFeedback();
   }, []);
   const update = (patch: Record<string, string>) => setConfig(current => ({ ...current, ...patch }));
   const save = () => {
@@ -138,7 +140,8 @@ export function SettingsTab() {
         </fieldset>
         <div hidden={section !== 'feedback'}><section className="settings-panel settings-feedback">
         <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--theme-primary)]">用户反馈</h3>
-        {!feedback.length && <div className="settings-empty"><MessageSquare size={28} strokeWidth={1.5} /><p>暂无反馈</p><span>团队成员提交的反馈会显示在这里。</span></div>}
+        <RequestFeedback request={feedbackRequest} label="用户反馈" onRetry={() => void loadFeedback()} />
+        {!feedbackRequest.loading && !feedbackRequest.error && !feedback.length && <div className="settings-empty"><MessageSquare size={28} strokeWidth={1.5} /><p>暂无反馈</p><span>团队成员提交的反馈会显示在这里。</span></div>}
         {feedback.map(item => (
           <article key={item.id} className="flex items-start justify-between gap-3 rounded-lg border border-surface-border p-3 text-sm">
             <div className="min-w-0">

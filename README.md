@@ -17,7 +17,7 @@
 | 画廊 | 生成结果、分组、标签、收藏与下载 | `/gallery` |
 | 图片压缩 | 浏览器内批量压缩与下载 | `/image-compress` |
 | 大肥鱼 | 悬浮聊天、附件交互与页面使用引导 | 用户工作区悬浮组件 |
-| 管理后台 | 成员、权限、配额、模型通道、日志与运行配置 | `/admin/dashboard` |
+| 管理后台 | 成员、权限、配额、模型通道、日志、运行配置与版本管理 | `/admin/dashboard` |
 
 生成和聊天需要配置可用的上游模型服务；参数与能力受具体通道支持限制。旧 `/image-chat` 连续改图接口已停用，旧画布等路径会跳转，详见[功能与边界](docs/FEATURES.md)。
 
@@ -38,7 +38,7 @@ HTTP API 与 Worker 共用数据库、Redis 和媒体目录；一次性 `migrate
 需要 Docker Engine / Docker Desktop（Linux 容器）与 Docker Compose plugin。以下适用于**全新环境**，已有实例先读[运维指南](docs/OPERATIONS.md)。
 
 ```bash
-git clone --branch import/tuhui-source-20261026 https://github.com/lc020425-lang/ai-drawing-platform.git
+git clone --branch main https://github.com/lc020425-lang/ai-drawing-platform.git
 cd ai-drawing-platform
 cp .env.example .env
 ```
@@ -84,6 +84,12 @@ npm --prefix frontend run dev
 ```
 
 前端默认 `http://127.0.0.1:5173`，开发代理连接后端 `3001`。根目录没有 npm 工作区脚本，请使用以上 `--prefix` 命令。仅查看界面时可使用[只读演示预览](docs/DEVELOPMENT.md)，聊天结果为样例数据。
+
+## 版本管理
+
+管理员面板可检查本项目 GitHub 正式版本、查看更新说明和操作状态。安装独立宿主更新器后，可更新 API 与 Worker，并回退到兼容的上一版本；更新器仅自动切换迁移清单一致的镜像，保留当前业务数据。私有仓库凭据、首次接入和故障恢复见[版本更新与回退](docs/VERSION_UPDATES.md)。
+
+本次发现并修复的账号隔离、视频额度/状态竞争、图片清理竞态等问题，以及尚未处理的具体事项，见[项目逻辑检查记录](docs/PROJECT_REVIEW.md)。
 
 ## 验证
 

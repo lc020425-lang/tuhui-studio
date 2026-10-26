@@ -10,13 +10,15 @@ function isAdminApiRequest(url: string): boolean {
     || path === '/auth/change-password';
 }
 
+// Capture credentials in the caller's turn; a queued interceptor could otherwise
+// attach a newly logged-in account's token to the previous account's action.
 api.interceptors.request.use(cfg => {
   const token = isAdminApiRequest(cfg.url || '')
     ? useAdminStore.getState().token
     : useUserStore.getState().token || ((cfg.url || '').split(/[?#]/, 1)[0] === '/runtime-status' ? useAdminStore.getState().token : null);
   if (token) cfg.headers.Authorization = `Bearer ${token}`;
   return cfg;
-});
+}, undefined, { synchronous: true });
 
 // 响应拦截器：
 // 1) 把后端的 { error } 文案覆盖到 err.message，让所有调用点的 err.message 显示真实原因

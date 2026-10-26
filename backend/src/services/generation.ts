@@ -74,7 +74,7 @@ export async function failGeneration(
       where: { generationId: id, status: { in: ['pending', 'running'] } },
       data: { status: 'failed', error, completedAt: new Date() },
     });
-    if (record.userId) await releaseGenerationSlot(tx, record.userId, record.createdAt);
+    await releaseGenerationSlot(tx, record.userId, record.createdAt);
     await recordGenerationFailure(tx, localDayBounds(record.createdAt).date, record.provider);
     return true;
   }));

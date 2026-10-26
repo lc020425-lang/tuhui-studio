@@ -265,6 +265,9 @@ def main() -> int:
                     'frontend/src/infinite-canvas/pages/canvas/project.tsx',
                     'backend/tests/accountRegression.test.ts', 'frontend/tests/adminDashboard.test.tsx',
                     'maintenance/image-retention.cjs', 'security/run_semgrep.py',
+                    'backend/src/routes/updates.ts', 'backend/src/services/updateStorage.ts',
+                    'frontend/src/components/admin/UpdatesTab.tsx',
+                    'updater/daemon.py', 'updater/security.py', 'scripts/release-metadata.cjs',
                 }
                 if required - scanned:
                     raise ScanFailure('Scan coverage is missing required source/test/vendor files: ' + ', '.join(sorted(required - scanned)))

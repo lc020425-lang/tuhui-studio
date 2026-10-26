@@ -35,6 +35,10 @@ import { asyncHandler } from './utils/asyncHandler';
 import { getHealthStatus, getRuntimeStatus } from './services/runtimeStatus';
 import { authMiddleware, requireSessionUnlessLoopback, userAuthMiddleware } from './middleware/auth';
 import { isValidVideoAccessToken } from './services/videoAccess';
+import { updatesRouter } from './routes/updates';
+import { getBuildInfo } from './services/buildInfo';
+import { validUpdaterAuthorization } from './services/updateCredentials';
+import { getUpdateReadiness } from './services/updateReadiness';
 
 function corsOptions(): CorsOptions {
   const allowedOrigins = new Set([
@@ -166,6 +170,18 @@ export function createApp(): express.Express {
   app.disable('x-powered-by');
   app.set('trust proxy', getTrustProxySetting());
   app.use(cors(corsOptions()));
+  // Recovery controls stay authenticated and usable while the shared maintenance hold is active.
+  app.use('/api/admin/updates', express.json({ limit: '8kb', strict: true }), updatesRouter);
+  app.get('/api/internal/update/status', asyncHandler(async (req, res) => {
+    const loopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress || '');
+    if (!loopback || req.headers['x-forwarded-for'] !== undefined || req.headers.forwarded !== undefined
+      || !validUpdaterAuthorization(req.headers.authorization)) {
+      res.status(403).json({ error: 'Update service authentication required' }); return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    try { res.json(await getUpdateReadiness()); }
+    catch { res.status(503).json({ error: 'Cannot establish safe update readiness' }); }
+  }));
   app.use(maintenanceGate);
   app.get('/api/maintenance-status', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -217,7 +233,8 @@ export function createApp(): express.Express {
     res.status(health.degraded ? 503 : 200).json({
       ...health,
       service: 'ai-drawing-platform-backend', status: health.degraded ? 'unavailable' : 'ok',
-      timestamp: new Date().toISOString(), version: '1.0.0',
+      timestamp: new Date().toISOString(), version: getBuildInfo().version,
+      revision: getBuildInfo().revision,
     });
   });
 
