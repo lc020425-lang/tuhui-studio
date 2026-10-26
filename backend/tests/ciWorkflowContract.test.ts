@@ -60,6 +60,25 @@ describe('CI workflow contract', () => {
     }
   });
 
+  it.each(['quality.yml', 'docker-image.yml'])('provides only the PR metadata permissions needed by Gitleaks in %s', file => {
+    const document = parseDocument(workflow(file)).toJS();
+    const job = document.jobs.security;
+    const scan = job.steps.find((step: any) => step.name === 'Scan committed secrets');
+    // Job permissions replace workflow permissions. Gitleaks reads PR commits
+    // before scanning, even when comments are disabled.
+    expect(document.permissions).toEqual({ contents: 'read' });
+    expect(job.permissions.contents).toBe('read');
+    expect(job.permissions['security-events']).toBe('write');
+    if (Object.hasOwn(document.on, 'pull_request')) {
+      expect(job.permissions['pull-requests']).toBe('read');
+    } else {
+      expect(job.permissions['pull-requests']).toBeUndefined();
+    }
+    // Comments are optional; do not require PR/issue write access to scan.
+    expect(scan.env.GITLEAKS_ENABLE_COMMENTS).toBe('false');
+    expect(job.permissions.issues).toBeUndefined();
+  });
+
   it('gates the release image behind quality and security and signs immutable digests', () => {
     const jobs = workflowJobs('docker-image.yml');
     expect(jobs.build.needs).toEqual(['backend', 'frontend', 'security', 'meta']);
