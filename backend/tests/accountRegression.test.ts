@@ -69,6 +69,7 @@ function matches(row: Row, where: Row = {}): boolean {
     if (value && typeof value === 'object') {
       if ('in' in value) return value.in.includes(row[key]);
       if ('startsWith' in value) return row[key]?.startsWith(value.startsWith);
+      if ('contains' in value) return String(row[key]).toLowerCase().includes(String(value.contains).toLowerCase());
       if ('not' in value) return !matches(row, { [key]: value.not });
     }
     return row[key] === value;
@@ -95,7 +96,14 @@ function operation(model: string, method: string, args: Row = {}) {
   const rows = state[model];
   const found = rows.find(row => matches(row, args.where));
   if (['findUnique', 'findFirst'].includes(method)) return projected(found, args.select);
-  if (method === 'findMany') return rows.filter(row => matches(row, args.where)).map(row => projected(row, args.select));
+  if (method === 'findMany') {
+    const matching = rows.filter(row => matches(row, args.where));
+    for (const order of [...(Array.isArray(args.orderBy) ? args.orderBy : args.orderBy ? [args.orderBy] : [])].reverse()) {
+      const [key, direction] = Object.entries(order)[0];
+      matching.sort((a, b) => String(a[key]).localeCompare(String(b[key])) * (direction === 'desc' ? -1 : 1));
+    }
+    return matching.slice(args.skip || 0, args.take === undefined ? undefined : (args.skip || 0) + args.take).map(row => projected(row, args.select));
+  }
   if (method === 'count') return rows.filter(row => matches(row, args.where)).length;
   events.push(`${model}.${method}`);
   if (failWrite === `${model}.${method}`) throw dbError('TEST_WRITE');
@@ -144,10 +152,11 @@ function operation(model: string, method: string, args: Row = {}) {
 // Dispatch the real Express router (including validators and JWT middleware) without opening a socket.
 function dispatch(router: Router, method: string, url: string, body: Row = {}, token?: string): Promise<{ status: number; body: any }> {
   return new Promise((resolve, reject) => {
-    const req: any = { method, url, originalUrl: url, body, query: {}, params: {}, ip: '127.0.0.1', headers: token ? { authorization: `Bearer ${token}` } : {} };
+    const req: any = { method, url, originalUrl: url, body, query: Object.fromEntries(new URL(url, 'http://fixture.local').searchParams), params: {}, ip: '127.0.0.1', headers: token ? { authorization: `Bearer ${token}` } : {} };
     const res: any = {
       statusCode: 200,
       status(code: number) { this.statusCode = code; return this; },
+      set() { return this; },
       json(value: any) { resolve({ status: this.statusCode, body: value }); return this; },
     };
     (router as any).handle(req, res, (error: any) => {
@@ -160,7 +169,7 @@ function dispatch(router: Router, method: string, url: string, body: Row = {}, t
 const userToken = (version = state.user[0].tokenVersion) => jwt.sign({ userId, tokenVersion: version, tokenType: 'user' }, mocks.secret);
 const adminToken = (version = state.admin[0].tokenVersion) => jwt.sign({ adminId, tokenVersion: version }, mocks.secret);
 const login = (password: string, username = 'admin') => dispatch(userAuthRouter, 'POST', '/login', { username, password });
-const removeUser = () => dispatch(adminRouter, 'DELETE', `/users/${userId}`, {}, adminToken());
+const removeUser = (transferToUserId?: string) => dispatch(adminRouter, 'DELETE', `/users/${userId}${transferToUserId ? `?transferToUserId=${transferToUserId}` : ''}`, {}, adminToken());
 // Never include credential material in assertion diffs, even for synthetic fixtures.
 const snapshotAccounts = () => JSON.stringify({ admin: state.admin, user: state.user });
 const expectAccountsUnchanged = (before: string) => expect(snapshotAccounts() === before).toBe(true);
@@ -451,6 +460,8 @@ describe('DELETE /users/:id protects Restrict references and commits before file
     const response = await removeUser();
     expect(response.status).toBe(409);
     expect(response.body.error).toMatch(/transfer|移交/i);
+    expect(response.body.code).toBe('ACCOUNT_TRANSFER_REQUIRED');
+    expect(response.body.references).toEqual({ projects: Number(model === 'productProject'), schemes: Number(model === 'creationScheme') });
     expectAccountsUnchanged(before);
     expect(mocks.db.user.update).not.toHaveBeenCalled();
     expect(mocks.db.user.delete).not.toHaveBeenCalled();
@@ -474,6 +485,85 @@ describe('DELETE /users/:id protects Restrict references and commits before file
     expect(state.generatedImage.every(row => row.userId === null)).toBe(true);
     expect(events.indexOf('user.delete')).toBeLessThan(events.indexOf('video.remove'));
     expect(events.indexOf('commit')).toBeLessThan(events.indexOf('video.remove'));
+  });
+
+  it('transfers all four references, including archived records, in the deletion transaction', async () => {
+    const recipientId = randomUUID();
+    const unrelatedId = randomUUID();
+    state.user.push({ ...state.user[0], id: recipientId, username: 'recipient' });
+    for (const model of ['productProject', 'creationScheme']) {
+      state[model] = [
+        { id: randomUUID(), ownerId: userId, createdById: userId, archivedAt: new Date(), revision: 2 },
+        { id: randomUUID(), ownerId: userId, createdById: unrelatedId, revision: 3 },
+        { id: randomUUID(), ownerId: unrelatedId, createdById: userId, revision: 4 },
+        { id: randomUUID(), ownerId: unrelatedId, createdById: unrelatedId, revision: 5 },
+      ];
+    }
+    const response = await removeUser(recipientId);
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ success: true, retainedImages: 2 });
+    expect(state.user.map(row => row.id)).toEqual([recipientId]);
+    for (const model of ['productProject', 'creationScheme']) {
+      expect(state[model]).toHaveLength(4);
+      expect(state[model].map(row => [row.ownerId, row.createdById])).toEqual([
+        [recipientId, recipientId], [recipientId, unrelatedId], [unrelatedId, recipientId], [unrelatedId, unrelatedId],
+      ]);
+      // A record referenced in both fields is one ownership change, not two revisions.
+      expect(state[model].map(row => row.revision)).toEqual([3, 4, 5, 5]);
+    }
+    expect(events.indexOf('commit')).toBeLessThan(events.indexOf('video.remove'));
+  });
+
+  it.each(['self', 'missing', 'disabled'])('rejects a %s recipient without mutating either account or references', async kind => {
+    const target = kind === 'self' ? userId : randomUUID();
+    if (kind === 'disabled') state.user.push({ ...state.user[0], id: target, username: 'disabled', isActive: false });
+    state.productProject.push({ id: randomUUID(), ownerId: userId, createdById: userId, revision: 1 });
+    const before = JSON.stringify(state);
+    expect((await removeUser(target)).status).toBe(400);
+    expect(JSON.stringify(state) === before).toBe(true);
+    expect(mocks.remove).not.toHaveBeenCalled();
+  });
+
+  it('validates the recipient UUID before invoking deletion', async () => {
+    expect((await removeUser('not-a-uuid')).status).toBe(400);
+    expect(mocks.db.user.delete).not.toHaveBeenCalled();
+  });
+
+  it.each(['productProject.updateMany', 'creationScheme.updateMany', 'siteConfig.upsert', 'user.delete'])('rolls back transfer and deletion when %s fails', async failure => {
+    const target = randomUUID();
+    state.user.push({ ...state.user[0], id: target, username: 'recipient' });
+    for (const model of ['productProject', 'creationScheme']) state[model].push({ id: randomUUID(), ownerId: userId, createdById: userId, revision: 1 });
+    const before = JSON.stringify(state);
+    failWrite = failure;
+    expect((await removeUser(target)).status).toBe(500);
+    expect(JSON.stringify(state) === before).toBe(true);
+    expect(mocks.remove).not.toHaveBeenCalled();
+  });
+
+  it('returns counts and searches eligible recipients without exposing account secrets', async () => {
+    state.user.push(
+      { ...state.user[0], id: randomUUID(), username: 'Recipient', password: 'non-login-fixture' },
+      { ...state.user[0], id: randomUUID(), username: 'recipient-disabled', isActive: false },
+      { ...state.user[0], id: randomUUID(), username: 'other' },
+    );
+    state.productProject.push({ id: randomUUID(), ownerId: userId, createdById: userId, archivedAt: new Date() });
+    const response = await dispatch(adminRouter, 'GET', `/users/${userId}/deletion-options?search=recipient`, {}, adminToken());
+    expect(response.status).toBe(200);
+    expect(response.body.references).toEqual({ projects: 1, schemes: 0 });
+    expect(response.body.candidates).toEqual([{ id: state.user[1].id, username: 'Recipient' }]);
+    expect(response.body.hasMore).toBe(false);
+    expect(events).toEqual([]);
+  });
+
+  it('limits candidate results and protects both deletion endpoints with administrator authentication', async () => {
+    for (let i = 0; i < 52; i++) state.user.push({ ...state.user[0], id: randomUUID(), username: `recipient-${String(i).padStart(2, '0')}` });
+    const response = await dispatch(adminRouter, 'GET', `/users/${userId}/deletion-options`, {}, adminToken());
+    expect(response.status).toBe(200);
+    expect(response.body.candidates).toHaveLength(50);
+    expect(response.body.hasMore).toBe(true);
+    for (const [method, path] of [['GET', `/users/${userId}/deletion-options`], ['DELETE', `/users/${userId}`]]) {
+      expect((await dispatch(adminRouter, method, path, {}, userToken())).status).toBe(401);
+    }
   });
 
   it.each(['false', 'throw'])('reports retryable post-commit cleanup %s and retries from a durable manifest after the user is gone', async failure => {

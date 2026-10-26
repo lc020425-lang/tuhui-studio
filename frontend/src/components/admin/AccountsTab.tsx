@@ -6,7 +6,7 @@ import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import { ChevronLeft, ChevronRight, Image, Key, Link, Plus, RefreshCw, Save, Search, Server, Trash2, TrendingUp, Users, XCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { AccountUsagePage, ModelUsageResponse, createManagedUser, deleteManagedUser, getAccountUsage, getModelUsageRankings, resetManagedUserPassword, updateManagedUser, updateManagedUserPermissions } from '../../api';
+import { AccountUsagePage, ManagedUserDeletionOptions, ModelUsageResponse, createManagedUser, deleteManagedUser, getAccountUsage, getManagedUserDeletionOptions, getModelUsageRankings, resetManagedUserPassword, updateManagedUser, updateManagedUserPermissions } from '../../api';
 import { OverlayPortal } from '../common/OverlayPortal';
 import { UserImageApiKeysDialog } from './UserImageApiKeysDialog';
 import { providerName } from './providerName';
@@ -23,6 +23,11 @@ const accountEditOf = (item: Account): AccountEdit => ({
 });
 type PermissionEdit = Record<string, boolean>;
 type Cleanup = { id: string; username: string; message: string; retryable: boolean };
+type DeletionUser = Pick<Account, 'id' | 'username'>;
+type TransferDialog = { user: DeletionUser; references: ManagedUserDeletionOptions['references'] };
+type DeleteOutcome =
+  | { kind: 'transfer'; references: ManagedUserDeletionOptions['references'] }
+  | { kind: 'deleted'; result: Awaited<ReturnType<typeof deleteManagedUser>> | null; cleanup: Cleanup | null };
 const dateInputValue = (date: Date) => [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 const recentDateRange = (days: number): DateRange => {
   const end = new Date();
@@ -52,6 +57,10 @@ export function AccountsTab({ active }: { active: boolean }) {
   // Tombstones survive tab switches and exclude even an already in-flight stale list response.
   const deletedIds = useRef(new Set<string>());
   const [pendingCleanup, setPendingCleanup] = useState<Record<string, Cleanup>>({});
+  const [transferDialog, setTransferDialog] = useState<TransferDialog | null>(null);
+  const [transferOptions, setTransferOptions] = useState<ManagedUserDeletionOptions | null>(null);
+  const [transferSearch, setTransferSearch] = useState('');
+  const [transferToUserId, setTransferToUserId] = useState('');
   const [newUserUsername, setNewUserUsername] = useState('');
   const [newUserPassword, setNewUserPassword] = useState('');
   const [newUserQuota, setNewUserQuota] = useState('50');
@@ -62,6 +71,7 @@ export function AccountsTab({ active }: { active: boolean }) {
   const accountsRequest = useAdminRequest('账户消耗加载失败');
   const modelsRequest = useAdminRequest('模型使用数据加载失败');
   const mutation = useAdminRequest('账户操作失败');
+  const transferOptionsRequest = useAdminRequest('接收用户加载失败');
   const [mutationRetry, setMutationRetry] = useState<(() => void) | undefined>();
   const lastAccountQuery = useRef({ page: 1, search: '', range: appliedDateRange });
   const latestAccounts = useRef(accountUsage);
@@ -161,17 +171,55 @@ export function AccountsTab({ active }: { active: boolean }) {
     if (passwordUser?.id === id) setPasswordUser(null);
     if (apiKeyUser?.id === id) setApiKeyUser(null);
   };
-  const deleteUser = async (item: Pick<Account, 'id' | 'username'>, cleanupOnly = false) => {
-    if (!cleanupOnly && !window.confirm(`确定删除用户「${item.username}」吗？该用户将立即无法登录，历史生成记录和图片会保留。`)) return;
-    setMutationRetry(() => () => void deleteUser(item, cleanupOnly));
-    await mutation.run(async () => {
-      try { return { result: await deleteManagedUser(item.id), cleanup: null }; }
-      catch (error) {
-        const data = (error as { response?: { data?: { userDeleted?: boolean; cleanupPending?: boolean; retryable?: boolean } } })?.response?.data;
-        if (!data?.userDeleted) throw error;
-        return { result: null, cleanup: data.cleanupPending ? { ...item, message: adminError(error), retryable: data.retryable === true } : null };
+  const loadTransferOptions = (item: DeletionUser, search = transferSearch) => {
+    setTransferOptions(null);
+    setTransferToUserId('');
+    return transferOptionsRequest.run(
+      () => search.trim() ? getManagedUserDeletionOptions(item.id, search.trim()) : getManagedUserDeletionOptions(item.id),
+      options => {
+        setTransferOptions(options);
+        setTransferDialog(current => current?.user.id === item.id ? { ...current, references: options.references } : current);
+      },
+    );
+  };
+  const closeTransferDialog = () => {
+    if (mutation.loading) return;
+    transferOptionsRequest.invalidate();
+    mutation.invalidate();
+    setMutationRetry(undefined);
+    setTransferDialog(null);
+    setTransferOptions(null);
+    setTransferToUserId('');
+    setTransferSearch('');
+  };
+  const deleteUser = async (item: DeletionUser, cleanupOnly = false, transferTarget?: string) => {
+    if (!cleanupOnly && !transferTarget && !window.confirm(`确定删除用户「${item.username}」吗？该用户将立即无法登录；图片生成记录和图片会保留，视频与会话记录将删除。`)) return;
+    setMutationRetry(() => () => void deleteUser(item, cleanupOnly, transferTarget));
+    await mutation.run(async (): Promise<DeleteOutcome> => {
+      try {
+        const result = transferTarget ? await deleteManagedUser(item.id, transferTarget) : await deleteManagedUser(item.id);
+        return { kind: 'deleted', result, cleanup: null };
       }
-    }, ({ result, cleanup }) => {
+      catch (error) {
+        const data = (error as { response?: { data?: { code?: string; references?: ManagedUserDeletionOptions['references']; userDeleted?: boolean; cleanupPending?: boolean; retryable?: boolean } } })?.response?.data;
+        if (!cleanupOnly && !transferTarget && data?.code === 'ACCOUNT_TRANSFER_REQUIRED') {
+          return { kind: 'transfer', references: data.references || { projects: 0, schemes: 0 } };
+        }
+        if (!data?.userDeleted) throw error;
+        return { kind: 'deleted', result: null, cleanup: data.cleanupPending ? { ...item, message: adminError(error), retryable: data.retryable === true } : null };
+      }
+    }, outcome => {
+      if (outcome.kind === 'transfer') {
+        setTransferDialog({ user: item, references: outcome.references });
+        setTransferSearch('');
+        void loadTransferOptions(item, '');
+        return;
+      }
+      const { result, cleanup } = outcome;
+      setTransferDialog(null);
+      setTransferOptions(null);
+      setTransferToUserId('');
+      transferOptionsRequest.invalidate();
       removeFromActive(item.id);
       setPendingCleanup(current => { const next = { ...current }; if (cleanup) next[item.id] = cleanup; else delete next[item.id]; return next; });
       if (!cleanup) toast.success(cleanupOnly ? `${item.username} 的遗留清理已完成` : `已删除 ${item.username}，保留 ${result?.retainedImages ?? 0} 条历史记录`);
@@ -256,7 +304,7 @@ export function AccountsTab({ active }: { active: boolean }) {
       </div>
     </div>
     <RequestFeedback request={accountsRequest} label="账户消耗" onRetry={retryAccounts} />
-    <RequestFeedback request={mutation} label="账户操作" onRetry={mutationRetry} />
+    {!transferDialog && <RequestFeedback request={mutation} label="账户操作" onRetry={mutationRetry} />}
     {Object.values(pendingCleanup).map(item => <div role="alert" key={item.id} className="card flex flex-wrap items-center gap-3 border border-amber-500/40 p-4 text-sm text-amber-500">
       <span>{item.username}：账号已删除，遗留资源清理待完成。{item.message}</span>
       {item.retryable ? <button type="button" disabled={mutation.loading} onClick={() => void deleteUser(item, true)} className="btn-ghost px-3 py-2" aria-label={`重试清理 ${item.username}`}>重试清理</button> : <span>请联系运维完成清理</span>}
@@ -330,6 +378,30 @@ export function AccountsTab({ active }: { active: boolean }) {
       <div className="flex items-center justify-between border-t border-surface-border px-4 py-3 text-xs"><span>共 {accountUsage.total} 个账户，第 {accountUsage.page} / {accountUsage.totalPages} 页</span><div className="flex items-center gap-2"><button type="button" onClick={() => void loadAccountUsage(accountUsage.page - 1)} disabled={accountsRequest.loading || accountUsage.page <= 1} className="btn-ghost p-1.5" aria-label="上一页"><ChevronLeft size={16} /></button><button type="button" onClick={() => void loadAccountUsage(accountUsage.page + 1)} disabled={accountsRequest.loading || accountUsage.page >= accountUsage.totalPages} className="btn-ghost p-1.5" aria-label="下一页"><ChevronRight size={16} /></button></div></div>
     </div>
     {active && apiKeyUser && <UserImageApiKeysDialog key={apiKeyUser.id} user={apiKeyUser} onClose={() => setApiKeyUser(null)} />}
+    {active && transferDialog && <OverlayPortal><div className="admin-modal-backdrop fixed inset-0 z-[90] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="移交并删除用户" onMouseDown={event => { if (event.target === event.currentTarget) closeTransferDialog(); }}>
+      <motion.div className="admin-modal w-full max-w-md space-y-4 rounded-lg border p-5 shadow-2xl">
+        <header className="flex items-center justify-between"><h3 className="text-lg font-semibold">移交并删除 {transferDialog.user.username}</h3><button type="button" disabled={mutation.loading} onClick={closeTransferDialog} aria-label="关闭用户移交"><XCircle size={17} /></button></header>
+        <p className="text-sm">该账号关联 {transferDialog.references.projects} 个项目、{transferDialog.references.schemes} 个创作方案。请选择接收用户，移交其拥有或创建的项目与方案后再删除账号，历史图片会保留。</p>
+        <form className="flex gap-2" onSubmit={event => { event.preventDefault(); void loadTransferOptions(transferDialog.user); }}>
+          <input className="input-field h-10 min-w-0 flex-1 text-sm" value={transferSearch} onChange={event => { setTransferSearch(event.target.value); setTransferToUserId(''); }} maxLength={64} disabled={mutation.loading} placeholder="搜索接收用户名" aria-label="搜索接收用户" />
+          <button type="submit" className="btn-ghost px-3 py-2 text-sm" disabled={mutation.loading}>搜索</button>
+        </form>
+        <RequestFeedback request={transferOptionsRequest} label="接收用户" onRetry={() => void loadTransferOptions(transferDialog.user)} />
+        <form className="space-y-4" onSubmit={event => {
+          event.preventDefault();
+          if (!transferOptionsRequest.loading && transferOptions?.candidates.some(candidate => candidate.id === transferToUserId)) void deleteUser(transferDialog.user, false, transferToUserId);
+        }}>
+          <label className="block text-sm">接收用户<select className="input-field mt-2 h-10 w-full text-sm" value={transferToUserId} onChange={event => setTransferToUserId(event.target.value)} disabled={mutation.loading || transferOptionsRequest.loading || !transferOptions} required>
+            <option value="">请选择接收用户</option>
+            {transferOptions?.candidates.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.username}</option>)}
+          </select></label>
+          {transferOptions && !transferOptions.candidates.length && <p className="text-sm text-amber-500">暂无匹配的活跃接收用户，请调整搜索条件，或新增、启用其他账号后刷新候选。</p>}
+          {transferOptions?.hasMore && <p className="text-xs">当前仅显示前 50 个候选，请搜索用户名缩小范围。</p>}
+          <RequestFeedback request={mutation} label="移交删除" />
+          <footer className="flex justify-end gap-2"><button type="button" disabled={mutation.loading} onClick={closeTransferDialog} className="btn-ghost px-4 py-2">取消</button><button type="submit" disabled={mutation.loading || transferOptionsRequest.loading || !transferToUserId || !transferOptions?.candidates.some(candidate => candidate.id === transferToUserId)} className="btn-primary flex items-center gap-2 px-4 py-2">{mutation.loading && <RefreshCw size={14} className="animate-spin" />}移交并删除</button></footer>
+        </form>
+      </motion.div>
+    </div></OverlayPortal>}
     {active && passwordUser && <OverlayPortal><div className="admin-modal-backdrop fixed inset-0 z-[90] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="重置用户密码" onMouseDown={event => { if (event.target === event.currentTarget && !mutation.loading) setPasswordUser(null); }}>
       <motion.form onSubmit={event => { event.preventDefault(); void resetUserPassword(); }} className="admin-modal w-full max-w-md space-y-4 rounded-lg border p-5 shadow-2xl"><header className="flex items-center justify-between"><h3 className="text-lg font-semibold">重置 {passwordUser.username} 的密码</h3><button type="button" disabled={mutation.loading} onClick={() => setPasswordUser(null)} aria-label="关闭密码重置"><XCircle size={17} /></button></header>
         <label className="block">新密码<input type="password" value={resetPassword} onChange={event => setResetPassword(event.target.value)} minLength={8} maxLength={72} autoComplete="new-password" required disabled={mutation.loading} className="input-field h-10 text-sm" /></label>

@@ -927,8 +927,24 @@ export const saveUserImageApiKey = (id: string, provider: string, apiKey: string
 export const resetManagedUserPassword = (id: string, newPassword: string) =>
   api.post<{ success: true }>(`/admin/users/${id}/reset-password`, { newPassword }).then(r => r.data);
 
-export const deleteManagedUser = (id: string) =>
-  api.delete<{ success: true; username: string; retainedImages: number }>(`/admin/users/${id}`).then(r => r.data);
+export interface ManagedUserDeletionOptions {
+  references: { projects: number; schemes: number };
+  candidates: Array<{ id: string; username: string }>;
+  hasMore: boolean;
+}
+
+export const getManagedUserDeletionOptions = (id: string, search?: string) =>
+  api.get<ManagedUserDeletionOptions>(`/admin/users/${encodeURIComponent(id)}/deletion-options`, {
+    params: search?.trim() ? { search: search.trim() } : undefined,
+  }).then(r => r.data);
+
+export const deleteManagedUser = (id: string, transferToUserId?: string) => {
+  const path = `/admin/users/${encodeURIComponent(id)}`;
+  type Result = { success: true; username: string; retainedImages: number };
+  return (transferToUserId
+    ? api.delete<Result>(path, { params: { transferToUserId } })
+    : api.delete<Result>(path)).then(r => r.data);
+};
 
 export const getLogs = (params?: { page?: number; limit?: number }) =>
   api.get('/admin/logs', { params }).then(r => r.data);
