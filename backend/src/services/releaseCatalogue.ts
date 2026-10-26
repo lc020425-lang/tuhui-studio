@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
-import { BuildInfo, STABLE_VERSION, validateBuildInfo } from './buildInfo';
+import { BuildInfo, PERSONAL_EDITION_CAPABILITY, STABLE_VERSION, validateBuildInfo } from './buildInfo';
+import { getApplicationEdition, isPersonalEdition } from '../config/applicationEdition';
 import { releaseToken } from './updateCredentials';
 import { HttpError } from '../utils/httpError';
 
@@ -18,7 +19,7 @@ const CACHE_MS = 20 * 60 * 1000;
 const cache = new Map<string, { at: number; value: ReleaseCatalogue }>();
 const pending = new Map<string, Promise<ReleaseCatalogue>>();
 function cacheKey(current: BuildInfo): string {
-  return `${updateRepository()}:${createHash('sha256').update(releaseToken()).digest('hex')}:${current.version}:${current.revision}:${current.schemaFingerprint}:${current.buildType}`;
+  return `${updateRepository()}:${createHash('sha256').update(releaseToken()).digest('hex')}:${current.version}:${current.revision}:${current.schemaFingerprint}:${current.buildType}:${getApplicationEdition()}`;
 }
 /** Local operation status never waits for external GitHub availability. */
 export function readReleaseCatalogue(current: BuildInfo): ReleaseCatalogue {
@@ -105,8 +106,9 @@ async function githubJson(endpoint: string, asset = false): Promise<unknown> {
 
 export function validateReleaseManifest(raw: unknown, version: string, repository = updateRepository()): ReleaseManifest {
   const keys = ['format', 'version', 'revision', 'builtAt', 'schemaFingerprint', 'dataEpoch', 'buildType', 'migrations', 'image'];
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length !== keys.length
-    || Object.keys(raw).some(key => !keys.includes(key))) throw new Error('Invalid release manifest fields');
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)
+    || keys.some(key => !Object.prototype.hasOwnProperty.call(raw, key))
+    || Object.keys(raw).some(key => !keys.includes(key) && key !== 'capabilities')) throw new Error('Invalid release manifest fields');
   const build = validateBuildInfo(raw, true);
   const image = (raw as { image?: unknown }).image;
   const prefix = `ghcr.io/${repository.toLowerCase()}@sha256:`;
@@ -141,6 +143,8 @@ async function describeRelease(raw: unknown, current: BuildInfo): Promise<Update
   if (!/^[a-f0-9]{40}$/.test(current.revision) || !current.builtAt) item.reason = '当前是未登记的源码构建；先按文档手动部署带完整提交号的基线镜像';
   else if (item.manifest.dataEpoch !== current.dataEpoch || item.manifest.schemaFingerprint !== current.schemaFingerprint) {
     item.reason = '数据库迁移结构不兼容，需要备份并手动升级；不能自动更新或回退';
+  } else if (isPersonalEdition() && !item.manifest.capabilities?.includes(PERSONAL_EDITION_CAPABILITY)) {
+    item.reason = '此版本不支持个人版访问限制，不能更新或回退；请选择支持个人版的版本';
   } else item.compatible = true;
   return item;
 }

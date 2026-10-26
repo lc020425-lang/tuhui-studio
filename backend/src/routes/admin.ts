@@ -24,6 +24,7 @@ import path from 'path';
 import { promises as fs } from 'fs';
 import { HttpError } from '../utils/httpError';
 import { environment } from '../config/environment';
+import { editionAllowsUsername, isPersonalEdition } from '../config/applicationEdition';
 import { readableProviderName } from '../services/providerLabels';
 import { listUserImageApiKeys, normalizeImageExecution, saveUserImageApiKey } from '../services/userImageApiKeys';
 import { ACCOUNT_CLEANUP_PREFIX, AccountTransferRequiredError, deleteAccount, getAccountDeletionOptions } from '../services/accountDeletion';
@@ -738,6 +739,7 @@ adminRouter.post(
       dailyGenerationQuota: number;
       isActive?: boolean;
     };
+    if (isPersonalEdition()) throw new HttpError(403, '个人版不开放新增成员，请在部署配置中切换为团队版后使用');
     const [existing, reservedAdmin] = await Promise.all([
       prisma.user.findUnique({ where: { username } }),
       prisma.admin.findUnique({ where: { username }, select: { id: true } }),
@@ -811,6 +813,16 @@ adminRouter.patch(
     // Applies to new submissions only; tasks already accepted keep the mode they were created with.
     data.imageExecution = 'server';
     if (typeof req.body.isActive === 'boolean') {
+      if (isPersonalEdition()) {
+        const target = await prisma.user.findUnique({ where: { id: req.params.id }, select: { username: true } });
+        if (!target) throw new HttpError(404, 'User not found');
+        if (req.body.isActive && !editionAllowsUsername(target.username)) {
+          throw new HttpError(403, '个人版不能启用其他成员，请切换为团队版后使用');
+        }
+        if (!req.body.isActive && editionAllowsUsername(target.username)) {
+          throw new HttpError(400, '个人版不能停用拥有者账号');
+        }
+      }
       data.isActive = req.body.isActive;
       data.tokenVersion = { increment: 1 };
     }

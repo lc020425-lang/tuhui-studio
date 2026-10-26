@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { HttpError } from '../utils/httpError';
+import { isPersonalEdition } from '../config/applicationEdition';
 
 const DEFAULT_MAX_DAILY_GENERATIONS = 50;
 
@@ -23,7 +24,7 @@ function generationSettings(configs: Array<{ key: string; value: string }>): {
   const values = new Map(configs.map(config => [config.key, config.value]));
   const configuredLimit = Number(values.get('max_daily_gen'));
   return {
-    allowPublic: values.get('allow_public') !== 'false',
+    allowPublic: !isPersonalEdition() && values.get('allow_public') !== 'false',
     maxDailyGenerations: Number.isInteger(configuredLimit) && configuredLimit > 0
       ? configuredLimit
       : DEFAULT_MAX_DAILY_GENERATIONS,

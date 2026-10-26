@@ -9,6 +9,7 @@ import { handleValidationErrors } from '../middleware/validation';
 import { authMiddleware, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../utils/asyncHandler';
 import { isLoopbackAddress } from '../utils/ipAddress';
+import { editionAllowsUsername } from '../config/applicationEdition';
 
 export const authRouter = Router();
 
@@ -27,6 +28,10 @@ authRouter.post(
   handleValidationErrors,
   asyncHandler(async (req, res: Response) => {
     const { username, password } = req.body as { username: string; password: string };
+    if (!editionAllowsUsername(username)) {
+      res.status(401).json({ error: 'Invalid username or password' });
+      return;
+    }
     const admin = await prisma.admin.findUnique({ where: { username } });
 
     if (!admin || !(await bcrypt.compare(password, admin.password))) {

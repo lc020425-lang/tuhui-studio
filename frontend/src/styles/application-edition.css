@@ -1,0 +1,21 @@
+.application-edition { flex: none; min-width: 0; padding: 10px 16px; border-bottom: 1px solid var(--line); color: var(--fg-muted); font-size: var(--text-xs); }
+.application-edition-heading { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.application-edition-heading svg, .application-edition-heading > span { flex: none; }
+.application-edition-heading strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--fg); }
+.application-edition-error { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 5px; color: var(--status-warning); font-size: 11px; line-height: 1.5; }
+.application-edition-error button { padding: 2px 4px; border-radius: var(--radius-xs); color: var(--fg); text-decoration: underline; text-underline-offset: 2px; }
+.application-edition-error button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.application-edition-details { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 20px; font-size: var(--text-sm); }
+.application-edition-details dt { color: var(--fg-muted); }
+.application-edition-details dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.application-edition-note { padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg-panel); color: var(--fg-muted); font-size: var(--text-sm); line-height: 1.7; }
+.application-edition-note strong { color: var(--fg); }
+.admin-redesign .admin-brand > div { flex: 1; }
+.admin-redesign .admin-brand strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.admin-redesign .admin-brand > div > span { flex: none; }
+.login-intro > .application-edition { margin: 0 0 20px; padding: 0 0 16px; text-align: left; }
+.login-intro > .application-edition .application-edition-heading { justify-content: center; }
+.login-intro > .application-edition .application-edition-error { justify-content: center; }
+@media (max-width: 767px) {
+  .admin-redesign .application-edition { padding: 7px 16px; }
+}

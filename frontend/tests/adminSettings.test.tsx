@@ -16,6 +16,7 @@ vi.mock('../src/api', async original => ({
 }));
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: api.error } }));
 import { SettingsTab } from '../src/components/admin/SettingsTab';
+import { ApplicationProfileContext } from '../src/contexts/ApplicationProfile';
 
 const proxy = { url: 'socks5h://proxy.test:1080', username: 'proxy-user', passwordConfigured: true, enabled: true };
 const backendError = (message: string) => Object.assign(new Error('HTTP 503'), { response: { data: { error: message } } });
@@ -35,6 +36,20 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('extracted settings retain storage, proxy, limits and account security behavior', () => {
+  it('shows the enforced personal privacy rule without overwriting the stored team preference', async () => {
+    api.site.mockResolvedValue({ site_name: 'Keep site', allow_public: 'true', app_edition: 'personal', team_name: 'Private metadata' });
+    render(<MemoryRouter><ApplicationProfileContext.Provider value={{ edition: 'personal', label: '个人版', teamName: '', legacy: false }}><SettingsTab /></ApplicationProfileContext.Provider></MemoryRouter>);
+    await screen.findByDisplayValue('Keep site');
+    fireEvent.click(screen.getByRole('button', { name: '生成与存储', exact: true }));
+    const publish = screen.getByRole('checkbox', { name: '允许将新生成图片公开到画廊' });
+    expect(publish).toBeDisabled();
+    expect(publish).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: '保存所有设置' }));
+    await waitFor(() => expect(api.save).toHaveBeenCalledOnce());
+    expect(api.save.mock.calls[0][0].allow_public).toBe('true');
+    expect(api.save.mock.calls[0][0]).not.toHaveProperty('app_edition');
+    expect(api.save.mock.calls[0][0]).not.toHaveProperty('team_name');
+  });
   it('omits the retired JEV section and never saves historical keys', async () => {
     api.site.mockResolvedValue({ site_name: 'Keep site', jev_api_key: 'retired-key', jev_api_key_configured: 'true', clear_jev_api_key: 'true' });
     mount();

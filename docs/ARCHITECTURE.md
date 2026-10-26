@@ -96,6 +96,8 @@ Schema 还保留 `Creative*`、`ProductProject`、`CreationScheme`、`AgentRun /
 
 普通接口使用 `Authorization: Bearer <token>`。用户 JWT 包含 `userId`、`tokenType: user`、`tokenVersion`，管理员 JWT 使用 `adminId`、`tokenVersion`；中间件查库核验账号和版本，二者不能互换。统一登录对管理员可同时返回用户和管理员 token；账号创建由管理员完成，当前没有公开注册入口。
 
+部署级 `APP_EDITION` 缺省 `team`。`personal` 进一步要求真实账号匹配站点拥有者，登录和后续会话校验都执行该限制；个人画廊仅按拥有者取图。它复用原账号模型，不新增租户或空间实体，详见[个人版与团队版](PERSONAL_TEAM.md)。
+
 模块权限由 `canUseWorkspace`、`canUseProductTools`、`canUseProductSuite`、`canUseGallery`、`canUseSharedPresets` 控制，具体接口以对应路由中间件为准。公开配置接口只返回允许公开的配置字段。
 
 图片与缩略图通过 `/uploads` 的数据库感知中间件访问；私有图片使用生成的 `access_token`，丢弃图片不可继续访问。视频通过 `/videos` 的令牌校验读取。附件使用 Bearer 鉴权，不能按公开静态目录直接获取。

@@ -11,7 +11,8 @@ import { OverlayPortal } from '../common/OverlayPortal';
 import { UserImageApiKeysDialog } from './UserImageApiKeysDialog';
 import { providerName } from './providerName';
 import { adminError, RequestFeedback, useAdminRequest } from './adminRequests';
-import { useThemeStore } from '../../store';
+import { useAdminStore, useThemeStore } from '../../store';
+import { useApplicationProfile } from '../../contexts/ApplicationProfile';
 import { appAntTheme } from '../../theme/antTheme';
 
 type Account = AccountUsagePage['items'][number];
@@ -44,6 +45,9 @@ function StatCard({ label, value, icon: Icon, color }: { label: string; value: n
 }
 
 export function AccountsTab({ active }: { active: boolean }) {
+  const profile = useApplicationProfile();
+  const personal = profile?.edition === 'personal';
+  const adminUsername = useAdminStore(state => state.username);
   const { theme, mode } = useThemeStore();
   const [dateRange, setDateRange] = useState(() => recentDateRange(30));
   const [appliedDateRange, setAppliedDateRange] = useState(dateRange);
@@ -124,6 +128,7 @@ export function AccountsTab({ active }: { active: boolean }) {
   };
   const validQuota = (value: string) => Number.isInteger(Number(value)) && Number(value) >= 0 && Number(value) <= 100_000;
   const createUser = async () => {
+    if (personal) { toast.error('个人版不开放新增成员，请在部署时切换为团队版'); return; }
     if (!validQuota(newUserQuota)) { toast.error('每日额度必须是 0 到 100000 之间的整数'); return; }
     setMutationRetry(() => () => void createUser());
     await mutation.run(() => createManagedUser({ username: newUserUsername.trim(), password: newUserPassword, dailyGenerationQuota: Number(newUserQuota), isActive: true }), () => {
@@ -135,8 +140,16 @@ export function AccountsTab({ active }: { active: boolean }) {
     if (deletedIds.current.has(id)) return;
     const edit = accountEdits[id];
     if (!edit || !validQuota(edit.dailyGenerationQuota)) { toast.error('每日额度必须是 0 到 100000 之间的整数'); return; }
+    const item = latestAccounts.current.items.find(account => account.id === id);
+    const changedStatus = item && item.isActive !== edit.isActive;
+    if (personal && changedStatus && (edit.isActive || item.username === adminUsername)) {
+      toast.error('个人版仅允许站点拥有者使用，不能启用其他成员或停用拥有者'); return;
+    }
     setMutationRetry(() => () => void saveUser(id));
-    await mutation.run(() => updateManagedUser(id, { dailyGenerationQuota: Number(edit.dailyGenerationQuota), isActive: edit.isActive }), () => {
+    await mutation.run(() => updateManagedUser(id, {
+      dailyGenerationQuota: Number(edit.dailyGenerationQuota),
+      ...(!personal || changedStatus ? { isActive: edit.isActive } : {}),
+    }), () => {
       dirtyAccountIds.current.delete(id); refreshAccounts(); toast.success('用户配置已保存');
     });
   };
@@ -193,6 +206,7 @@ export function AccountsTab({ active }: { active: boolean }) {
     setTransferSearch('');
   };
   const deleteUser = async (item: DeletionUser, cleanupOnly = false, transferTarget?: string) => {
+    if (personal && item.username === adminUsername) { toast.error('个人版不能删除拥有者账号'); return; }
     if (!cleanupOnly && !transferTarget && !window.confirm(`确定删除用户「${item.username}」吗？该用户将立即无法登录；图片生成记录和图片会保留，视频与会话记录将删除。`)) return;
     setMutationRetry(() => () => void deleteUser(item, cleanupOnly, transferTarget));
     await mutation.run(async (): Promise<DeleteOutcome> => {
@@ -240,13 +254,17 @@ export function AccountsTab({ active }: { active: boolean }) {
 
   return <motion.div initial={false} className="space-y-5">
     <div className="admin-page-heading">
-      <div><h2>账户消耗</h2><p>查看团队用量与模型排行，今日额度按自然日计算。</p></div>
+      <div><h2>账户消耗</h2><p>{personal ? '查看个人用量与历史账户记录，今日额度按自然日计算。' : '查看团队用量与模型排行，今日额度按自然日计算。'}</p></div>
       <form className="flex w-full max-w-sm items-center gap-2 sm:w-auto" onSubmit={event => { event.preventDefault(); void loadAccountUsage(); }}>
         <label className="relative min-w-0 flex-1"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2" /><input value={accountSearch} onChange={event => setAccountSearch(event.target.value)} className="input-field h-10 pl-9 text-sm" maxLength={64} placeholder="搜索用户名" aria-label="搜索用户名" /></label>
         <button type="submit" className="btn-primary h-10 px-4 text-sm">查询</button>
       </form>
     </div>
-
+    <div className="application-edition-note">
+      {!profile ? <><strong>运行模式尚未确认。</strong> 暂时保留现有账户管理视图，具体操作以服务器权限校验为准。</>
+        : personal ? <><strong>当前为个人版。</strong> 仅站点拥有者可以使用；历史账户和作品继续保留，可查看记录、调整额度或清理账户。新增成员和启用其他账户需要先切换为团队版。</>
+        : <><strong>一个实例对应一个团队。</strong> 管理员配置模型并管理成员、功能权限与个人额度；共享素材和创作规则面向本实例。</>}
+    </div>
     <div className="operations-filter" style={{ marginBottom: 4 }}>
       <div className="operations-filter-unified">
         <div className="operations-filter-presets">
@@ -339,16 +357,16 @@ export function AccountsTab({ active }: { active: boolean }) {
       </table></div>}
     </section>
     <p className="admin-execution-note"><Server size={16} aria-hidden="true" />全部账号统一由服务器生成，结果保存到平台。</p>
-    <form onSubmit={event => { event.preventDefault(); void createUser(); }} className="card grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_130px_auto] sm:items-end">
-      <label><span className="mb-1.5 block text-xs">新增用户名</span><input value={newUserUsername} onChange={event => setNewUserUsername(event.target.value)} className="input-field h-10 text-sm" minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9_.-]*" autoComplete="off" required /></label>
-      <label><span className="mb-1.5 block text-xs">初始密码</span><input type="password" value={newUserPassword} onChange={event => setNewUserPassword(event.target.value)} className="input-field h-10 text-sm" minLength={8} maxLength={72} autoComplete="new-password" required /></label>
-      <label><span className="mb-1.5 block text-xs">每日额度</span><input type="number" value={newUserQuota} onChange={event => setNewUserQuota(event.target.value)} className="input-field h-10 text-sm" min={0} max={100000} required /></label>
-      <button type="submit" disabled={mutation.loading} className="btn-primary flex h-10 items-center justify-center gap-1.5 px-4 text-sm"><Plus size={14} />新增用户</button>
+    <form onSubmit={event => { event.preventDefault(); void createUser(); }} className="card grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_130px_auto] sm:items-end" aria-label="新增成员">
+      <label><span className="mb-1.5 block text-xs">新增用户名</span><input disabled={personal} value={newUserUsername} onChange={event => setNewUserUsername(event.target.value)} className="input-field h-10 text-sm" minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9_.-]*" autoComplete="off" required /></label>
+      <label><span className="mb-1.5 block text-xs">初始密码</span><input disabled={personal} type="password" value={newUserPassword} onChange={event => setNewUserPassword(event.target.value)} className="input-field h-10 text-sm" minLength={8} maxLength={72} autoComplete="new-password" required /></label>
+      <label><span className="mb-1.5 block text-xs">每日额度</span><input disabled={personal} type="number" value={newUserQuota} onChange={event => setNewUserQuota(event.target.value)} className="input-field h-10 text-sm" min={0} max={100000} required /></label>
+      <button type="submit" disabled={mutation.loading || personal} className="btn-primary flex h-10 items-center justify-center gap-1.5 px-4 text-sm"><Plus size={14} />新增用户</button>
     </form>
       <div className="card overflow-hidden"><div className="overflow-x-auto"><table className="w-full min-w-[1440px] text-sm"><thead><tr className="border-b border-surface-border">{['账户', '状态', '每日额度', '功能权限', '今日额度', '区间消耗', '区间成功', '区间失败', '区间进行中', '区间模型使用', '区间最后使用', '操作'].map(text => <th key={text} className="px-4 py-3 text-left">{text}</th>)}</tr></thead><tbody>
       {accountUsage.items.map(item => <tr key={item.id} className="border-b border-surface-border/30">
         <td className="px-4 py-3"><div className="flex items-center gap-2"><span>{item.username}</span><button type="button" disabled={mutation.loading} onClick={() => { setPasswordUser(item); setResetPassword(''); setResetPasswordConfirm(''); }} className="btn-ghost p-1.5" aria-label={`重置 ${item.username} 的密码`}><Key size={14} /></button></div><p className="text-[11px]">注册于 {new Date(item.createdAt).toLocaleDateString()}</p></td>
-        <td className="px-4 py-3"><label className="inline-flex items-center gap-2 text-xs"><input type="checkbox" checked={accountEdits[item.id]?.isActive ?? item.isActive} onChange={event => updateAccountEdit(item, { isActive: event.target.checked })} />{(accountEdits[item.id]?.isActive ?? item.isActive) ? '正常' : '停用'}</label></td>
+        <td className="px-4 py-3"><label className="inline-flex items-center gap-2 text-xs"><input type="checkbox" disabled={personal && (!adminUsername || item.username === adminUsername || !item.isActive)} checked={accountEdits[item.id]?.isActive ?? item.isActive} onChange={event => updateAccountEdit(item, { isActive: event.target.checked })} aria-label={`${item.username} 账户启用状态`} />{personal && item.username !== adminUsername ? '个人版不可登录' : (accountEdits[item.id]?.isActive ?? item.isActive) ? '正常' : '停用'}</label></td>
         <td className="px-4 py-3"><input type="number" min={0} max={100000} value={accountEdits[item.id]?.dailyGenerationQuota ?? String(item.dailyGenerationQuota)} onChange={event => updateAccountEdit(item, { dailyGenerationQuota: event.target.value })} className="input-field h-8 w-24 px-2 py-1 text-sm" aria-label={`${item.username} 每日额度`} /></td>
         <td className="px-4 py-3">
           <div className="flex flex-wrap gap-2">
@@ -371,7 +389,7 @@ export function AccountsTab({ active }: { active: boolean }) {
         {[item.usage.today, item.usage.total, item.usage.completed, item.usage.failed, item.usage.pending].map((value, index) => <td key={index} className={`px-4 py-3 ${['', '', 'text-emerald-600', 'text-red-500', 'text-amber-600'][index]}`}>{value}</td>)}
         <td className="px-4 py-3 text-xs" title={item.usage.models?.map(model => (model.providerLabel || model.provider) + '/' + model.model + '×' + model.count).join('、')}>{item.usage.models?.length ? <>{item.usage.models.slice(0, 3).map((model, index) => <span key={index} className="mr-2 inline-block">{model.providerLabel || model.provider}/{model.model}×{model.count}</span>)}{item.usage.models.length > 3 && <span>+{item.usage.models.length - 3}</span>}</> : '—'}</td>
         <td className="whitespace-nowrap px-4 py-3 text-xs">{item.usage.lastGeneratedAt ? new Date(item.usage.lastGeneratedAt).toLocaleString() : '尚未使用'}</td>
-        <td className="px-4 py-3"><div className="flex items-center gap-1.5"><button type="button" disabled={mutation.loading} onClick={() => setApiKeyUser(item)} className="btn-ghost p-1.5" aria-label={`配置 ${item.username} 的生图 API Key`} title="服务器生成使用的用户专用 API Key"><Link size={15} /><span className="ml-1 text-xs">生图 Key</span></button><button type="button" disabled={mutation.loading} onClick={() => void saveUser(item.id)} className="btn-ghost p-1.5" aria-label={`保存 ${item.username} 的配置`}><Save size={15} /></button><button type="button" disabled={mutation.loading} onClick={() => void deleteUser(item)} className="p-1.5 text-red-400" aria-label={`删除用户 ${item.username}`}><Trash2 size={15} /></button></div></td>
+        <td className="px-4 py-3"><div className="flex items-center gap-1.5"><button type="button" disabled={mutation.loading} onClick={() => setApiKeyUser(item)} className="btn-ghost p-1.5" aria-label={`配置 ${item.username} 的生图 API Key`} title="服务器生成使用的用户专用 API Key"><Link size={15} /><span className="ml-1 text-xs">生图 Key</span></button><button type="button" disabled={mutation.loading} onClick={() => void saveUser(item.id)} className="btn-ghost p-1.5" aria-label={`保存 ${item.username} 的配置`}><Save size={15} /></button><button type="button" disabled={mutation.loading || (personal && item.username === adminUsername)} onClick={() => void deleteUser(item)} className="p-1.5 text-red-400" aria-label={`删除用户 ${item.username}`} title={personal && item.username === adminUsername ? '个人版不能删除拥有者账号' : undefined}><Trash2 size={15} /></button></div></td>
       </tr>)}
       {!accountUsage.items.length && <tr><td colSpan={12} className="px-4 py-14 text-center">{accountsRequest.loading ? '账户加载中...' : '暂无匹配账户'}</td></tr>}
     </tbody></table></div>
@@ -395,7 +413,7 @@ export function AccountsTab({ active }: { active: boolean }) {
             <option value="">请选择接收用户</option>
             {transferOptions?.candidates.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.username}</option>)}
           </select></label>
-          {transferOptions && !transferOptions.candidates.length && <p className="text-sm text-amber-500">暂无匹配的活跃接收用户，请调整搜索条件，或新增、启用其他账号后刷新候选。</p>}
+          {transferOptions && !transferOptions.candidates.length && <p className="text-sm text-amber-500">{personal ? '暂无匹配的活跃接收用户。请搜索站点拥有者；如需新增接收成员，请先切换为团队版。' : '暂无匹配的活跃接收用户，请调整搜索条件，或新增、启用其他账号后刷新候选。'}</p>}
           {transferOptions?.hasMore && <p className="text-xs">当前仅显示前 50 个候选，请搜索用户名缩小范围。</p>}
           <RequestFeedback request={mutation} label="移交删除" />
           <footer className="flex justify-end gap-2"><button type="button" disabled={mutation.loading} onClick={closeTransferDialog} className="btn-ghost px-4 py-2">取消</button><button type="submit" disabled={mutation.loading || transferOptionsRequest.loading || !transferToUserId || !transferOptions?.candidates.some(candidate => candidate.id === transferToUserId)} className="btn-primary flex items-center gap-2 px-4 py-2">{mutation.loading && <RefreshCw size={14} className="animate-spin" />}移交并删除</button></footer>

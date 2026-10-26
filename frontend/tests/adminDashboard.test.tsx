@@ -7,7 +7,7 @@ import type { AccountUsagePage, ModelUsageResponse } from '../src/api';
 const api = vi.hoisted(() => ({
   accounts: vi.fn(), models: vi.fn(), logs: vi.fn(), skills: vi.fn(),
   dashboard: vi.fn(), trends: vi.fn(),
-  site: vi.fn(), storage: vi.fn(), proxy: vi.fn(), removeUser: vi.fn(), deletionOptions: vi.fn(), createUser: vi.fn(), saveUser: vi.fn(), savePermissions: vi.fn(), resetPassword: vi.fn(),
+  site: vi.fn(), publicSite: vi.fn(), storage: vi.fn(), proxy: vi.fn(), removeUser: vi.fn(), deletionOptions: vi.fn(), createUser: vi.fn(), saveUser: vi.fn(), savePermissions: vi.fn(), resetPassword: vi.fn(),
   providers: vi.fn(), language: vi.fn(), catalog: vi.fn(), sub2api: vi.fn(), prompts: vi.fn(),
   experience: vi.fn(), feedback: vi.fn(),
   error: vi.fn(), success: vi.fn(),
@@ -16,6 +16,7 @@ vi.mock('../src/api', async original => ({
   ...await original<typeof ActualApi>(),
   getAccountUsage: api.accounts, getModelUsageRankings: api.models, getLogs: api.logs,
   getAdminAgentSkills: api.skills, getSiteConfig: api.site, getStorageInfo: api.storage,
+  getPublicSiteConfig: api.publicSite,
   getOutboundProxy: api.proxy, deleteManagedUser: api.removeUser, getManagedUserDeletionOptions: api.deletionOptions,
   createManagedUser: api.createUser, updateManagedUser: api.saveUser, resetManagedUserPassword: api.resetPassword,
   updateManagedUserPermissions: api.savePermissions, getGenerationExperience: api.experience,
@@ -34,6 +35,7 @@ vi.mock('../src/api/updates', () => ({ getUpdatesStatus: async () => ({
 }) }));
 vi.mock('../src/components/layout/ThemeModeControl', () => ({ ThemeModeControl: () => null }));
 import { AdminDashboard } from '../src/pages/AdminDashboard';
+import { useAdminStore } from '../src/store';
 
 const accounts = (username = 'alpha'): AccountUsagePage => ({
   items: [{ id: 'user-1', username, isActive: true, dailyGenerationQuota: 50, imageExecution: 'server',
@@ -90,6 +92,8 @@ describe('real admin tab request lifecycle', () => {
     api.logs.mockReset().mockResolvedValue({ items: [], page: 1, total: 0, totalPages: 1 });
     api.skills.mockReset().mockResolvedValue({ skills: [] });
     api.site.mockReset().mockResolvedValue({ site_name: 'Test site' });
+    api.publicSite.mockReset().mockResolvedValue({ app_edition: 'team', team_name: '测试团队' });
+    useAdminStore.setState({ username: 'owner' });
     api.storage.mockReset().mockResolvedValue({ uploadDir: '/images', videoUploadDir: '/videos' });
     api.proxy.mockReset().mockResolvedValue({ url: '', username: '', enabled: false, passwordConfigured: false });
     api.removeUser.mockReset().mockResolvedValue({ success: true, username: 'alpha', retainedImages: 1 });
@@ -107,7 +111,75 @@ describe('real admin tab request lifecycle', () => {
     api.prompts.mockReset().mockResolvedValue({ sources: [] });
     vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
-  afterEach(cleanup);
+  afterEach(() => { cleanup(); useAdminStore.setState({ username: null }); });
+
+  it('shows the team identity and keeps member creation and version management available', async () => {
+    mount();
+    expect(await screen.findByText('测试团队')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '新增用户' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '版本管理', exact: true })).toBeInTheDocument();
+    expect(screen.getByText('一个实例对应一个团队。')).toBeInTheDocument();
+  });
+
+  it('blocks personal edition member creation while preserving existing accounts and cleanup', async () => {
+    api.publicSite.mockResolvedValue({ app_edition: 'personal', team_name: '' });
+    mount();
+    expect(await screen.findByText('个人版')).toBeInTheDocument();
+    await screen.findByText('alpha');
+    expect(screen.getByRole('button', { name: '新增用户' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: '新增用户名' })).toBeDisabled();
+    fireEvent.submit(screen.getByRole('form', { name: '新增成员' }));
+    expect(api.createUser).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '删除用户 alpha' })).toBeEnabled();
+    expect(screen.getByText('个人版不可登录')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '版本管理', exact: true })).toBeInTheDocument();
+  });
+
+  it('does not send a status reactivation while editing a historical account quota in personal edition', async () => {
+    api.publicSite.mockResolvedValue({ app_edition: 'personal' });
+    mount();
+    await screen.findByText('个人版');
+    await screen.findByText('alpha');
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'alpha 每日额度' }), { target: { value: '42' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存 alpha 的配置' }));
+    await waitFor(() => expect(api.saveUser).toHaveBeenCalledWith('user-1', { dailyGenerationQuota: 42 }));
+  });
+
+  it('blocks owner deactivation and another account activation in personal edition', async () => {
+    api.publicSite.mockResolvedValue({ app_edition: 'personal' });
+    const data = accounts('owner');
+    data.items.push({ ...accounts('inactive-member').items[0], id: 'user-2', isActive: false });
+    data.total = 2;
+    api.accounts.mockResolvedValue(data);
+    mount();
+    await screen.findByText('个人版');
+    expect(await screen.findByRole('checkbox', { name: 'owner 账户启用状态' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'inactive-member 账户启用状态' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '删除用户 owner' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '删除用户 inactive-member' })).toBeEnabled();
+  });
+
+  it('makes an unknown mode visible on configuration failure and retries without inventing personal restrictions', async () => {
+    api.publicSite.mockRejectedValueOnce(new Error('network unavailable')).mockResolvedValueOnce({ app_edition: 'personal' });
+    mount();
+    expect(await screen.findByText('运行模式暂时无法读取')).toBeInTheDocument();
+    expect(screen.getByText('模式未确认')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '新增用户' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: '重试运行模式' }));
+    expect(await screen.findByText('个人版')).toBeInTheDocument();
+    expect(screen.queryByText('运行模式暂时无法读取')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '新增用户' })).toBeDisabled();
+  });
+
+  it('renders the personal deployment mode as read-only settings', async () => {
+    api.publicSite.mockResolvedValue({ app_edition: 'personal' });
+    mount('settings');
+    const mode = await screen.findByRole('region', { name: '部署运行模式' });
+    await waitFor(() => expect(within(mode).getByText('个人版')).toBeInTheDocument());
+    expect(within(mode).queryByRole('combobox')).not.toBeInTheDocument();
+    expect(within(mode).queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(within(mode).getByText('站点拥有者个人使用')).toBeInTheDocument();
+  });
 
   it('shows the first three account models and an overflow count with every model in the tooltip', async () => {
     const data = accounts();
@@ -285,7 +357,7 @@ describe('real admin tab request lifecycle', () => {
     await waitFor(() => expect(api.createUser).toHaveBeenCalledWith({ username: 'new-user', password: 'new-password-123', dailyGenerationQuota: 50, isActive: true }));
     await waitFor(() => expect(screen.getByRole('button', { name: '保存 alpha 的配置' })).toBeEnabled());
     fireEvent.change(screen.getByRole('spinbutton', { name: 'alpha 每日额度' }), { target: { value: '77' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: '正常' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'alpha 账户启用状态' }));
     expect(screen.queryByRole('combobox', { name: 'alpha 生图方式' })).toBeNull();
     expect(screen.queryByText('体验对比：浏览器直连 / 服务器生成')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '保存 alpha 的配置' }));

@@ -4,6 +4,7 @@ const api = vi.hoisted(() => ({ folders: vi.fn(), images: vi.fn(), groups: vi.fn
 vi.mock('../src/api', () => ({ getGalleryFolders: api.folders, getGallery: api.images, getGalleryGroups: api.groups, toggleFavorite: api.favorite, createGalleryGroup: api.create, updateGalleryGroup: api.update, dissolveGalleryGroup: api.dissolve }));
 vi.mock('react-hot-toast', () => ({ default: { error: vi.fn(), success: vi.fn() } }));
 import { GalleryPage } from '../src/pages/GalleryPage';
+import { ApplicationProfileContext } from '../src/contexts/ApplicationProfile';
 const alice = { ownerId: 'alice-id', ownerName: 'alice', imageCount: 27, isMine: true };
 const bob = { ownerId: 'bob-id', ownerName: 'bob', imageCount: 3, isMine: false };
 const picture = (id: string, prompt: string) => ({ id, prompt, style: 'default', width: 1024, height: 1024, imageUrl: '/images/' + id + '.png', thumbnailUrl: '/images/' + id + '.webp', provider: 'fixture', createdAt: new Date().toISOString(), lifecycle: 'kept', kept: true, keptAt: null, galleryGroupId: null, ownerName: 'alice', isMine: true, isFavorite: false });
@@ -21,6 +22,17 @@ async function openAlice() {
 }
 
 describe('gallery user folders', () => {
+  it('describes the owner-only personal gallery without offering a redundant member filter', async () => {
+    api.folders.mockResolvedValue({ folders: [alice], total: 27 });
+    render(<ApplicationProfileContext.Provider value={{ edition: 'personal', label: '个人版', teamName: '', legacy: false }}><GalleryPage /></ApplicationProfileContext.Provider>);
+    await screen.findByRole('button', { name: '打开用户文件夹 alice' });
+    expect(screen.getByRole('heading', { name: '我的文件夹' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '仅看我的' })).not.toBeInTheDocument();
+    expect(screen.getByText(/带访问凭据的图片链接仍可供持有链接者查看/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '打开用户文件夹 alice' }));
+    expect(await screen.findByRole('button', { name: '查看图片 alice 的杯子' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '我的文件夹' })).toBeInTheDocument();
+  });
   it('shows complete user counts before loading any image pages', async () => {
     render(<GalleryPage />);
     const folder = await screen.findByRole('button', { name: '打开用户文件夹 alice' });

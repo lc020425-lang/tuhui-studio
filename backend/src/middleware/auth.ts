@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { getJwtSecret } from '../config/environment';
 import { prisma } from '../utils/prisma';
+import { editionAllowsUsername, isPersonalEdition } from '../config/applicationEdition';
 
 export interface AuthRequest extends Request {
   adminId?: string;
@@ -50,7 +51,7 @@ const PERMISSION_LABELS: Record<UserPermission, string> = {
 };
 
 export async function authMiddleware(req: AuthRequest, res: Response, next: NextFunction) {
-  if (req.adminId) {
+  if (req.adminId && !isPersonalEdition()) {
     next();
     return;
   }
@@ -76,9 +77,9 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
   try {
     const admin = await prisma.admin.findUnique({
       where: { id: payload.adminId },
-      select: { id: true, tokenVersion: true },
+      select: { id: true, username: true, tokenVersion: true },
     });
-    if (!admin || admin.tokenVersion !== payload.tokenVersion) {
+    if (!admin || admin.tokenVersion !== payload.tokenVersion || !editionAllowsUsername(admin.username)) {
       res.status(401).json({ error: 'Invalid or expired token' });
       return;
     }
@@ -90,7 +91,7 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
 }
 
 export async function userAuthMiddleware(req: UserAuthRequest, res: Response, next: NextFunction) {
-  if (req.userId && req.userPermissions) {
+  if (req.userId && req.userPermissions && !isPersonalEdition()) {
     next();
     return;
   }
@@ -125,9 +126,9 @@ export async function userAuthMiddleware(req: UserAuthRequest, res: Response, ne
   try {
     const user = await prisma.user.findUnique({
       where: { id: payload.userId },
-      select: { id: true, tokenVersion: true, isActive: true, ...USER_PERMISSION_SELECT },
+      select: { id: true, username: true, tokenVersion: true, isActive: true, ...USER_PERMISSION_SELECT, ...(isPersonalEdition() ? { password: true } : {}) },
     });
-    if (!user || !user.isActive || user.tokenVersion !== payload.tokenVersion) {
+    if (!user || !user.isActive || user.tokenVersion !== payload.tokenVersion || !await userAllowedByEdition(user)) {
       res.status(401).json({ error: 'Your session is no longer active. Please sign in again' });
       return;
     }
@@ -137,6 +138,16 @@ export async function userAuthMiddleware(req: UserAuthRequest, res: Response, ne
   } catch (error) {
     next(error);
   }
+}
+
+/** A same-name User alone is not the personal owner: a real Admin must also exist. */
+async function userAllowedByEdition(user: { username?: string; password?: string }): Promise<boolean> {
+  if (!isPersonalEdition()) return true;
+  if (!editionAllowsUsername(user.username) || typeof user.password !== 'string') return false;
+  const admin = await prisma.admin.findUnique({ where: { username: user.username }, select: { id: true, password: true } });
+  // A legacy same-name User is linked only after verified Admin login synchronizes
+  // its credential. Do not grant ownership to an unrelated old User session.
+  return Boolean(admin && admin.password === user.password);
 }
 
 export function requireUserPermission(permission: UserPermission) {
@@ -183,9 +194,9 @@ export async function requireSessionUnlessLoopback(req: Request, res: Response, 
     if (payload.tokenType === 'user' && typeof payload.userId === 'string' && Number.isInteger(payload.tokenVersion)) {
       const user = await prisma.user.findUnique({
         where: { id: payload.userId },
-        select: { id: true, tokenVersion: true, isActive: true },
+        select: { id: true, username: true, tokenVersion: true, isActive: true, ...(isPersonalEdition() ? { password: true } : {}) },
       });
-      if (user?.isActive && user.tokenVersion === payload.tokenVersion) {
+      if (user?.isActive && user.tokenVersion === payload.tokenVersion && await userAllowedByEdition(user)) {
         next();
         return;
       }
@@ -193,9 +204,9 @@ export async function requireSessionUnlessLoopback(req: Request, res: Response, 
     if (typeof payload.adminId === 'string' && Number.isInteger(payload.tokenVersion)) {
       const admin = await prisma.admin.findUnique({
         where: { id: payload.adminId },
-        select: { id: true, tokenVersion: true },
+        select: { id: true, username: true, tokenVersion: true },
       });
-      if (admin && admin.tokenVersion === payload.tokenVersion) {
+      if (admin && admin.tokenVersion === payload.tokenVersion && editionAllowsUsername(admin.username)) {
         next();
         return;
       }

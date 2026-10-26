@@ -1,6 +1,6 @@
 # 图绘 TUHUI · AI 电商视觉创作平台
 
-**TUHUI Commerce Studio** 是面向电商产品图创作的自部署 Web 应用，将对话生图、商品创作、AI 助手、蒙版改图、视频生成和素材管理集中在一个工作空间。
+**TUHUI Commerce Studio** 是面向个人创作者与小团队的电商视觉自部署 Web 应用，将对话生图、商品创作、AI 助手、蒙版改图、视频生成和素材管理集中在一个工作空间。
 
 项目中文名为 **图绘**，英文品牌为 **TUHUI**。名称沿用源码已有品牌与图标；仓库继续使用 `ai-drawing-platform`，部署镜像、数据卷和包名保留原标识，兼容已有环境。
 
@@ -34,6 +34,8 @@
 HTTP API 与 Worker 共用数据库、Redis 和媒体目录；一次性 `migrate` 服务在启动前执行迁移。Agent 对话运行时由 API 进程管理，图片执行交给生成队列。详细流程见[架构](docs/ARCHITECTURE.md)。
 
 ## 快速部署
+
+支持**个人版**与**单团队版**：`APP_EDITION=personal` 只允许站点拥有者使用；缺省 `team` 保留成员、权限和配额管理。模式、团队名称、共享边界与已有实例切换见[个人版与团队版](docs/PERSONAL_TEAM.md)。
 
 需要 Docker Engine / Docker Desktop（Linux 容器）与 Docker Compose plugin。以下适用于**全新环境**，已有实例先读[运维指南](docs/OPERATIONS.md)。
 

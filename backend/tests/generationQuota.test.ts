@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { releaseGenerationSlot, reserveGenerationSlot } from '../src/services/generationQuota';
 
 const tx = {
@@ -67,4 +67,12 @@ describe('generation quota release after account deletion', () => {
     expect(siteUsed).toBe(0);
     expect(tx.userDailyGenerationQuota.updateMany).not.toHaveBeenCalled();
   });
+});
+
+
+afterEach(() => vi.unstubAllEnvs());
+it('forces new personal images private even when the stored site setting allows public generation', async () => {
+  vi.stubEnv('APP_EDITION', 'personal');
+  tx.siteConfig.findMany.mockResolvedValue([{ key: 'allow_public', value: 'true' }, { key: 'max_daily_gen', value: '100' }]);
+  await expect(reserve()).resolves.toEqual({ allowPublic: false });
 });

@@ -48,7 +48,7 @@ async function startServer(): Promise<Server> {
     }
     const migratedPrivateImageTokens = await migratePrivateImageAccessTokens(prisma);
     if (migratedPrivateImageTokens > 0) {
-      logger.info(`Issued access tokens for ${migratedPrivateImageTokens} existing private image(s)`);
+      logger.info(`Issued access tokens for ${migratedPrivateImageTokens} existing protected image(s)`);
     }
     await recoverInterruptedVideoGenerations();
     await seedAdmin();

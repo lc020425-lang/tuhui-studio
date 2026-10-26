@@ -21,6 +21,7 @@ import { OverlayPortal } from '../components/common/OverlayPortal';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { ImageLightbox } from '../components/common/ImageLightbox';
 import { PageToolbar } from '../components/layout/PageToolbar';
+import { useApplicationProfile } from '../contexts/ApplicationProfile';
 import { DIALOG_DURATION_SECONDS, EASE_OUT_STRONG, ENTER_DURATION_SECONDS } from '../utils/motion';
 
 function localDateKey(value: Date | string): string {
@@ -52,6 +53,7 @@ function groupImages(editor: GroupEditor): GalleryImage[] {
 }
 
 export function GalleryPage() {
+  const personal = useApplicationProfile()?.edition === 'personal';
   const [folders, setFolders] = useState<GalleryFolder[]>([]);
   const [folderTotal, setFolderTotal] = useState(0);
   const [activeFolder, setActiveFolder] = useState<GalleryFolder | null>(null);
@@ -358,12 +360,13 @@ export function GalleryPage() {
   return (
     <div className="page gallery-page">
       <PageToolbar>
-        <span className="toolbar-note">近 7 天 {folderImageCount} 张作品{currentFolder ? ' · ' + currentFolder.ownerName : ' · ' + folders.length + ' 个用户'}</span>
+        <span className="toolbar-note">近 7 天 {folderImageCount} 张作品{currentFolder ? ' · ' + currentFolder.ownerName : personal ? ' · 个人画廊' : ' · ' + folders.length + ' 个用户'}</span>
       </PageToolbar>
+      {personal && <p className="mb-4 text-xs text-[var(--fg-muted)]">这里仅展示你的近 7 天作品。个人版新作品默认不进入团队公开画廊；带访问凭据的图片链接仍可供持有链接者查看，请谨慎分享。</p>}
 
       {currentFolder && (
         <nav className="gallery-folder-breadcrumb" aria-label="画廊位置">
-          <button type="button" className="btn-quiet btn-sm" onClick={() => setActiveFolder(null)}><ArrowLeft size={15} />全部用户</button>
+          <button type="button" className="btn-quiet btn-sm" onClick={() => setActiveFolder(null)}><ArrowLeft size={15} />{personal ? '我的文件夹' : '全部用户'}</button>
           <ChevronRight size={14} aria-hidden="true" />
           <FolderOpen size={17} aria-hidden="true" />
           <h1 title={currentFolder.ownerName}>{currentFolder.ownerName}</h1>
@@ -376,7 +379,7 @@ export function GalleryPage() {
           <input className="input-field" placeholder="搜索提示词…" aria-label="搜索提示词" value={searchInput} onChange={event => setSearchInput(event.target.value)} />
         </label>
         <div className="gallery-filter-chips">
-          <button type="button" className="chip" aria-pressed={mineOnly} onClick={() => setMineOnly(value => !value)}>仅看我的</button>
+          {!personal && <button type="button" className="chip" aria-pressed={mineOnly} onClick={() => setMineOnly(value => !value)}>仅看我的</button>}
           <button type="button" className="chip" aria-pressed={favOnly} onClick={() => setFavOnly(value => !value)}>
             <Heart size={13} className={favOnly ? 'fill-current' : ''} />仅看收藏
           </button>
@@ -400,7 +403,7 @@ export function GalleryPage() {
 
       {!currentFolder && (
         <section aria-label="用户文件夹">
-          <div className="section-heading"><h1 className="page-section-title">用户文件夹</h1><span className="badge tabular">{folders.length}</span><span className="ml-auto text-xs text-[var(--fg-subtle)]">按用户名排列</span></div>
+          <div className="section-heading"><h1 className="page-section-title">{personal ? '我的文件夹' : '用户文件夹'}</h1><span className="badge tabular">{folders.length}</span>{!personal && <span className="ml-auto text-xs text-[var(--fg-subtle)]">按用户名排列</span>}</div>
           {foldersError ? <div className="empty-state py-12"><p role="alert" className="field-error">{foldersError}</p><button type="button" className="btn-ghost" onClick={() => void loadFolders()}>重试加载文件夹</button></div>
             : foldersLoading ? <div className="gallery-folder-grid" role="status" aria-label="正在加载用户文件夹">{Array.from({ length: 6 }, (_, index) => <div key={index} className="skeleton h-24 rounded-[var(--radius-lg)]" />)}</div>
               : folders.length ? <div className="gallery-folder-grid">{folders.map(folder => (

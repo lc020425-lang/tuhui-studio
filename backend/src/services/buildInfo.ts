@@ -7,7 +7,9 @@ export interface BuildInfo {
   format: 1; version: string; revision: string; builtAt: string | null;
   schemaFingerprint: string; dataEpoch: string; buildType: 'source' | 'release';
   migrations: MigrationIdentity[];
+  capabilities?: string[];
 }
+export const PERSONAL_EDITION_CAPABILITY = 'personal-edition-v1';
 export const STABLE_VERSION = /^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/;
 export const SHA256 = /^[a-f0-9]{64}$/;
 export function migrationFingerprint(migrations: MigrationIdentity[]): string {
@@ -24,6 +26,11 @@ export function validateBuildInfo(value: unknown, release = false): BuildInfo {
       || !Number.isFinite(Date.parse(b.builtAt))))) {
     throw new Error('Invalid release build metadata');
   }
+  if (b.capabilities !== undefined && (!Array.isArray(b.capabilities) || b.capabilities.length > 32
+    || b.capabilities.some((item, index) => typeof item !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(item)
+      || (index > 0 && b.capabilities![index - 1] >= item)))) {
+    throw new Error('Invalid build capabilities');
+  }
   let previous = '';
   for (const m of b.migrations) {
     if (!m || typeof m.name !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(m.name)
@@ -33,7 +40,8 @@ export function validateBuildInfo(value: unknown, release = false): BuildInfo {
   if (migrationFingerprint(b.migrations) !== b.schemaFingerprint) throw new Error('Migration fingerprint mismatch');
   return { format: 1, version: b.version, revision: b.revision, builtAt: b.builtAt,
     schemaFingerprint: b.schemaFingerprint, dataEpoch: b.dataEpoch, buildType: b.buildType,
-    migrations: b.migrations.map(m => ({ name: m.name, sha256: m.sha256 })) };
+    migrations: b.migrations.map(m => ({ name: m.name, sha256: m.sha256 })),
+    ...(b.capabilities !== undefined ? { capabilities: [...b.capabilities] } : {}) };
 }
 
 /** VERSION and packaged metadata describe this binary; runtime env cannot impersonate another release. */
@@ -54,6 +62,7 @@ export function getBuildInfo(): BuildInfo {
         .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
     } catch { /* Unpackaged source remains explicitly unmanaged, never an installable release. */ }
     return { format: 1, version, revision: 'unknown', builtAt: null, migrations,
-      schemaFingerprint: migrationFingerprint(migrations), dataEpoch: 'postgres-v1', buildType: 'source' };
+      schemaFingerprint: migrationFingerprint(migrations), dataEpoch: 'postgres-v1', buildType: 'source',
+      capabilities: [PERSONAL_EDITION_CAPABILITY] };
   }
 }

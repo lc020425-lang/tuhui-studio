@@ -46,6 +46,7 @@ function createMetadata(options = {}) {
     format: 1, version, revision, builtAt,
     schemaFingerprint: digest(JSON.stringify(migrations)),
     dataEpoch: 'postgres-v1', buildType, migrations,
+    capabilities: ['personal-edition-v1'],
   };
   if (options.image !== undefined) {
     if (buildType !== 'release' || options.tag !== `v${version}`) throw new Error('An install manifest requires a validated release tag');

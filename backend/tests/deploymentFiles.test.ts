@@ -7,6 +7,21 @@ import { describe, expect, it } from 'vitest';
 const root = path.resolve(__dirname, '../..');
 
 describe('release deployment files', () => {
+  it('passes the same edition to the API, migration service and worker without changing existing team installations', () => {
+    const base = parse(readFileSync(path.join(root, 'compose.yaml'), 'utf8'), { merge: true });
+    for (const service of ['app', 'worker', 'migrate']) {
+      expect(base.services[service].environment.APP_EDITION).toBe('${APP_EDITION:-team}');
+      expect(base.services[service].environment.TEAM_NAME).toBe('${TEAM_NAME:-}');
+      expect(base.services[service].environment.ADMIN_USERNAME).toBe('${ADMIN_USERNAME:-admin}');
+    }
+    for (const template of ['.env.example', 'backend/.env.example', 'deployment/runtime.env.example']) {
+      const config = dotenv.parse(readFileSync(path.join(root, template)));
+      expect(config.APP_EDITION).toBe('team');
+      expect(config.TEAM_NAME).toBe('');
+    }
+    const historical = parse(readFileSync(path.join(root, 'deployment/compose.yaml'), 'utf8'), { merge: true });
+    for (const service of ['app', 'worker', 'migrate']) expect(historical.services[service].env_file).toBe('runtime.env');
+  });
   it('uses one explicit business timezone for the API and worker daily quotas', () => {
     const base = parse(readFileSync(path.join(root, 'compose.yaml'), 'utf8'), { merge: true });
     expect(base.services.app.environment.TZ).toBe('${APP_TIMEZONE:-Asia/Shanghai}');

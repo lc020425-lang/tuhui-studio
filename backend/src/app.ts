@@ -39,6 +39,8 @@ import { updatesRouter } from './routes/updates';
 import { getBuildInfo } from './services/buildInfo';
 import { validUpdaterAuthorization } from './services/updateCredentials';
 import { getUpdateReadiness } from './services/updateReadiness';
+import { canReadGeneratedImage } from './services/imageAccess';
+import { isPersonalEdition } from './config/applicationEdition';
 
 function corsOptions(): CorsOptions {
   const allowedOrigins = new Set([
@@ -82,12 +84,14 @@ function createUploadStaticMiddleware(): express.RequestHandler {
       });
       if (image) {
         const accessToken = typeof req.query.access_token === 'string' ? req.query.access_token : '';
-        if (image.isPublic === false && (!image.accessToken || accessToken !== image.accessToken)) {
+        if (!canReadGeneratedImage(image, accessToken)) {
           res.sendStatus(404);
           return;
         }
         const root = await resolveImageStorageDirectory(image.storageDir, [publicUrl]);
-        express.static(root, staticOptions)(req, res, error => {
+        const privateAccess = isPersonalEdition() || !image.isPublic;
+        if (privateAccess) res.setHeader('Cache-Control', 'private, no-store');
+        express.static(root, { ...staticOptions, ...(privateAccess ? { cacheControl: false, maxAge: 0 } : {}) })(req, res, error => {
           if (error) next(error);
           else res.sendStatus(404);
         });

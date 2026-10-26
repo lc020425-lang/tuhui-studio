@@ -21,6 +21,7 @@ import threading
 
 from daemon import (BUILD_SCRIPT, INVENTORY_SCRIPT, STATUS_SCRIPT, MIGRATIONS_SQL,
                     Controller, Docker, Journal, UnixServer,
+                    PERSONAL_EDITION_CAPABILITY,
                     UpdateError, atomic_json, configuration, encoded, handler,
                     require)
 from security import SecurityError
@@ -159,7 +160,7 @@ class Fixture:
         source = self.root / "root-compose.yaml"
         shutil.copyfile(self.repository / "compose.yaml", source)
         os.chmod(source, 0o600)
-        settings = {"APP_IMAGE": self.image_ids[0], "JWT_SECRET": secrets.token_hex(32), "API_CONFIG_ENCRYPTION_KEY": secrets.token_hex(32), "ADMIN_PASSWORD": secrets.token_hex(16), "POSTGRES_PASSWORD": secrets.token_hex(16), "APP_DATA_VOLUME": self.project + "-media", "POSTGRES_DATA_VOLUME": self.project + "-postgres", "REDIS_DATA_VOLUME": self.project + "-redis", "PUBLIC_APP_URL": ""}
+        settings = {"APP_IMAGE": self.image_ids[0], "APP_EDITION": "personal", "JWT_SECRET": secrets.token_hex(32), "API_CONFIG_ENCRYPTION_KEY": secrets.token_hex(32), "ADMIN_PASSWORD": secrets.token_hex(16), "POSTGRES_PASSWORD": secrets.token_hex(16), "APP_DATA_VOLUME": self.project + "-media", "POSTGRES_DATA_VOLUME": self.project + "-postgres", "REDIS_DATA_VOLUME": self.project + "-redis", "PUBLIC_APP_URL": ""}
         environment_file = self.root / ".env"
         environment_file.write_text("".join(key + "=" + value + "\n" for key, value in settings.items()), encoding="ascii")
         os.chmod(environment_file, 0o600)
@@ -205,7 +206,7 @@ class Fixture:
         return result
 
     def critical_environment(self):
-        keys = {"JWT_SECRET", "API_CONFIG_ENCRYPTION_KEY", "DATABASE_URL", "UPLOAD_DIR", "VIDEO_UPLOAD_DIR"}
+        keys = {"JWT_SECRET", "API_CONFIG_ENCRYPTION_KEY", "DATABASE_URL", "UPLOAD_DIR", "VIDEO_UPLOAD_DIR", "APP_EDITION", "ADMIN_USERNAME"}
         return {service: {item.split("=", 1)[0]: item.split("=", 1)[1] for item in self.docker.inspect(service)["Config"]["Env"] if item.split("=", 1)[0] in keys} for service in ("app", "worker")}
 
     def exercise(self):
@@ -217,6 +218,7 @@ class Fixture:
         self.controller.adopt()
         first = copy_json(self.controller.state["current"])
         require(first["version"] == "1.1.0", "SMOKE_WRONG_BASELINE")
+        require(PERSONAL_EDITION_CAPABILITY in first.get("capabilities", []), "SMOKE_PERSONAL_CAPABILITY_MISSING")
         self.step("seed-sentinels")
         self.docker.run(["exec", self.docker.container("app"), "node", "-e", SETUP_SCRIPT])
         self.step("verify-base-sentinels")
@@ -263,9 +265,22 @@ class Fixture:
         self.step("unix-read-status")
         status = self.socket_request("GET", "/status")
         require(status["status"] == 200 and status["body"]["current"]["version"] == "1.1.1", "SMOKE_UNIX_STATUS_FAILED")
+        require(PERSONAL_EDITION_CAPABILITY in status["body"].get("capabilities", []), "SMOKE_HOST_CAPABILITY_MISSING")
+        self.step("unix-reject-legacy-personal-rollback")
+        # Model a pre-edition recorded baseline. Even with an identical schema,
+        # a personal deployment must reject it before touching Docker or data.
+        legacy = copy_json(first)
+        legacy.pop("capabilities", None)
+        self.controller.state["previous"] = legacy
+        self.controller.save()
+        rejected = self.socket_request("POST", "/operations", {"kind": "rollback", "version": "1.1.0", "expectedCurrentVersion": "1.1.1", "requiredCapability": PERSONAL_EDITION_CAPABILITY})
+        require(rejected["status"] == 409 and rejected["body"].get("code") == "PERSONAL_EDITION_UNSUPPORTED", "SMOKE_LEGACY_PERSONAL_ROLLBACK_ACCEPTED")
+        require(not self.journal.hold_file.exists() and not self.controller.state.get("operation"), "SMOKE_REJECTED_ROLLBACK_MUTATED")
+        self.controller.state["previous"] = first
+        self.controller.save()
         print("Running real history rollback through the application-mounted Unix socket", flush=True)
         self.step("unix-start-history-rollback")
-        accepted = self.socket_request("POST", "/operations", {"kind": "rollback", "version": "1.1.0", "expectedCurrentVersion": "1.1.1"})
+        accepted = self.socket_request("POST", "/operations", {"kind": "rollback", "version": "1.1.0", "expectedCurrentVersion": "1.1.1", "requiredCapability": PERSONAL_EDITION_CAPABILITY})
         require(accepted["status"] == 202 and accepted["body"]["operation"]["active"] is True, "SMOKE_OPERATION_NOT_ACCEPTED")
         self.step("wait-history-rollback")
         self.controller.task.join(300)
@@ -283,7 +298,7 @@ class Fixture:
         require(backup.is_file() and backup.stat().st_size > 32, "SMOKE_NO_DATABASE_BACKUP")
         self.step("restore-postgres-backup")
         self.verify_restore(backup)
-        return {"rollback": "passed", "versions": ["1.1.0", "1.1.1", "1.1.0"], "realUnixSocket": True, "machineAuthorization": True, "apiAndWorkerReplaced": True, "postgresBackupAndRestore": True, "userAndImageRowsPreserved": True, "mediaBytesPreserved": True, "encryptedProviderStillDecrypts": True, "storageAndSecretsPreserved": True, "maintenanceReleased": True, "githubAndSignatureTransport": "not part of this isolated test"}
+        return {"rollback": "passed", "versions": ["1.1.0", "1.1.1", "1.1.0"], "edition": "personal", "legacyPersonalRollbackBlocked": True, "realUnixSocket": True, "machineAuthorization": True, "apiAndWorkerReplaced": True, "postgresBackupAndRestore": True, "userAndImageRowsPreserved": True, "mediaBytesPreserved": True, "encryptedProviderStillDecrypts": True, "storageAndSecretsPreserved": True, "maintenanceReleased": True, "githubAndSignatureTransport": "not part of this isolated test"}
 
     def verify_restore(self, backup):
         postgres = self.docker.container("postgres")

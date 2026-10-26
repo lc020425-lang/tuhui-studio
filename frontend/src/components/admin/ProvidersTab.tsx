@@ -112,7 +112,7 @@ export function ProvidersTab() {
 
   return <motion.div initial={false} className="space-y-5">
     <div className="admin-page-heading admin-provider-heading">
-      <div><h2>API 配置</h2><p>管理供应商、调用协议和模型，让团队直接使用已配置的模型。</p></div>
+      <div><h2>API 配置</h2><p>管理供应商、调用协议和模型，为创作工作台配置可用通道。</p></div>
       <div className="admin-segmented grid w-full grid-cols-2 items-center gap-1 rounded-md border p-1 sm:flex sm:w-auto">
         {(['sub2api', 'language', 'image', 'video'] as const).map(value => (
           <button key={value} type="button" aria-pressed={group === value} onClick={() => { setGroup(value); setVisited(current => new Set([...current, value])); }}
