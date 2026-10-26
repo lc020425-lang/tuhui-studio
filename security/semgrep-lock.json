@@ -1,0 +1,10 @@
+{
+  "engine_version": "1.182.1",
+  "rules_repository": "semgrep/semgrep-rules",
+  "rules_commit": "16b9e6d45f10649f6a531ec4838ed9924372c3bc",
+  "archive_url": "https://codeload.github.com/semgrep/semgrep-rules/tar.gz/16b9e6d45f10649f6a531ec4838ed9924372c3bc",
+  "archive_sha256": "098703252fbff4c04186e7b6dd06f9a6a03fb548778341056a945e099ec2a824",
+  "languages": ["javascript", "typescript", "python"],
+  "config_files": 430,
+  "rules": 442
+}

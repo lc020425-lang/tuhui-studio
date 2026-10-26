@@ -1,7 +1,8 @@
+import type * as ActualAxios from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const http = vi.hoisted(() => ({ post: vi.fn() }));
 vi.mock('axios', async original => {
-  const axios = await original<typeof import('axios')>();
+  const axios = await original<typeof ActualAxios>();
   return { ...axios, default: { ...axios.default, create: () => ({ post: http.post, interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } } }) } };
 });
 import { generate } from '../src/api';

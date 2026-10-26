@@ -1,10 +1,11 @@
+import type * as ActualApi from '../src/api';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGenerateStore, useUserStore } from '../src/store';
 
 const api = vi.hoisted(() => ({ providers: vi.fn(), config: vi.fn(), generate: vi.fn(), error: vi.fn() }));
 vi.mock('../src/api', async original => ({
-  ...await original<typeof import('../src/api')>(),
+  ...await original<typeof ActualApi>(),
   getImageModelProviders: api.providers,
   getPublicSiteConfig: api.config,
   generate: api.generate,

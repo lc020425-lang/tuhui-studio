@@ -1,3 +1,4 @@
+import type * as ActualApi from '../src/api';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,7 +8,7 @@ const api = vi.hoisted(() => ({
   password: vi.fn(), error: vi.fn(), feedback: vi.fn(),
 }));
 vi.mock('../src/api', async original => ({
-  ...await original<typeof import('../src/api')>(),
+  ...await original<typeof ActualApi>(),
   getSiteConfig: api.site, getStorageInfo: api.storage, updateSiteConfig: api.save,
   getOutboundProxy: api.proxy, updateOutboundProxy: api.saveProxy, testOutboundProxy: api.testProxy,
   clearOutboundProxy: api.clearProxy, changeAdminPassword: api.password,

@@ -11,6 +11,7 @@
 | 本地环境、预览、测试与构建 | [开发指南](DEVELOPMENT.md) |
 | 环境变量、密钥、模型与端口 | [配置说明](CONFIGURATION.md) |
 | 部署、升级、备份和排障 | [运维指南](OPERATIONS.md) |
+| Gitleaks、Semgrep CE、精确审查记录、失败门禁与报告维护 | [安全检查](SECURITY_CHECKS.md) |
 | 协作约定 | [贡献指南](../CONTRIBUTING.md) |
 | 本次整理内容 | [变更记录](../CHANGELOG.md) |
 | 第三方代码与素材限制 | [许可声明](../THIRD_PARTY_NOTICES.md) |

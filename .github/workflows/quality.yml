@@ -78,11 +78,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      # CodeQL reads workflow-run metadata while preparing analysis uploads.
-      actions: read
       # Gitleaks reads the PR commit list before scanning; no write access needed.
       pull-requests: read
-      security-events: write
     steps:
       - name: Checkout complete history
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -94,9 +91,32 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_CONFIG: .gitleaks.toml
           GITLEAKS_ENABLE_COMMENTS: "false"
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@47be0dbd5113ab1b79fe2dd3f68bdf7e426cdc87 # v3
+      - name: Setup security Python
+        id: security-python
+        if: ${{ !cancelled() }}
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          languages: javascript-typescript
-      - name: Analyze JavaScript and TypeScript
-        uses: github/codeql-action/analyze@47be0dbd5113ab1b79fe2dd3f68bdf7e426cdc87 # v3
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: security/requirements.txt
+      - name: Install pinned static scanner
+        id: security-install
+        if: ${{ !cancelled() && steps.security-python.outcome == 'success' }}
+        run: python -m pip install --disable-pip-version-check -r security/requirements.txt
+      - name: Test security runner boundaries
+        if: ${{ !cancelled() && steps.security-python.outcome == 'success' }}
+        run: python -m unittest discover -s security -p 'test_*.py'
+      - name: Verify security gate
+        if: ${{ !cancelled() && steps.security-install.outcome == 'success' }}
+        run: python security/run_semgrep.py --self-test
+      - name: Scan source security
+        if: ${{ !cancelled() && steps.security-install.outcome == 'success' }}
+        run: python security/run_semgrep.py
+      - name: Save static security reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: semgrep-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          path: security-reports/
+          if-no-files-found: error
+          retention-days: 7

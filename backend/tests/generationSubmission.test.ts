@@ -1,3 +1,7 @@
+import type * as ActualGenerationRunner from '../src/services/generationRunner';
+import type * as ActualImageChatHistory from '../src/services/imageChatHistory';
+import type * as ActualAiProviders from '../src/services/aiProviders';
+import type * as ActualGenerationQuota from '../src/services/generationQuota';
 import sharp from 'sharp';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ModelCapabilities } from '../src/services/aiProviders/types';
@@ -26,7 +30,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../src/services/generationRunner', async importOriginal => ({
-  ...await importOriginal<typeof import('../src/services/generationRunner')>(),
+  ...await importOriginal<typeof ActualGenerationRunner>(),
   resolveImageProvider: mocks.resolveImageProvider,
   resolveGenerationSeed: mocks.resolveGenerationSeed,
 }));
@@ -51,7 +55,7 @@ vi.mock('../src/utils/prisma', () => ({
   },
 }));
 vi.mock('../src/services/imageChatHistory', async importOriginal => ({
-  ...await importOriginal<typeof import('../src/services/imageChatHistory')>(),
+  ...await importOriginal<typeof ActualImageChatHistory>(),
   readStoredImageBase64: mocks.readChatImage,
   storedImageBytes: mocks.chatImageBytes,
   saveImageChatImage: mocks.saveChatImage,
@@ -359,7 +363,7 @@ describe('generation submission', () => {
   });
 
   it.each(['doubao', 'gemini', 'aicat'])('rejects native %s masks before quota reservation and task creation', async providerName => {
-    const actual = await vi.importActual<typeof import('../src/services/aiProviders')>('../src/services/aiProviders');
+    const actual = await vi.importActual<typeof ActualAiProviders>('../src/services/aiProviders');
     const adapter = actual.getProvider(providerName);
     const model = adapter.availableModels()[0];
     mocks.resolveImageProvider.mockResolvedValue({ ...resolvedProvider, providerName, model, capabilities: adapter.getModelCapabilities(model) });
@@ -489,7 +493,7 @@ describe('generation submission', () => {
     [{ isActive: false, canUseWorkspace: true, canUseProductSuite: true }, '账户已停用'],
     [{ isActive: true, canUseWorkspace: false, canUseProductSuite: false }, '当前账户没有图像生成模块使用权限'],
   ])('rejects unauthorized accounts through real quota admission before task creation: %j', async (account, message) => {
-    const actual = await vi.importActual<typeof import('../src/services/generationQuota')>('../src/services/generationQuota');
+    const actual = await vi.importActual<typeof ActualGenerationQuota>('../src/services/generationQuota');
     mocks.reserveGenerationSlot.mockImplementation(actual.reserveGenerationSlot);
     mocks.transaction.mockImplementation(async action => action({
       user: { findUnique: async () => ({ dailyGenerationQuota: 20, ...account }) },

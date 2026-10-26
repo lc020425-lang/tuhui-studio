@@ -44,7 +44,7 @@ export interface AgentChatImageView {
 }
 
 export interface AgentChatMessage {
-  attachments?: import('../services/chatAttachments').ChatAttachment[];
+  attachments?: ChatAttachment[];
   updatedAt?: string;
   id: string;
   role: AgentMessageRole;
@@ -334,3 +334,5 @@ export async function streamAgentSession(sessionId: string, onUpdate: (event: Ag
   if (!response.ok) throw new Error(await readErrorBody(response));
   await readAgentStream(response,{onUpdate,onError:()=>{ throw new Error('会话事件中断'); }},signal);
 }
+import type { ChatAttachment } from '../services/chatAttachments';
+

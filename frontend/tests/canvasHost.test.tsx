@@ -1,3 +1,4 @@
+import type * as ActualPlatformBridge from '../src/infinite-canvas/services/api/platform-bridge';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const seam = vi.hoisted(() => ({ catalog: vi.fn() }));
@@ -7,7 +8,7 @@ vi.mock('localforage', () => {
 });
 vi.mock('@ic/styles/canvas-runtime.css', () => ({}));
 vi.mock('@ic/services/api/platform-bridge', async importOriginal => ({
-  ...await importOriginal<typeof import('../src/infinite-canvas/services/api/platform-bridge')>(),
+  ...await importOriginal<typeof ActualPlatformBridge>(),
   fetchPlatformChannel: seam.catalog,
 }));
 import { InfiniteCanvasHost, CanvasSaveStatus } from '../src/infinite-canvas/host';

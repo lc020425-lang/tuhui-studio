@@ -54,3 +54,6 @@ __pycache__/
 
 # Private conversation uploads
 /backend/chat-attachments/
+
+# Local static security reports
+/security-reports/
