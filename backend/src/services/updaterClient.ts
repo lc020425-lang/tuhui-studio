@@ -8,7 +8,7 @@ export interface UpdateOperation {
   logs: Array<{ at: string; phase: string; message: string }>;
 }
 export interface UpdaterStatus {
-  protocol?: number; available: boolean; reason?: string;
+  protocol?: number; capabilities?: string[]; available: boolean; reason?: string;
   current?: { version: string; image: string; [key: string]: unknown };
   previous?: { version: string; image: string; [key: string]: unknown };
   operation?: UpdateOperation;
@@ -56,7 +56,11 @@ export async function getUpdaterStatus(): Promise<UpdaterStatus> {
   try {
     const status = await callUpdater<UpdaterStatus>('/status');
     if (status.protocol !== 1 || typeof status.available !== 'boolean' || !status.rollback
-      || typeof status.rollback.available !== 'boolean' || typeof status.recoveryRequired !== 'boolean') {
+      || typeof status.rollback.available !== 'boolean' || typeof status.recoveryRequired !== 'boolean'
+      || (status.capabilities !== undefined && (!Array.isArray(status.capabilities)
+        || status.capabilities.length > 32
+        || status.capabilities.some(value => typeof value !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(value))
+        || new Set(status.capabilities).size !== status.capabilities.length))) {
       throw new HttpError(503, '更新服务协议不兼容');
     }
     return status;

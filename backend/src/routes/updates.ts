@@ -7,6 +7,7 @@ import { getBuildInfo, STABLE_VERSION } from '../services/buildInfo';
 import { compareVersions, freshRelease, getReleaseCatalogue, readReleaseCatalogue, updateRepository } from '../services/releaseCatalogue';
 import { callUpdater, getUpdaterStatus } from '../services/updaterClient';
 import { logger } from '../utils/logger';
+import { isPersonalEdition } from '../config/applicationEdition';
 
 export const updatesRouter = Router();
 updatesRouter.use(authMiddleware);
@@ -15,9 +16,21 @@ const checkLimit = rateLimit({ windowMs: 60_000, limit: 4, standardHeaders: 'dra
   message: { error: '版本检查过于频繁，请稍后重试' } });
 const operationLimit = rateLimit({ windowMs: 60_000, limit: 3, standardHeaders: 'draft-7', legacyHeaders: false,
   message: { error: '版本操作过于频繁，请先查看当前操作状态' } });
+async function editionAwareUpdaterStatus() {
+  const updater = await getUpdaterStatus();
+  // An older host may accept a rollback to code that ignores APP_EDITION. Keep
+  // its journal readable, but never advertise or submit operations in personal
+  // mode until the independent host itself enforces the target capability.
+  if (isPersonalEdition() && !updater.capabilities?.includes('personal-edition-v1')
+    && (updater.protocol === 1 || updater.available || updater.rollback.available)) {
+    const reason = 'UPDATER_EDITION_GUARD_REQUIRED';
+    return { ...updater, available: false, reason, rollback: { ...updater.rollback, available: false, reason } };
+  }
+  return updater;
+}
 async function status(force = false) {
   const current = getBuildInfo(); const name = updateRepository();
-  const [catalog, updater] = await Promise.all([force ? getReleaseCatalogue(current, true) : readReleaseCatalogue(current), getUpdaterStatus()]);
+  const [catalog, updater] = await Promise.all([force ? getReleaseCatalogue(current, true) : readReleaseCatalogue(current), editionAwareUpdaterStatus()]);
   const matchingImage = updater.current?.version === current.version && updater.current.revision === current.revision
     ? updater.current.image : undefined;
   return { current: { ...current, ...(matchingImage ? { image: matchingImage } : {}) },
@@ -35,7 +48,7 @@ for (const kind of ['upgrade', 'rollback'] as const) {
       || typeof expectedCurrentVersion !== 'string' || !STABLE_VERSION.test(expectedCurrentVersion)) {
       throw new HttpError(400, '请提交明确的目标版本与当前版本，不接受其他参数');
     }
-    const current = getBuildInfo(); const updater = await getUpdaterStatus();
+    const current = getBuildInfo(); const updater = await editionAwareUpdaterStatus();
     if (current.version !== expectedCurrentVersion) throw new HttpError(409, '当前版本已改变，请刷新后重新确认');
     if (updater.operation?.active) throw new HttpError(409, '已有更新或回退正在运行，请等待完成');
     if (!updater.available) throw new HttpError(503, updater.reason || '更新服务未准备好');
@@ -55,7 +68,10 @@ for (const kind of ['upgrade', 'rollback'] as const) {
     // Do not accept work after a proxy/browser abandoned the validation request.
     if (res.destroyed) return;
     // Daemon owns durable acceptance; browser disconnect/restart cannot cancel an accepted operation.
-    const result = await callUpdater('/operations', { kind, version, expectedCurrentVersion });
+    // Old daemons reject the extra field, closing the status/POST race if an
+    // operator replaces the host service after its capability was inspected.
+    const result = await callUpdater('/operations', { kind, version, expectedCurrentVersion,
+      ...(isPersonalEdition() ? { requiredCapability: 'personal-edition-v1' } : {}) });
     logger.info('Administrator requested version operation', { kind, version, adminId: (req as AuthRequest).adminId });
     res.status(202).json(result);
   }));

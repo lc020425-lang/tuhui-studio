@@ -2,6 +2,7 @@ import { prisma } from '../utils/prisma';
 import { HttpError } from '../utils/httpError';
 import { logger } from '../utils/logger';
 import { getVideoStorage, resolveVideoStorageDirectory } from './videoStorage';
+import { editionAllowsUsername, getPersonalOwnerUsername, isPersonalEdition } from '../config/applicationEdition';
 
 // A durable outbox in the existing key/value table avoids a schema migration. These
 // internal keys are not settings and must not be exposed by GET /admin/site-config.
@@ -17,8 +18,9 @@ export class AccountTransferRequiredError extends HttpError {
 }
 
 export async function getAccountDeletionOptions(userId: string, search = '') {
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, username: true } });
   if (!user) throw new HttpError(404, 'User not found');
+  if (isPersonalEdition() && editionAllowsUsername(user.username)) throw new HttpError(400, '个人版不能删除拥有者账号');
   const references = { OR: [{ ownerId: userId }, { createdById: userId }] };
   const [projects, schemes, candidates] = await Promise.all([
     prisma.productProject.count({ where: references }),
@@ -27,6 +29,7 @@ export async function getAccountDeletionOptions(userId: string, search = '') {
       where: {
         id: { not: userId },
         isActive: true,
+        ...(isPersonalEdition() ? { AND: [{ username: getPersonalOwnerUsername() }] } : {}),
         ...(search ? { username: { contains: search, mode: 'insensitive' as const } } : {}),
       },
       select: { id: true, username: true },
@@ -65,12 +68,14 @@ export async function deleteAccount(userId: string, transferToUserId?: string) {
       if (!pending) throw new HttpError(404, 'User not found');
       return readManifest(pending.value, userId);
     }
+    if (isPersonalEdition() && editionAllowsUsername(user.username)) throw new HttpError(400, '个人版不能删除拥有者账号');
 
     // Re-check the recipient inside the serializable transaction: the UI list
     // may be stale, and a disabled/deleted account must not receive ownership.
     if (transferToUserId) {
-      const recipient = await tx.user.findUnique({ where: { id: transferToUserId }, select: { id: true, isActive: true } });
+      const recipient = await tx.user.findUnique({ where: { id: transferToUserId }, select: { id: true, username: true, isActive: true } });
       if (!recipient?.isActive) throw new HttpError(400, '接收账号不存在或已停用，请重新选择');
+      if (!editionAllowsUsername(recipient.username)) throw new HttpError(400, '个人版只能将资料移交给拥有者账号');
     }
 
     // Check all four Restrict references, including archived projects.

@@ -36,6 +36,10 @@ class FakeDocker:
         self.fail = set()
         self.fail_codes = {}
         self.block = None
+        self.edition = "team"
+
+    def validate_edition(self, build):
+        d.require_edition_build(self.edition, build)
 
     def call(self, name):
         self.calls.append(name)
@@ -91,6 +95,56 @@ class FakeReleases:
 
 
 class ValidationTests(unittest.TestCase):
+    def test_optional_capabilities_preserve_legacy_team_builds_but_bind_identity(self):
+        legacy = release()
+        current = {**legacy, "capabilities": [d.PERSONAL_EDITION_CAPABILITY]}
+        self.assertEqual(d.manifest(legacy, REPOSITORY), legacy)
+        self.assertEqual(d.manifest(current, REPOSITORY), current)
+        self.assertTrue(d.same_build(legacy, {**legacy, "capabilities": []}))
+        self.assertFalse(d.same_build(legacy, current))
+        d.require_edition_build("team", legacy)
+        with self.assertRaisesRegex(d.UpdateError, "PERSONAL_EDITION_UNSUPPORTED"):
+            d.require_edition_build("personal", legacy)
+        d.require_edition_build("personal", current)
+        for capabilities in (None, "personal-edition-v1", [1], ["z", "a"], ["x", "x"], ["not valid"], ["a"] * 33):
+            with self.subTest(capabilities=capabilities), self.assertRaisesRegex(d.UpdateError, "INVALID_BUILD_CAPABILITIES"):
+                d.manifest({**legacy, "capabilities": capabilities}, REPOSITORY)
+
+    def test_sealed_edition_requires_consistent_valid_api_and_worker_policy(self):
+        for app, worker, expected in ((None, "", "team"), ("personal", "personal", "personal"), ("team", "team", "team")):
+            snapshot = {"services": {"app": {"environment": {"APP_EDITION": app}}, "worker": {"environment": {"APP_EDITION": worker}}}}
+            self.assertEqual(d.snapshot_edition(snapshot), expected)
+        for app, worker, error in (("personal", "team", "APP_EDITION_MISMATCH"), ("personal", None, "APP_EDITION_MISMATCH"), ("Personal", "personal", "INVALID_APP_EDITION")):
+            snapshot = {"services": {"app": {"environment": {"APP_EDITION": app}}, "worker": {"environment": {"APP_EDITION": worker}}}}
+            with self.assertRaisesRegex(d.UpdateError, error):
+                d.snapshot_edition(snapshot)
+        snapshot = {"services": {name: {"environment": {"APP_EDITION": "personal", "ADMIN_USERNAME": name}} for name in ("app", "worker")}}
+        with self.assertRaisesRegex(d.UpdateError, "APP_EDITION_MISMATCH"):
+            d.snapshot_edition(snapshot)
+
+    def test_sealing_captures_inherited_image_environment_and_rejects_later_drift(self):
+        snapshot = {"services": {name: {"environment": {}} for name in ("app", "worker")}}
+        containers = {name: {"Config": {"Env": ["APP_EDITION=personal", "ADMIN_USERNAME=owner"]}} for name in ("app", "worker")}
+        d.seal_edition_environment(snapshot, containers, True)
+        self.assertEqual(d.snapshot_edition(snapshot), "personal")
+        self.assertEqual(snapshot["services"]["app"]["environment"], {"APP_EDITION": "personal", "ADMIN_USERNAME": "owner"})
+        d.seal_edition_environment(snapshot, containers, False)
+        containers["app"]["Config"]["Env"] = ["APP_EDITION=team", "ADMIN_USERNAME=owner"]
+        with self.assertRaisesRegex(d.UpdateError, "COMPOSE_ENVIRONMENT_CHANGED"):
+            d.seal_edition_environment(snapshot, containers, False)
+
+    def test_old_unsealed_policy_cannot_silently_adopt_personal_runtime(self):
+        snapshot = {"services": {name: {"environment": {}} for name in ("app", "worker")}}
+        containers = {name: {"Config": {"Env": ["APP_EDITION=personal"]}} for name in ("app", "worker")}
+        with self.assertRaisesRegex(d.UpdateError, "COMPOSE_ENVIRONMENT_CHANGED"):
+            d.seal_edition_environment(snapshot, containers, False)
+
+    def test_sealing_pins_missing_defaults_so_new_image_env_cannot_change_owner(self):
+        snapshot = {"services": {name: {"environment": {}} for name in ("app", "worker")}}
+        containers = {name: {"Config": {"Env": []}} for name in ("app", "worker")}
+        d.seal_edition_environment(snapshot, containers, True)
+        for name in ("app", "worker"):
+            self.assertEqual(snapshot["services"][name]["environment"], {"APP_EDITION": "team", "ADMIN_USERNAME": "admin"})
     def test_manifest_digest_not_mutable_tag(self):
         value = release()
         value["image"] = "ghcr.io/" + REPOSITORY + ":latest"
@@ -182,6 +236,38 @@ class ControllerTests(unittest.TestCase):
         override = d.read_json(self.journal.image_file)
         self.assertEqual(set(override["services"]), {"app", "worker", "migrate"})
 
+    def test_personal_old_target_is_refused_before_pull_or_maintenance(self):
+        self.docker.edition = "personal"
+        self.docker.current["capabilities"] = [d.PERSONAL_EDITION_CAPABILITY]
+        self.start()
+        status = self.controller.status()
+        self.assertEqual(status["capabilities"], [d.PERSONAL_EDITION_CAPABILITY])
+        self.assertEqual(status["operation"]["errorCode"], "PERSONAL_EDITION_UNSUPPORTED")
+        self.assertEqual(self.docker.calls, ["baseline"])
+        self.assertFalse(self.journal.hold_file.exists())
+
+    def test_personal_history_rollback_cannot_reopen_access_even_when_schema_matches(self):
+        self.docker.edition = "personal"
+        self.docker.current["capabilities"] = [d.PERSONAL_EDITION_CAPABILITY]
+        self.controller.status()
+        self.controller.state["previous"] = release("1.0.0", local=True)
+        self.controller.save()
+        self.assertEqual(self.controller.status()["rollback"], {"available": False, "version": "1.0.0", "reason": "PERSONAL_EDITION_UNSUPPORTED"})
+        with self.assertRaisesRegex(d.UpdateError, "PERSONAL_EDITION_UNSUPPORTED"):
+            self.start("rollback", "1.0.0")
+        self.assertNotIn("operation", self.journal.read())
+        self.assertEqual(self.docker.calls, ["baseline"])
+
+    def test_personal_supported_forward_and_history_rollback_preserve_capability(self):
+        self.docker.edition = "personal"
+        self.docker.current["capabilities"] = [d.PERSONAL_EDITION_CAPABILITY]
+        self.releases.target["capabilities"] = [d.PERSONAL_EDITION_CAPABILITY]
+        self.start()
+        self.assertTrue(self.controller.status()["rollback"]["available"])
+        self.start("rollback", "1.1.0", "1.2.0")
+        self.assertEqual(self.controller.status()["current"]["version"], "1.1.0")
+        self.assertEqual(self.controller.status()["operation"]["phase"], "completed")
+
     def test_success_orders_quiescence_backup_gate_and_health(self):
         self.start()
         result = self.controller.status()
@@ -202,6 +288,16 @@ class ControllerTests(unittest.TestCase):
             with self.assertRaises(d.UpdateError):
                 self.controller.start({"kind": "upgrade", "version": "1.2.0", "expectedCurrentVersion": "1.1.0", extra: "arbitrary"})
         self.assertEqual(self.docker.calls, [])
+
+    def test_personal_request_binds_required_host_capability(self):
+        self.controller.status()
+        body = {"kind": "upgrade", "version": "1.2.0", "expectedCurrentVersion": "1.1.0", "requiredCapability": d.PERSONAL_EDITION_CAPABILITY}
+        for value in (None, "unknown", [d.PERSONAL_EDITION_CAPABILITY]):
+            with self.assertRaisesRegex(d.UpdateError, "UNSUPPORTED_REQUIRED_CAPABILITY"):
+                self.controller.start({**body, "requiredCapability": value})
+        self.controller.start(body)
+        self.controller.task.join(5)
+        self.assertEqual(self.controller.status()["operation"]["phase"], "completed")
 
     def test_schema_change_blocked_before_docker_mutation(self):
         self.releases.target["migrations"][0]["sha256"] = "e" * 64
@@ -463,6 +559,7 @@ class DockerBoundaryTests(unittest.TestCase):
             self.calls.append((args, kwargs))
             return type("Result", (), {"returncode": 0, "stdout": b""})()
         self.docker = d.Docker(self.config, self.journal, runner)
+        self.docker.validate_edition = lambda build: d.require_edition_build("team", build)
 
     def tearDown(self):
         self.temporary.cleanup()
@@ -519,6 +616,7 @@ class DockerBoundaryTests(unittest.TestCase):
         commands = []
         self.docker.compose = lambda args: commands.append(args)
         self.docker.inspect = lambda _service: {"State": {"Status": "exited", "ExitCode": 0}}
+        self.docker.image_build = lambda _image: d.build_info(release("1.2.0"))
         self.docker.replace(release("1.2.0"))
         self.assertEqual(commands[0][-1], "migrate")
         self.assertEqual(commands[1][-2:], ["app", "worker"])
@@ -529,6 +627,7 @@ class DockerBoundaryTests(unittest.TestCase):
         commands = []
         self.docker.compose = lambda args: commands.append(args)
         self.docker.inspect = lambda _service: {"State": {"Status": "exited", "ExitCode": 1}}
+        self.docker.image_build = lambda _image: d.build_info(release("1.2.0"))
         with self.assertRaisesRegex(d.UpdateError, "MIGRATION_GATE_FAILED"):
             self.docker.replace(release("1.2.0"))
         self.assertEqual(len(commands), 1)
@@ -547,6 +646,75 @@ class DockerBoundaryTests(unittest.TestCase):
         self.assertNotIn("/private/original.env", args)
         self.assertNotIn(self.config["composeFiles"][0], args)
         self.assertIn(str(self.journal.compose_file), args)
+
+
+class EditionImageBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        root = Path(self.temporary.name)
+        (root / "state").mkdir()
+        (root / "run").mkdir()
+        self.journal = d.Journal(root / "state", root / "run")
+        self.snapshot = {"services": {name: {"environment": {"APP_EDITION": "personal"}} for name in ("app", "worker")}}
+        d.atomic_json(self.journal.compose_file, self.snapshot)
+        self.docker = d.Docker({}, self.journal)
+        self.target = {**release("1.2.0", local=True), "capabilities": [d.PERSONAL_EDITION_CAPABILITY]}
+        self.commands = []
+        self.docker.compose = lambda args: self.commands.append(args)
+        self.docker.inspect = lambda _service: {"State": {"Status": "exited", "ExitCode": 0}}
+        self.protected = patch.object(d, "protected_path")
+        self.protected.start()
+
+    def tearDown(self):
+        self.protected.stop()
+        self.temporary.cleanup()
+
+    def test_target_cannot_advertise_capability_absent_from_actual_image(self):
+        self.docker.image_build = lambda _image: d.build_info(release("1.2.0", local=True))
+        for method in (lambda: self.docker.prepare(self.target, release(local=True)), lambda: self.docker.replace(self.target)):
+            with self.assertRaisesRegex(d.UpdateError, "TARGET_IMAGE_BUILD_MISMATCH"):
+                method()
+        self.assertEqual(self.commands, [])
+        self.assertFalse(self.journal.image_file.exists())
+
+    def test_recovery_or_direct_replace_cannot_skip_personal_edition_check(self):
+        for target in (release("1.2.0", local=True), release("1.1.0", local=True)):
+            with self.assertRaisesRegex(d.UpdateError, "PERSONAL_EDITION_UNSUPPORTED"):
+                self.docker.replace(target)
+        self.assertFalse(self.journal.image_file.exists())
+        self.assertEqual(self.commands, [])
+
+    def test_last_checkpoint_rechecks_mode_before_stopping(self):
+        self.snapshot["services"]["worker"]["environment"]["APP_EDITION"] = "team"
+        d.atomic_json(self.journal.compose_file, self.snapshot)
+        with self.assertRaisesRegex(d.UpdateError, "APP_EDITION_MISMATCH"):
+            self.docker.checkpoint(release(local=True), self.target)
+        self.assertEqual(self.commands, [])
+
+    def test_personal_supported_image_is_rechecked_before_replacing_both_services(self):
+        self.docker.image_build = lambda _image: d.build_info(self.target)
+        self.docker.replace(self.target)
+        self.assertEqual(self.commands[0][-1], "migrate")
+        self.assertEqual(self.commands[1][-2:], ["app", "worker"])
+
+    def test_legacy_seal_gains_explicit_defaults_and_still_matches_running_implicit_defaults(self):
+        from test_permissions import fixture
+        protected = patch("security.protected_path")
+        protected.start()
+        self.addCleanup(protected.stop)
+        snapshot, containers = fixture()
+        self.docker.config.update(projectName="drawing-existing", projectDirectory="/safe/project")
+        d.atomic_json(self.journal.compose_file, snapshot)
+        self.docker.compose = lambda _args, **_kwargs: d.encoded(d.read_json(self.journal.compose_file))
+        self.docker.seal(containers)
+        sealed = d.read_json(self.journal.compose_file)
+        for name in ("app", "worker"):
+            self.assertEqual(sealed["services"][name]["environment"]["APP_EDITION"], "team")
+            self.assertEqual(sealed["services"][name]["environment"]["ADMIN_USERNAME"], "admin")
+        # Existing running containers legitimately omit both fields. Repeated
+        # verification must remain possible after the explicit pin is saved.
+        self.docker.seal(containers)
+        self.assertEqual(d.read_json(self.journal.compose_file), sealed)
 
 
 class HTTPParserTests(unittest.TestCase):

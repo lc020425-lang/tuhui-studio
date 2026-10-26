@@ -10,6 +10,7 @@ import {
 } from '../../api';
 import { Dialog } from '../common/Dialog';
 import { RequestFeedback, useAdminRequest } from './adminRequests';
+import { useApplicationProfile } from '../../contexts/ApplicationProfile';
 
 const WORKSPACES: SkillWorkspace[] = ['workspace', 'video', 'suite'];
 const SOURCE_LABELS: Record<AgentSkill['source'], string> = { builtin: '内置', custom: '自定义', json: 'JSON 导入', github: 'GitHub' };
@@ -33,6 +34,7 @@ function saveBlob(blob: Blob, filename: string) {
 
 /** 后台「团队 Skill」：参考 VOZEB 的 Agent Skills（分类、触发词、能力约束、来源和启停）。 */
 export function TeamSkillsTab() {
+  const personal = useApplicationProfile()?.edition === 'personal';
   const [view, setView] = useState<AdminSkillsView>({ skills: [], builtinIds: [], workspaces: WORKSPACES });
   const [query, setQuery] = useState('');
   const [workspace, setWorkspace] = useState<SkillWorkspace | 'all'>('all');
@@ -89,8 +91,8 @@ export function TeamSkillsTab() {
 
   return <motion.div initial={false} className="space-y-5">
     <div className="admin-page-heading">
-      <div><h2>团队 Skill</h2>
-      <p className="mt-1 text-xs">Skill 是团队沉淀的创作规则：工作台直接生图时追加精简约束，电商套图使用结构化字段。通用助手的规则在 Open WebUI 中管理。内置 Skill 可修改或停用，随时可以恢复默认。</p></div>
+      <div><h2>{personal ? '创作 Skill' : '团队 Skill'}</h2>
+      <p className="mt-1 text-xs">Skill 是{personal ? '你积累' : '团队沉淀'}的创作规则：工作台直接生图时追加精简约束，电商套图使用结构化字段。通用助手的规则在 Open WebUI 中管理。内置 Skill 可修改或停用，随时可以恢复默认。</p></div>
     </div>
 
 

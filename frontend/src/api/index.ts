@@ -534,7 +534,7 @@ export const uploadVideoImage = (data: { image: string; name?: string }) =>
   api.post<HostedVideoImage>('/videos/images', data).then(r => r.data);
 
 export const getPublicSiteConfig = () =>
-  api.get('/config/site').then(r => r.data as Record<string, string>);
+  api.get('/config/site', { timeout: 10_000 }).then(r => r.data as Record<string, string>);
 
 export interface AdminProvider extends PublicProvider {
   apiKey: string;

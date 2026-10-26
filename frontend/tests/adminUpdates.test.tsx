@@ -127,6 +127,24 @@ describe('admin version management', () => {
     expect(screen.getByRole('button', { name: '回退版本' })).toBeDisabled();
   });
 
+  it.each([
+    ['UPDATER_EDITION_GUARD_REQUIRED', '当前宿主更新服务不支持个人版权限保护，请先在服务器升级独立更新服务'],
+    ['PERSONAL_EDITION_UNSUPPORTED', '目标版本不支持个人版，已阻止更新或回退'],
+    ['APP_EDITION_MISMATCH', '应用与 Worker 的运行模式不一致，请先修正部署配置'],
+    ['INVALID_APP_EDITION', '部署运行模式无效，请检查个人版或团队版配置'],
+  ])('explains the deployment mode guard %s and prevents execution', async (code, message) => {
+    const blocked = status();
+    blocked.updater.available = false;
+    blocked.updater.reason = code;
+    blocked.updater.rollback.available = false;
+    api.status.mockResolvedValue(blocked);
+    render(<Harness />);
+    expect(await screen.findAllByText(message)).toHaveLength(2);
+    expect(screen.getByRole('button', { name: '更新到 v1.2.0' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '回退版本' })).toBeDisabled();
+    expect(api.start).not.toHaveBeenCalled();
+  });
+
   it('blocks schema-incompatible releases and missing manifests', async () => {
     const incompatible = status();
     incompatible.catalog.latest!.compatible = false;

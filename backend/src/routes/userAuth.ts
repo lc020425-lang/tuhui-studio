@@ -16,6 +16,7 @@ import { asyncHandler } from '../utils/asyncHandler';
 import { HttpError } from '../utils/httpError';
 import { isLoopbackAddress } from '../utils/ipAddress';
 import { synchronizeAdminUser } from '../services/accountCredentials';
+import { editionAllowsUsername, isPersonalEdition } from '../config/applicationEdition';
 
 export const userAuthRouter = Router();
 
@@ -71,6 +72,10 @@ userAuthRouter.post(
   handleValidationErrors,
   asyncHandler(async (req, res: Response) => {
     const { username, password } = req.body as { username: string; password: string };
+    if (!editionAllowsUsername(username)) {
+      res.status(401).json({ error: 'Invalid username or password' });
+      return;
+    }
     const [admin, existingUser] = await Promise.all([
       prisma.admin.findUnique({ where: { username } }),
       prisma.user.findUnique({ where: { username } }),
@@ -109,6 +114,13 @@ userAuthRouter.post(
         username: admin.username,
         isAdmin: true,
       });
+      return;
+    }
+
+    // Personal deployments require the verified Admin branch above. A leftover
+    // same-name ordinary account must never acquire the owner's access.
+    if (isPersonalEdition()) {
+      res.status(401).json({ error: 'Invalid username or password' });
       return;
     }
 

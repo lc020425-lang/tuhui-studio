@@ -15,7 +15,9 @@ import {
 } from 'lucide-react';
 import { lazy, Suspense } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { getPublicSiteConfig } from '../../api';
+import { usePublicSiteConfig } from '../../hooks/usePublicSiteConfig';
+import { ApplicationProfileContext } from '../../contexts/ApplicationProfile';
+import { ApplicationEditionBadge } from '../common/ApplicationEditionBadge';
 import { platformName } from '../../branding';
 import { BrandLogo } from '../common/BrandLogo';
 import { AnnouncementSheet } from './AnnouncementSheet';
@@ -66,7 +68,10 @@ const pageTitles: Record<string, string> = {
 export function AppLayout() {
   const location = useLocation();
   const navigate = useNavigate();
-  const [siteConfig, setSiteConfig] = useState<Record<string, string>>({});
+  const site = usePublicSiteConfig();
+  const siteConfig = site.config;
+  const personal = site.profile?.edition === 'personal';
+  const labelFor = (item: typeof navItems[number]) => personal && item.to === '/gallery' ? '个人画廊' : item.label;
   const [announcementOpen, setAnnouncementOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [promptLibraryOpen, setPromptLibraryOpen] = useState(false);
@@ -77,7 +82,7 @@ export function AppLayout() {
   const permissions = useUserStore(state => state.permissions);
   const siteName = platformName(siteConfig.site_name);
   const currentNav = navItems.find(item => item.to === location.pathname);
-  const currentTitle = currentNav?.label || pageTitles[location.pathname] || siteName;
+  const currentTitle = currentNav ? labelFor(currentNav) : pageTitles[location.pathname] || siteName;
   const coreNavItems = navItems.filter(item => item.group === 'core' && (!item.permission || permissions?.[item.permission]));
   const utilityNavItems = navItems.filter(item => item.group === 'utility' && (!item.permission || permissions?.[item.permission]));
   const mobileNavRef = useDialogFocus<HTMLElement>(mobileNavOpen, () => setMobileNavOpen(false));
@@ -85,16 +90,6 @@ export function AppLayout() {
   const quota = useUserStore(state => state.quota);
   const remaining = quota ? Math.min(quota.remaining, quota.site?.remaining ?? quota.remaining) : null;
   const quotaLabel = remaining === null ? '' : quota?.site?.remaining === 0 ? '全站今日额度已用完' : '今日剩余 ' + remaining + ' 次';
-
-  useEffect(() => {
-    let disposed = false;
-    getPublicSiteConfig()
-      .then(config => {
-        if (!disposed) setSiteConfig(config);
-      })
-      .catch(() => {});
-    return () => { disposed = true; };
-  }, []);
 
   const announcement = readAnnouncement(siteConfig);
   const replayAnnouncement = readAnnouncement(siteConfig, false);
@@ -114,15 +109,18 @@ export function AppLayout() {
     setMobileNavOpen(false);
   }, [location.pathname]);
 
-  const navLink = ({ to, icon: Icon, label }: typeof navItems[number]) => (
+  const navLink = (item: typeof navItems[number]) => {
+    const { to, icon: Icon } = item;
+    return (
     <NavLink key={to} to={to} className={({ isActive }) => 'nav-item' + (isActive ? ' active' : '')}>
       <Icon size={16} aria-hidden="true" />
-      <span>{label}</span>
+      <span>{labelFor(item)}</span>
     </NavLink>
-  );
+    );
+  };
 
   return (
-    <div className="app-shell" data-accent="mono" data-mode={mode}>
+    <ApplicationProfileContext.Provider value={site.profile}><div className="app-shell" data-accent="mono" data-mode={mode}>
       <a href="#main-content" className="skip-link">跳到主要内容</a>
 
       <AnimatePresence>
@@ -153,7 +151,7 @@ export function AppLayout() {
             <X size={18} />
           </button>
         </div>
-
+        <ApplicationEditionBadge profile={site.profile} loading={site.loading} error={site.error} onRetry={() => void site.reload()} />
         <div className="sidebar-scroll">
           <nav className="sidebar-nav" aria-label="创作工具">
             {coreNavItems.length > 0 && (
@@ -218,8 +216,8 @@ export function AppLayout() {
         </div>
 
         <nav className="mobile-tabbar" aria-label="移动端主导航">
-          {mobilePrimaryPaths.flatMap(to => navItems.filter(item => item.to === to)).filter(item => !item.permission || permissions?.[item.permission]).map(({ to, icon: Icon, label }) => (
-            <NavLink key={to} to={to} className={({ isActive }) => (isActive ? 'active' : '')}><Icon size={19} /><span>{label}</span></NavLink>
+          {mobilePrimaryPaths.flatMap(to => navItems.filter(item => item.to === to)).filter(item => !item.permission || permissions?.[item.permission]).map(item => (
+            <NavLink key={item.to} to={item.to} className={({ isActive }) => (isActive ? 'active' : '')}><item.icon size={19} /><span>{labelFor(item)}</span></NavLink>
           ))}
         </nav>
       </main>
@@ -233,6 +231,6 @@ export function AppLayout() {
         setPromptLibraryOpen(false);
         navigate('/workspace');
       }} /></Suspense>}
-    </div>
+    </div></ApplicationProfileContext.Provider>
   );
 }

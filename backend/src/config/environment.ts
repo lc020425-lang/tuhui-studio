@@ -1,4 +1,5 @@
 import { isIP } from 'node:net';
+import { applicationProfile } from './applicationEdition';
 
 const DEFAULT_JWT_SECRETS = new Set([
   'secret',
@@ -89,6 +90,9 @@ export function validateEnvironment(): EnvironmentValidationResult {
   const jwtSecret = getJwtSecret();
   const adminPassword = process.env.ADMIN_PASSWORD || 'admin123456';
   const encryptionSecret = process.env.API_CONFIG_ENCRYPTION_KEY;
+
+  try { applicationProfile(); }
+  catch (error) { errors.push(error instanceof Error ? error.message : 'Invalid application edition'); }
 
   if (process.env.PORT?.trim() && parsePort(process.env.PORT, 0) === 0) {
     errors.push('PORT must be an integer between 1 and 65535');

@@ -702,3 +702,81 @@ describe('current profile site quota', () => {
     expect(response.body.quota).toMatchObject({ limit: 50, site: { used: 0, limit: 200, remaining: 200 } });
   });
 });
+
+
+describe('personal edition account routes', () => {
+  beforeEach(() => { vi.stubEnv('APP_EDITION', 'personal'); });
+
+  it('accepts owner login on both endpoints and refuses other Admin and User credentials', async () => {
+    expect((await login(oldPassword)).status).toBe(200);
+    expect((await dispatch(authRouter, 'POST', '/login', { username: 'admin', password: oldPassword })).status).toBe(200);
+    state.user.push({ ...state.user[0], id: randomUUID(), username: 'member' });
+    state.admin.push({ ...state.admin[0], id: randomUUID(), username: 'another-admin' });
+    for (const username of ['member', 'another-admin']) {
+      expect((await login(oldPassword, username)).status).toBe(401);
+      expect((await dispatch(authRouter, 'POST', '/login', { username, password: oldPassword })).status).toBe(401);
+    }
+  });
+
+  it('does not turn a same-name ordinary user into the owner when Admin is absent', async () => {
+    state.admin = [];
+    expect((await login(oldPassword)).status).toBe(401);
+    expect((await dispatch(userAuthRouter, 'PATCH', '/profile', { displayName: 'unauthorized' }, userToken())).status).toBe(401);
+    expect(state.user[0].displayName).toBe('Original Name');
+  });
+
+  it('requires verified Admin login before legacy same-name user credentials become usable', async () => {
+    state.user[0].password = hashes.stale;
+    const prior = userToken();
+    expect((await login(stalePassword)).status).toBe(401);
+    expect((await dispatch(userAuthRouter, 'PATCH', '/profile', { displayName: 'unauthorized' }, prior)).status).toBe(401);
+    const verified = await login(oldPassword);
+    expect(verified.status).toBe(200);
+    expect((await dispatch(userAuthRouter, 'PATCH', '/profile', { displayName: 'owner' }, verified.body.token)).status).toBe(200);
+    expect((await dispatch(userAuthRouter, 'PATCH', '/profile', { displayName: 'stale' }, prior)).status).toBe(401);
+  });
+
+  it('blocks member creation and activation, preserves history, and permits deliberate deactivation', async () => {
+    const memberId = randomUUID();
+    state.user.push({ ...state.user[0], id: memberId, username: 'member', isActive: false });
+    const before = state.user.length;
+    expect((await dispatch(adminRouter, 'POST', '/users', { username: 'new-member', password: oldPassword, dailyGenerationQuota: 20 }, adminToken())).status).toBe(403);
+    expect(state.user.length).toBe(before);
+    expect((await dispatch(adminRouter, 'PATCH', `/users/${memberId}`, { isActive: true }, adminToken())).status).toBe(403);
+    expect(state.user.find(row => row.id === memberId)!.isActive).toBe(false);
+    expect((await dispatch(adminRouter, 'PATCH', `/users/${memberId}`, { dailyGenerationQuota: 30 }, adminToken())).status).toBe(200);
+    state.user.find(row => row.id === memberId)!.isActive = true;
+    expect((await dispatch(adminRouter, 'PATCH', `/users/${memberId}`, { isActive: false }, adminToken())).status).toBe(200);
+  });
+
+  it('prevents disabling the personal owner without implicitly restoring a historically disabled one', async () => {
+    expect((await dispatch(adminRouter, 'PATCH', `/users/${userId}`, { isActive: false }, adminToken())).status).toBe(400);
+    expect(state.user[0].isActive).toBe(true);
+    state.user[0].isActive = false;
+    expect((await login(oldPassword)).status).toBe(403);
+    expect(state.user[0].isActive).toBe(false);
+    // Explicit administrator recovery remains available to the configured owner.
+    expect((await dispatch(adminRouter, 'PATCH', `/users/${userId}`, { isActive: true }, adminToken())).status).toBe(200);
+    expect((await login(oldPassword)).status).toBe(200);
+  });
+
+  it('protects the owner from account deletion and only offers the owner for deliberate historical transfers', async () => {
+    const before = snapshotAccounts();
+    expect((await dispatch(adminRouter, 'DELETE', `/users/${userId}`, {}, adminToken())).status).toBe(400);
+    expect((await dispatch(adminRouter, 'GET', `/users/${userId}/deletion-options`, {}, adminToken())).status).toBe(400);
+    expectAccountsUnchanged(before);
+    expect(mocks.remove).not.toHaveBeenCalled();
+
+    const memberId = randomUUID();
+    const anotherId = randomUUID();
+    state.user.push({ ...state.user[0], id: memberId, username: 'member' });
+    state.user.push({ ...state.user[0], id: anotherId, username: 'another' });
+    const options = await dispatch(adminRouter, 'GET', `/users/${memberId}/deletion-options`, {}, adminToken());
+    expect(options.status).toBe(200);
+    expect(options.body.candidates.map((row: Row) => row.id)).toEqual([userId]);
+    expect((await dispatch(adminRouter, 'DELETE', `/users/${memberId}?transferToUserId=${anotherId}`, {}, adminToken())).status).toBe(400);
+    expect(state.user.some(row => row.id === memberId)).toBe(true);
+    expect((await dispatch(adminRouter, 'DELETE', `/users/${memberId}?transferToUserId=${userId}`, {}, adminToken())).status).toBe(200);
+    expect(state.user.some(row => row.id === memberId)).toBe(false);
+  });
+});

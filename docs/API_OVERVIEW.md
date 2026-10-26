@@ -30,7 +30,7 @@
 
 | 方法 | 路径 | 权限 | 用途 |
 | --- | --- | --- | --- |
-| GET | `/api/config/site` | 公开 | 站点名、描述、默认模型、公告等公开字段 |
+| GET | `/api/config/site` | 公开 | 站点名、描述、默认模型、公告及 `app_edition` / `edition_label` / `team_name`；不返回拥有者用户名或凭据 |
 | GET | `/api/config/providers` | 公开 | 已启用供应商的公开模型信息，不返回密钥 |
 | GET | `/api/config/providers/image` | 公开 | 可用图片供应商与模型能力 |
 | GET | `/api/config/providers/video` | 公开 | 可用视频供应商与模型能力 |

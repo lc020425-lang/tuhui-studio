@@ -36,7 +36,7 @@ describe('PostgreSQL release metadata', () => {
       { name: 'z_last', sha256: sha('SELECT 2;\n') },
     ];
     const first = createMetadata({ root, revision, builtAt });
-    expect(first).toEqual({ format: 1, version: '1.1.0', revision, builtAt, schemaFingerprint: sha(JSON.stringify(migrations)), dataEpoch: 'postgres-v1', buildType: 'source', migrations });
+    expect(first).toEqual({ format: 1, version: '1.1.0', revision, builtAt, schemaFingerprint: sha(JSON.stringify(migrations)), dataEpoch: 'postgres-v1', buildType: 'source', migrations, capabilities: ['personal-edition-v1'] });
     expect(createMetadata({ root, revision, builtAt })).toEqual(first);
     writeFileSync(path.join(root, 'backend/prisma/migrations/0_init/migration.sql'), 'SELECT 1;\n');
     expect(createMetadata({ root, revision, builtAt }).schemaFingerprint).not.toBe(first.schemaFingerprint);

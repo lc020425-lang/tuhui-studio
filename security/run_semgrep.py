@@ -267,6 +267,8 @@ def main() -> int:
                     'maintenance/image-retention.cjs', 'security/run_semgrep.py',
                     'backend/src/routes/updates.ts', 'backend/src/services/updateStorage.ts',
                     'frontend/src/components/admin/UpdatesTab.tsx',
+                    'backend/src/config/applicationEdition.ts', 'backend/src/middleware/auth.ts',
+                    'frontend/src/contexts/ApplicationProfile.tsx',
                     'updater/daemon.py', 'updater/security.py', 'scripts/release-metadata.cjs',
                 }
                 if required - scanned:

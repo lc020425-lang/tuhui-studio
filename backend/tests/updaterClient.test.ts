@@ -161,10 +161,20 @@ describe('independent updater transport', () => {
 
   it.each([
     { ...status, protocol: 2 }, { ...status, rollback: null }, { ...status, available: 'yes' }, { ...status, recoveryRequired: undefined },
+    ...[null, 'personal-edition-v1', [true], ['personal-edition-v1', 'personal-edition-v1'],
+      ['unknown\ncapability'], [1], ['a'.repeat(65)], Array.from({ length: 33 }, (_, index) => `feature-${index}`)]
+      .map(capabilities => ({ ...status, capabilities })),
   ])('disables operations for an incompatible host protocol instead of reporting a ready daemon: %j', async invalid => {
     respondWith = jsonReply(invalid);
     const result = await getUpdaterStatus();
     expect(result).toMatchObject({ available: false, rollback: { available: false }, reason: '更新服务协议不兼容' });
+  });
+
+  it.each([undefined, [], ['personal-edition-v1'], ['personal-edition-v1', 'future-feature-2']])('retains valid optional host capabilities %j without inventing legacy support', async capabilities => {
+    respondWith = jsonReply({ ...status, capabilities });
+    const result = await getUpdaterStatus();
+    expect(result.available).toBe(true);
+    expect(result.capabilities).toEqual(capabilities);
   });
 
   it('uses a disabled status with a safe reason when the daemon sends invalid JSON', async () => {

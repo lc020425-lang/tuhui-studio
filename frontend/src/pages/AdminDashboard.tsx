@@ -3,7 +3,10 @@ import { NavLink, useNavigate, useSearchParams } from 'react-router-dom';
 import { Activity, ArrowUpRight, BookOpen, Bot, ChevronRight, GitBranch, Image, Key, LogOut, Settings, Users } from 'lucide-react';
 import { useAdminStore, useThemeStore, useUserStore } from '../store';
 import { BrandLogo } from '../components/common/BrandLogo';
-import { PLATFORM_NAME } from '../branding';
+import { platformName } from '../branding';
+import { ApplicationProfileContext } from '../contexts/ApplicationProfile';
+import { usePublicSiteConfig } from '../hooks/usePublicSiteConfig';
+import { ApplicationEditionBadge } from '../components/common/ApplicationEditionBadge';
 import { ThemeModeControl } from '../components/layout/ThemeModeControl';
 import { UserAccountPanel } from '../components/layout/UserAccountPanel';
 import { AccountsTab } from '../components/admin/AccountsTab';
@@ -39,6 +42,9 @@ const isTab = (value: string | null): value is Tab => navItems.some(item => item
 
 /** Navigation/layout only. Each tab owns its requests, drafts, loading and retry UI. */
 export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
+  const site = usePublicSiteConfig();
+  const personal = site.profile?.edition === 'personal';
+  const labelFor = (item: typeof navItems[number]) => personal && item.id === 'skills' ? '创作 Skill' : item.label;
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
   const tab: Tab = isTab(requestedTab) ? requestedTab : 'operations';
@@ -60,7 +66,7 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
   const logoutUser = useUserStore(state => state.logout);
   const mode = useThemeStore(state => state.mode);
   const navigate = useNavigate();
-  const title = navItems.find(item => item.id === tab)!.label;
+  const title = labelFor(navItems.find(item => item.id === tab)!);
   const setTab = (nextTab: Tab) => {
     if (nextTab === tab) return;
     const next = new URLSearchParams(searchParams);
@@ -73,12 +79,13 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
     navigate('/login', { replace: true });
   };
 
-  return <div className={'admin-shell admin-redesign' + (embedded ? ' admin-shell-embedded' : '')} data-mode={mode}>
+  return <ApplicationProfileContext.Provider value={site.profile}><div className={'admin-shell admin-redesign' + (embedded ? ' admin-shell-embedded' : '')} data-mode={mode}>
     <aside className="admin-sidebar">
       <div className="admin-brand">
         <BrandLogo size={36} />
-        <div><strong>{PLATFORM_NAME}</strong><span>团队管理后台</span></div>
+        <div><strong>{platformName(site.config.site_name)}</strong><span>{personal ? '个人管理后台' : '管理后台'}</span></div>
       </div>
+      <ApplicationEditionBadge profile={site.profile} loading={site.loading} error={site.error} onRetry={() => void site.reload()} />
       <nav ref={navRef} className="admin-nav" aria-label="后台导航">
         {navGroups.map(group => <div className="admin-nav-group" key={group.label}>
           <p className="admin-nav-label">{group.label}</p>
@@ -89,7 +96,7 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
               aria-current={tab === id ? 'page' : undefined}
               className={'admin-nav-item' + (tab === id ? ' active' : '')}>
               <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
-              <span>{item.label}</span>
+              <span>{labelFor(item)}</span>
               {tab === id && <ChevronRight size={14} className="admin-nav-indicator" aria-hidden="true" />}
             </button>;
           })}
@@ -137,5 +144,5 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
         {visited.has('updates') && <div className="admin-tab-view" data-admin-tab="updates" hidden={tab !== 'updates'}><UpdatesTab controller={updates} active={tab === 'updates'} /></div>}
       </div>
     </main>
-  </div>;
+  </div></ApplicationProfileContext.Provider>;
 }

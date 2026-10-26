@@ -3,7 +3,7 @@ import type * as ActualSiteConfigSecret from '../src/utils/siteConfigSecret';
 import type * as ActualModelRouting from '../src/services/modelRouting';
 import type { Router } from 'express';
 import jwt from 'jsonwebtoken';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import path from 'node:path';
 import ts from 'typescript';
 
@@ -523,5 +523,21 @@ describe('image editing capability configuration', () => {
     expect(response.status).toBe(status);
     if (status === 200) expect(JSON.parse(state.apiConfig[0].capabilities)[model]).toMatchObject({ imageToImage, strength, maskEditing });
     else expect(events).toEqual([]);
+  });
+});
+
+
+describe('public deployment profile', () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it.each(['personal', 'team'])('returns only display fields alongside public site settings in %s mode', async edition => {
+    vi.stubEnv('APP_EDITION', edition);
+    vi.stubEnv('ADMIN_USERNAME', 'private-owner-name');
+    vi.stubEnv('TEAM_NAME', '商品设计组');
+    state.siteConfig.push({ key: 'site_name', value: '图绘' }, { key: 'imgbb_api_key', value: 'private-fixture-value' });
+    const response = await dispatch(configRouter, 'GET', '/site', {}, null);
+    expect(response.status).toBe(200);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.body).toEqual({ site_name: '图绘', app_edition: edition, edition_label: edition === 'personal' ? '个人版' : '团队版', team_name: edition === 'team' ? '商品设计组' : '' });
+    expect(mocks.db.admin.findUnique).not.toHaveBeenCalled();
   });
 });

@@ -6,6 +6,7 @@ import { AdminFeedback, StorageInfo, deleteAdminFeedback, getAdminFeedback, getS
 import { AdminPasswordForm } from './AdminPasswordForm';
 import { OutboundProxySection } from './OutboundProxySection';
 import { RequestFeedback, useAdminRequest } from './adminRequests';
+import { useApplicationProfile } from '../../contexts/ApplicationProfile';
 
 function announcementRevision(enabled: string, title: string, content: string) {
   const input = `${enabled}\u0000${title.trim()}\u0000${content.trim()}`;
@@ -28,6 +29,7 @@ const SETTINGS_SECTIONS = [
 type SettingsSection = typeof SETTINGS_SECTIONS[number]['id'];
 
 export function SettingsTab() {
+  const profile = useApplicationProfile();
   const [section, setSection] = useState<SettingsSection>('general');
   const [config, setConfig] = useState<Record<string, string>>({});
   const [storage, setStorage] = useState<StorageInfo | null>(null);
@@ -79,6 +81,14 @@ export function SettingsTab() {
         <div hidden={section !== 'network'} className="settings-network-proxy"><OutboundProxySection /></div>
         <fieldset hidden={section === 'feedback' || section === 'security'} disabled={request.loading || !!request.error || saving.loading} className="settings-form">
           <div hidden={section !== 'general'} className="settings-panel">
+            <section className="settings-section" aria-label="部署运行模式"><h3>运行模式</h3>
+              <dl className="application-edition-details"><dt>当前版本</dt><dd>{profile?.label || '尚未读取运行模式'}</dd>
+                {profile?.edition === 'team' && <><dt>团队名称</dt><dd>{profile.teamName}</dd></>}
+                <dt>使用范围</dt><dd>{profile?.edition === 'personal' ? '站点拥有者个人使用' : profile ? '一个实例、一个团队，由管理员管理成员' : '以服务器配置为准'}</dd>
+              </dl>
+              <p className="text-xs">运行模式在部署时设置，修改后需重启服务；此处只显示当前状态。个人版保留创作、模型配置、额度和版本更新功能，团队版开放成员协作。</p>
+              {profile?.legacy && <p className="text-xs">当前服务未返回版本模式信息，按已有团队模式兼容显示。</p>}
+            </section>
             <section className="settings-section"><h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--theme-primary)]">站点信息</h3>
         {field('site_name', '站点名称')}{field('site_desc', '站点描述')}
 
@@ -91,7 +101,8 @@ export function SettingsTab() {
           <div hidden={section !== 'generation'} className="settings-panel">
             <section className="settings-section"><h3>生成规则</h3>
               {field('max_daily_gen', '全站每日生成总上限', { type: 'number', min: 1, max: 10000, help: '所有账户当日图片与视频任务合计；个人额度在“账户消耗”中单独设置' })}
-              <label className="flex cursor-pointer items-center justify-between gap-4 rounded-lg border border-surface-border p-3 text-sm"><span>允许将新生成图片公开到画廊</span><input type="checkbox" checked={config.allow_public !== 'false'} onChange={event => update({ allow_public: String(event.target.checked) })} /></label>
+              <label className="flex cursor-pointer items-center justify-between gap-4 rounded-lg border border-surface-border p-3 text-sm"><span>允许将新生成图片公开到画廊</span><input type="checkbox" disabled={profile?.edition === 'personal'} checked={profile?.edition !== 'personal' && config.allow_public !== 'false'} onChange={event => update({ allow_public: String(event.target.checked) })} /></label>
+              {profile?.edition === 'personal' && <p className="text-xs">个人版的新图片始终不公开。切换模式不会自动改变历史图片的公开状态；原团队版公开设置会保留。</p>}
             </section>
             <section className="settings-section"><h3>图片存储</h3>
               {storage && <dl className="settings-storage-summary"><div><dt>当前目录</dt><dd><code>{storage.uploadDir}</code></dd></div><div><dt>已存图片</dt><dd>{storage.completedCount} 张<span> / 共 {storage.imageCount} 条记录</span></dd></div></dl>}
@@ -141,7 +152,7 @@ export function SettingsTab() {
         <div hidden={section !== 'feedback'}><section className="settings-panel settings-feedback">
         <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--theme-primary)]">用户反馈</h3>
         <RequestFeedback request={feedbackRequest} label="用户反馈" onRetry={() => void loadFeedback()} />
-        {!feedbackRequest.loading && !feedbackRequest.error && !feedback.length && <div className="settings-empty"><MessageSquare size={28} strokeWidth={1.5} /><p>暂无反馈</p><span>团队成员提交的反馈会显示在这里。</span></div>}
+        {!feedbackRequest.loading && !feedbackRequest.error && !feedback.length && <div className="settings-empty"><MessageSquare size={28} strokeWidth={1.5} /><p>暂无反馈</p><span>工作台提交的反馈会显示在这里。</span></div>}
         {feedback.map(item => (
           <article key={item.id} className="flex items-start justify-between gap-3 rounded-lg border border-surface-border p-3 text-sm">
             <div className="min-w-0">

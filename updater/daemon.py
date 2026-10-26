@@ -25,7 +25,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from security import SecurityError, protected_path, validate_snapshot
+from security import SecurityError, protected_path, validate_snapshot, environment as container_environment
 
 VERSION = re.compile(r"^(0|[1-9][0-9]{0,7})\.(0|[1-9][0-9]{0,7})\.(0|[1-9][0-9]{0,7})$")
 HEX40 = re.compile(r"^[a-f0-9]{40}$")
@@ -35,6 +35,7 @@ PROJECT = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 REPOSITORY = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9._-]{0,99}$")
 BUILD_KEYS = ("version", "revision", "builtAt", "schemaFingerprint", "dataEpoch", "buildType", "migrations")
 MANIFEST_KEYS = frozenset(("format", "image", *BUILD_KEYS))
+PERSONAL_EDITION_CAPABILITY = "personal-edition-v1"
 PHASE_MESSAGES = {
     "queued": "操作已登记", "pulling": "正在拉取固定摘要镜像",
     "validating": "正在核对发布、镜像与数据库迁移记录",
@@ -101,11 +102,14 @@ def build_info(value):
         time.strptime(stamp.split(".")[0].removesuffix("Z"), "%Y-%m-%dT%H:%M:%S")
     except ValueError as error:
         raise UpdateError("INVALID_BUILD") from error
-    return {key: value[key] for key in BUILD_KEYS}
+    capabilities = value.get("capabilities", [])
+    require(isinstance(capabilities, list) and len(capabilities) <= 32 and all(isinstance(item, str) and re.fullmatch(r"[a-z][a-z0-9-]{0,63}", item) for item in capabilities), "INVALID_BUILD_CAPABILITIES")
+    require(capabilities == sorted(set(capabilities)), "INVALID_BUILD_CAPABILITIES")
+    return {**{key: value[key] for key in BUILD_KEYS}, **({"capabilities": list(capabilities)} if "capabilities" in value else {})}
 
 
 def manifest(value, repository, *, local=False):
-    require(isinstance(value, dict) and set(value) == MANIFEST_KEYS and type(value.get("format")) is int and value["format"] == 1, "INVALID_MANIFEST")
+    require(isinstance(value, dict) and set(value) in (MANIFEST_KEYS, MANIFEST_KEYS | {"capabilities"}) and type(value.get("format")) is int and value["format"] == 1, "INVALID_MANIFEST")
     build = build_info(value)
     require(local or build["buildType"] == "release", "UNPUBLISHED_SOURCE_BUILD")
     image = value.get("image")
@@ -116,7 +120,45 @@ def manifest(value, repository, *, local=False):
 
 
 def same_build(a, b):
-    return isinstance(a, dict) and isinstance(b, dict) and all(a.get(key) == b.get(key) for key in BUILD_KEYS)
+    return isinstance(a, dict) and isinstance(b, dict) and all(a.get(key) == b.get(key) for key in BUILD_KEYS) and a.get("capabilities", []) == b.get("capabilities", [])
+
+
+def snapshot_edition(snapshot):
+    """Only the sealed runtime policy determines whether an older image is safe."""
+    require(isinstance(snapshot, dict) and isinstance(snapshot.get("services"), dict), "INVALID_COMPOSE_CONFIGURATION")
+    editions, owners = [], []
+    for name in ("app", "worker"):
+        service = snapshot["services"].get(name)
+        require(isinstance(service, dict) and isinstance(service.get("environment"), dict), "INVALID_COMPOSE_CONFIGURATION")
+        raw = service["environment"].get("APP_EDITION")
+        edition = "team" if raw is None or raw == "" else raw
+        require(edition in ("team", "personal"), "INVALID_APP_EDITION")
+        editions.append(edition)
+        owners.append(service["environment"].get("ADMIN_USERNAME") or "admin")
+    require(editions[0] == editions[1], "APP_EDITION_MISMATCH")
+    if editions[0] == "personal":
+        require(all(isinstance(owner, str) and 1 <= len(owner) <= 64 and owner == owner.strip() and not re.search(r"[\x00-\x1f\x7f]", owner) for owner in owners), "INVALID_APP_EDITION")
+        require(owners[0] == owners[1], "APP_EDITION_MISMATCH")
+    return editions[0]
+
+
+def seal_edition_environment(snapshot, containers, adopting):
+    """Pin inherited image ENV too; a future image cannot change policy defaults."""
+    for name in ("app", "worker"):
+        declared = snapshot["services"][name]["environment"]
+        running = container_environment(containers[name].get("Config", {}).get("Env", []))
+        for key, default in (("APP_EDITION", "team"), ("ADMIN_USERNAME", "admin")):
+            if not adopting:
+                require((declared.get(key) or default) == (running.get(key) or default), "COMPOSE_ENVIRONMENT_CHANGED")
+            # Explicit defaults also prevent a future image ENV from selecting
+            # a new mode/owner when the old image had no such variable at all.
+            declared[key] = running.get(key) or default
+    snapshot_edition(snapshot)
+
+
+def require_edition_build(edition, build):
+    require(edition in ("team", "personal"), "INVALID_APP_EDITION")
+    require(edition != "personal" or PERSONAL_EDITION_CAPABILITY in build.get("capabilities", []), "PERSONAL_EDITION_UNSUPPORTED")
 
 
 def regular(path, *, private=False):
@@ -339,13 +381,37 @@ class Docker:
         try:
             output = self.compose(["config", "--format", "json"], original=refresh)
             snapshot = json.loads(output)
+            policy_defaults_missing = any(key not in snapshot.get("services", {}).get(name, {}).get("environment", {})
+                                          for name in ("app", "worker") for key in ("APP_EDITION", "ADMIN_USERNAME"))
+            # An older running binary may use the exact built-in default
+            # without an explicit environment entry. Treat those two forms as
+            # equivalent during verification; the sealed result pins the value.
+            for name in ("app", "worker"):
+                declared = snapshot.get("services", {}).get(name, {}).get("environment", {})
+                running = container_environment(containers.get(name, {}).get("Config", {}).get("Env", []))
+                for key, default in (("APP_EDITION", "team"), ("ADMIN_USERNAME", "admin")):
+                    if isinstance(declared, dict) and declared.get(key) == default and not running.get(key):
+                        declared.pop(key)
             result = validate_snapshot(snapshot, containers, self.config["projectName"], self.config["projectDirectory"])
-            if not self.journal.compose_file.exists() or refresh:
+            seal_edition_environment(result, containers, not self.journal.compose_file.exists() or refresh)
+            if not self.journal.compose_file.exists() or refresh or policy_defaults_missing:
                 atomic_json(self.journal.compose_file, result)
         except SecurityError as error:
             raise UpdateError(error.code) from error
         except (ValueError, UnicodeError) as error:
             raise UpdateError("INVALID_COMPOSE_CONFIGURATION") from error
+
+    def validate_edition(self, build):
+        require(self.journal.compose_file.exists(), "SEALED_COMPOSE_REQUIRED")
+        try:
+            protected_path(self.journal.compose_file, private=True)
+        except SecurityError as error:
+            raise UpdateError(error.code) from error
+        require_edition_build(snapshot_edition(read_json(self.journal.compose_file, 1048576)), build)
+
+    def image_build(self, image):
+        args = ["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--entrypoint", "node", image, "-e", BUILD_SCRIPT]
+        return build_info(self.json(args))
 
     def container(self, service):
         output = self.run(["ps", "-a", "--filter", "label=com.docker.compose.project=" + self.config["projectName"], "--filter", "label=com.docker.compose.service=" + service, "--format", "{{.ID}}"])
@@ -381,6 +447,7 @@ class Docker:
         self.database_matches(items)
         self.persistent_storage(app, worker)
         self.seal({"app": app, "worker": worker, "postgres": self.inspect("postgres"), "redis": self.inspect("redis"), "migrate": self.inspect("migrate")})
+        self.validate_edition(value)
         return {"format": 1, **value, "image": app["Image"]}
 
     def persistent_storage(self, app=None, worker=None):
@@ -405,10 +472,12 @@ class Docker:
             require(len(image) == 1 and image[0].get("Id") == actual["image"], "CURRENT_IMAGE_CHANGED")
 
     def prepare(self, target, source):
+        self.validate_edition(target)
         if not LOCAL_IMAGE.fullmatch(target["image"]):
             self.run(["pull", target["image"]], timeout=600)
-        args = ["run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--entrypoint", "node", target["image"], "-e", BUILD_SCRIPT]
-        require(same_build(build_info(self.json(args)), target), "TARGET_IMAGE_BUILD_MISMATCH")
+        actual = self.image_build(target["image"])
+        require(same_build(actual, target), "TARGET_IMAGE_BUILD_MISMATCH")
+        self.validate_edition(actual)
         items = self.inventory(target["image"])
         require(fingerprint(items) == target["schemaFingerprint"] == source["schemaFingerprint"] and target["dataEpoch"] == source["dataEpoch"], "SCHEMA_CHANGE_REQUIRES_MANUAL_UPDATE")
         self.database_matches(items)
@@ -421,6 +490,7 @@ class Docker:
     def checkpoint(self, source, target, recovery=None):
         # Recheck immediately before stopping services, after any long pull or
         # drain. A second operator must not silently change the deployment.
+        self.validate_edition(target)
         self.database_matches(migration_inventory(target["migrations"]))
         if recovery:
             app, worker = self.inspect("app"), self.inspect("worker")
@@ -492,6 +562,12 @@ class Docker:
         self.compose(["stop", "app", "worker"])
 
     def replace(self, target):
+        # Also runs for failure recovery: never restore a binary that would
+        # silently reopen member access under a personal deployment policy.
+        self.validate_edition(target)
+        actual = self.image_build(target["image"])
+        require(same_build(actual, target), "TARGET_IMAGE_BUILD_MISMATCH")
+        self.validate_edition(actual)
         self.journal.image(target["image"])
         self.compose(["up", "-d", "--no-build", "--pull", "never", "migrate"])
         deadline = time.monotonic() + 180
@@ -561,13 +637,20 @@ class Controller:
         with self.lock:
             try:
                 self.adopt()
+                self.docker.validate_edition(self.state["current"])
             except UpdateError as error:
-                return {"protocol": 1, "available": False, "reason": error.code, "recoveryRequired": False, "rollback": {"available": False, "reason": "UNMANAGED_BASELINE"}}
+                return {"protocol": 1, "capabilities": [PERSONAL_EDITION_CAPABILITY], "available": False, "reason": error.code, "recoveryRequired": bool(self.state and self.state.get("recoveryRequired")), "rollback": {"available": False, "reason": error.code}}
             operation = self.state.get("operation")
             busy = bool(operation and operation.get("active"))
             previous = self.state.get("recoveryTarget") if self.state.get("recoveryRequired") else self.state.get("previous")
             compatible = bool(previous and previous["schemaFingerprint"] == self.state["current"]["schemaFingerprint"] and previous["dataEpoch"] == self.state["current"]["dataEpoch"])
-            value = {"protocol": 1, "available": True, "current": self.state["current"], "recoveryRequired": bool(self.state.get("recoveryRequired")), "rollback": {"available": compatible and not busy, **({"version": previous["version"]} if previous else {}), "reason": "BUSY" if busy else "NO_PREVIOUS_RELEASE" if not previous else "INCOMPATIBLE_SCHEMA" if not compatible else "PRESERVES_CURRENT_DATA"}}
+            edition_error = None
+            if previous:
+                try:
+                    self.docker.validate_edition(previous)
+                except UpdateError as error:
+                    edition_error = error.code
+            value = {"protocol": 1, "capabilities": [PERSONAL_EDITION_CAPABILITY], "available": True, "current": self.state["current"], "recoveryRequired": bool(self.state.get("recoveryRequired")), "rollback": {"available": compatible and not busy and not edition_error, **({"version": previous["version"]} if previous else {}), "reason": "BUSY" if busy else "NO_PREVIOUS_RELEASE" if not previous else edition_error or ("INCOMPATIBLE_SCHEMA" if not compatible else "PRESERVES_CURRENT_DATA")}}
             if self.state.get("previous"):
                 value["previous"] = self.state["previous"]
             if operation:
@@ -575,7 +658,11 @@ class Controller:
             return json.loads(encoded(value))
 
     def start(self, body):
-        require(isinstance(body, dict) and set(body) == {"kind", "version", "expectedCurrentVersion"}, "INVALID_REQUEST", 400)
+        fields = {"kind", "version", "expectedCurrentVersion"}
+        require(isinstance(body, dict) and set(body) in (fields, fields | {"requiredCapability"}), "INVALID_REQUEST", 400)
+        # Old controllers reject this extra field, protecting a personal client
+        # if the daemon is replaced between GET /status and POST /operations.
+        require("requiredCapability" not in body or body["requiredCapability"] == PERSONAL_EDITION_CAPABILITY, "UNSUPPORTED_REQUIRED_CAPABILITY", 400)
         require(body["kind"] in ("upgrade", "rollback") and valid_version(body["version"]) and valid_version(body["expectedCurrentVersion"]), "INVALID_REQUEST", 400)
         with self.lock:
             # Admission is cache-only and bounded. Never discover a baseline or
@@ -583,6 +670,7 @@ class Controller:
             require(self.state is not None, "UNMANAGED_BASELINE", 503)
             require(not self.state.get("operation", {}).get("active"), "UPDATE_BUSY")
             source = self.state["current"]
+            self.docker.validate_edition(source)
             require(body["expectedCurrentVersion"] == source["version"], "CURRENT_VERSION_CHANGED")
             if body["kind"] == "upgrade":
                 require(not self.state.get("recoveryRequired"), "RECOVERY_REQUIRED")
@@ -594,6 +682,7 @@ class Controller:
             if target:
                 target = manifest(target, self.repository, local=True)
                 require(target["schemaFingerprint"] == source["schemaFingerprint"] and target["dataEpoch"] == source["dataEpoch"], "SCHEMA_CHANGE_REQUIRES_MANUAL_UPDATE")
+                self.docker.validate_edition(target)
             identifier = secrets.token_hex(16)
             old_hold = self.state.get("holdOwner")
             self.state["operation"] = {"id": identifier, "kind": body["kind"], "version": body["version"], "phase": "queued", "active": True, "startedAt": self.now(), "updatedAt": self.now(), "logs": [], "source": source, "target": target}
@@ -622,6 +711,7 @@ class Controller:
                 self.stage("validating")
                 target = manifest(self.releases.version(operation["version"]), self.repository)
                 require(target["schemaFingerprint"] == source["schemaFingerprint"] and target["dataEpoch"] == source["dataEpoch"], "SCHEMA_CHANGE_REQUIRES_MANUAL_UPDATE")
+                self.docker.validate_edition(target)
                 with self.lock:
                     operation["target"] = target
                     self.save()

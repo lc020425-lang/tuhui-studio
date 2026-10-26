@@ -13,12 +13,38 @@ function json(value: unknown, status = 200) { return new Response(JSON.stringify
 let fetcher: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   vi.resetModules(); vi.stubEnv('UPDATE_GITHUB_REPOSITORY', repository);
+  vi.stubEnv('APP_EDITION', 'team');
   vi.stubEnv('UPDATE_GITHUB_TOKEN', 'test-private-catalogue-token'); vi.stubEnv('UPDATE_GITHUB_TOKEN_FILE', '');
   fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher);
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe('release identity and compatibility', () => {
+  it('accepts legacy manifests for team use and validates optional capability inventories', async () => {
+    const c = await import('../src/services/releaseCatalogue');
+    expect(c.validateReleaseManifest(manifest(), '1.2.0').capabilities).toBeUndefined();
+    expect(c.validateReleaseManifest({ ...manifest(), capabilities: ['personal-edition-v1'] }, '1.2.0').capabilities).toEqual(['personal-edition-v1']);
+    for (const capabilities of [null, 'personal-edition-v1', [1], ['personal-edition-v1', 'personal-edition-v1'], ['z', 'a'], ['bad capability'], Array.from({ length: 33 }, (_, i) => `feature-${i}`)]) {
+      expect(() => c.validateReleaseManifest({ ...manifest(), capabilities }, '1.2.0')).toThrow();
+    }
+    expect(() => c.validateReleaseManifest({ ...manifest(), arbitrary: [] }, '1.2.0')).toThrow();
+  });
+  it('requires personal-edition support for personal updates while leaving the team legacy baseline compatible', async () => {
+    const c = await import('../src/services/releaseCatalogue');
+    fetcher.mockResolvedValueOnce(json([release()])).mockResolvedValueOnce(json(manifest()));
+    expect((await c.getReleaseCatalogue(current)).latest?.compatible).toBe(true);
+    vi.stubEnv('APP_EDITION', 'personal');
+    fetcher.mockResolvedValueOnce(json([release()])).mockResolvedValueOnce(json(manifest()));
+    const personal = await c.getReleaseCatalogue(current);
+    expect(personal.latest?.compatible).toBe(false);
+    expect(personal.latest?.reason).toContain('不支持个人版');
+    // A team catalogue must never be reused after the access-policy changes.
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    fetcher.mockResolvedValueOnce(json(release())).mockResolvedValueOnce(json(manifest()));
+    await expect(c.freshRelease('1.2.0', current)).rejects.toThrow('不支持个人版');
+    fetcher.mockResolvedValueOnce(json(release())).mockResolvedValueOnce(json({ ...manifest(), capabilities: ['personal-edition-v1'] }));
+    expect((await c.freshRelease('1.2.0', current)).compatible).toBe(true);
+  });
   it('compares stable versions numerically and rejects partial/prerelease/injected versions', async () => {
     const c = await import('../src/services/releaseCatalogue');
     expect(c.compareVersions('1.10.0', '1.9.9')).toBe(1);

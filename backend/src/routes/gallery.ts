@@ -1,4 +1,5 @@
 import { Router, Response } from 'express';
+import { isPersonalEdition } from '../config/applicationEdition';
 import { body, param, query } from 'express-validator';
 import { Prisma } from '@prisma/client';
 import rateLimit from 'express-rate-limit';
@@ -110,7 +111,7 @@ function imageWhereFor(
   const ownerId = typeof queryValue.ownerId === 'string' ? queryValue.ownerId : undefined;
   return {
     status: 'completed',
-    isPublic: true,
+    ...(isPersonalEdition() ? { userId } : { isPublic: true }),
     lifecycle: { not: IMAGE_LIFECYCLE.discarded },
     createdAt: { gte: galleryWindowStart() },
     ...(mine ? { userId } : {}),
@@ -431,7 +432,8 @@ galleryRouter.get(
       where: {
         id: req.params.id,
         status: 'completed',
-        isPublic: true,
+        ...(isPersonalEdition() ? { userId } : { isPublic: true }),
+        lifecycle: { not: IMAGE_LIFECYCLE.discarded },
         createdAt: { gte: galleryWindowStart() },
       },
       select: selectForOwner(userId),
@@ -452,7 +454,7 @@ galleryRouter.patch(
   asyncHandler<UserAuthRequest>(async (req, res: Response) => {
     const userId = req.userId!;
     const image = await prisma.generatedImage.findFirst({
-      where: { id: req.params.id, status: 'completed', isPublic: true },
+      where: { id: req.params.id, status: 'completed', ...(isPersonalEdition() ? { userId } : { isPublic: true }), lifecycle: { not: IMAGE_LIFECYCLE.discarded } },
       select: { id: true },
     });
     if (!image) {

@@ -19,6 +19,32 @@ beforeEach(() => {
 afterEach(() => { cleanup(); useUserStore.setState({ token: null, permissions: null, quota: null }); useAdminStore.setState({ token: null }); vi.unstubAllGlobals(); });
 
 describe('shared shell regression', () => {
+  it('shows a personal workspace identity and personal gallery on desktop and mobile', async () => {
+    api.getPublicSiteConfig.mockResolvedValue({ app_edition: 'personal', site_name: '个人图绘' });
+    render(<MemoryRouter initialEntries={['/gallery']}><AppLayout /></MemoryRouter>);
+    expect(await screen.findByText('个人版')).toBeInTheDocument();
+    expect(screen.getByText('个人图绘')).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: '个人画廊' })).toHaveLength(2);
+    expect(screen.queryByRole('link', { name: '浏览画廊' })).not.toBeInTheDocument();
+  });
+
+  it('shows a configured team name independently of the site brand', async () => {
+    api.getPublicSiteConfig.mockResolvedValue({ app_edition: 'team', team_name: '产品设计组', site_name: '图绘工作室' });
+    render(<MemoryRouter><AppLayout /></MemoryRouter>);
+    expect(await screen.findByText('团队版')).toBeInTheDocument();
+    expect(screen.getByText('产品设计组')).toBeInTheDocument();
+    expect(screen.getAllByText('图绘工作室').length).toBeGreaterThan(0);
+  });
+
+  it('retries public configuration failures without claiming a personal workspace', async () => {
+    api.getPublicSiteConfig.mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce({ app_edition: 'personal' });
+    render(<MemoryRouter><AppLayout /></MemoryRouter>);
+    expect(await screen.findByText('模式未确认')).toBeInTheDocument();
+    expect(screen.queryByText('个人版')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '重试运行模式' }));
+    expect(await screen.findByText('个人版')).toBeInTheDocument();
+    expect(screen.queryByText('运行模式暂时无法读取')).not.toBeInTheDocument();
+  });
   it('offers whiteboard and night mode without any palette controls', () => {
     useThemeStore.setState({ theme: 'mono', mode: 'light' });
     const { container } = render(<MemoryRouter><AppLayout /></MemoryRouter>);

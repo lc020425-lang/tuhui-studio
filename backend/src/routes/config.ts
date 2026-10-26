@@ -59,6 +59,7 @@ import {
   saveImageModelPresets,
 } from '../services/imageModelPresets';
 import { languageModelLabel } from '../services/languageModelConfig';
+import { applicationProfile } from '../config/applicationEdition';
 
 export const configRouter = Router();
 // Retired before /admin/:provider can treat routing as a provider identifier.
@@ -394,7 +395,8 @@ configRouter.get('/site', asyncHandler(async (_req: Request, res: Response) => {
   });
   const site: Record<string, string> = Object.fromEntries(configs.map(config => [config.key, config.value]));
   if (site.default_provider === 'logical') { delete site.default_provider; delete site.default_model; }
-  res.json(site);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ...site, ...applicationProfile() });
 }));
 
 configRouter.use(authMiddleware);

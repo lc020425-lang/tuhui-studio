@@ -3,7 +3,9 @@ import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowRight, Eye, EyeOff, LoaderCircle, Lock, ShieldCheck, UserRound, Wand2 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { getPublicSiteConfig, userLogin } from '../api';
+import { userLogin } from '../api';
+import { usePublicSiteConfig } from '../hooks/usePublicSiteConfig';
+import { ApplicationEditionBadge } from '../components/common/ApplicationEditionBadge';
 import { AnnouncementSheet } from '../components/layout/AnnouncementSheet';
 import { announcementSeen, markAnnouncementSeen, readAnnouncement } from '../components/layout/announcement';
 import { useAdminStore, useUserStore } from '../store';
@@ -11,7 +13,7 @@ import { ThemeModeControl } from '../components/layout/ThemeModeControl';
 import { AppleHelloOverlay } from '../components/auth/AppleHelloOverlay';
 import type { UserPermissions } from '../api';
 import { firstAllowedPath } from '../userPermissions';
-import { PLATFORM_NAME } from '../branding';
+import { platformName } from '../branding';
 import { BrandLogo } from '../components/common/BrandLogo';
 
 const REDIRECT_PERMISSIONS: Record<string, keyof UserPermissions> = {
@@ -49,6 +51,7 @@ function safeLoginRedirect(requested: string | null, isAdmin: boolean, permissio
 }
 
 export function UserLoginPage() {
+  const site = usePublicSiteConfig();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -66,7 +69,7 @@ export function UserLoginPage() {
   const clearAdminAuth = useAdminStore(state => state.logout);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [announcement, setAnnouncement] = useState<{ title: string; content: string; revision: string } | null>(null);
+  const announcement = readAnnouncement(site.config);
   const [announcementOpen, setAnnouncementOpen] = useState(false);
   const requestedRedirect = searchParams.get('redirect');
   const isAdminEntry = Boolean(requestedRedirect && /^\/admin(?:\/|$)/i.test(requestedRedirect));
@@ -83,15 +86,8 @@ export function UserLoginPage() {
   };
 
   useEffect(() => {
-    let disposed = false;
-    getPublicSiteConfig().then(config => {
-      if (disposed) return;
-      const item = readAnnouncement(config);
-      setAnnouncement(item);
-      if (item && !announcementSeen(item.revision)) setAnnouncementOpen(true);
-    }).catch(() => {});
-    return () => { disposed = true; };
-  }, []);
+    if (announcement && !announcementSeen(announcement.revision)) setAnnouncementOpen(true);
+  }, [announcement?.revision]);
 
   const closeAnnouncement = () => {
     if (announcement) markAnnouncementSeen(announcement.revision);
@@ -138,7 +134,7 @@ export function UserLoginPage() {
   return (
     <div className="user-login-shell">
       <header className="login-header">
-        <div className="login-brand"><BrandLogo size={32} /><span>{PLATFORM_NAME}</span></div>
+        <div className="login-brand"><BrandLogo size={32} /><span>{platformName(site.config.site_name)}</span></div>
         <div className="flex items-center gap-3"><ThemeModeControl /></div>
       </header>
       <motion.main
@@ -147,12 +143,13 @@ export function UserLoginPage() {
         className="login-card"
       >
         <div className="login-intro">
+          <ApplicationEditionBadge profile={site.profile} loading={site.loading} error={site.error} onRetry={() => void site.reload()} />
           <div className="login-mark">
             {isAdminEntry ? <ShieldCheck size={22} /> : <Wand2 size={22} />}
           </div>
           <h1 className="login-title">欢迎回来</h1>
           <p className="login-description">
-            {isAdminEntry ? '登录管理员账户进入后台管理系统' : '登录账户继续进入视觉创作工作台'}
+            {site.profile?.edition === 'personal' ? '使用站点拥有者账户登录个人创作工作台' : isAdminEntry ? '登录管理员账户进入后台管理系统' : '登录账户继续进入视觉创作工作台'}
           </p>
           <div className="segmented segmented-block login-entry-switcher">
             <button
@@ -241,7 +238,7 @@ export function UserLoginPage() {
           </button>
         </form>
       </motion.main>
-      <footer className="login-footer">{PLATFORM_NAME} · {new Date().getFullYear()}</footer>
+      <footer className="login-footer">{platformName(site.config.site_name)} · {new Date().getFullYear()}</footer>
       {announcementOpen && announcement && (
         <AnnouncementSheet title={announcement.title} content={announcement.content} onClose={closeAnnouncement} />
       )}

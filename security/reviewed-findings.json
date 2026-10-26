@@ -226,27 +226,27 @@
     {
       "rule_id": "javascript.express.security.audit.express-path-join-resolve-traversal",
       "path": "backend/src/routes/admin.ts",
-      "start_line": 1172,
-      "end_line": 1172,
-      "source_sha256": "8775fee24a4afda560a40dcf9ddb29aa628f60fa1ea64eed2b64a5d6dd221a94",
+      "start_line": 1184,
+      "end_line": 1184,
+      "source_sha256": "a07ccdffd50130c156f2981ef630e01a5e509b50881c5f44c9521a75664d13bb",
       "reason": "这是管理员明确配置媒体存储根目录的设计能力，入口由管理员鉴权保护，仅处理允许列表中的 upload_dir/video_upload_dir，并校验绝对路径或显式相对路径格式；不存在普通用户文件名拼入根目录的输入链。此处不声称存在目录沙箱。",
       "guards": []
     },
     {
       "rule_id": "javascript.express.security.audit.remote-property-injection",
       "path": "backend/src/routes/admin.ts",
-      "start_line": 1152,
-      "end_line": 1152,
-      "source_sha256": "8775fee24a4afda560a40dcf9ddb29aa628f60fa1ea64eed2b64a5d6dd221a94",
+      "start_line": 1164,
+      "end_line": 1164,
+      "source_sha256": "a07ccdffd50130c156f2981ef630e01a5e509b50881c5f44c9521a75664d13bb",
       "reason": "属性名称是固定 WEB_SEARCH_KEYS.provider 常量；仅对通过 SITE_CONFIG_KEYS 逐键允许列表和字符串校验的管理员请求作规范化，不接受任意属性名称。",
       "guards": []
     },
     {
       "rule_id": "javascript.express.security.audit.remote-property-injection",
       "path": "backend/src/routes/admin.ts",
-      "start_line": 1161,
-      "end_line": 1161,
-      "source_sha256": "8775fee24a4afda560a40dcf9ddb29aa628f60fa1ea64eed2b64a5d6dd221a94",
+      "start_line": 1173,
+      "end_line": 1173,
+      "source_sha256": "a07ccdffd50130c156f2981ef630e01a5e509b50881c5f44c9521a75664d13bb",
       "reason": "属性名称来自服务端固定 secretConfigs 数组；请求在管理员鉴权后通过 SITE_CONFIG_KEYS 逐键允许列表，不允许用户控制对象路径或原型属性名称。",
       "guards": []
     },
@@ -255,7 +255,7 @@
       "path": "backend/tests/imageModelPresets.test.ts",
       "start_line": 106,
       "end_line": 106,
-      "source_sha256": "e4d7f0ed34c8c5210c364f4c988708751c59da959c75cf0ab22a95d0aa613a8b",
+      "source_sha256": "2bd772aaa937edb646c899f1108731383d1743b5ddcf42f6b1b7fc4341762b60",
       "reason": "JWT密钥仅为本文件隔离mock身份校验的合成测试fixture，环境模块在此文件中被mock；不读取生产密钥或为任何真实账号签发令牌。固定fixture用于验证真实路由的鉴权边界。",
       "guards": []
     },
@@ -264,7 +264,7 @@
       "path": "backend/tests/imageModelPresets.test.ts",
       "start_line": 435,
       "end_line": 435,
-      "source_sha256": "e4d7f0ed34c8c5210c364f4c988708751c59da959c75cf0ab22a95d0aa613a8b",
+      "source_sha256": "2bd772aaa937edb646c899f1108731383d1743b5ddcf42f6b1b7fc4341762b60",
       "reason": "JWT密钥仅为本文件隔离mock身份校验的合成测试fixture，环境模块在此文件中被mock；不读取生产密钥或为任何真实账号签发令牌。固定fixture用于验证真实路由的鉴权边界。",
       "guards": []
     },
@@ -273,7 +273,7 @@
       "path": "backend/tests/imageModelPresets.test.ts",
       "start_line": 436,
       "end_line": 436,
-      "source_sha256": "e4d7f0ed34c8c5210c364f4c988708751c59da959c75cf0ab22a95d0aa613a8b",
+      "source_sha256": "2bd772aaa937edb646c899f1108731383d1743b5ddcf42f6b1b7fc4341762b60",
       "reason": "JWT密钥仅为本文件隔离mock身份校验的合成测试fixture，环境模块在此文件中被mock；不读取生产密钥或为任何真实账号签发令牌。固定fixture用于验证真实路由的鉴权边界。",
       "guards": []
     },
@@ -352,9 +352,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/routes/admin.ts",
-      "start_line": 1172,
-      "end_line": 1172,
-      "source_sha256": "8775fee24a4afda560a40dcf9ddb29aa628f60fa1ea64eed2b64a5d6dd221a94",
+      "start_line": 1184,
+      "end_line": 1184,
+      "source_sha256": "a07ccdffd50130c156f2981ef630e01a5e509b50881c5f44c9521a75664d13bb",
       "reason": "这是管理员明确配置媒体存储根目录的设计能力，入口由管理员鉴权保护，仅处理允许列表中的 upload_dir/video_upload_dir，并校验绝对路径或显式相对路径格式；不存在普通用户文件名拼入根目录的输入链。此处不声称存在目录沙箱。",
       "guards": []
     },
@@ -494,7 +494,7 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "8775fee24a4afda560a40dcf9ddb29aa628f60fa1ea64eed2b64a5d6dd221a94"
+          "sha256": "a07ccdffd50130c156f2981ef630e01a5e509b50881c5f44c9521a75664d13bb"
         }
       ]
     },
@@ -508,7 +508,7 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "8775fee24a4afda560a40dcf9ddb29aa628f60fa1ea64eed2b64a5d6dd221a94"
+          "sha256": "a07ccdffd50130c156f2981ef630e01a5e509b50881c5f44c9521a75664d13bb"
         }
       ]
     },
@@ -550,7 +550,7 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "8775fee24a4afda560a40dcf9ddb29aa628f60fa1ea64eed2b64a5d6dd221a94"
+          "sha256": "a07ccdffd50130c156f2981ef630e01a5e509b50881c5f44c9521a75664d13bb"
         }
       ]
     },
@@ -564,7 +564,7 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "8775fee24a4afda560a40dcf9ddb29aa628f60fa1ea64eed2b64a5d6dd221a94"
+          "sha256": "a07ccdffd50130c156f2981ef630e01a5e509b50881c5f44c9521a75664d13bb"
         }
       ]
     },
@@ -578,7 +578,7 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "8775fee24a4afda560a40dcf9ddb29aa628f60fa1ea64eed2b64a5d6dd221a94"
+          "sha256": "a07ccdffd50130c156f2981ef630e01a5e509b50881c5f44c9521a75664d13bb"
         }
       ]
     },
@@ -637,7 +637,7 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "8775fee24a4afda560a40dcf9ddb29aa628f60fa1ea64eed2b64a5d6dd221a94"
+          "sha256": "a07ccdffd50130c156f2981ef630e01a5e509b50881c5f44c9521a75664d13bb"
         }
       ]
     },
@@ -651,7 +651,7 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "8775fee24a4afda560a40dcf9ddb29aa628f60fa1ea64eed2b64a5d6dd221a94"
+          "sha256": "a07ccdffd50130c156f2981ef630e01a5e509b50881c5f44c9521a75664d13bb"
         }
       ]
     },
@@ -665,7 +665,7 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "8775fee24a4afda560a40dcf9ddb29aa628f60fa1ea64eed2b64a5d6dd221a94"
+          "sha256": "a07ccdffd50130c156f2981ef630e01a5e509b50881c5f44c9521a75664d13bb"
         }
       ]
     },
@@ -679,7 +679,7 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "8775fee24a4afda560a40dcf9ddb29aa628f60fa1ea64eed2b64a5d6dd221a94"
+          "sha256": "a07ccdffd50130c156f2981ef630e01a5e509b50881c5f44c9521a75664d13bb"
         }
       ]
     },
@@ -693,7 +693,7 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "8775fee24a4afda560a40dcf9ddb29aa628f60fa1ea64eed2b64a5d6dd221a94"
+          "sha256": "a07ccdffd50130c156f2981ef630e01a5e509b50881c5f44c9521a75664d13bb"
         }
       ]
     },
@@ -707,7 +707,7 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "8775fee24a4afda560a40dcf9ddb29aa628f60fa1ea64eed2b64a5d6dd221a94"
+          "sha256": "a07ccdffd50130c156f2981ef630e01a5e509b50881c5f44c9521a75664d13bb"
         }
       ]
     },
@@ -739,7 +739,7 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "8775fee24a4afda560a40dcf9ddb29aa628f60fa1ea64eed2b64a5d6dd221a94"
+          "sha256": "a07ccdffd50130c156f2981ef630e01a5e509b50881c5f44c9521a75664d13bb"
         }
       ]
     },
@@ -753,7 +753,7 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "8775fee24a4afda560a40dcf9ddb29aa628f60fa1ea64eed2b64a5d6dd221a94"
+          "sha256": "a07ccdffd50130c156f2981ef630e01a5e509b50881c5f44c9521a75664d13bb"
         }
       ]
     },
@@ -947,7 +947,7 @@
       "path": "security/run_semgrep.py",
       "start_line": 202,
       "end_line": 203,
-      "source_sha256": "ca3fdef3b2d49f0a4fbae8822e3f4de5b5c9826846b763fd3a5d75fa5c7d4461",
+      "source_sha256": "ac5d024d6da73f2fa1e45d97e91c4f78b439c4d3edc94d1a9f9f503dd049f785",
       "reason": "仅由维护者或CI调用的安全检查工具：下载地址来自仓库内固定规则锁文件，归档必须通过固定SHA-256才会解压；子进程为显式指定的本地Semgrep二进制与独立argv，无shell拼接，参数不来自业务HTTP接口。版本调用的env只设置禁用联网版本检查/metrics，不使用环境值拼接命令。",
       "guards": [
         {
@@ -965,7 +965,7 @@
       "path": "security/run_semgrep.py",
       "start_line": 248,
       "end_line": 249,
-      "source_sha256": "ca3fdef3b2d49f0a4fbae8822e3f4de5b5c9826846b763fd3a5d75fa5c7d4461",
+      "source_sha256": "ac5d024d6da73f2fa1e45d97e91c4f78b439c4d3edc94d1a9f9f503dd049f785",
       "reason": "仅由维护者或CI调用的安全检查工具：下载地址来自仓库内固定规则锁文件，归档必须通过固定SHA-256才会解压；子进程为显式指定的本地Semgrep二进制与独立argv，无shell拼接，参数不来自业务HTTP接口。版本调用的env只设置禁用联网版本检查/metrics，不使用环境值拼接命令。",
       "guards": [
         {
@@ -983,7 +983,7 @@
       "path": "security/run_semgrep.py",
       "start_line": 248,
       "end_line": 248,
-      "source_sha256": "ca3fdef3b2d49f0a4fbae8822e3f4de5b5c9826846b763fd3a5d75fa5c7d4461",
+      "source_sha256": "ac5d024d6da73f2fa1e45d97e91c4f78b439c4d3edc94d1a9f9f503dd049f785",
       "reason": "仅由维护者或CI调用的安全检查工具：下载地址来自仓库内固定规则锁文件，归档必须通过固定SHA-256才会解压；子进程为显式指定的本地Semgrep二进制与独立argv，无shell拼接，参数不来自业务HTTP接口。版本调用的env只设置禁用联网版本检查/metrics，不使用环境值拼接命令。",
       "guards": [
         {
@@ -1006,7 +1006,7 @@
       "guards": [
         {
           "path": "backend/src/routes/config.ts",
-          "sha256": "b9f42612d85a51ea5d72f1572914163b6966df288557e9efd361859440e66f81"
+          "sha256": "dd97e26d1bb8744ac47f88a244086b350f201162bbdb22c21d5bf89d2970453e"
         },
         {
           "path": "backend/src/services/aicatImageEngine.ts",
@@ -1028,11 +1028,11 @@
       "guards": [
         {
           "path": "backend/src/middleware/auth.ts",
-          "sha256": "214da37e34a67f25a15ff37acfe8a19d1d37d17547e36109810a0b65cadbdeab"
+          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
         },
         {
           "path": "backend/src/routes/config.ts",
-          "sha256": "b9f42612d85a51ea5d72f1572914163b6966df288557e9efd361859440e66f81"
+          "sha256": "dd97e26d1bb8744ac47f88a244086b350f201162bbdb22c21d5bf89d2970453e"
         },
         {
           "path": "backend/src/services/aicatImageEngine.ts",
@@ -1049,7 +1049,7 @@
       "path": "security/run_semgrep.py",
       "start_line": 152,
       "end_line": 152,
-      "source_sha256": "ca3fdef3b2d49f0a4fbae8822e3f4de5b5c9826846b763fd3a5d75fa5c7d4461",
+      "source_sha256": "ac5d024d6da73f2fa1e45d97e91c4f78b439c4d3edc94d1a9f9f503dd049f785",
       "reason": "仅由维护者或CI调用的安全检查工具：下载地址来自仓库内固定规则锁文件，归档必须通过固定SHA-256才会解压；子进程为显式指定的本地Semgrep二进制与独立argv，无shell拼接，参数不来自业务HTTP接口。版本调用的env只设置禁用联网版本检查/metrics，不使用环境值拼接命令。",
       "guards": [
         {
@@ -1065,60 +1065,60 @@
     {
       "rule_id": "javascript.lang.security.audit.detect-non-literal-fs-filename",
       "path": "backend/src/services/buildInfo.ts",
-      "start_line": 53,
-      "end_line": 53,
-      "source_sha256": "8f68902d4774849b1a3634a426bd408503a908963a58d2a41704ce74ea42f283",
+      "start_line": 61,
+      "end_line": 61,
+      "source_sha256": "462e632efbe64208d2587b47b809974e46032b1f8a3f7390cc57e813ad7acf3d",
       "reason": "回退源码元数据时仅枚举固定项目 prisma/migrations 根目录下的 Dirent 目录名，name 来自文件系统目录项，不接收 HTTP 参数或上传文件名；仅读取固定 migration.sql 计算指纹，不把文件内容或路径返回给用户。正式发布使用镜像内固定 release.json，发布构建另外拒绝符号链接迁移。",
       "guards": [
         {
           "path": "backend/src/routes/updates.ts",
-          "sha256": "2007c5890de40f837e1659cc3a44a6359d68e9183e88f4647d551927e8e96d08"
+          "sha256": "8f3f3defbf38372bc0d2d943a97bd2dfb0f1bf346e5310fe0fbdaa2f0df257d9"
         },
         {
           "path": "scripts/release-metadata.cjs",
-          "sha256": "085a27c4082b6ce62d84d5c9d394246d96ee9324547798fd753db06da80221c9"
+          "sha256": "c4ab66a4847d630a4272879b6cb57f76e1a9d1c1908ce4da25baab3e8a7efb13"
         },
         {
           "path": "backend/tests/releaseMetadata.test.ts",
-          "sha256": "fba007fdd227ed158ffdb9ad281b24a6beee570c06ff28c7758b0c86a54d6001"
+          "sha256": "43d6937a114a35c680e246eaafcf445201ee3ad01af174f5428be857783a1624"
         },
         {
           "path": "backend/src/services/releaseCatalogue.ts",
-          "sha256": "f4f6c5cd68b1b327ba63ec67625a3466a48e4d00d1684d26915fa3e1e7779946"
+          "sha256": "61ac55df0faacb72610b1e92eeada45a706dd1a270dde71de8558b26ee53749e"
         },
         {
           "path": "backend/tests/releaseCatalogue.test.ts",
-          "sha256": "b1cdb41ebd525a3fc4627cf7180d1ecb0d398de61c05099e870a69b0739d6d9e"
+          "sha256": "c52b7568296beebbf0f749c039e0ecb26cc4704933b4aad05bc682218a93d55c"
         }
       ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/buildInfo.ts",
-      "start_line": 53,
-      "end_line": 53,
-      "source_sha256": "8f68902d4774849b1a3634a426bd408503a908963a58d2a41704ce74ea42f283",
+      "start_line": 61,
+      "end_line": 61,
+      "source_sha256": "462e632efbe64208d2587b47b809974e46032b1f8a3f7390cc57e813ad7acf3d",
       "reason": "回退源码元数据时仅枚举固定项目 prisma/migrations 根目录下的 Dirent 目录名，name 来自文件系统目录项，不接收 HTTP 参数或上传文件名；仅读取固定 migration.sql 计算指纹，不把文件内容或路径返回给用户。正式发布使用镜像内固定 release.json，发布构建另外拒绝符号链接迁移。",
       "guards": [
         {
           "path": "backend/src/routes/updates.ts",
-          "sha256": "2007c5890de40f837e1659cc3a44a6359d68e9183e88f4647d551927e8e96d08"
+          "sha256": "8f3f3defbf38372bc0d2d943a97bd2dfb0f1bf346e5310fe0fbdaa2f0df257d9"
         },
         {
           "path": "scripts/release-metadata.cjs",
-          "sha256": "085a27c4082b6ce62d84d5c9d394246d96ee9324547798fd753db06da80221c9"
+          "sha256": "c4ab66a4847d630a4272879b6cb57f76e1a9d1c1908ce4da25baab3e8a7efb13"
         },
         {
           "path": "backend/tests/releaseMetadata.test.ts",
-          "sha256": "fba007fdd227ed158ffdb9ad281b24a6beee570c06ff28c7758b0c86a54d6001"
+          "sha256": "43d6937a114a35c680e246eaafcf445201ee3ad01af174f5428be857783a1624"
         },
         {
           "path": "backend/src/services/releaseCatalogue.ts",
-          "sha256": "f4f6c5cd68b1b327ba63ec67625a3466a48e4d00d1684d26915fa3e1e7779946"
+          "sha256": "61ac55df0faacb72610b1e92eeada45a706dd1a270dde71de8558b26ee53749e"
         },
         {
           "path": "backend/tests/releaseCatalogue.test.ts",
-          "sha256": "b1cdb41ebd525a3fc4627cf7180d1ecb0d398de61c05099e870a69b0739d6d9e"
+          "sha256": "c52b7568296beebbf0f749c039e0ecb26cc4704933b4aad05bc682218a93d55c"
         }
       ]
     },
@@ -1143,9 +1143,9 @@
     {
       "rule_id": "python.lang.security.audit.insecure-file-permissions",
       "path": "updater/daemon.py",
-      "start_line": 854,
-      "end_line": 854,
-      "source_sha256": "b4b01c9134a04e2da3c9764fb38ae7fea46e43a97c008bb80c6eda56d47815f4",
+      "start_line": 944,
+      "end_line": 944,
+      "source_sha256": "fdadc720d61ee12cea0aae8f2b055d0e501372c92d38f2dd1dd4f3dce724ae95",
       "reason": "0o660 用于 Unix socket 而非普通文件，应用专用 GID 需要写权限才能 connect；socket 位于 root 所有且组不可写的 0750 控制目录。应用只有该目录的只读绑定，不持有 Docker socket；每个请求仍须常量时间比较独立机器令牌，帧长度/路径/方法/并发均受限。不能按普通文件建议改成允许所有人读取的 0644。",
       "guards": [
         {
@@ -1158,7 +1158,7 @@
         },
         {
           "path": "updater/test_daemon.py",
-          "sha256": "e3fd8f3e0924ab9efe4b4f4d14f4b076b23e15b22a6c77bba2fbe5fd73a5954c"
+          "sha256": "fb495ffdb3d5fed04f3d8267f5388b375cab816d54184c96ff22301b2385a7a7"
         },
         {
           "path": "updater/test_permissions.py",
@@ -1192,16 +1192,16 @@
         },
         {
           "path": "updater/test_daemon.py",
-          "sha256": "e3fd8f3e0924ab9efe4b4f4d14f4b076b23e15b22a6c77bba2fbe5fd73a5954c"
+          "sha256": "fb495ffdb3d5fed04f3d8267f5388b375cab816d54184c96ff22301b2385a7a7"
         }
       ]
     },
     {
       "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
       "path": "updater/smoke_docker.py",
-      "start_line": 89,
-      "end_line": 89,
-      "source_sha256": "70836f05299725d717629dcefb5284f1d2796a837c7b7749b4995a57c6baeb8f",
+      "start_line": 90,
+      "end_line": 90,
+      "source_sha256": "3630e769c999b06b55f17eb10cc8185288740d5d0652ee222b873a142687814d",
       "reason": "仅限一次性隔离 CI 验收的 Docker 编排。可执行文件只允许 /usr/bin/docker 或 /usr/local/bin/docker；subprocess 使用独立 argv、无 shell，调用参数来自固定源码、已校验的40位提交、随机测试项目与本次生成的路径，不接收 HTTP 命令/镜像/路径输入。环境显式隔离 Docker 配置且无 push/login；清理前验证项目、/srv 同名根目录、两个本机标签与专用卷，失败保留证据。 诊断适配器仍执行原始 argv/超时/环境，仅捕获已允许的 Node 错误名称和代码及固定步骤、命令类别；测试验证原始 stderr/stdout、参数和环境不进入日志。",
       "guards": [
         {
@@ -1214,16 +1214,16 @@
         },
         {
           "path": "updater/daemon.py",
-          "sha256": "b4b01c9134a04e2da3c9764fb38ae7fea46e43a97c008bb80c6eda56d47815f4"
+          "sha256": "fdadc720d61ee12cea0aae8f2b055d0e501372c92d38f2dd1dd4f3dce724ae95"
         }
       ]
     },
     {
       "rule_id": "python.lang.security.audit.insecure-file-permissions",
       "path": "updater/smoke_docker.py",
-      "start_line": 257,
-      "end_line": 257,
-      "source_sha256": "70836f05299725d717629dcefb5284f1d2796a837c7b7749b4995a57c6baeb8f",
+      "start_line": 259,
+      "end_line": 259,
+      "source_sha256": "3630e769c999b06b55f17eb10cc8185288740d5d0652ee222b873a142687814d",
       "reason": "这是私有临时 Unix socket 的连接权限，不是普通配置文件。socket root:1000、0660，run 目录 root:1000 0750，应用只读绑定；复用生产机器令牌鉴权并在实际 Docker 任务断言错误令牌返回401，再执行合法回退。没有宿主 TCP 端口或其他用户权限。此记录不代表真实 Docker 任务已通过。",
       "guards": [
         {
@@ -1236,16 +1236,16 @@
         },
         {
           "path": "updater/daemon.py",
-          "sha256": "b4b01c9134a04e2da3c9764fb38ae7fea46e43a97c008bb80c6eda56d47815f4"
+          "sha256": "fdadc720d61ee12cea0aae8f2b055d0e501372c92d38f2dd1dd4f3dce724ae95"
         }
       ]
     },
     {
       "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
       "path": "updater/smoke_docker.py",
-      "start_line": 123,
-      "end_line": 123,
-      "source_sha256": "70836f05299725d717629dcefb5284f1d2796a837c7b7749b4995a57c6baeb8f",
+      "start_line": 124,
+      "end_line": 124,
+      "source_sha256": "3630e769c999b06b55f17eb10cc8185288740d5d0652ee222b873a142687814d",
       "reason": "这是隔离 CI 的固定 Docker 命令封装：允许列表中的 Docker 可执行文件与独立 argv 直接交给 subprocess.run，不调用 shell，不接收业务 HTTP 命令、镜像或路径输入。参数来自固定源码、已校验提交和本次生成的项目、卷、目录及标签；环境显式隔离 registry 配置。stdout/stderr 被捕获而不直接打印，清理仅作用于验证后的本次实例。实际回退调用使用另有测试的诊断执行器，测试确保敏感参数和输出不进入日志。",
       "guards": [
         {
@@ -1258,9 +1258,27 @@
         },
         {
           "path": "updater/daemon.py",
-          "sha256": "b4b01c9134a04e2da3c9764fb38ae7fea46e43a97c008bb80c6eda56d47815f4"
+          "sha256": "fdadc720d61ee12cea0aae8f2b055d0e501372c92d38f2dd1dd4f3dce724ae95"
         }
       ]
+    },
+    {
+      "rule_id": "javascript.jsonwebtoken.security.hardcoded-jwt-secret",
+      "path": "backend/tests/applicationEdition.test.ts",
+      "start_line": 16,
+      "end_line": 16,
+      "source_sha256": "236728c5c4b979291775c678096a936cc8f26c88f198c055d5a92e9facd55efb",
+      "reason": "本文件使用明确命名为 edition-fixture-signing-secret-not-for-deployment 的合成 JWT 密钥，并在 beforeEach 中仅临时设置测试环境，afterEach 恢复；Prisma 被本文件 vi.mock 替换为内存身份 fixture。签发的 owner-user/owner-admin 令牌仅用于验证个人版拥有者、旧令牌和远程状态鉴权边界，不读取生产密钥或签发真实账号会话。",
+      "guards": []
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.unsafe-dynamic-method",
+      "path": "backend/tests/updatesRoutes.test.ts",
+      "start_line": 43,
+      "end_line": 43,
+      "source_sha256": "d6b206938d16e71114a4133e90aa7a128a40d007ddf33bada748a8d8b7690e79",
+      "reason": "method 仅来自同一条 it.each(['get', 'post'] as const) 的两个固定测试字面量，用于选择 Supertest 测试客户端的 HTTP 方法；URL 也由固定管理员版本路径与固定 /check 后缀组成。此调用不接收业务请求、用户输入或环境变量作为方法名，并通过 mock 更新器验证旧宿主只读状态与禁止操作的行为。",
+      "guards": []
     }
   ]
 }

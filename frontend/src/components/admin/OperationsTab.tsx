@@ -127,7 +127,7 @@ export function OperationsTab({ active }: { active: boolean }) {
 
   return <div className="operations-board">
     <header className="admin-page-heading operations-board-header">
-      <div><h2>运维看板</h2><p>掌握团队生成动态，查看模型用量与服务状态。</p></div>
+      <div><h2>运维看板</h2><p>掌握生成动态，查看模型用量与服务状态。</p></div>
       <button type="button" className="btn-ghost operations-refresh" onClick={() => reload()} disabled={dashboardRequest.loading || trendRequest.loading}>
         <RefreshCw size={16} className={dashboardRequest.loading || trendRequest.loading ? 'animate-spin' : ''} />刷新
       </button>

@@ -1,10 +1,11 @@
 import jwt from 'jsonwebtoken';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   secret: 'gallery-http-fixture-not-a-deployment-secret',
   db: {
     user: { findUnique: vi.fn(), findMany: vi.fn() },
+    admin: { findUnique: vi.fn() },
     generatedImage: {
       findMany: vi.fn(), groupBy: vi.fn(), count: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(),
       delete: vi.fn(), deleteMany: vi.fn(),
@@ -346,8 +347,8 @@ describe('public gallery privacy and existing group management', () => {
     expect((await dispatch('GET', `/${imageId(number)}`)).status).toBe(404);
     expect((await dispatch('PATCH', `/${imageId(number)}/favorite`)).status).toBe(404);
     const calls = mocks.db.generatedImage.findFirst.mock.calls;
-    expect(calls[0][0].where).toEqual({ id: imageId(number), status: 'completed', isPublic: true, createdAt: { gte: galleryWindowStart() } });
-    expect(calls[1][0].where).toEqual({ id: imageId(number), status: 'completed', isPublic: true });
+    expect(calls[0][0].where).toEqual({ id: imageId(number), status: 'completed', isPublic: true, lifecycle: { not: 'discarded' }, createdAt: { gte: galleryWindowStart() } });
+    expect(calls[1][0].where).toEqual({ id: imageId(number), status: 'completed', isPublic: true, lifecycle: { not: 'discarded' } });
     expect(mocks.db.galleryFavorite.findUnique).not.toHaveBeenCalled();
     expect(mocks.db.galleryFavorite.create).not.toHaveBeenCalled();
     expect(mocks.db.galleryFavorite.delete).not.toHaveBeenCalled();
@@ -468,5 +469,51 @@ describe('automatic gallery user folders', () => {
     expect((await dispatch('GET', '/?ownerId=invalid')).status).toBe(400);
     expect((await dispatch('GET', '/groups?ownerId=invalid')).status).toBe(400);
     expect(mocks.db.generatedImage.groupBy).not.toHaveBeenCalled();
+  });
+});
+
+
+afterEach(() => vi.unstubAllEnvs());
+describe('personal gallery ownership', () => {
+  beforeEach(() => {
+    vi.stubEnv('APP_EDITION', 'personal');
+    vi.stubEnv('ADMIN_USERNAME', 'Owner');
+    users[0].password = 'verified-owner-fixture-hash';
+    mocks.db.admin.findUnique.mockResolvedValue({ id: 'owner-admin', password: users[0].password });
+    images.push(image(10, { userId: otherId, isPublic: true }));
+    groups.push({ id: privateGroupId, userId: ownerId, name: 'Personal group', coverImageId: imageId(11), createdAt: new Date(), updatedAt: new Date() });
+    images.push(image(11, { galleryGroupId: privateGroupId }));
+  });
+
+  it('lists private personal images and never includes other users public images', async () => {
+    const response = await dispatch('GET', '/');
+    expect(response.status).toBe(200);
+    expect(response.body.items.map((row: Row) => row.id)).toEqual(expect.arrayContaining([imageId(1), imageId(5)]));
+    expect(response.body.items.every((row: Row) => row.userId === ownerId)).toBe(true);
+    expect(JSON.stringify(response.body)).not.toContain(imageId(10));
+    expect(response.body.items[0].imageUrl).toContain('access_token=');
+  });
+
+  it('applies the same private owner scope to folders and groups and cannot be overridden by ownerId', async () => {
+    const folders = await dispatch('GET', '/folders');
+    expect(folders.status).toBe(200);
+    expect(folders.body.folders.map((row: Row) => row.ownerId)).toEqual([ownerId]);
+    const result = await dispatch('GET', '/groups');
+    expect(result.body.map((row: Row) => row.id)).toEqual([privateGroupId]);
+    for (const path of ['/', '/folders', '/groups']) {
+      const result = await dispatch('GET', `${path}?ownerId=${otherId}`);
+      expect(result.status).toBe(200);
+      const entries = Array.isArray(result.body) ? result.body : result.body.items || result.body.folders;
+      expect(entries).toEqual([]);
+    }
+  });
+
+  it('allows own private detail and favorite while rejecting foreign and discarded images', async () => {
+    expect((await dispatch('GET', `/${imageId(1)}`)).status).toBe(200);
+    expect((await dispatch('PATCH', `/${imageId(1)}/favorite`)).status).toBe(200);
+    for (const id of [imageId(3), imageId(10), imageId(6)]) {
+      expect((await dispatch('GET', `/${id}`)).status).toBe(404);
+      expect((await dispatch('PATCH', `/${id}/favorite`)).status).toBe(404);
+    }
   });
 });
