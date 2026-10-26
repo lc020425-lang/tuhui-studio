@@ -7,6 +7,7 @@ import copy
 import os
 from pathlib import Path
 import stat
+import shlex
 
 
 class SecurityError(ValueError):
@@ -116,6 +117,30 @@ def mounts_match(service, container, snapshot, required):
     check(set(required).issubset(targets), "PERSISTENT_STORAGE_NOT_DECLARED")
 
 
+def seal_command(service, key, actual, service_name):
+    """Compose null/absent inherits; empty explicitly clears; strings are argv.
+
+    The sealed file always contains the observed argv, so no future Compose
+    string parser or image-default change can alter what was validated here.
+    """
+    try:
+        check(actual is None or isinstance(actual, list) and all(isinstance(item, str) for item in actual), "INVALID_RUNNING_COMMAND")
+        observed = [] if actual is None else actual
+        declared = service.get(key)
+        if declared is not None:
+            if isinstance(declared, str):
+                try:
+                    declared = shlex.split(declared, posix=True)
+                except ValueError as error:
+                    raise SecurityError("COMPOSE_COMMAND_CHANGED") from error
+            check(isinstance(declared, list) and all(isinstance(item, str) for item in declared) and declared == observed, "COMPOSE_COMMAND_CHANGED")
+        service[key] = copy.deepcopy(observed)
+    except SecurityError as error:
+        # Only fixed field/service names, never command arguments or secrets.
+        error.service, error.field = service_name, key
+        raise
+
+
 def validate_snapshot(snapshot, containers, project_name, project_directory):
     """Validate fully rendered Compose JSON against the actual running instance.
 
@@ -147,8 +172,7 @@ def validate_snapshot(snapshot, containers, project_name, project_directory):
         check(not any(service.get(key) for key in HOST_FEATURES), "UNSUPPORTED_HOST_FEATURE")
         check(not container.get("HostConfig", {}).get("Privileged"), "UNSUPPORTED_HOST_FEATURE")
         for key, actual_key in (("command", "Cmd"), ("entrypoint", "Entrypoint")):
-            if key in service:
-                check(service[key] == container.get("Config", {}).get(actual_key), "COMPOSE_COMMAND_CHANGED")
+            seal_command(service, key, container.get("Config", {}).get(actual_key), name)
         if "user" in service:
             check(service["user"] == container.get("Config", {}).get("User"), "COMPOSE_USER_CHANGED")
         declared = service.get("environment") or {}

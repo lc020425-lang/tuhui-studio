@@ -22,6 +22,7 @@ import threading
 from daemon import (BUILD_SCRIPT, Controller, Docker, Journal, UnixServer,
                     UpdateError, atomic_json, configuration, encoded, handler,
                     require)
+from security import SecurityError
 
 
 PROJECT_PATTERN = re.compile(r"^tuhui-updater-smoke-[a-f0-9]{12}$")
@@ -242,6 +243,14 @@ def copy_json(value):
     return json.loads(encoded(value))
 
 
+def write_report(path, result):
+    # Only the assertion report is readable by the non-root artifact uploader.
+    # Private fixtures/configuration/backups retain the process umask of 0077.
+    path = Path(path)
+    path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    path.chmod(0o644)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", required=True)
@@ -262,6 +271,10 @@ def main():
     except Exception as error:
         result["errorCode"] = error.code if isinstance(error, UpdateError) else "SMOKE_RUNTIME_FAILURE"
         print(result["errorCode"], file=sys.stderr, flush=True)
+        cause = error.__cause__
+        if isinstance(cause, SecurityError) and getattr(cause, "service", None) in ("app", "worker", "migrate", "postgres", "redis") and getattr(cause, "field", None) in ("command", "entrypoint"):
+            result["configurationMismatch"] = {"service": cause.service, "field": cause.field}
+            print("Configuration mismatch: " + cause.service + "/" + cause.field, file=sys.stderr, flush=True)
         if fixture and fixture.controller:
             operation = fixture.controller.state.get("operation", {}) if fixture.controller.state else {}
             if operation.get("phase"):
@@ -274,7 +287,7 @@ def main():
             except Exception:
                 result.update(status="failed", cleanupError="SMOKE_CLEANUP_FAILED")
         # This artifact contains only assertions and fixed safe error codes.
-        Path(args.report).write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        write_report(args.report, result)
     raise SystemExit(0 if result["status"] == "passed" else 1)
 
 

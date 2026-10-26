@@ -1,5 +1,7 @@
 """Fixture/cleanup guards only; the workflow separately runs real Docker smoke."""
 from pathlib import Path
+import stat
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -70,6 +72,17 @@ class SmokeBoundaryTests(unittest.TestCase):
         self.assertIn("status:'completed'", smoke.SETUP_SCRIPT)
         self.assertIn("decryptApiKey", smoke.VERIFY_SCRIPT)
         self.assertIn("socketPath:process.env.UPDATE_SOCKET_PATH", smoke.UNIX_REQUEST_SCRIPT)
+
+    def test_safe_report_is_readable_without_changing_private_fixture_permissions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            private = Path(directory) / "private.env"
+            private.write_text("synthetic private fixture")
+            private.chmod(0o600)
+            report = Path(directory) / "report.json"
+            smoke.write_report(report, {"status": "passed", "machineAuthorization": True})
+            self.assertEqual(stat.S_IMODE(report.stat().st_mode), 0o644)
+            self.assertEqual(stat.S_IMODE(private.stat().st_mode), 0o600)
+            self.assertNotIn("private fixture", report.read_text())
 
 
 if __name__ == "__main__":

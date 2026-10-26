@@ -1150,7 +1150,7 @@
       "guards": [
         {
           "path": "updater/security.py",
-          "sha256": "03051376f2a573403e3f5ee077c623873a3ef8bdd097e2dfb627877dc1afa477"
+          "sha256": "11803d660aabff3211137f8c852d655f0d5eb71074bdc6eb62889b41ed8a8495"
         },
         {
           "path": "updater/install.py",
@@ -1162,7 +1162,7 @@
         },
         {
           "path": "updater/test_permissions.py",
-          "sha256": "5d33458d7a02a236b6e594e215535c2edcd947dcf47d1e675adba11428549315"
+          "sha256": "b94160392c9dd2f5b81433301ebf211b85b1c8dda8fff36157a1169353a5bd9a"
         },
         {
           "path": "compose.updater.yaml",
@@ -1184,11 +1184,11 @@
       "guards": [
         {
           "path": "updater/security.py",
-          "sha256": "03051376f2a573403e3f5ee077c623873a3ef8bdd097e2dfb627877dc1afa477"
+          "sha256": "11803d660aabff3211137f8c852d655f0d5eb71074bdc6eb62889b41ed8a8495"
         },
         {
           "path": "updater/test_permissions.py",
-          "sha256": "5d33458d7a02a236b6e594e215535c2edcd947dcf47d1e675adba11428549315"
+          "sha256": "b94160392c9dd2f5b81433301ebf211b85b1c8dda8fff36157a1169353a5bd9a"
         },
         {
           "path": "updater/test_daemon.py",
@@ -1199,9 +1199,9 @@
     {
       "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
       "path": "updater/smoke_docker.py",
-      "start_line": 67,
-      "end_line": 67,
-      "source_sha256": "a2abc814baca20677ad66d3d9b3d0108f938677c7d74717abc239bde85cbdea0",
+      "start_line": 68,
+      "end_line": 68,
+      "source_sha256": "af181913c39e2a8e7585d75777448895e130b1b6916a9784ed3a20d23edb52b1",
       "reason": "仅限一次性隔离 CI 验收的 Docker 编排。可执行文件只允许 /usr/bin/docker 或 /usr/local/bin/docker；subprocess 使用独立 argv、无 shell，调用参数来自固定源码、已校验的40位提交、随机测试项目与本次生成的路径，不接收 HTTP 命令/镜像/路径输入。环境显式隔离 Docker 配置且无 push/login；清理前验证项目、/srv 同名根目录、两个本机标签与专用卷，失败保留证据。",
       "guards": [
         {
@@ -1210,7 +1210,7 @@
         },
         {
           "path": "updater/test_smoke_docker.py",
-          "sha256": "f3f8dbdb12f12a1d2e54cf1eed991ae0b5f06a5f99afb66cbbcb014a853339f2"
+          "sha256": "7b5854ec18cb8e79d6de4dd28519323315f658cdf482d5f12d1fff8522dab259"
         },
         {
           "path": "updater/daemon.py",
@@ -1221,9 +1221,9 @@
     {
       "rule_id": "python.lang.security.audit.insecure-file-permissions",
       "path": "updater/smoke_docker.py",
-      "start_line": 187,
-      "end_line": 187,
-      "source_sha256": "a2abc814baca20677ad66d3d9b3d0108f938677c7d74717abc239bde85cbdea0",
+      "start_line": 188,
+      "end_line": 188,
+      "source_sha256": "af181913c39e2a8e7585d75777448895e130b1b6916a9784ed3a20d23edb52b1",
       "reason": "这是私有临时 Unix socket 的连接权限，不是普通配置文件。socket root:1000、0660，run 目录 root:1000 0750，应用只读绑定；复用生产机器令牌鉴权并在实际 Docker 任务断言错误令牌返回401，再执行合法回退。没有宿主 TCP 端口或其他用户权限。此记录不代表真实 Docker 任务已通过。",
       "guards": [
         {
@@ -1232,7 +1232,7 @@
         },
         {
           "path": "updater/test_smoke_docker.py",
-          "sha256": "f3f8dbdb12f12a1d2e54cf1eed991ae0b5f06a5f99afb66cbbcb014a853339f2"
+          "sha256": "7b5854ec18cb8e79d6de4dd28519323315f658cdf482d5f12d1fff8522dab259"
         },
         {
           "path": "updater/daemon.py",

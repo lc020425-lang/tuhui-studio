@@ -99,7 +99,51 @@ class SealedComposeTests(unittest.TestCase):
         for name in s.SERVICES:
             expected = self.containers["app"]["Image"] if name == "migrate" else self.containers[name]["Image"]
             self.assertEqual(value["services"][name]["image"], expected)
+            self.assertEqual(value["services"][name]["command"], self.containers[name]["Config"]["Cmd"])
+            self.assertEqual(value["services"][name]["entrypoint"], self.containers[name]["Config"]["Entrypoint"])
         self.assertEqual(self.snapshot["services"]["app"]["image"], "original:tag")
+
+    def test_compose_null_command_and_entrypoint_inherit_and_pin_observed_argv(self):
+        for service in self.snapshot["services"].values():
+            service.update(command=None, entrypoint=None)
+        value = self.validate()
+        for name in s.SERVICES:
+            self.assertEqual(value["services"][name]["command"], self.containers[name]["Config"]["Cmd"])
+            self.assertEqual(value["services"][name]["entrypoint"], self.containers[name]["Config"]["Entrypoint"])
+
+    def test_compose_quoted_string_equivalent_to_observed_argv_is_sealed_as_array(self):
+        service = self.snapshot["services"]["worker"]
+        service["command"] = "node 'dist/worker.js'"
+        self.containers["worker"]["Config"]["Cmd"] = ["node", "dist/worker.js"]
+        value = self.validate()
+        self.assertEqual(value["services"]["worker"]["command"], ["node", "dist/worker.js"])
+
+    def test_explicit_empty_cannot_erase_nonempty_running_command(self):
+        for declared in ([], ""):
+            self.snapshot["services"]["app"]["command"] = declared
+            with self.assertRaisesRegex(s.SecurityError, "COMPOSE_COMMAND_CHANGED"):
+                self.validate()
+
+    def test_empty_command_matches_null_or_empty_observed_cmd(self):
+        self.snapshot["services"]["app"]["command"] = []
+        self.snapshot["services"]["app"]["entrypoint"] = ""
+        self.containers["app"]["Config"].update(Cmd=None, Entrypoint=[])
+        value = self.validate()
+        self.assertEqual(value["services"]["app"]["command"], [])
+        self.assertEqual(value["services"]["app"]["entrypoint"], [])
+
+    def test_command_mismatch_diagnostic_has_only_service_and_field(self):
+        self.snapshot["services"]["redis"]["command"] = ["wrong-command-with-private-value"]
+        with self.assertRaisesRegex(s.SecurityError, "COMPOSE_COMMAND_CHANGED") as raised:
+            self.validate()
+        self.assertEqual((raised.exception.service, raised.exception.field), ("redis", "command"))
+        self.assertNotIn("private-value", str(raised.exception))
+
+    def test_sealed_inherited_commands_cannot_drift_on_later_validation(self):
+        value = self.validate()
+        self.containers["worker"]["Config"]["Cmd"] = ["sh", "-c", "changed"]
+        with self.assertRaisesRegex(s.SecurityError, "COMPOSE_COMMAND_CHANGED"):
+            s.validate_snapshot(value, self.containers, "drawing-existing", "/safe/project")
 
     def test_different_project_or_extra_service_refuses(self):
         self.snapshot["name"] = "another-project"
