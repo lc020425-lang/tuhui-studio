@@ -4,11 +4,13 @@ import {
   GenerateResult,
   ModelCapabilities,
   ProviderCredentials,
+  GeminiContentPart,
 } from './types';
 import { modelListEndpoint, requestAvailableModels } from './modelDiscovery';
 import { fetchThroughProxy, ProviderFetch } from './proxyFetch';
 import { imageStylePrefix } from './imageStyles';
 import { buildProductFirstImagePrompt } from './productImagePrompt';
+import { finalImagePartIndex, partInlineImage } from '../imageChatHistory';
 
 const DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/';
 const GEMINI_MAX_SOURCE_BYTES = 20 * 1024 * 1024;
@@ -30,11 +32,6 @@ interface ImagenResponse {
   error?: { message?: string };
 }
 
-interface GeminiContentPart {
-  text?: string;
-  inlineData?: { mimeType: string; data: string };
-}
-
 interface GeminiContentResponse {
   candidates?: Array<{ content?: { parts?: GeminiContentPart[] } }>;
   error?: { message?: string };
@@ -48,12 +45,14 @@ interface GeminiSourceImage {
 const GEMINI_IMAGE_CAPABILITIES: ModelCapabilities = Object.freeze({
   textToImage: true,
   imageToImage: true,
+  maskEditing: false,
   strength: false,
 });
 
 const IMAGEN_CAPABILITIES: ModelCapabilities = Object.freeze({
   textToImage: true,
   imageToImage: false,
+  maskEditing: false,
   strength: false,
 });
 
@@ -64,10 +63,21 @@ function buildPrompt(opts: GenerateOptions): string {
   return opts.sourceImage ? buildProductFirstImagePrompt(prompt) : prompt;
 }
 
-function aspectRatio(width = 1024, height = 1024): '1:1' | '16:9' | '9:16' {
-  if (width > height) return '16:9';
-  if (height > width) return '9:16';
-  return '1:1';
+function aspectRatio(width = 1024, height = 1024): '1:1' | '4:3' | '3:4' | '16:9' | '9:16' {
+  const target = width / height;
+  const options = [['1:1', 1], ['4:3', 4 / 3], ['3:4', 3 / 4], ['16:9', 16 / 9], ['9:16', 9 / 16]] as const;
+  return options.reduce((best, item) => Math.abs(target - item[1]) < Math.abs(target - best[1]) ? item : best)[0];
+}
+
+/** Resolution is supported by Gemini 3 image models and the relay's Nano Banana aliases. */
+export function geminiImageConfig(options: GenerateOptions): { aspectRatio: string; imageSize?: string } {
+  const model = options.model.toLowerCase();
+  const sized = (/^gemini-3[.-]/.test(model) || model.includes('nano-banana')) && !model.includes('lite');
+  const edge = Math.max(options.width ?? 1024, options.height ?? 1024);
+  return {
+    aspectRatio: options.aspectRatio || aspectRatio(options.width, options.height),
+    ...(sized ? { imageSize: options.imageSize || (edge > 2048 ? '4K' : edge > 1024 ? '2K' : '1K') } : {}),
+  };
 }
 
 function normalizeModel(name: string): string {
@@ -82,7 +92,7 @@ function isImagenGenerationModel(model: string): boolean {
   return /^imagen-[a-z0-9.-]+-generate-\d+$/.test(model);
 }
 
-function isGeminiImageGenerationModel(model: string): boolean {
+export function isGeminiImageGenerationModel(model: string): boolean {
   const normalized = normalizeModel(model);
   return normalized.startsWith('gemini-') && (
     normalized.includes('-image')
@@ -133,6 +143,8 @@ async function fetchGemini(
   credentials: ProviderCredentials,
   body: unknown,
 ): Promise<globalThis.Response> {
+  const configuredTimeout = Number(process.env.IMAGE_REQUEST_TIMEOUT_SECONDS);
+  const timeoutSeconds = Number.isFinite(configuredTimeout) && configuredTimeout >= 30 && configuredTimeout <= 3600 ? configuredTimeout : 600;
   try {
     return await geminiRequest(credentials)(endpoint, {
       method: 'POST',
@@ -141,7 +153,7 @@ async function fetchGemini(
         'x-goog-api-key': credentials.apiKey,
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(120_000),
+      signal: AbortSignal.timeout(timeoutSeconds * 1_000),
     });
   } catch (error) {
     if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name)) {
@@ -165,10 +177,10 @@ async function generateWithContent(
   ];
 
   const response = await fetchGemini(endpoint, credentials, {
-    contents: [{ parts }],
+    contents: opts.geminiContents ?? [{ role: 'user', parts }],
     generationConfig: {
       responseModalities: ['TEXT', 'IMAGE'],
-      imageConfig: { aspectRatio: aspectRatio(opts.width, opts.height) },
+      imageConfig: geminiImageConfig(opts),
       ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
     },
   });
@@ -179,10 +191,11 @@ async function generateWithContent(
   }
 
   const responseParts = payload.candidates?.[0]?.content?.parts ?? [];
-  const imagePart = responseParts.find(part => part.inlineData?.data);
-  if (!imagePart?.inlineData) throw new Error('Gemini returned no image data');
+  const finalIndex = finalImagePartIndex(responseParts);
+  const image = finalIndex < 0 ? null : partInlineImage(responseParts[finalIndex]);
+  if (!image) throw new Error('Gemini returned no image data');
 
-  const { mimeType, data } = imagePart.inlineData;
+  const { mimeType, data } = image;
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(mimeType)) {
     throw new Error(`Gemini returned an unsupported image type: ${mimeType}`);
   }
@@ -191,6 +204,7 @@ async function generateWithContent(
     imageUrl: `data:${mimeType};base64,${data}`,
     mimeType,
     duration: Date.now() - startedAt,
+    modelParts: responseParts,
   };
 }
 

@@ -19,7 +19,8 @@ NODE
 kill -TERM "$pid"
 for ((i=0; i<140; i++)); do
   if ! kill -0 "$pid" 2>/dev/null; then
-    echo 'Backend stopped; maintenance marker retained until explicit recovery'
+    "$NODE_BIN" "$ROOT/scripts/maintenance.cjs" off --offline
+    echo 'Backend stopped; maintenance lock cleared'
     exit 0
   fi
   sleep 0.5

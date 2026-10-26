@@ -35,18 +35,21 @@ interface OpenAIImageResponseItem {
 const DALL_E_2_CAPABILITIES: ModelCapabilities = Object.freeze({
   textToImage: true,
   imageToImage: true,
+  maskEditing: true,
   strength: false,
 });
 
 const DALL_E_3_CAPABILITIES: ModelCapabilities = Object.freeze({
   textToImage: true,
   imageToImage: false,
+  maskEditing: false,
   strength: false,
 });
 
 const GPT_IMAGE_CAPABILITIES: ModelCapabilities = Object.freeze({
   textToImage: true,
   imageToImage: true,
+  maskEditing: true,
   strength: false,
 });
 

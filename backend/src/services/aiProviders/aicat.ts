@@ -11,6 +11,7 @@ const MODELS = ['nana-banana-2', 'gpt-image-2'];
 const IMAGE_CAPABILITIES: ModelCapabilities = {
   textToImage: true,
   imageToImage: true,
+  maskEditing: false,
   strength: false,
 };
 

@@ -17,6 +17,7 @@ const DOUBAO_MAX_SOURCE_BYTES = 20 * 1024 * 1024;
 const DOUBAO_IMAGE_CAPABILITIES: ModelCapabilities = Object.freeze({
   textToImage: true,
   imageToImage: true,
+  maskEditing: false,
   strength: false,
 });
 

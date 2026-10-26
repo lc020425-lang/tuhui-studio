@@ -40,7 +40,7 @@ export const Dialog = React.memo(({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-4"
+        className="dialog-overlay"
         onClick={onClose}
       >
         <motion.div
@@ -51,19 +51,20 @@ export const Dialog = React.memo(({
           initial={{ opacity: 0, scale: 0.96 }}
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, scale: 0.96 }}
-          className={`theme-dialog w-full ${sizeClasses[size]} border bg-surface-card shadow-2xl`}
+          className={`dialog w-full ${sizeClasses[size]}`}
+          tabIndex={-1}
           onClick={e => e.stopPropagation()}
         >
           {title && (
-            <div className="flex items-center justify-between border-b px-5 py-4">
-              <h3 className="text-base font-semibold">{title}</h3>
-              <button onClick={onClose} className="btn-ghost p-1.5" aria-label="关闭">
+            <div className="dialog-header">
+              <h3 className="dialog-title">{title}</h3>
+              <button type="button" onClick={onClose} className="icon-btn" aria-label="关闭">
                 <X size={18} />
               </button>
             </div>
           )}
-          <div className="overflow-auto">{children}</div>
-          {footer && <div className="border-t px-5 py-4">{footer}</div>}
+          <div className="dialog-body">{children}</div>
+          {footer && <div className="dialog-footer">{footer}</div>}
         </motion.div>
       </motion.div>
     </AnimatePresence>

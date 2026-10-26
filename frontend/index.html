@@ -2,35 +2,16 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/brand/favicon-16.png" />
+    <link rel="shortcut icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <script>
-      (() => {
-        const root = document.documentElement;
-        const themes = ['amber', 'teal', 'rose', 'indigo'];
-        let theme = 'teal';
-        let mode = 'light';
-
-        try {
-          const stored = JSON.parse(localStorage.getItem('ai-draw-theme') || '{}').state || {};
-          if (themes.includes(stored.theme)) theme = stored.theme;
-          if (stored.mode === 'light' || stored.mode === 'dark') mode = stored.mode;
-        } catch {
-          // Keep the defaults when storage is unavailable or malformed.
-        }
-
-        root.dataset.theme = theme;
-        root.dataset.colorMode = mode;
-        root.style.colorScheme = mode;
-        root.style.backgroundColor = mode === 'dark'
-          ? ({ amber: '#111512', teal: '#11161b', rose: '#171315', indigo: '#14151a' })[theme]
-          : '#ffffff';
-      })();
-    </script>
-    <title>AI 绘图平台</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet" />
+    <title>图绘 TUHUI</title>
+    <meta name="description" content="图绘 TUHUI：从 SKU 到合规成品图的电商产品图创作工作台。" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f2f4f7" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#090b0f" />
   </head>
   <body>
     <div id="root"></div>

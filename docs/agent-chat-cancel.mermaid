@@ -1,0 +1,14 @@
+sequenceDiagram
+participant User
+participant API_A
+participant DB
+participant Redis
+participant API_B
+participant Model
+User->>API_A: cancel owned message
+API_A->>DB: conditional cancellation write
+API_A->>Redis: publish notice
+Redis-->>API_B: message cancellation
+API_B->>Model: AbortSignal
+Note over API_B,DB: periodic DB check repairs missed notification
+Note over API_A,User: Redis failure returns 503 with durable marker retained

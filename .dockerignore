@@ -28,28 +28,10 @@ desktop
 *.7z
 *.exe
 
-# Never send local data, credentials, fixtures, or worktrees to the builder
-.local
-.worktrees
-**/.npmrc
-**/*.db
-**/*.db-*
-**/*.sqlite
-**/*.sqlite3
-**/*.sqlite-*
-**/*.pem
-**/*.key
-**/*.p12
-**/*.pfx
-**/id_rsa*
-**/id_ed25519*
+**/.aiproject
+**/dist-*
+backups
+logs
+*.tar.gz
 
-# Private release installation material is never sent to image builds
-**/*.env
-deploy/**/secrets
-deploy/private
-deploy/data
-deploy/control
-
-# Include .sqlite3 WAL/SHM/journal sidecars as well
-**/*.sqlite3-*
+backend/chat-attachments

@@ -11,6 +11,7 @@ function response() {
   res.setHeader = vi.fn();
   res.status = vi.fn(() => res);
   res.json = vi.fn();
+  res.end = vi.fn(() => res);
   return res;
 }
 describe('maintenance admission and conservative drain', () => {
@@ -18,7 +19,7 @@ describe('maintenance admission and conservative drain', () => {
   it('blocks submissions and side-effecting video reads, keeps pure status queries', async () => {
     const m = await fresh();
     m.beginMaintenance();
-    for (const [method, path] of [['POST', '/api/generate'], ['GET', '/api/videos'], ['POST', '/api/agent/ecommerce']]) {
+    for (const [method, path] of [['POST', '/api/generate'], ['GET', '/api/videos'], ['POST', '/api/open-webui/tools/generate']]) {
       const res = response(); const next = vi.fn();
       m.maintenanceGate({ method, path } as any, res, next);
       expect(res.status).toHaveBeenCalledWith(503);
@@ -56,40 +57,29 @@ describe('maintenance admission and conservative drain', () => {
     await expect(m.trackMaintenanceWork(async () => { throw new Error('test'); })).rejects.toThrow('test');
     expect(m.maintenanceStatus().jobs).toBe(0);
   });
-
-  it('reconciles a disconnected handler only after its tracked promise settles', async () => {
-    vi.useFakeTimers(); const m=await fresh(); const res=response();
-    m.maintenanceGate({method:'POST',path:'/api/work'} as any,res,vi.fn());
-    let finish!:()=>void;
-    const work=m.trackMaintenanceHandler(res,()=>new Promise<void>(resolve=>{finish=resolve;}));
+  it('recovers uncertainty when the disconnected handler later ends its response', async () => {
+    vi.useFakeTimers();
+    const m = await fresh(); const res = response();
+    m.maintenanceGate({ method: 'POST', path: '/api/prompt/generate' } as any, res, vi.fn());
     res.emit('close'); m.beginMaintenance();
-    await vi.advanceTimersByTimeAsync(6000);
-    expect(m.maintenanceStatus()).toMatchObject({uncertain:true,drained:false,jobs:1});
-    finish(); await work; await vi.advanceTimersByTimeAsync(5000);
-    expect(m.maintenanceStatus()).toMatchObject({uncertain:false,drained:true,jobs:0});
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(m.maintenanceStatus().drained).toBe(false);
+    res.end();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(m.maintenanceStatus()).toMatchObject({ uncertain: false, drained: true });
   });
-  it('does not let one finished handler clear another disconnected request', async () => {
-    vi.useFakeTimers(); const m=await fresh(); const one=response(),two=response();
-    for(const res of [one,two])m.maintenanceGate({method:'POST',path:'/api/work'} as any,res,vi.fn());
-    let finish!:()=>void; const work=m.trackMaintenanceHandler(one,()=>new Promise<void>(resolve=>{finish=resolve;}));
-    one.emit('close');two.emit('close');m.beginMaintenance();finish();await work;await vi.advanceTimersByTimeAsync(6000);
-    expect(m.maintenanceStatus()).toMatchObject({uncertain:true,drained:false});
-  });
-  it('keeps an auxiliary authentication completion uncertain until final request work is known', async () => {
-    vi.useFakeTimers();const m=await fresh();const res=response();
-    m.maintenanceGate({method:'POST',path:'/api/work'} as any,res,vi.fn());
-    await m.trackMaintenanceHandler(res,async()=>undefined,false);res.emit('close');m.beginMaintenance();
-    await vi.advanceTimersByTimeAsync(6000);expect(m.maintenanceStatus().uncertain).toBe(true);
-    m.confirmMaintenanceResponseComplete(res);await vi.advanceTimersByTimeAsync(5000);
-    expect(m.maintenanceStatus()).toMatchObject({uncertain:false,drained:true});
-  });
-  it('does not count allowed status polling as new work during drain', async () => {
-    vi.useFakeTimers();const m=await fresh();const res=response();m.beginMaintenance();
-    for(let n=0;n<6;n++){
-      m.maintenanceGate({method:'GET',path:'/api/runtime-status'} as any,res,vi.fn());
-      await m.trackMaintenanceHandler(res,async()=>undefined);
-      await vi.advanceTimersByTimeAsync(1000);
+  it('does not clear other disconnected handlers when just one has completed', async () => {
+    vi.useFakeTimers();
+    const m = await fresh(); const a = response(); const b = response();
+    for (const res of [a, b]) {
+      m.maintenanceGate({ method: 'POST', path: '/api/prompt/generate' } as any, res, vi.fn());
+      res.emit('close');
     }
-    expect(m.maintenanceStatus()).toMatchObject({drained:true,jobs:0});
+    m.beginMaintenance(); a.end();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(m.maintenanceStatus()).toMatchObject({ uncertain: true, drained: false });
+    b.end();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(m.maintenanceStatus().drained).toBe(true);
   });
 });

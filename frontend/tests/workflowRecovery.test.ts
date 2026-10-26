@@ -19,6 +19,13 @@ describe('persisted generation recovery', () => {
     expect(restored.results[0].status).toBe('pending');
     expect(restored.results[0].error).toContain('避免重复生成');
   });
+  it('keeps a placeholder idempotency key across persistence and reload', () => {
+    const keyed = { ...task, status: 'generating' as const, results: [{ id: 'pending-reload', imageUrl: '', status: 'pending' as const, idempotencyKey: 'persisted-key' }] };
+    const persisted = useGenerateStore.persist.getOptions().partialize!({ ...state, tasks: [keyed], activeTaskId: task.id });
+    const restored = useGenerateStore.persist.getOptions().merge!(persisted, state);
+    expect(restored.results[0].idempotencyKey).toBe('persisted-key');
+    expect(restored.results[0].error).toContain('幂等键');
+  });
   it('persists a returned server id before completion and derives final state', () => {
     const id = useGenerateStore.getState().createTask();
     useGenerateStore.getState().setTaskResults(id, [{ id: 'pending-1', imageUrl: '', status: 'pending' }]);
@@ -27,5 +34,13 @@ describe('persisted generation recovery', () => {
     expect(useGenerateStore.getState().isGenerating).toBe(true);
     useGenerateStore.getState().updateTaskResult(id, 'server-id', { status: 'completed', imageUrl: '/test.png' });
     expect(useGenerateStore.getState().isGenerating).toBe(false);
+  });
+  it('keeps previews in memory only without dropping the pending task', () => {
+    const persisted = useGenerateStore.persist.getOptions().partialize!({
+      ...state, tasks: [{ ...task, results: [{ id: 'saving-task', status: 'pending', imageUrl: '', previewImageUrl: 'data:image/png;base64,AA==' }] }],
+    });
+    expect(persisted.tasks[0].results).toHaveLength(1);
+    expect(persisted.tasks[0].results[0]).not.toHaveProperty('previewImageUrl');
+    expect(JSON.stringify(persisted)).not.toContain('base64');
   });
 });

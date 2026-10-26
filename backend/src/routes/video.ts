@@ -36,6 +36,9 @@ import {
   videoProviderClientStatus,
 } from '../services/videoProviderError';
 import { reserveGenerationSlot } from '../services/generationQuota';
+import { failVideoGeneration } from '../services/videoGenerationLifecycle';
+import { isLogicalProvider } from '../services/logicalProvider';
+import { isPreWorkNetworkError } from '../utils/networkErrors';
 
 export const videoRouter = Router();
 
@@ -47,8 +50,40 @@ const VIDEO_SIZES = new Set([
   '1024x768',
   '768x1024',
 ]);
-const isConfiguredProviderIdentifier = (value: string) => isSupportedProvider(value) || isCustomProviderName(value);
+const isConfiguredProviderIdentifier = (value: string) => isSupportedProvider(value) || isCustomProviderName(value) || isLogicalProvider(value);
 const activeVideoPolls = new Map<string, Promise<GeneratedVideo>>();
+
+interface VideoRoute {
+  provider: string;
+  model: string;
+  logical: boolean;
+}
+
+/** A 推荐模型 expands to its bindings that support the requested mode, in failover order. */
+async function videoRoutes(provider: string, model: string, mode: VideoMode): Promise<VideoRoute[]> {
+  if (!isLogicalProvider(provider)) return [{ provider, model, logical: false }];
+  const { resolveLogicalCandidates } = await import('../services/modelRouting');
+  const candidates = await resolveLogicalCandidates('video', model, flags => (
+    mode === 'text' ? flags.textToVideo === true : mode === 'image' ? flags.imageToVideo === true : flags.keyframes === true
+  ));
+  if (!candidates.length) throw new HttpError(400, `视频模型 ${model} 当前没有支持该模式的可用渠道`);
+  return candidates.map(candidate => ({ provider: candidate.provider, model: candidate.upstreamModel, logical: true }));
+}
+
+/** First route whose channel configuration loads; configuration errors skip to the next binding. */
+async function firstLoadableVideoRoute(routes: VideoRoute[], start: number, mode: VideoMode) {
+  let lastError: unknown;
+  for (let index = start; index < routes.length; index += 1) {
+    try {
+      return { index, route: routes[index], configured: await loadVideoProvider(routes[index].provider, routes[index].model, mode) };
+    } catch (error) {
+      if (!(error instanceof HttpError) || !routes[index].logical) throw error;
+      lastError = error;
+    }
+  }
+  if (lastError) throw lastError;
+  return null;
+}
 
 function isPublicHttpUrl(value: unknown): boolean {
   if (typeof value !== 'string' || !value.trim()) return false;
@@ -246,12 +281,7 @@ async function refreshRemoteVideo(video: GeneratedVideo): Promise<GeneratedVideo
   } catch (error) {
     if (!isPermanentPollingError(error)) throw error;
     const message = providerErrorMessage(error, 'Unable to refresh remote video status');
-    return await withSerializedDatabaseWrite('Persist terminal video polling failure', () => (
-      prisma.generatedVideo.update({
-        where: { id: video.id },
-        data: { status: 'failed', error: message },
-      })
-    ));
+    return (await failVideoGeneration(video.id, message)) || video;
   }
 }
 
@@ -288,19 +318,20 @@ function pollRemoteVideo(video: GeneratedVideo): Promise<GeneratedVideo> {
 }
 
 export async function recoverInterruptedVideoGenerations(): Promise<number> {
-  const result = await prisma.generatedVideo.updateMany({
+  const interrupted = await prisma.generatedVideo.findMany({
     where: {
       status: 'queued',
       remoteTaskId: '',
       remoteVideoId: '',
     },
-    data: {
-      status: 'failed',
-      error: 'Video generation was interrupted while the server was restarting',
-    },
+    select: { id: true },
   });
-  if (result.count > 0) logger.warn(`Marked ${result.count} interrupted video generation(s) as failed`);
-  return result.count;
+  let count = 0;
+  for (const video of interrupted) {
+    if (await failVideoGeneration(video.id, 'Video generation was interrupted while the server was restarting')) count += 1;
+  }
+  if (count > 0) logger.warn(`Marked ${count} interrupted video generation(s) as failed`);
+  return count;
 }
 
 const providerValidator = body('provider')
@@ -357,10 +388,13 @@ videoRouter.post(
   requireUserPermission('canUseWorkspace'),
   asyncHandler<UserAuthRequest>(async (req, res: Response) => {
     const mode = req.body.mode as VideoMode;
-    const configuredProvider = await loadVideoProvider(req.body.provider, req.body.model, mode);
+    const routes = await videoRoutes(req.body.provider, req.body.model, mode);
+    const first = await firstLoadableVideoRoute(routes, 0, mode);
+    if (!first) throw new HttpError(400, '所选视频模型当前没有可用渠道');
+    let { route, configured: configuredProvider, index: routeIndex } = first;
     const id = randomUUID();
     const options: CreateVideoOptions = {
-      model: req.body.model,
+      model: route.model,
       prompt: req.body.prompt,
       negativePrompt: req.body.negativePrompt || '',
       mode,
@@ -380,7 +414,7 @@ videoRouter.post(
         data: {
           id,
           userId: req.userId!,
-          provider: req.body.provider,
+          provider: route.provider,
           model: options.model,
           prompt: options.prompt,
           negativePrompt: options.negativePrompt || '',
@@ -398,23 +432,48 @@ videoRouter.post(
     }));
 
     let remote: RemoteVideoResult;
-    try {
-      remote = await withAiConcurrencyLimit(() => (
-        videoProviderForProtocol(configuredProvider.apiProtocol, options.model)
-          .create(options, configuredProvider.credentials)
-      ));
-    } catch (error) {
-      const message = providerErrorMessage(error, 'Video generation request failed');
-      await withSerializedDatabaseWrite('Persist failed video request', () => prisma.generatedVideo.update({
-        where: { id },
-        data: { status: 'failed', error: message },
-      }));
-      applyProviderRetryAfter(res, error);
-      throw new HttpError(videoProviderClientStatus(error), message);
+    let video = queuedVideo;
+    for (;;) {
+      try {
+        remote = await withAiConcurrencyLimit(() => (
+          videoProviderForProtocol(configuredProvider.apiProtocol, options.model)
+            .create(options, configuredProvider.credentials)
+        ));
+        if (route.logical) {
+          const { recordChannelSuccess } = await import('../services/modelRouting');
+          await recordChannelSuccess(route.provider, route.model);
+        }
+        break;
+      } catch (error) {
+        const message = providerErrorMessage(error, 'Video generation request failed');
+        if (route.logical) {
+          const { isChannelHealthSignal, isFailoverEligible, recordChannelFailure } = await import('../services/modelRouting');
+          const statusCode = error instanceof VideoProviderError ? error.statusCode : undefined;
+          const preWork = isPreWorkNetworkError(error);
+          if (preWork || isChannelHealthSignal({ status_code: statusCode })) await recordChannelFailure(route.provider, route.model, message);
+          // Only a rejection before the upstream accepted work may move to the next binding.
+          const next = preWork || isFailoverEligible({ status_code: statusCode })
+            ? await firstLoadableVideoRoute(routes, routeIndex + 1, mode).catch(() => null)
+            : null;
+          if (next) {
+            logger.warn(`Video route ${req.body.model} failed on ${route.provider}/${route.model}; retrying with ${next.route.provider}/${next.route.model}`);
+            ({ route, configured: configuredProvider, index: routeIndex } = next);
+            options.model = route.model;
+            video = await withSerializedDatabaseWrite('Reroute video generation', () => prisma.generatedVideo.update({
+              where: { id },
+              data: { provider: route.provider, model: route.model },
+            }));
+            continue;
+          }
+        }
+        await failVideoGeneration(id, message);
+        applyProviderRetryAfter(res, error);
+        throw new HttpError(videoProviderClientStatus(error), message);
+      }
     }
 
     try {
-      const updated = await persistRemoteVideoResult(queuedVideo, remote, configuredProvider.credentials);
+      const updated = await persistRemoteVideoResult(video, remote, configuredProvider.credentials);
       res.status(202).json(serialiseVideo(updated));
     } catch (error) {
       logger.error(`Video provider accepted ${id}, but its result could not be persisted`, error);

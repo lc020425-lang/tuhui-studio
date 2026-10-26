@@ -1,6 +1,3 @@
-import { identityActor } from '../middleware/auth';
-import { resetAccountPassword } from '../identity/session';
-import { saveSiteConfigWithAssetRootGuard } from '../assets/storageConfiguration';
 import { Router, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { body, param, query } from 'express-validator';
@@ -15,6 +12,7 @@ import {
 import { handleValidationErrors } from '../middleware/validation';
 import { prisma } from '../utils/prisma';
 import { asyncHandler } from '../utils/asyncHandler';
+import { logger } from '../utils/logger';
 import {
   getImageStorage,
   getUploadDirectory,
@@ -25,6 +23,10 @@ import {
 import path from 'path';
 import { promises as fs } from 'fs';
 import { HttpError } from '../utils/httpError';
+import { environment } from '../config/environment';
+import { readableProviderName } from '../services/providerLabels';
+import { listUserImageApiKeys, normalizeImageExecution, saveUserImageApiKey } from '../services/userImageApiKeys';
+import { ACCOUNT_CLEANUP_PREFIX, deleteAccount } from '../services/accountDeletion';
 import { imageUrlForAccess, thumbnailUrlForAccess } from '../services/imageAccess';
 import { videoUrlForAccess } from '../services/videoAccess';
 import {
@@ -33,11 +35,13 @@ import {
   IMAGE_HOSTING_KEYS,
   MULTIMODAL_MODEL_KEYS,
   TEXT_MODEL_KEYS,
+  WEB_SEARCH_KEYS,
 } from '../utils/siteConfigSecret';
 import { isCustomProviderName, isSupportedProvider, normalizeProviderName } from '../services/aiProviders';
 import { randomUUID } from 'crypto';
 import { generateProductSuiteTemplates, ProductSuitePromptItem } from '../services/visionPrompt';
 import { setAiConcurrencyLimit } from '../services/aiConcurrency';
+import { publishGenerationConcurrency } from '../queue/concurrencyChannel';
 import {
   getVideoStorage,
   getVideoUploadDirectory,
@@ -70,6 +74,8 @@ import {
 export const adminRouter = Router();
 adminRouter.use(authMiddleware);
 
+const RETIRED_SITE_CONFIG_KEYS = new Set(['jev_api_key', 'clear_jev_api_key', 'agent_review_default']);
+
 const SITE_CONFIG_KEYS = new Set([
   'site_name', 'site_desc', 'allow_public', 'max_daily_gen',
   'default_provider', 'default_model',
@@ -80,6 +86,7 @@ const SITE_CONFIG_KEYS = new Set([
   TEXT_MODEL_KEYS.apiKey, TEXT_MODEL_KEYS.model, TEXT_MODEL_KEYS.baseUrl, TEXT_MODEL_KEYS.clearApiKey,
   MULTIMODAL_MODEL_KEYS.apiKey, MULTIMODAL_MODEL_KEYS.model, MULTIMODAL_MODEL_KEYS.baseUrl, MULTIMODAL_MODEL_KEYS.clearApiKey,
   IMAGE_HOSTING_KEYS.apiKey, IMAGE_HOSTING_KEYS.clearApiKey,
+  WEB_SEARCH_KEYS.provider, WEB_SEARCH_KEYS.apiKey, WEB_SEARCH_KEYS.clearApiKey,
   'upload_dir', 'video_upload_dir',
   'login_rate_limit', 'generate_rate_limit', 'max_ai_concurrency',
   'announcement_enabled', 'announcement_title', 'announcement_content', 'announcement_revision',
@@ -124,6 +131,7 @@ const MANAGED_USER_SELECT = {
   username: true,
   isActive: true,
   dailyGenerationQuota: true,
+  imageExecution: true,
   createdAt: true,
   ...USER_PERMISSION_SELECT,
 } as const;
@@ -133,6 +141,7 @@ type ManagedUserRecord = {
   username: string;
   isActive: boolean;
   dailyGenerationQuota: number;
+  imageExecution?: string | null;
   createdAt: Date;
 } & UserPermissions;
 
@@ -142,6 +151,7 @@ function serializeManagedUser(user: ManagedUserRecord) {
     username: user.username,
     isActive: user.isActive,
     dailyGenerationQuota: user.dailyGenerationQuota,
+    imageExecution: normalizeImageExecution(user.imageExecution),
     createdAt: user.createdAt,
     permissions: userPermissionsFromRecord(user),
   };
@@ -251,13 +261,14 @@ adminRouter.get(
       }),
       prisma.generatedVideo.findMany({ where: { createdAt }, select: { status: true } }),
       prisma.generatedImage.count({ where: { status: 'completed', lifecycle: 'kept', keptAt: { gte: range.start, lt: range.endExclusive } } }),
-      prisma.apiConfig.findMany({ select: { provider: true, isActive: true } }),
+      prisma.apiConfig.findMany({ select: { provider: true, isActive: true, displayName: true } }),
       prisma.generatedImage.findMany({
         where: { createdAt }, take: 10, orderBy: { createdAt: 'desc' },
         select: { id: true, prompt: true, provider: true, status: true, createdAt: true, thumbnailUrl: true, imageUrl: true, isPublic: true, accessToken: true },
       }),
       getKeepRateStats(),
     ]);
+    const providerLabels = new Map(providers.map(provider => [provider.provider, provider.displayName]));
     const imageSuccess = rangeImages.filter(item => item.status === 'completed').length;
     const kept = keptInRange;
     const failed = rangeImages.filter(item => item.status === 'failed').length + rangeVideos.filter(item => item.status === 'failed').length;
@@ -278,7 +289,7 @@ adminRouter.get(
       providers,
       recentImages: recentImages.map(image => {
         const { isPublic, accessToken, ...item } = image;
-        return { ...item, imageUrl: imageUrlForAccess(image), thumbnailUrl: thumbnailUrlForAccess(image) };
+        return { ...item, providerLabel: readableProviderName(image.provider, providerLabels.get(image.provider)), imageUrl: imageUrlForAccess(image), thumbnailUrl: thumbnailUrlForAccess(image) };
       }),
     });
   }),
@@ -319,7 +330,7 @@ adminRouter.get(
     const models = Array.from(totals.values()).sort((a, b) => b.generated - a.generated || b.kept - a.kept).map(item => ({
       ...item,
       key: `${item.provider}::${item.model}`,
-      providerLabel: labels.get(item.provider) || item.provider,
+      providerLabel: readableProviderName(item.provider, labels.get(item.provider)),
       keepRate: item.generated > 0 ? Math.round((item.kept / item.generated) * 10_000) / 100 : 0,
     }));
     res.json({
@@ -510,13 +521,13 @@ adminRouter.get(
     // totals (no status)
     for (const row of [...(imageModelTotals as any[]), ...(videoModelTotals as any[])]) {
       if (!row.userId) continue;
-      const label = providerLabelMapForUsers.get(row.provider);
+      const label = readableProviderName(row.provider, providerLabelMapForUsers.get(row.provider));
       addModelRow(row.userId, row.provider, row.model, row._count?._all || 0, undefined, label);
     }
     // status breakdown
     for (const row of [...(imageModelStatusTotals as any[]), ...(videoModelStatusTotals as any[])]) {
       if (!row.userId) continue;
-      const label = providerLabelMapForUsers.get(row.provider);
+      const label = readableProviderName(row.provider, providerLabelMapForUsers.get(row.provider));
       addModelRow(row.userId, row.provider, row.model, row._count?._all || 0, row.status, label);
     }
 
@@ -568,97 +579,60 @@ adminRouter.get(
     const modelFilter = typeof req.query.model === 'string' ? req.query.model : '';
     const limit = typeof req.query.limit === 'number' ? req.query.limit : 50;
 
-    // Distinct models used (from images + videos)
-    const [imgModels, vidModels] = await Promise.all([
-      prisma.generatedImage.groupBy({ by: ['provider', 'model'], where: { createdAt } }),
-      prisma.generatedVideo.groupBy({ by: ['provider', 'model'], where: { createdAt } }),
+    const separator = modelFilter.indexOf('::');
+    const modelWhere = !modelFilter ? {} : separator < 0 ? { model: modelFilter } : {
+      OR: [{ model: modelFilter }, { provider: modelFilter.slice(0, separator), model: modelFilter.slice(separator + 2) }],
+    };
+    const where = { createdAt, ...modelWhere };
+    const [imageGroups, videoGroups, catalog] = await Promise.all([
+      prisma.generatedImage.groupBy({ by: ['provider', 'model', 'userId', 'status'], where, _count: { _all: true } }),
+      prisma.generatedVideo.groupBy({ by: ['provider', 'model', 'userId', 'status'], where, _count: { _all: true } }),
+      // Filtering a ranking must not shrink the model selector's choices.
+      modelFilter ? prisma.$queryRaw<Array<{ provider: string; model: string }>>`
+        SELECT "provider", "model" FROM "GeneratedImage" WHERE "createdAt" >= ${range.start} AND "createdAt" < ${range.endExclusive}
+        UNION
+        SELECT "provider", "model" FROM "GeneratedVideo" WHERE "createdAt" >= ${range.start} AND "createdAt" < ${range.endExclusive}
+      ` : Promise.resolve(null),
     ]);
+    const groups = [...imageGroups, ...videoGroups];
     const modelSet = new Map<string, { provider: string; model: string }>();
-    for (const r of [...imgModels, ...vidModels]) {
-      if (!r.provider || !r.model) continue;
-      const key = `${r.provider}::${r.model}`;
-      if (!modelSet.has(key)) modelSet.set(key, { provider: r.provider, model: r.model });
+    for (const row of catalog ?? groups) {
+      if (!row.provider || !row.model) continue;
+      modelSet.set(row.provider + '::' + row.model, { provider: row.provider, model: row.model });
     }
-    const allModels = Array.from(modelSet.values()).sort((a, b) => (a.provider + a.model).localeCompare(b.provider + b.model));
-
-    // Enrich with human-friendly provider display names from ApiConfig
-    const providerLabelMap = new Map<string, string>();
-    const providerIds = Array.from(new Set(allModels.map(m => m.provider).filter(Boolean)));
-    if (providerIds.length > 0) {
-      const cfgs = await prisma.apiConfig.findMany({
-        where: { provider: { in: providerIds } },
-        select: { provider: true, displayName: true },
-      });
-      for (const c of cfgs) {
-        if (c.displayName && c.displayName.trim()) {
-          providerLabelMap.set(c.provider, c.displayName.trim());
-        }
-      }
-    }
-
-    // Build ranking per model (or for a specific model)
+    const allModels = [...modelSet.values()].sort((a, b) => (a.provider + a.model).localeCompare(b.provider + b.model));
+    const targets = (modelFilter ? allModels.filter(model => model.provider + '::' + model.model === modelFilter || model.model === modelFilter) : allModels).slice(0, 100);
+    const targetKeys = new Set(targets.map(model => model.provider + '::' + model.model));
     type RankRow = { userId: string | null; username: string | null; count: number; completed: number; failed: number };
-    const rankings: Array<{ provider: string; model: string; providerLabel?: string; total: number; users: RankRow[] }> = [];
-
-    const targets = modelFilter
-      ? allModels.filter(m => `${m.provider}::${m.model}` === modelFilter || m.model === modelFilter)
-      : allModels;
-
-    for (const m of targets.slice(0, 100)) { // safety cap
-      const whereImg = { provider: m.provider, model: m.model, createdAt };
-      const whereVid = { provider: m.provider, model: m.model, createdAt };
-      const [imgByUser, vidByUser, imgStatus, vidStatus] = await Promise.all([
-        prisma.generatedImage.groupBy({ by: ['userId'], where: whereImg, _count: { _all: true } }),
-        prisma.generatedVideo.groupBy({ by: ['userId'], where: whereVid, _count: { _all: true } }),
-        prisma.generatedImage.groupBy({ by: ['userId', 'status'], where: whereImg, _count: { _all: true } }),
-        prisma.generatedVideo.groupBy({ by: ['userId', 'status'], where: whereVid, _count: { _all: true } }),
-      ]);
-
-      const countByUser = new Map<string, number>();
-      const statusByUser = new Map<string, { completed: number; failed: number }>();
-      const bump = (uid: string | null, c: number) => {
-        if (!uid) return;
-        countByUser.set(uid, (countByUser.get(uid) || 0) + c);
-      };
-      for (const r of [...imgByUser, ...vidByUser]) bump(r.userId, r._count?._all || 0);
-      const addStatus = (uid: string | null, st: string, c: number) => {
-        if (!uid) return;
-        const cur = statusByUser.get(uid) || { completed: 0, failed: 0 };
-        if (st === 'completed') cur.completed += c;
-        if (st === 'failed') cur.failed += c;
-        statusByUser.set(uid, cur);
-      };
-      for (const r of [...imgStatus, ...vidStatus]) addStatus(r.userId, r.status, r._count?._all || 0);
-
-      const userIds = Array.from(countByUser.keys());
-      const userRows = userIds.length
-        ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, username: true } })
-        : [];
-      const nameById = new Map(userRows.map(u => [u.id, u.username] as const));
-
-      const total = Array.from(countByUser.values()).reduce((sum, count) => sum + count, 0);
-      const users: RankRow[] = Array.from(countByUser.entries())
-        .map(([uid, cnt]) => {
-          const st = statusByUser.get(uid) || { completed: 0, failed: 0 };
-          return {
-            userId: uid,
-            username: nameById.get(uid) || null,
-            count: cnt,
-            completed: st.completed,
-            failed: st.failed,
-          };
-        })
-        .sort((a, b) => b.count - a.count)
-        .slice(0, limit);
-
-      rankings.push({
-        provider: m.provider,
-        model: m.model,
-        providerLabel: providerLabelMap.get(m.provider) || undefined,
-        total,
-        users,
-      });
+    const usage = new Map<string, Map<string, RankRow>>();
+    for (const row of groups) {
+      const key = row.provider + '::' + row.model;
+      if (!row.userId || !targetKeys.has(key)) continue;
+      const users = usage.get(key) || new Map<string, RankRow>();
+      const current = users.get(row.userId) || { userId: row.userId, username: null, count: 0, completed: 0, failed: 0 };
+      const count = row._count._all;
+      current.count += count;
+      if (row.status === 'completed') current.completed += count;
+      if (row.status === 'failed') current.failed += count;
+      users.set(row.userId, current); usage.set(key, users);
     }
+    const userIds = [...new Set([...usage.values()].flatMap(users => [...users.keys()]))];
+    const providerIds = [...new Set(allModels.map(model => model.provider))];
+    const [userRows, providerConfigs] = await Promise.all([
+      userIds.length ? prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, username: true } }) : [],
+      providerIds.length ? prisma.apiConfig.findMany({ where: { provider: { in: providerIds } }, select: { provider: true, displayName: true } }) : [],
+    ]);
+    const nameById = new Map(userRows.map(user => [user.id, user.username]));
+    const providerLabelMap = new Map(providerConfigs.map(config => [config.provider, config.displayName?.trim() || '']));
+    const rankings = targets.map(model => {
+      const users = [...(usage.get(model.provider + '::' + model.model)?.values() || [])];
+      return {
+        ...model,
+        providerLabel: readableProviderName(model.provider, providerLabelMap.get(model.provider)),
+        total: users.reduce((total, user) => total + user.count, 0),
+        users: users.map(user => ({ ...user, username: nameById.get(user.userId!) || null })).sort((a, b) => b.count - a.count).slice(0, limit),
+      };
+    });
 
     // sort by total desc
     rankings.sort((a, b) => b.total - a.total);
@@ -666,7 +640,7 @@ adminRouter.get(
     res.json({
       models: allModels.map(m => ({
         ...m,
-        providerLabel: providerLabelMap.get(m.provider) || undefined,
+        providerLabel: readableProviderName(m.provider, providerLabelMap.get(m.provider)),
       })),
       rankings,
       filter: modelFilter || null,
@@ -675,8 +649,134 @@ adminRouter.get(
   }),
 );
 
-// Members choose their own passwords through a single-use invitation.
-adminRouter.post('/users', (_req,res:Response)=>res.status(405).json({error:'请使用成员邀请创建账号。',code:'INVITATION_REQUIRED'}));
+interface GenerationExperienceRow {
+  execution: string;
+  provider: string;
+  model: string;
+  width: number;
+  height: number;
+  total: number;
+  completed: number;
+  failed: number;
+  viewed: number;
+  viewP50: number | null;
+  viewP90: number | null;
+  generateP50: number | null;
+}
+
+const roundedMs = (value: number | null) => (value == null || !Number.isFinite(Number(value)) ? null : Math.round(Number(value)));
+
+// Browser-direct vs server execution, compared on what users feel: time until the image was visible.
+adminRouter.get(
+  '/generation-experience',
+  ...statsRangeValidation,
+  handleValidationErrors,
+  asyncHandler<AuthRequest>(async (req, res: Response) => {
+    const range = parseStatsRange(req.query as Record<string, unknown>, 7);
+    const rows = await prisma.$queryRaw<GenerationExperienceRow[]>`
+      SELECT execution, provider, model, width, height,
+             count(*)::int AS total,
+             (count(*) FILTER (WHERE status = 'completed'))::int AS completed,
+             (count(*) FILTER (WHERE status = 'failed'))::int AS failed,
+             count("firstViewMs")::int AS viewed,
+             percentile_cont(0.5) WITHIN GROUP (ORDER BY "firstViewMs") AS "viewP50",
+             percentile_cont(0.9) WITHIN GROUP (ORDER BY "firstViewMs") AS "viewP90",
+             percentile_cont(0.5) WITHIN GROUP (ORDER BY duration) FILTER (WHERE status = 'completed') AS "generateP50"
+      FROM "GeneratedImage"
+      WHERE "createdAt" >= (${range.start}::timestamptz AT TIME ZONE 'UTC')
+        AND "createdAt" < (${range.endExclusive}::timestamptz AT TIME ZONE 'UTC')
+      GROUP BY execution, provider, model, width, height
+      ORDER BY provider, model, width, height, execution`;
+    const providers = [...new Set(rows.map(row => row.provider))];
+    const configs = providers.length
+      ? await prisma.apiConfig.findMany({ where: { provider: { in: providers } }, select: { provider: true, displayName: true } })
+      : [];
+    const labels = new Map(configs.map(config => [config.provider, config.displayName?.trim() || config.provider]));
+    res.json({
+      range: { start: range.startKey, end: range.endKey, days: range.days },
+      items: rows.map(row => ({
+        execution: row.execution === 'browser' ? 'browser' : 'server',
+        provider: row.provider,
+        providerLabel: readableProviderName(row.provider, labels.get(row.provider)),
+        model: row.model,
+        size: `${row.width}x${row.height}`,
+        total: Number(row.total),
+        completed: Number(row.completed),
+        failed: Number(row.failed),
+        viewed: Number(row.viewed),
+        viewP50Ms: roundedMs(row.viewP50),
+        viewP90Ms: roundedMs(row.viewP90),
+        generateP50Ms: roundedMs(row.generateP50),
+      })),
+    });
+  }),
+);
+
+adminRouter.post(
+  '/users',
+  body('username')
+    .isString().withMessage('username must be a string')
+    .trim()
+    .isLength({ min: 3, max: 32 }).withMessage('username must contain 3 to 32 characters')
+    .matches(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/)
+    .withMessage('username may contain letters, numbers, dot, underscore, and hyphen'),
+  body('password')
+    .isString().withMessage('password must be a string')
+    .isLength({ min: 8 }).withMessage('password must contain at least 8 characters')
+    .custom(value => Buffer.byteLength(value, 'utf8') <= 72)
+    .withMessage('password must contain at most 72 UTF-8 bytes'),
+  body('dailyGenerationQuota')
+    .isInt({ min: 0, max: MAX_USER_DAILY_GENERATION_QUOTA })
+    .withMessage(`dailyGenerationQuota must be an integer between 0 and ${MAX_USER_DAILY_GENERATION_QUOTA}`)
+    .toInt(),
+  body('isActive').optional().isBoolean().withMessage('isActive must be a boolean').toBoolean(),
+  handleValidationErrors,
+  asyncHandler<AuthRequest>(async (req, res: Response) => {
+    const { username, password, dailyGenerationQuota, isActive = true } = req.body as {
+      username: string;
+      password: string;
+      dailyGenerationQuota: number;
+      isActive?: boolean;
+    };
+    const [existing, reservedAdmin] = await Promise.all([
+      prisma.user.findUnique({ where: { username } }),
+      prisma.admin.findUnique({ where: { username }, select: { id: true } }),
+    ]);
+    if (existing || reservedAdmin) throw new HttpError(409, 'This username is already in use');
+
+    const user = await prisma.user.create({
+      data: {
+        username,
+        password: await bcrypt.hash(password, 12),
+        imageExecution: 'server',
+        dailyGenerationQuota,
+        isActive,
+      },
+      select: MANAGED_USER_SELECT,
+    });
+    res.status(201).json(serializeManagedUser(user));
+  }),
+);
+
+adminRouter.get(
+  '/users/:id/image-api-keys',
+  param('id').isUUID(), handleValidationErrors,
+  asyncHandler<AuthRequest>(async (req, res: Response) => {
+    res.set('Cache-Control', 'no-store').json(await listUserImageApiKeys(req.params.id));
+  }),
+);
+
+adminRouter.put(
+  '/users/:id/image-api-keys',
+  param('id').isUUID(),
+  body('provider').isString().trim().toLowerCase().custom(value => isCustomProviderName(value)),
+  body('apiKey').isString().trim().isLength({ max: 4096 }).matches(/^[^\s]*$/),
+  handleValidationErrors,
+  asyncHandler<AuthRequest>(async (req, res: Response) => {
+    await saveUserImageApiKey(req.params.id, req.body.provider, req.body.apiKey);
+    res.set('Cache-Control', 'no-store').json({ success: true });
+  }),
+);
 
 adminRouter.patch(
   '/users/:id',
@@ -686,8 +786,9 @@ adminRouter.patch(
       throw new Error('request body must be an object');
     }
     const entries = Object.entries(value as Record<string, unknown>);
-    if (entries.length < 1 || entries.length > 2 || entries.some(([key]) => !['dailyGenerationQuota', 'isActive'].includes(key))) {
-      throw new Error('update dailyGenerationQuota and/or isActive only');
+    const fields = ['dailyGenerationQuota', 'isActive', 'imageExecution'];
+    if (entries.length < 1 || entries.length > fields.length || entries.some(([key]) => !fields.includes(key))) {
+      throw new Error('update dailyGenerationQuota, isActive and/or imageExecution only');
     }
     return true;
   }),
@@ -697,15 +798,18 @@ adminRouter.patch(
     .withMessage(`dailyGenerationQuota must be an integer between 0 and ${MAX_USER_DAILY_GENERATION_QUOTA}`)
     .toInt(),
   body('isActive').optional().isBoolean().withMessage('isActive must be a boolean').toBoolean(),
+  body('imageExecution').optional().equals('server').withMessage('图片统一由服务器生成'),
   handleValidationErrors,
   asyncHandler<AuthRequest>(async (req, res: Response) => {
-    if (req.body.isActive !== undefined) throw new HttpError(405, '请在成员与邀请中执行停用/启用，保留角色检查、会话撤销和审计记录');
     const data: {
       dailyGenerationQuota?: number;
       isActive?: boolean;
+      imageExecution?: string;
       tokenVersion?: { increment: number };
     } = {};
     if (typeof req.body.dailyGenerationQuota === 'number') data.dailyGenerationQuota = req.body.dailyGenerationQuota;
+    // Applies to new submissions only; tasks already accepted keep the mode they were created with.
+    data.imageExecution = 'server';
     if (typeof req.body.isActive === 'boolean') {
       data.isActive = req.body.isActive;
       data.tokenVersion = { increment: 1 };
@@ -778,20 +882,58 @@ adminRouter.post(
     .withMessage('newPassword must contain at most 72 UTF-8 bytes'),
   handleValidationErrors,
   asyncHandler<AuthRequest>(async (req, res: Response) => {
-    res.json(await resetAccountPassword(prisma,identityActor(req),req.params.id,req.body.newPassword));
+    const user = await prisma.user.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, username: true, tokenVersion: true },
+    });
+    if (!user) throw new HttpError(404, 'User not found');
+
+    const linkedAdmin = await prisma.admin.findUnique({
+      where: { username: user.username },
+      select: { id: true, tokenVersion: true },
+    });
+    if (linkedAdmin && String(req.body.newPassword).length < 12) {
+      throw new HttpError(400, 'Administrator password must contain at least 12 characters');
+    }
+
+    const hash = await bcrypt.hash(req.body.newPassword as string, 12);
+    await prisma.$transaction(async tx => {
+      await tx.user.update({
+        where: { id: user.id, tokenVersion: user.tokenVersion },
+        data: {
+          password: hash,
+          tokenVersion: { increment: 1 },
+        },
+      });
+      if (linkedAdmin) {
+        await tx.admin.update({
+          where: { id: linkedAdmin.id, tokenVersion: linkedAdmin.tokenVersion },
+          data: {
+            password: hash,
+            tokenVersion: { increment: 1 },
+            isBootstrap: false,
+          },
+        });
+      }
+    }).catch(error => {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') {
+        throw new HttpError(404, 'User not found');
+      }
+      throw error;
+    });
+
+    res.json({ success: true, username: user.username });
   }),
 );
 
-// Accounts are deactivated and explicitly transferred, never hard-deleted.
-// Reject legacy clients before any account update, file removal or FK side effect.
 adminRouter.delete(
   '/users/:id',
   param('id').isUUID().withMessage('id must be a UUID'),
   handleValidationErrors,
-  (_req, res: Response) => {
-    res.setHeader('Allow', 'PATCH');
-    res.status(405).json({ error: '账户不支持硬删除，请使用停用及明确交接操作。', code: 'ACCOUNT_HARD_DELETE_DISABLED' });
-  },
+  asyncHandler<AuthRequest>(async (req, res: Response) => {
+    const result = await deleteAccount(req.params.id);
+    res.status(result.success ? 200 : 503).json(result);
+  }),
 );
 
 adminRouter.get(
@@ -803,19 +945,39 @@ adminRouter.get(
     const page = typeof req.query.page === 'number' ? req.query.page : 1;
     const limit = typeof req.query.limit === 'number' ? req.query.limit : 20;
     const skip = (page - 1) * limit;
-    const window = skip + limit;
-    const [images, videos, imageCount, videoCount] = await Promise.all([
-      prisma.generatedImage.findMany({ take: window, orderBy: { createdAt: 'desc' } }),
-      prisma.generatedVideo.findMany({ take: window, orderBy: { createdAt: 'desc' } }),
+    const user = { select: { id: true, username: true, displayName: true } };
+    const [pageRows, imageCount, videoCount, providerConfigs] = await Promise.all([
+      prisma.$queryRaw<Array<{ id: string; kind: 'image' | 'video'; createdAt: Date }>>`
+        SELECT "id", "kind", "createdAt" FROM (
+          SELECT "id", 'image' AS "kind", "createdAt" FROM "GeneratedImage"
+          UNION ALL
+          SELECT "id", 'video' AS "kind", "createdAt" FROM "GeneratedVideo"
+        ) AS "generation_logs"
+        ORDER BY "createdAt" DESC, "id" DESC
+        LIMIT ${limit} OFFSET ${skip}
+      `,
       prisma.generatedImage.count(),
       prisma.generatedVideo.count(),
+      prisma.apiConfig.findMany({ select: { provider: true, displayName: true } }),
     ]);
-    const items = [
+    const imageIds = pageRows.filter(row => row.kind === 'image').map(row => row.id);
+    const videoIds = pageRows.filter(row => row.kind === 'video').map(row => row.id);
+    const [images, videos] = await Promise.all([
+      imageIds.length ? prisma.generatedImage.findMany({ where: { id: { in: imageIds } }, include: { user } }) : [],
+      videoIds.length ? prisma.generatedVideo.findMany({ where: { id: { in: videoIds } }, include: { user } }) : [],
+    ]);
+    const providerLabels = new Map(providerConfigs.map(config => [config.provider, config.displayName]));
+    const details = [
       ...images.map(image => {
-        const { isPublic, accessToken, ...item } = image;
+        // jobPayload can still hold a pending task's source image; keep log pages small.
+        const { isPublic, accessToken, browserToken: _browserToken, jobPayload: _jobPayload, user, ...item } = image;
         return {
           ...item,
           kind: 'image' as const,
+          providerLabel: readableProviderName(image.provider, providerLabels.get(image.provider)),
+          userId: image.userId,
+          username: user?.username ?? null,
+          userDisplayName: user?.displayName ?? null,
           imageUrl: imageUrlForAccess(image),
           thumbnailUrl: thumbnailUrlForAccess(image),
         };
@@ -824,7 +986,11 @@ adminRouter.get(
         id: video.id,
         prompt: video.prompt,
         provider: video.provider,
+        providerLabel: readableProviderName(video.provider, providerLabels.get(video.provider)),
         model: video.model,
+        userId: video.userId,
+        username: video.user?.username ?? null,
+        userDisplayName: video.user?.displayName ?? null,
         status: video.status,
         duration: video.completedAt
           ? Math.max(0, video.completedAt.getTime() - video.createdAt.getTime())
@@ -834,7 +1000,9 @@ adminRouter.get(
         videoUrl: videoUrlForAccess(video),
         error: video.error,
       })),
-    ].sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime()).slice(skip, skip + limit);
+    ];
+    const detailById = new Map(details.map(item => [item.kind + ':' + item.id, item]));
+    const items = pageRows.flatMap(row => { const item = detailById.get(row.kind + ':' + row.id); return item ? [item] : []; });
     const total = imageCount + videoCount;
     res.json({
       items,
@@ -847,7 +1015,11 @@ adminRouter.get(
 
 adminRouter.get('/site-config', asyncHandler<AuthRequest>(async (_req, res: Response) => {
   const configs = await prisma.siteConfig.findMany();
-  const response = Object.fromEntries(configs.map(config => [config.key, config.value]));
+  const response = Object.fromEntries(configs
+    .filter(config => !config.key.startsWith(ACCOUNT_CLEANUP_PREFIX) && !RETIRED_SITE_CONFIG_KEYS.has(config.key))
+    .map(config => [config.key, config.value]));
+  response.effective_login_rate_limit = response.login_rate_limit || String(environment.loginRateLimit);
+  response.effective_generate_rate_limit = response.generate_rate_limit || String(environment.generateRateLimit);
   const secretKeys = [
     'doubao_api_key',
     'doubao_text_api_key',
@@ -855,6 +1027,7 @@ adminRouter.get('/site-config', asyncHandler<AuthRequest>(async (_req, res: Resp
     TEXT_MODEL_KEYS.apiKey,
     MULTIMODAL_MODEL_KEYS.apiKey,
     IMAGE_HOSTING_KEYS.apiKey,
+    WEB_SEARCH_KEYS.apiKey,
   ];
   for (const key of secretKeys) {
     const configured = Boolean(decryptSiteConfigSecret(response[key] || '', key));
@@ -882,6 +1055,16 @@ adminRouter.put(
     if ('allow_public' in value && !['true', 'false'].includes(String(value.allow_public))) {
       throw new Error('allow_public must be true or false');
     }
+    if ('announcement_enabled' in value && !['true', 'false'].includes(String(value.announcement_enabled))) {
+      throw new Error('announcement_enabled must be true or false');
+    }
+    if (value.announcement_enabled === 'true') {
+      const title = String(value.announcement_title || '').trim();
+      const content = String(value.announcement_content || '').trim();
+      if (!title || title.length > 80 || !content) {
+        throw new Error('enabled announcement needs a title of 1 to 80 characters and content');
+      }
+    }
     for (const clearKey of [
       'clear_doubao_api_key',
       'clear_doubao_text_api_key',
@@ -889,6 +1072,7 @@ adminRouter.put(
       TEXT_MODEL_KEYS.clearApiKey,
       MULTIMODAL_MODEL_KEYS.clearApiKey,
       IMAGE_HOSTING_KEYS.clearApiKey,
+      WEB_SEARCH_KEYS.clearApiKey,
     ]) {
       if (clearKey in value && !['true', 'false'].includes(String(value[clearKey]))) {
         throw new Error(`${clearKey} must be true or false`);
@@ -926,6 +1110,12 @@ adminRouter.put(
         throw new Error('generate_rate_limit must be an integer between 1 and 1000');
       }
     }
+    if (WEB_SEARCH_KEYS.provider in value) {
+      const provider = String(value[WEB_SEARCH_KEYS.provider]).trim().toLowerCase();
+      if (provider && provider !== 'tavily' && provider !== 'brave') {
+        throw new Error('web_search_provider must be tavily or brave');
+      }
+    }
     return true;
   }),
   handleValidationErrors,
@@ -938,7 +1128,11 @@ adminRouter.put(
       { key: TEXT_MODEL_KEYS.apiKey, clearKey: TEXT_MODEL_KEYS.clearApiKey },
       { key: MULTIMODAL_MODEL_KEYS.apiKey, clearKey: MULTIMODAL_MODEL_KEYS.clearApiKey },
       { key: IMAGE_HOSTING_KEYS.apiKey, clearKey: IMAGE_HOSTING_KEYS.clearApiKey },
+      { key: WEB_SEARCH_KEYS.apiKey, clearKey: WEB_SEARCH_KEYS.clearApiKey },
     ];
+    if (WEB_SEARCH_KEYS.provider in updates) {
+      updates[WEB_SEARCH_KEYS.provider] = (updates[WEB_SEARCH_KEYS.provider] || '').trim().toLowerCase() || 'tavily';
+    }
     for (const { key, clearKey } of secretConfigs) {
       const clear = updates[clearKey] === 'true';
       const submitted = updates[key];
@@ -952,26 +1146,32 @@ adminRouter.put(
       }
     }
 
-    await validateDefaultImageModel(updates);
-
-    // The root guard and settings write share a SQLite writer reservation with
-    // first asset IO. A rejected batch must not create directories or mutate DB.
-    await saveSiteConfigWithAssetRootGuard(prisma, updates, async () => {
-      for (const key of ['upload_dir', 'video_upload_dir']) {
-        if (key in updates) {
-          const dir = updates[key].trim();
-          if (dir) {
-            const resolved = path.resolve(dir);
-            try {
-              await fs.mkdir(resolved, { recursive: true });
-              await fs.access(resolved);
-            } catch {
-              throw new HttpError(400, `无法创建或访问目录：${resolved}`);
-            }
+    // 保存前确认图片与视频目录可创建、可访问，避免热更新到无效目录。
+    for (const key of ['upload_dir', 'video_upload_dir']) {
+      if (key in updates) {
+        const dir = updates[key].trim();
+        if (dir) {
+          const resolved = path.resolve(dir);
+          try {
+            await fs.mkdir(resolved, { recursive: true });
+            await fs.access(resolved);
+          } catch {
+            res.status(400).json({ error: `无法创建或访问目录：${resolved}` });
+            return;
           }
         }
       }
-    });
+    }
+
+    await validateDefaultImageModel(updates);
+
+    await prisma.$transaction(Object.entries(updates).map(([key, value]) => (
+      prisma.siteConfig.upsert({
+        where: { key },
+        update: { value },
+        create: { key, value },
+      })
+    )));
 
     // 热更新上传目录（无需重启）
     if ('upload_dir' in updates) {
@@ -983,7 +1183,13 @@ adminRouter.put(
       await getVideoStorage().ensureReady();
     }
     if ('max_ai_concurrency' in updates) {
-      setAiConcurrencyLimit(Number(updates.max_ai_concurrency));
+      const limit = Number(updates.max_ai_concurrency);
+      setAiConcurrencyLimit(limit);
+      // The generation worker owns the execution slots; broadcast the new limit so
+      // it applies without a worker restart.
+      await publishGenerationConcurrency(limit).catch(error => {
+        logger.warn(`Unable to broadcast the AI concurrency limit to the generation worker: ${String(error)}`);
+      });
     }
     res.json({ success: true });
   }),
@@ -1300,6 +1506,27 @@ adminRouter.delete(
       if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') return;
       throw error;
     });
+    res.json({ success: true });
+  }),
+);
+
+adminRouter.get('/feedback', asyncHandler<AuthRequest>(async (_req, res: Response) => {
+  const items = await prisma.feedback.findMany({
+    orderBy: { createdAt: 'desc' },
+    take: 50,
+    select: { id: true, username: true, content: true, createdAt: true },
+  });
+  res.json({ items });
+}));
+
+adminRouter.delete(
+  '/feedback/:id',
+  param('id').isUUID().withMessage('id must be a UUID'),
+  handleValidationErrors,
+  asyncHandler<AuthRequest>(async (req, res: Response) => {
+    const existing = await prisma.feedback.findUnique({ where: { id: req.params.id }, select: { id: true } });
+    if (!existing) throw new HttpError(404, 'Not found');
+    await prisma.feedback.delete({ where: { id: req.params.id } });
     res.json({ success: true });
   }),
 );

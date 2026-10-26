@@ -27,6 +27,14 @@ export function usePreviewImageZoom(open: boolean) {
     if (open) resetZoom();
   }, [open, resetZoom]);
 
+  const zoomBy = useCallback((direction: 1 | -1) => {
+    setScale(current => {
+      const next = Math.min(MAX_SCALE, Math.max(MIN_SCALE, Number((current + direction * SCALE_STEP).toFixed(2))));
+      if (next <= 1) setPosition({ x: 0, y: 0 });
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
     if (!open) return undefined;
     const viewport = viewportRef.current;
@@ -35,17 +43,12 @@ export function usePreviewImageZoom(open: boolean) {
     const handleWheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
-      const direction = event.deltaY < 0 ? 1 : -1;
-      setScale(current => {
-        const next = Math.min(MAX_SCALE, Math.max(MIN_SCALE, Number((current + direction * SCALE_STEP).toFixed(2))));
-        if (next <= 1) setPosition({ x: 0, y: 0 });
-        return next;
-      });
+      zoomBy(event.deltaY < 0 ? 1 : -1);
     };
 
     viewport.addEventListener('wheel', handleWheel, { passive: false });
     return () => viewport.removeEventListener('wheel', handleWheel);
-  }, [open]);
+  }, [open, zoomBy]);
 
   const onPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (scale <= 1 || event.button !== 0) return;
@@ -82,6 +85,9 @@ export function usePreviewImageZoom(open: boolean) {
     position,
     dragging,
     resetZoom,
+    zoomBy,
+    minScale: MIN_SCALE,
+    maxScale: MAX_SCALE,
     viewportHandlers: {
       onPointerDown,
       onPointerMove,

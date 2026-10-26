@@ -1,0 +1,69 @@
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import dotenv from 'dotenv';
+import { parse } from 'yaml';
+import { describe, expect, it } from 'vitest';
+
+const root = path.resolve(__dirname, '../..');
+
+describe('release deployment files', () => {
+  it('uses one explicit business timezone for the API and worker daily quotas', () => {
+    const base = parse(readFileSync(path.join(root, 'compose.yaml'), 'utf8'), { merge: true });
+    expect(base.services.app.environment.TZ).toBe('${APP_TIMEZONE:-Asia/Shanghai}');
+    expect(base.services.worker.environment.TZ).toBe(base.services.app.environment.TZ);
+    expect(dotenv.parse(readFileSync(path.join(root, '.env.example'))).APP_TIMEZONE).toBe('Asia/Shanghai');
+  });
+  it.each(['.env.example', 'backend/.env.example', 'docs/DOCKER_DEPLOY.md'])('ships required file %s', file => {
+    expect(existsSync(path.join(root, file))).toBe(true);
+  });
+  it('ships a production template with explicit, empty required secrets', () => {
+    const file = path.join(root, '.env.example');
+    expect(existsSync(file)).toBe(true);
+    const config = dotenv.parse(readFileSync(file));
+    for (const name of ['JWT_SECRET', 'API_CONFIG_ENCRYPTION_KEY', 'ADMIN_PASSWORD']) {
+      expect(config[name]).toBe('');
+    }
+  });
+  it('keeps templates eligible for Git while excluding real environment files', () => {
+    const rules = readFileSync(path.join(root, '.gitignore'), 'utf8').split(/\r?\n/);
+    expect(rules).toContain('.env');
+    expect(rules).toContain('.env.*');
+    expect(rules).toContain('!.env.example');
+  });
+  it('supports loopback-only publication and gives the application time to drain', () => {
+    const compose = readFileSync(path.join(root, 'compose.yaml'), 'utf8');
+    expect(compose).toContain('${APP_BIND_HOST:-127.0.0.1}');
+    const grace = /stop_grace_period:\s*(\d+)s/.exec(compose);
+    expect(Number(grace?.[1])).toBeGreaterThanOrEqual(80);
+  });
+  it('keeps the managed start/stop flow migration-safe and maintenance-safe', () => {
+    const start = readFileSync(path.join(root, 'scripts/start.sh'), 'utf8');
+    const stop = readFileSync(path.join(root, 'scripts/stop.sh'), 'utf8');
+    const maintenance = readFileSync(path.join(root, 'scripts/maintenance.cjs'), 'utf8');
+
+    expect(start).toContain('node_modules/.bin/prisma');
+    expect(start).toContain('migrate deploy');
+    expect(start).toContain('maintenance.lock is still present');
+    expect(stop).toContain('maintenance.cjs" off --offline');
+    expect(maintenance).toContain("process.argv.includes('--offline')");
+    expect(maintenance).toContain('managedProcessRunning');
+  });
+});
+
+describe('optional chatgpt2api network', () => {
+  it('keeps the base deployment independent from external networks', () => {
+    const base = parse(readFileSync(path.join(root, 'compose.yaml'), 'utf8'));
+    expect(Object.values(base.networks || {}).some((network: any) => network.external)).toBe(false);
+    for (const service of ['app', 'worker']) expect(base.services[service].networks).not.toContain('chatgpt2api');
+  });
+  it('limits the optional override to network attachments', () => {
+    const override = parse(readFileSync(path.join(root, 'compose.chatgpt2api.yaml'), 'utf8'));
+    expect(Object.keys(override).sort()).toEqual(['networks', 'services']);
+    expect(Object.keys(override.services).sort()).toEqual(['app', 'worker']);
+    for (const service of ['app', 'worker']) {
+      expect(Object.keys(override.services[service])).toEqual(['networks']);
+      expect(override.services[service].networks).toContain('chatgpt2api');
+    }
+    expect(override.networks.chatgpt2api).toEqual({ name: 'chatgpt2api_default', external: true });
+  });
+});

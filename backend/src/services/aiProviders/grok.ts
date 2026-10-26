@@ -17,6 +17,7 @@ type GrokResolution = '1k' | '2k';
 const GROK_IMAGE_CAPABILITIES: ModelCapabilities = Object.freeze({
   textToImage: true,
   imageToImage: false,
+  maskEditing: false,
   strength: false,
 });
 
@@ -28,6 +29,7 @@ interface GrokImageRequest {
   response_format: 'b64_json';
   aspect_ratio?: GrokAspectRatio;
   resolution?: GrokResolution;
+  quality?: 'low' | 'medium';
   seed?: number;
 }
 
@@ -115,6 +117,7 @@ export class GrokProvider implements AIProvider {
       throw new Error('Grok 不支持图生图（仅支持文生图）。图生图请改用 OpenAI (dall-e-2 / gpt-image-1) 或 Gemini');
     }
 
+    if (opts.resolution === '4k') throw new Error('此 Grok 模型仅支持 1K、2K 清晰度');
     const startedAt = Date.now();
     const model = (opts.model || 'grok-imagine-image').trim().toLowerCase();
     if (!isGrokImageModel(model)) {
@@ -130,7 +133,8 @@ export class GrokProvider implements AIProvider {
 
     if (supportsImagineOptions(model)) {
       request.aspect_ratio = aspectRatio(opts.width, opts.height);
-      request.resolution = opts.quality === 'hd' || opts.quality === 'high' ? '2k' : '1k';
+      request.resolution = opts.resolution || (opts.quality === 'hd' || opts.quality === 'high' ? '2k' : '1k');
+      if (opts.qualityOverride && model.includes('2.0')) request.quality = opts.quality === 'low' ? 'low' : 'medium';
     }
 
     let response: globalThis.Response;

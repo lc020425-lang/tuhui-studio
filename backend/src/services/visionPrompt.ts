@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { platformLabel, platformRulesPrompt, platformShotRatio } from './platformCatalog';
 import { HttpError } from '../utils/httpError';
 import { logger } from '../utils/logger';
 import { loadLanguageModelConfig, resolveLanguageModel, type ResolvedLanguageModel } from './languageModelConfig';
@@ -6,6 +7,9 @@ import { prisma } from '../utils/prisma';
 import { withAiConcurrencyLimit } from './aiConcurrency';
 import { FEATURE_MODEL_GROUP } from './modelGroups';
 import { languageChatErrorMessage, requestLanguageChat, type LanguageChatMessage } from './languageClient';
+import { CATEGORY_SHOT_NOTE, formatTrendBriefForPrompt, loadTrendReferenceImages, type TrendBrief } from './trendSearch';
+import { composeImageReferenceBoard } from './imageReferenceBoard';
+import { researchSuiteStyles } from './mcp/tools';
 
 const ALLOWED_IMAGE_MIME_TYPES = new Map<string, SupportedImageFormat>([
   ['image/png', 'png'],
@@ -108,7 +112,7 @@ export const ECOMMERCE_SKILLS: readonly EcommerceSkill[] = [
     name: '电商主图＋详情图',
     description: '先识别商品事实，再拆分主图、卖点图、细节图和场景图。',
     analysisFocus: ['商品主体与材质', '核心卖点与可验证功能', '适合电商转化的构图和信息层级'],
-    taskPlan: ['产品事实分析', '主图任务拆分', '详情图任务拆分', '生成提示词与负面约束', '批量生图与结果整理'],
+    taskPlan: ['产品事实分析', '检索目标平台品类热门风格类型', '主图任务拆分', '详情图任务拆分', '生成提示词与负面约束', '批量生图与结果整理'],
     qualityRules: ['商品主体必须保持一致', '不得凭空添加品牌、文字或不存在的功能', '主图清晰突出主体，详情图展示真实使用价值'],
   },
   {
@@ -132,7 +136,7 @@ export const ECOMMERCE_SKILLS: readonly EcommerceSkill[] = [
     name: 'Ecom Details · Campaign Style Lock',
     description: '来自 liangdabiao/ecom-details-image：锁定整套视觉语言，按转化驱动力规划主图、PDP 详情图、社媒和营销素材。',
     analysisFocus: ['判断视觉驱动、痛点驱动或情感价值驱动', '识别产品事实、受众、平台和核心转化目标', '建立固定色板、冷暖调、光线、背景、字体和布局的 Campaign Style Lock', '匹配主图、生活方式、细节特写、信息图、UGC、场景和营销素材类型'],
-    taskPlan: ['建立视觉简报与转化驱动力诊断', '生成 Campaign Style Lock 并原样应用到全部分镜', '规划商品主图和 PDP 详情页图片序列', '按每张图的目标生成精简可执行 Prompt', '调用参考图生图并保持产品一致性', '检查整套图的色板、光线、背景和布局漂移'],
+    taskPlan: ['建立视觉简报与转化驱动力诊断', '检索目标平台品类热门风格类型', '生成 Campaign Style Lock 并原样应用到全部分镜', '规划商品主图和 PDP 详情页图片序列', '按每张图的目标生成精简可执行 Prompt', '调用参考图生图并保持产品一致性', '检查整套图的色板、光线、背景和布局漂移'],
     qualityRules: ['商品事实只来自产品图和用户确认信息', '固定 2-3 个主色与 1 个强调色并使用明确色值', '每张图明确产品占比和至少 45% 留白', '每条 Prompt 包含具体负面约束，禁止假 Logo、水印和无证据承诺', '整套图禁止色板、字体、光线、背景和图标风格漂移', '一张图只表达一个主要转化目标'],
   },
 ];
@@ -158,7 +162,28 @@ export function getEcommerceSkills(): EcommerceSkill[] {
   return ECOMMERCE_SKILLS.map(skill => ({ ...skill, analysisFocus: [...skill.analysisFocus], taskPlan: [...skill.taskPlan], qualityRules: [...skill.qualityRules] }));
 }
 
+/**
+ * Suite skills now live in the Agent Skill library (workspace "suite"); the legacy
+ * `ecommerce_agent_skills` site config is migrated into it on first use and is only
+ * read directly when the library is unavailable.
+ */
 export async function loadConfiguredEcommerceSkills(): Promise<EcommerceSkill[]> {
+  try {
+    const { listAgentSkills, suiteSkillShape } = await import('./agentSkills');
+    const library = (await listAgentSkills({ workspace: 'suite', enabledOnly: true }))
+      .map(suiteSkillShape)
+      .flatMap(skill => {
+        const normalized = skill ? normalizeEcommerceSkill(skill) : null;
+        return normalized ? [normalized] : [];
+      });
+    if (library.length) return library;
+  } catch (error) {
+    logger.warn(`Agent skill library unavailable; using legacy ecommerce skills: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  return loadLegacyEcommerceSkills();
+}
+
+async function loadLegacyEcommerceSkills(): Promise<EcommerceSkill[]> {
   const stored = await prisma.siteConfig.findUnique({ where: { key: ECOMMERCE_SKILLS_CONFIG_KEY } });
   if (!stored?.value) return getEcommerceSkills();
   try {
@@ -187,6 +212,7 @@ export interface ProductSuitePromptRequest {
   referenceImages: string[];
   platformTemplates?: ProductSuitePromptItem[];
   categoryTemplates?: ProductSuitePromptItem[];
+  webSearch?: boolean;
 }
 
 export interface ProductSuiteTemplateRequest {
@@ -203,6 +229,7 @@ export interface ProductSuitePromptItem {
   prompt: string;
   negativePrompt: string;
   size: '1024x1024' | '1792x1024' | '1024x1792';
+  aspectRatio?: string;
   conversionDriver?: 'visual' | 'pain' | 'emotion';
   onImageHeadline?: string;
   supportLabels?: string[];
@@ -212,27 +239,8 @@ export interface ProductSuitePromptItem {
 export interface ProductSuitePromptResult {
   platform: string;
   prompts: ProductSuitePromptItem[];
-}
-
-export const MIN_MULTI_SCENE_COUNT = 2;
-export const MAX_MULTI_SCENE_COUNT = 8;
-
-export interface MultiScenePromptRequest {
-  productPrompt: string;
-  count: number;
-  extra?: string;
-  productImages?: string[];
-}
-
-export interface MultiScenePromptItem {
-  scene: string;
-  goal: string;
-  prompt: string;
-  negativePrompt: string;
-}
-
-export interface MultiScenePromptResult {
-  scenes: MultiScenePromptItem[];
+  trendBrief?: TrendBrief;
+  categoryBoard?: string;
 }
 
 type VisionModelConfig = ResolvedLanguageModel;
@@ -284,7 +292,7 @@ function imageDataUriParts(value: string, field: string): { mimeType: string; im
   return { mimeType: match[1], image };
 }
 
-async function normalizeToJpeg(image: Buffer): Promise<Buffer> {
+async function normalizeToJpeg(image: Buffer, maxDimension: number): Promise<Buffer> {
   const normalized = await sharp(image, {
     limitInputPixels: MAX_IMAGE_PIXELS,
     failOn: 'error',
@@ -292,8 +300,8 @@ async function normalizeToJpeg(image: Buffer): Promise<Buffer> {
   })
     .rotate()
     .resize({
-      width: MAX_NORMALIZED_DIMENSION,
-      height: MAX_NORMALIZED_DIMENSION,
+      width: maxDimension,
+      height: maxDimension,
       fit: 'inside',
       withoutEnlargement: true,
     })
@@ -312,7 +320,7 @@ async function normalizeToJpeg(image: Buffer): Promise<Buffer> {
  * Verify the real image format and dimensions, then make a compact, upright
  * JPEG data URI for the vision provider. Input images are never persisted.
  */
-export async function normalizeVisionImage(value: string, field: string): Promise<string> {
+export async function normalizeVisionImage(value: string, field: string, maxDimension = MAX_NORMALIZED_DIMENSION): Promise<string> {
   const { mimeType, image } = imageDataUriParts(value, field);
   const expectedFormat = ALLOWED_IMAGE_MIME_TYPES.get(mimeType);
 
@@ -336,7 +344,7 @@ export async function normalizeVisionImage(value: string, field: string): Promis
       throw new Error('Image metadata is invalid');
     }
 
-    const normalized = await normalizeToJpeg(image);
+    const normalized = await normalizeToJpeg(image, maxDimension);
     if (normalized.length === 0 || normalized.length > MAX_NORMALIZED_IMAGE_BYTES) {
       throw new Error('Normalized image is too large');
     }
@@ -582,9 +590,10 @@ function productSuiteSystemPrompt(): string {
 3. Build a Buyer Reason Card internally: target buyer, purchase trigger, belief shift, one primary selling reason, visible proof, and risk reversal. If evidence is absent, do not invent hard data, certification, review, price, warranty or performance claims.
 4. Build one Campaign Style Lock and repeat it verbatim at the beginning of every prompt. It must define visual direction, 2-3 fixed colours plus one accent colour, temperature, font-placeholder system, background, lighting, layout, icon style, product scale and placement. Use clean premium ecommerce photography, generous whitespace and stable product identity.
 5. Apply the Image Copy Gate before each prompt: one frame objective, one 3-7 word headline, up to four concise support labels, and no long paragraph. Ask the image model for readable headline placeholders rather than fabricated brand copy when exact text is uncertain.
-6. The first requested block is the main-image stack. Main images are 1024x1024 and optimize CTR. The following block is the PDP detail stack. Detail images are 1024x1792 and optimize CVR. Include distinct mechanism, benefit, usage, scenario, comparison, trust/proof-placeholder and FAQ/risk-reversal jobs when count permits. Do not produce decorative duplicate frames.
+6. The first requested block is the main-image stack and optimizes CTR. The following block is the PDP detail stack and optimizes CVR. Compose each block at the aspect ratio given in the user message. Do not mention pixel dimensions. Include distinct mechanism, benefit, usage, scenario, comparison, trust/proof-placeholder and FAQ/risk-reversal jobs when count permits. Do not produce decorative duplicate frames.
 7. The authoritative product images all depict the same real product. Style references are never product identity references: borrow only composition, lighting, palette, background, camera language, whitespace and layout; never copy their products, people, logos, text, packaging or brand.
-8. Prompts must be executable English image prompts. User-facing scene, goal and headline may be concise Chinese. Every prompt must preserve the real product and repeat the exact same Campaign Style Lock.
+8. If a platform-category style brief is supplied, treat it as current marketplace style-type research only. Adapt composition, lighting, palette, background and camera language. Never copy a researched product, shop, person, logo, package or on-image text.
+9. Prompts must be executable English image prompts. User-facing scene, goal and headline may be concise Chinese. Every prompt must preserve the real product and repeat the exact same Campaign Style Lock.
 
 Return one strict JSON object only:
 {
@@ -643,7 +652,7 @@ const SUITE_PLATFORM_LABELS: Record<string, string> = {
 };
 
 function suitePlatformLabel(platform: string): string {
-  return SUITE_PLATFORM_LABELS[platform] || platform;
+  return SUITE_PLATFORM_LABELS[platform] || platformLabel(platform);
 }
 
 async function requestProductVisionContent(
@@ -753,6 +762,7 @@ export function parseProductCopyResponse(content: string): ProductCopyResult {
     throw new HttpError(502, 'The product copy model returned invalid structured data');
   }
 }
+
 
 export async function analyzeProductImage(
   productImageInput: string,
@@ -886,16 +896,48 @@ export async function generateProductSuitePrompts(
   ]);
   const mainCount = Math.max(1, Math.min(request.mainCount || Math.min(5, request.count), request.count));
   const detailCount = Math.max(0, request.detailCount ?? request.count - mainCount);
+  const trendBrief = await researchSuiteStyles(suitePlatformLabel(request.platform), request.product, Boolean(request.webSearch));
+  const trendPrompt = formatTrendBriefForPrompt(trendBrief);
+  const normalizedTrendImages: string[] = [];
+  if (!trendBrief.skipped) {
+    const trendImages = await loadTrendReferenceImages(trendBrief, 2);
+    for (let index = 0; index < trendImages.length; index += 1) {
+      try {
+        normalizedTrendImages.push(await normalizeVisionImage(trendImages[index], `trendImages[${index}]`));
+      } catch (error) {
+        logger.warn(`Skipped category product photo ${index + 1}: ${error instanceof Error ? error.message : 'invalid image'}`);
+      }
+    }
+  }
+  let categoryBoard: string | undefined;
+  if (normalizedTrendImages.length) {
+    try {
+      categoryBoard = await composeImageReferenceBoard([
+        ...authoritativeProductImages.slice(0, 5),
+        normalizedTrendImages[0],
+      ]);
+    } catch (error) {
+      logger.warn(`Category reference board skipped: ${error instanceof Error ? error.message : 'invalid image'}`);
+    }
+  }
+  if (trendBrief.skipped) {
+    logger.info(`Product suite style research skipped: ${trendBrief.reason || 'unknown'}`);
+  } else {
+    logger.info(`Product suite style research returned ${trendBrief.styles.length} styles and ${normalizedTrendImages.length} category photos`);
+  }
   const userMessage = [
     `Product name or category: ${request.product}`,
     `Target platform: ${suitePlatformLabel(request.platform)}`,
+    platformRulesPrompt(request.platform),
     `Required image pack: ${mainCount} main images followed by ${detailCount} PDP detail images; total ${request.count}.`,
-    `Main indices 1-${mainCount}: imageType main, size 1024x1024. Detail indices ${mainCount + 1}-${request.count}: imageType sub, size 1024x1792.`, 
+    `Main indices 1-${mainCount}: imageType main, aspect ratio ${platformShotRatio(request.platform, 'main')}. Detail indices ${mainCount + 1}-${request.count}: imageType sub, aspect ratio ${platformShotRatio(request.platform, 'detail')}.`,
+    'Compose to those aspect ratios only. Do not write pixel dimensions into prompts. The size field stays an internal label: main 1024x1024, detail 1024x1792.',
     `Active Agent Skill: ${skill.name} (${skill.id})`,
     `Skill analysis focus: ${skill.analysisFocus.join('、')}`,
     `Skill task plan: ${skill.taskPlan.join(' -> ')}`,
     `Skill quality rules: ${skill.qualityRules.join('；')}`,
     request.extra ? `Confirmed product information and creative requirements: ${request.extra}` : '',
+    trendPrompt,
     request.platformTemplates?.length
       ? `Platform or store template group to adapt for this product (structure and visual direction only):\n${JSON.stringify(request.platformTemplates)}`
       : '',
@@ -904,8 +946,13 @@ export async function generateProductSuitePrompts(
       : '',
     `The first ${authoritativeProductImages.length} image(s) are authoritative views of the same real product. Use all of them to preserve exact shape, proportions, colour, material, construction, logos, labels, and visible accessories.`,
     request.referenceImages.length > 0
-      ? `The final ${request.referenceImages.length} image(s) are style references only. Extract composition, lighting, palette, background, camera language, whitespace, and layout; never copy their products, people, logos, text, packaging, or brand identity.`
-      : 'No style reference image was supplied; create a coherent commercial direction from the product facts, platform, Skill, and confirmed requirement only.',
+      ? `The next ${request.referenceImages.length} image(s) are user style references only. Extract composition, lighting, palette, background, camera language, whitespace, and layout; never copy their products, people, logos, text, packaging, or brand identity.`
+      : '',
+    normalizedTrendImages.length
+      ? `The last ${normalizedTrendImages.length} image(s) are real category product photos from web search. Borrow only lighting, background, composition, and camera. Never copy their product, logo, packaging, people, or text. The uploaded product is the only product identity.`
+      : request.referenceImages.length
+        ? ''
+        : 'No style reference image was supplied; create a coherent commercial direction from the product facts, platform, Skill, and confirmed requirement only.',
     'Derive a Buyer Reason Card and one primary conversion driver before planning frames. Build one exact Campaign Style Lock and repeat it verbatim as the opening paragraph of every prompt.',
     'Main stack jobs should follow the chosen driver and cover hero hook, key mechanism/feature, benefit proof, scenario/comparison, and trust/offer when count permits.',
     'PDP detail jobs should cover above-fold promise, pain/desire, mechanism, benefit stack, usage steps, scenario, independent comparison, trust/proof placeholder, and FAQ/risk reversal when count permits.',
@@ -917,107 +964,23 @@ export async function generateProductSuitePrompts(
     config,
     productSuiteSystemPrompt(),
     userMessage,
-    normalizedImages,
+    [...normalizedImages, ...normalizedTrendImages],
     7_200,
   );
   const result = parseProductSuitePromptResponse(content, request.count, request.platform);
   logger.info(`Product suite prompts generated in ${Date.now() - startedAt}ms`);
-  return result;
-}
-
-function multiSceneSystemPrompt(): string {
-  return `You are a senior ecommerce product-photography prompt engineer.
-The user supplies one product prompt, and optionally product images. Expand that single product into multiple visually distinct commercial scenes, then write an optimized image-generation prompt for each scene.
-
-Rules:
-1. Product identity must stay identical across every scene: shape, colour, material, proportions, construction, logos, labels and visible accessories.
-2. If product images are attached, they are the only authoritative product subject. Never invent a brand, model, material, function, certification or claim that is not visible or stated.
-3. Each scene must change background, lighting, composition, camera and usage context. Do not produce decorative duplicates.
-4. Typical useful directions include clean white-background hero, lifestyle use, material/detail close-up, model/hands using the product, outdoor or natural light, and a commercial banner-style frame. Choose the most relevant set for the product; do not force unrelated scenes.
-5. Write scene and goal in concise Chinese. Write prompt and negativePrompt as executable Chinese image prompts that a text-to-image or image-to-image model can follow directly.
-6. Each prompt order: product subject → scene/environment → lighting → composition/camera → style → quality suffix. End prompts with：产品摄影，商业拍摄，高分辨率，锐利对焦，超高清
-7. Keep each prompt between 80 and 220 Chinese characters.
-
-Return one JSON object only, without markdown or commentary, with exactly this shape:
-{
-  "scenes": [
-    {
-      "scene": "short Chinese scene name",
-      "goal": "why this commercial scene exists",
-      "prompt": "complete optimized Chinese image prompt",
-      "negativePrompt": "Chinese exclusions for this scene"
-    }
-  ]
-}
-Return exactly the requested number of scenes.`;
-}
-
-export function parseMultiScenePromptResponse(content: string, expectedCount: number): MultiScenePromptResult {
-  try {
-    const parsed = JSON.parse(content) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('response must be an object');
-    const response = parsed as Record<string, unknown>;
-    if (!hasExactKeys(response, ['scenes']) || !Array.isArray(response.scenes)) {
-      throw new Error('response has an unexpected shape');
-    }
-    if (response.scenes.length !== expectedCount) {
-      throw new Error('response has an unexpected scene count');
-    }
-
-    const scenes = response.scenes.map((item, index): MultiScenePromptItem => {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) {
-        throw new Error(`scenes[${index}] is invalid`);
-      }
-      const scene = item as Record<string, unknown>;
-      if (!hasExactKeys(scene, ['scene', 'goal', 'prompt', 'negativePrompt'])) {
-        throw new Error(`scenes[${index}] has an unexpected shape`);
-      }
-      return {
-        scene: readString(scene.scene, `scenes[${index}].scene`, 1, 80),
-        goal: readString(scene.goal, `scenes[${index}].goal`, 1, 160),
-        prompt: readString(scene.prompt, `scenes[${index}].prompt`, 1, 4_000),
-        negativePrompt: readString(scene.negativePrompt, `scenes[${index}].negativePrompt`, 1, 2_000),
-      };
-    });
-
-    return { scenes };
-  } catch (error) {
-    if (error instanceof HttpError) throw error;
-    throw new HttpError(502, 'The multi-scene prompt model returned invalid structured data');
-  }
-}
-
-export async function generateMultiScenePrompts(
-  request: MultiScenePromptRequest,
-): Promise<MultiScenePromptResult> {
-  const count = Math.max(MIN_MULTI_SCENE_COUNT, Math.min(MAX_MULTI_SCENE_COUNT, request.count));
-  const productImages = (request.productImages || []).slice(0, 5);
-  const config = await loadVisionModelConfig();
-  const normalizedImages = await Promise.all(
-    productImages.map((image, index) => normalizeVisionImage(image, `productImages[${index}]`)),
-  );
-
-  const userMessage = [
-    `Product prompt (authoritative product description): ${request.productPrompt}`,
-    `Required scene count: ${count}`,
-    request.extra ? `Additional requirements: ${request.extra}` : '',
-    normalizedImages.length > 0
-      ? `The attached ${normalizedImages.length} image(s) are authoritative views of the same real product. Preserve exact appearance in every scene.`
-      : 'No product image was supplied; invent only photographic staging, never unverified product facts.',
-    `Return exactly ${count} distinct commercial scenes for this one product.`,
-  ].filter(Boolean).join('\n');
-
-  const startedAt = Date.now();
-  const content = await requestProductVisionContent(
-    config,
-    multiSceneSystemPrompt(),
-    userMessage,
-    normalizedImages,
-    4_500,
-  );
-  const result = parseMultiScenePromptResponse(content, count);
-  logger.info(`Multi-scene prompts generated in ${Date.now() - startedAt}ms`);
-  return result;
+  return {
+    ...result,
+    prompts: result.prompts.map((item, index) => ({
+      ...item,
+      aspectRatio: platformShotRatio(request.platform, index < mainCount ? 'main' : 'detail'),
+      prompt: normalizedTrendImages.length && !item.prompt.includes(CATEGORY_SHOT_NOTE)
+        ? `${item.prompt}\n\n${CATEGORY_SHOT_NOTE}`.slice(0, 4000)
+        : item.prompt,
+    })),
+    trendBrief,
+    categoryBoard,
+  };
 }
 
 export async function generateProductSuiteTemplates(

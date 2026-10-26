@@ -26,17 +26,17 @@ export function createProductProjectsRouter(service: ReturnType<typeof createPro
   router.use('/admin', admin);
   router.use(userAuthMiddleware);
   router.get('/', query('page').optional().isInt({ min: 1, max: 100000 }), query('pageSize').optional().isInt({ min: 1, max: 100 }), handleValidationErrors, asyncHandler<UserAuthRequest>(async (req, res) => {
-    const result = await service.list({ userId: req.userId, adminId: req.adminId }, Number(req.query.page || 1), Number(req.query.pageSize || 20));
+    const result = await service.list({ userId: req.userId }, Number(req.query.page || 1), Number(req.query.pageSize || 20));
     res.json({ ...result, items: result.items.map(view) });
   }));
   router.get('/:id', param('id').isUUID(), handleValidationErrors, asyncHandler<UserAuthRequest>(async (req, res) => {
-    res.json(view(await service.get({ userId: req.userId, adminId: req.adminId }, req.params.id)));
+    res.json(view(await service.get({ userId: req.userId }, req.params.id)));
   }));
   router.post('/', requireUserPermission('canUseWorkspace'), asyncHandler<UserAuthRequest>(async (req, res) => {
-    res.status(201).json(view(await service.create({ userId: req.userId, adminId: req.adminId }, req.body)));
+    res.status(201).json(view(await service.create({ userId: req.userId }, req.body)));
   }));
   router.put('/:id', requireUserPermission('canUseWorkspace'), param('id').isUUID(), handleValidationErrors, asyncHandler<UserAuthRequest>(async (req, res) => {
-    res.json(view((await service.update({ userId: req.userId, adminId: req.adminId }, req.params.id, req.body.revision, req.body))!));
+    res.json(view((await service.update({ userId: req.userId }, req.params.id, req.body.revision, req.body))!));
   }));
   return router;
 }

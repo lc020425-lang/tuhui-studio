@@ -1,0 +1,14 @@
+services:
+  app:
+    networks:
+      - default
+      - chatgpt2api
+  worker:
+    networks:
+      - default
+      - chatgpt2api
+
+networks:
+  chatgpt2api:
+    name: chatgpt2api_default
+    external: true

@@ -1,18 +1,17 @@
-import { trackMaintenanceHandler } from '../services/maintenance';
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { getJwtSecret } from '../config/environment';
 import { prisma } from '../utils/prisma';
-import { IdentityActor, Role, rolesFromRows } from '../identity/types';
-import { HttpError } from '../utils/httpError';
+
+export interface AuthRequest extends Request {
+  adminId?: string;
+}
+
 export interface UserAuthRequest extends Request {
   userId?: string;
-  adminId?: string; // Canonical User ID, populated only from the current server-side admin role.
   userPermissions?: UserPermissions;
-  userRoles?: Role[];
-  sessionTokenVersion?: number;
 }
-export interface AuthRequest extends UserAuthRequest {}
+
 export const USER_PERMISSION_KEYS = [
   'canUseWorkspace',
   'canUseProductTools',
@@ -50,43 +49,96 @@ const PERMISSION_LABELS: Record<UserPermission, string> = {
   canUseSharedPresets: '管理员预设',
 };
 
-
-export function identityActor(req: UserAuthRequest): IdentityActor {
-  if (!req.userId || !Number.isInteger(req.sessionTokenVersion)) throw new HttpError(401,'Please sign in again');
-  return {userId:req.userId,tokenVersion:req.sessionTokenVersion!};
-}
-export function authMiddleware(req: AuthRequest,res:Response,next:NextFunction):Promise<void> {
-  return trackMaintenanceHandler(res,()=>authenticate(req,res,next,true),false);
-}
-export function userAuthMiddleware(req:UserAuthRequest,res:Response,next:NextFunction):Promise<void> {
-  return trackMaintenanceHandler(res,()=>authenticate(req,res,next,false),false);
-}
-async function authenticate(req:UserAuthRequest,res:Response,next:NextFunction,adminOnly:boolean) {
-  if(req.userId && req.userPermissions && req.userRoles && Number.isInteger(req.sessionTokenVersion)) {
-    if(adminOnly && !req.userRoles.includes('admin')) {res.status(403).json({error:'Administrator role required'});return;}
-    next();return;
-  }
-  const header=req.headers.authorization;
-  if(!header?.startsWith('Bearer ')){res.status(401).json({error:'Please sign in to continue'});return;}
-  let payload:jwt.JwtPayload;
-  try {
-    const verified=jwt.verify(header.slice(7),getJwtSecret(),{algorithms:['HS256']});
-    if(typeof verified==='string') throw new Error('Invalid payload');
-    payload=verified;
-  } catch {res.status(401).json({error:'Invalid or expired token'});return;}
-  // Legacy administrator-only JWTs are intentionally invalid after migration.
-  if(typeof payload.userId!=='string' || !Number.isInteger(payload.tokenVersion) || payload.tokenType!=='user') {res.status(401).json({error:'Your session is invalid. Please sign in again'});return;}
-  try {
-    const user=await prisma.user.findUnique({where:{id:payload.userId},select:{id:true,tokenVersion:true,isActive:true,roles:true,...USER_PERMISSION_SELECT}});
-    if(!user || !user.isActive || user.tokenVersion!==payload.tokenVersion){res.status(401).json({error:'Your session is no longer active. Please sign in again'});return;}
-    const roles=rolesFromRows(user.roles);
-    if(adminOnly && !roles.includes('admin')){res.status(403).json({error:'Administrator role required'});return;}
-    req.userId=user.id;req.userRoles=roles;req.sessionTokenVersion=user.tokenVersion;
-    req.adminId=roles.includes('admin') ? user.id : undefined;
-    req.userPermissions=roles.includes('admin') ? userPermissionsFromRecord({}) : userPermissionsFromRecord(user);
+export async function authMiddleware(req: AuthRequest, res: Response, next: NextFunction) {
+  if (req.adminId) {
     next();
-  } catch(error){next(error);}
+    return;
+  }
+  const authHeader = req.headers.authorization;
+  if (!authHeader?.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Missing or invalid authorization header' });
+    return;
+  }
+  const token = authHeader.slice(7);
+  let payload: { adminId?: unknown; tokenVersion?: unknown };
+  try {
+    payload = jwt.verify(token, getJwtSecret()) as { adminId?: unknown; tokenVersion?: unknown };
+  } catch {
+    res.status(401).json({ error: 'Invalid or expired token' });
+    return;
+  }
+
+  if (typeof payload.adminId !== 'string' || !Number.isInteger(payload.tokenVersion)) {
+    res.status(401).json({ error: 'Invalid or expired token' });
+    return;
+  }
+
+  try {
+    const admin = await prisma.admin.findUnique({
+      where: { id: payload.adminId },
+      select: { id: true, tokenVersion: true },
+    });
+    if (!admin || admin.tokenVersion !== payload.tokenVersion) {
+      res.status(401).json({ error: 'Invalid or expired token' });
+      return;
+    }
+    req.adminId = admin.id;
+    next();
+  } catch (error) {
+    next(error);
+  }
 }
+
+export async function userAuthMiddleware(req: UserAuthRequest, res: Response, next: NextFunction) {
+  if (req.userId && req.userPermissions) {
+    next();
+    return;
+  }
+  const authHeader = req.headers.authorization;
+  if (!authHeader?.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Please sign in to continue' });
+    return;
+  }
+
+  const token = authHeader.slice(7);
+  let payload: { userId?: unknown; tokenVersion?: unknown; tokenType?: unknown };
+  try {
+    payload = jwt.verify(token, getJwtSecret()) as {
+      userId?: unknown;
+      tokenVersion?: unknown;
+      tokenType?: unknown;
+    };
+  } catch {
+    res.status(401).json({ error: 'Your session has expired. Please sign in again' });
+    return;
+  }
+
+  if (
+    typeof payload.userId !== 'string'
+    || !Number.isInteger(payload.tokenVersion)
+    || payload.tokenType !== 'user'
+  ) {
+    res.status(401).json({ error: 'Your session is invalid. Please sign in again' });
+    return;
+  }
+
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: payload.userId },
+      select: { id: true, tokenVersion: true, isActive: true, ...USER_PERMISSION_SELECT },
+    });
+    if (!user || !user.isActive || user.tokenVersion !== payload.tokenVersion) {
+      res.status(401).json({ error: 'Your session is no longer active. Please sign in again' });
+      return;
+    }
+    req.userId = user.id;
+    req.userPermissions = userPermissionsFromRecord(user);
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
+
 export function requireUserPermission(permission: UserPermission) {
   return (req: UserAuthRequest, res: Response, next: NextFunction) => {
     if (!req.userPermissions?.[permission]) {
@@ -106,3 +158,51 @@ export function requireAnyUserPermission(...permissions: UserPermission[]) {
     next();
   };
 }
+
+function isLoopbackAddress(address: string | undefined): boolean {
+  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
+}
+
+/** Public status stays hidden. Container healthchecks hit loopback and keep working. */
+export async function requireSessionUnlessLoopback(req: Request, res: Response, next: NextFunction) {
+  if (isLoopbackAddress(req.socket.remoteAddress)
+    && req.headers['x-forwarded-for'] === undefined && req.headers.forwarded === undefined) {
+    next();
+    return;
+  }
+  const authHeader = req.headers.authorization;
+  if (!authHeader?.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Please sign in to continue' });
+    return;
+  }
+  const token = authHeader.slice(7);
+  try {
+    const payload = jwt.verify(token, getJwtSecret()) as {
+      userId?: unknown; adminId?: unknown; tokenVersion?: unknown; tokenType?: unknown;
+    };
+    if (payload.tokenType === 'user' && typeof payload.userId === 'string' && Number.isInteger(payload.tokenVersion)) {
+      const user = await prisma.user.findUnique({
+        where: { id: payload.userId },
+        select: { id: true, tokenVersion: true, isActive: true },
+      });
+      if (user?.isActive && user.tokenVersion === payload.tokenVersion) {
+        next();
+        return;
+      }
+    }
+    if (typeof payload.adminId === 'string' && Number.isInteger(payload.tokenVersion)) {
+      const admin = await prisma.admin.findUnique({
+        where: { id: payload.adminId },
+        select: { id: true, tokenVersion: true },
+      });
+      if (admin && admin.tokenVersion === payload.tokenVersion) {
+        next();
+        return;
+      }
+    }
+  } catch {
+    // Invalid tokens fall through to the same sign-in response.
+  }
+  res.status(401).json({ error: 'Please sign in to continue' });
+}
+

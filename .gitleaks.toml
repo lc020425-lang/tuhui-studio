@@ -1,0 +1,9 @@
+# Secret scanning policy for the AI Drawing Platform.
+# All built-in rules stay enabled for every path. When a reviewed, fixed test
+# fixture is flagged, add an exact value + anchored path exception below with
+# condition = "AND" (regexTarget = "secret"); never ignore whole directories,
+# commits or rules.
+title = "AI Drawing Platform portable fixture policy"
+
+[extend]
+useDefault = true

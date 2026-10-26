@@ -76,9 +76,11 @@ export async function reserveGenerationSlot(
 
   const user = await tx.user.findUnique({
     where: { id: userId },
-    select: { dailyGenerationQuota: true },
+    select: { dailyGenerationQuota: true, isActive: true, canUseWorkspace: true, canUseProductSuite: true },
   });
   if (!user) throw new HttpError(401, 'Your account is no longer available');
+  if (!user.isActive) throw new HttpError(403, '账户已停用');
+  if (!user.canUseWorkspace && !user.canUseProductSuite) throw new HttpError(403, '当前账户没有图像生成模块使用权限');
 
   const existingQuota = await tx.dailyGenerationQuota.findUnique({ where: { date: day.date } });
   if (!existingQuota) {
@@ -95,7 +97,7 @@ export async function reserveGenerationSlot(
     data: { count: { increment: 1 } },
   });
   if (reservation.count !== 1) {
-    throw new HttpError(429, `Daily generation limit of ${maxDailyGenerations} has been reached`);
+    throw new HttpError(429, `全站今日生成额度（${maxDailyGenerations} 次）已用完，请明天再试或联系管理员`);
   }
 
   const existingUserQuota = await tx.userDailyGenerationQuota.findUnique({
@@ -120,7 +122,7 @@ export async function reserveGenerationSlot(
       where: { date: day.date, count: { gt: 0 } },
       data: { count: { decrement: 1 } },
     });
-    throw new HttpError(429, `Your daily generation allowance of ${user.dailyGenerationQuota} has been reached`);
+    throw new HttpError(429, `你的今日生成额度（${user.dailyGenerationQuota} 次）已用完`);
   }
 
   return { allowPublic };

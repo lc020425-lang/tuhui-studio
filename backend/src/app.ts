@@ -1,8 +1,3 @@
-import { createCreationRouter } from './routes/creation';
-import { createSkillsRouter } from './routes/skills';
-import { createIdentityRouter } from './routes/identity';
-import { createAssetService } from './assets/service';
-import { createAssetsRouter } from './routes/assets';
 import 'dotenv/config';
 import { existsSync } from 'fs';
 import path from 'path';
@@ -16,31 +11,30 @@ import { adminRouter } from './routes/admin';
 import { configRouter } from './routes/config';
 import { promptRouter } from './routes/prompt';
 import { promptLibraryRouter } from './routes/promptLibrary';
-import { agentRouter } from './routes/agent';
 import { networkRouter } from './routes/network';
 import { userAuthRouter } from './routes/userAuth';
 import { videoRouter } from './routes/video';
 import { createCommercePlatformsRouter } from './routes/commercePlatforms';
-import { createProductProjectsRouter } from './routes/productProjects';
 import { createPlatformRepository } from './services/platformRepository';
-import { createProductProjectService } from './services/productProjects';
-import { createCreationSchemesRouter } from './routes/creationSchemes';
-import { createCreationSchemeService, type SchemeDatabase } from './services/creationSchemes';
+import { suitePackRouter } from './routes/suitePacks';
+import { feedbackRouter } from './routes/feedback';
+import { imageChatRouter } from './routes/imageChat';
+import { agentRouter } from './routes/agent';
+import { companionRouter } from './routes/companion';
+import { chatAttachmentsRouter } from './routes/chatAttachments';
+import { skillsRouter, adminSkillsRouter } from './routes/skills';
 import { errorHandler } from './middleware/errorHandler';
 import { requestLogger } from './middleware/requestLogger';
 import { environment, getTrustProxySetting } from './config/environment';
 import { resolveImageStorageDirectory } from './services/imageStorage';
 import { resolveVideoStorageDirectory } from './services/videoStorage';
 import { prisma } from './utils/prisma';
+import { parseStoredReferences } from './services/imageChatHistory';
 import { logger } from './utils/logger';
-import { getAiConcurrencyStatus } from './services/aiConcurrency';
-import { authMiddleware, userAuthMiddleware, identityActor, UserAuthRequest } from './middleware/auth';
 import { asyncHandler } from './utils/asyncHandler';
-import { samplesSchemaReady } from './samples/schema';
-import { createImageJobService } from './imageJobs/service';
+import { getHealthStatus, getRuntimeStatus } from './services/runtimeStatus';
+import { authMiddleware, requireSessionUnlessLoopback, userAuthMiddleware } from './middleware/auth';
 import { isValidVideoAccessToken } from './services/videoAccess';
-import { createInternalUpdatesRouter, createUpdatesRouter } from './routes/updates';
-import { currentBuildInfo } from './updates/buildInfo';
 
 function corsOptions(): CorsOptions {
   const allowedOrigins = new Set([
@@ -64,6 +58,8 @@ function createUploadStaticMiddleware(): express.RequestHandler {
   const staticOptions = {
     maxAge: environment.isProduction ? '1d' : 0,
     immutable: false,
+    // Stored originals keep provider/browser bytes as-is; never let a browser sniff them as another type.
+    setHeaders: (res: Response) => res.setHeader('X-Content-Type-Options', 'nosniff'),
   };
 
   return async (req, res, next) => {
@@ -92,6 +88,24 @@ function createUploadStaticMiddleware(): express.RequestHandler {
           else res.sendStatus(404);
         });
         return;
+      }
+
+      if (publicUrl.startsWith('/uploads/image-chat/')) {
+        const turn = await prisma.imageChatTurn.findFirst({
+          where: { referenceImages: { contains: publicUrl } },
+          select: { referenceImages: true, generation: { select: { storageDir: true } } },
+        });
+        const token = typeof req.query.access_token === 'string' ? req.query.access_token : '';
+        const reference = parseStoredReferences(turn?.referenceImages).find(image => image.url === publicUrl);
+        if (reference?.accessToken && token === reference.accessToken) {
+          const root = await resolveImageStorageDirectory(turn?.generation?.storageDir, [publicUrl]);
+          res.setHeader('Cache-Control', 'private, max-age=0, must-revalidate');
+          express.static(root, { ...staticOptions, maxAge: 0 })(req, res, error => {
+            if (error) next(error);
+            else res.sendStatus(404);
+          });
+          return;
+        }
       }
 
       if (publicUrl.startsWith('/uploads/suite-presets/')) {
@@ -152,9 +166,6 @@ export function createApp(): express.Express {
   app.disable('x-powered-by');
   app.set('trust proxy', getTrustProxySetting());
   app.use(cors(corsOptions()));
-  // Fixed, independently authenticated update routes must remain reachable under a durable hold.
-  app.use('/api/internal/update', createInternalUpdatesRouter());
-  app.use('/api/admin/updates', createUpdatesRouter());
   app.use(maintenanceGate);
   app.get('/api/maintenance-status', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -176,11 +187,6 @@ export function createApp(): express.Express {
     }));
   }
 
-  app.use(requestLogger);
-  // Personal declarations have their own authenticated, non-inflating 64 KiB parser.
-  app.use('/api/skills', createSkillsRouter());
-  app.use('/api/creation', createCreationRouter());
-
   // /api/generate 的图生图请求含 base64 图片，需要更大的 body 限制。
   // 必须在全局 64kb 限制之前挂载：body-parser 解析成功后设置 req._body=true，
   // 后续 parser 看到此标记会直接 next()，不会重复解析或降级拒绝。
@@ -190,49 +196,37 @@ export function createApp(): express.Express {
   // The visual prompt helper receives a product image and a reference image.
   // Keep its larger body limit route-specific so other API routes remain small.
   app.use('/api/prompt/img2img', userAuthMiddleware, express.json({ limit: '16mb', strict: true }));
-  app.use('/api/prompt/multi-scene', userAuthMiddleware, express.json({ limit: '40mb', strict: true }));
-  app.use('/api/prompt/product-analysis', userAuthMiddleware, express.json({ limit: '8mb', strict: true }));
-  app.use('/api/prompt/product-copy', userAuthMiddleware, express.json({ limit: '8mb', strict: true }));
   app.use('/api/prompt/product-suite', userAuthMiddleware, express.json({ limit: '40mb', strict: true }));
-  // Ecommerce Agent receives up to five authoritative product views plus four style-only references.
-  app.use('/api/agent/ecommerce', userAuthMiddleware, express.json({ limit: '64mb', strict: true }));
+  // Retire before body parsing/authentication so no new image-chat requests are accepted.
+  app.use('/api/image-chat', imageChatRouter);
+  // 作图 Agent 只传文本（消息体 ≤8000 字符），但 SSE 请求会带长 system 提示，留 1mb 余量。
   // Four 5MB images become roughly 27MB once encoded as data URIs.
   app.use('/api/admin/product-suite-presets', authMiddleware, express.json({ limit: '32mb', strict: true }));
+  app.use('/api/admin/skills', authMiddleware, express.json({ limit: '4mb', strict: true }));
+  app.use('/api/chat-attachments', chatAttachmentsRouter);
   app.use(express.json({ limit: '64kb', strict: true }));
   app.use(express.urlencoded({ extended: false, limit: '64kb', parameterLimit: 100 }));
-
+  app.use(requestLogger);
 
   app.use('/uploads', createUploadStaticMiddleware());
   app.use('/videos', createVideoStaticMiddleware());
 
-  app.get('/api/health', async (_req: Request, res: Response) => {
-    try {
-      await prisma.$queryRaw`SELECT 1`;
-      res.json({
-        service: 'ai-drawing-platform-backend',
-        status: 'ok',
-        timestamp: new Date().toISOString(),
-        version: currentBuildInfo().version,
-      });
-    } catch (error) {
-      logger.error('Database health check failed', error);
-      res.status(503).json({
-        service: 'ai-drawing-platform-backend',
-        status: 'unavailable',
-        timestamp: new Date().toISOString(),
-        version: currentBuildInfo().version,
-      });
-    }
+  app.get('/api/health', requireSessionUnlessLoopback, async (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const health = await getHealthStatus();
+    res.status(health.degraded ? 503 : 200).json({
+      ...health,
+      service: 'ai-drawing-platform-backend', status: health.degraded ? 'unavailable' : 'ok',
+      timestamp: new Date().toISOString(), version: '1.0.0',
+    });
   });
 
-  app.get('/api/runtime-status', userAuthMiddleware, asyncHandler<UserAuthRequest>(async (req, res) => {
-    res.set('Cache-Control','private, no-store');res.vary('Authorization');
-    const images=await samplesSchemaReady(prisma)?await createImageJobService(prisma).summary(identityActor(req)):undefined;
-    res.json({...getAiConcurrencyStatus(),...(images?{images}:{})});
+  app.get('/api/runtime-status', requireSessionUnlessLoopback, asyncHandler(async (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await getRuntimeStatus());
   }));
 
   app.use('/api/auth', authRouter);
-  app.use('/api/identity', createIdentityRouter());
   app.use('/api/user-auth', userAuthRouter);
   app.use('/api/generate', generateRouter);
   app.use('/api/videos', videoRouter);
@@ -242,11 +236,13 @@ export function createApp(): express.Express {
   app.use('/api/network', networkRouter);
   app.use('/api/prompt', promptRouter);
   app.use('/api/prompt-library', promptLibraryRouter);
-  app.use('/api/agent', agentRouter);
-  app.use('/api/assets', createAssetsRouter(createAssetService(prisma)));
   app.use('/api/platforms', createCommercePlatformsRouter(createPlatformRepository(prisma)));
-  app.use('/api/projects', createProductProjectsRouter(createProductProjectService(prisma)));
-  app.use('/api/schemes', createCreationSchemesRouter(createCreationSchemeService(prisma as unknown as SchemeDatabase)));
+  app.use('/api/suite-packs', suitePackRouter);
+  app.use('/api/feedback', feedbackRouter);
+  app.use('/api/agent', agentRouter);
+  app.use('/api/companion', companionRouter);
+  app.use('/api/skills', skillsRouter);
+  app.use('/api/admin/skills', adminSkillsRouter);
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Not found' });

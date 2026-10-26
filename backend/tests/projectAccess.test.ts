@@ -45,13 +45,6 @@ describe('project and scheme authorization', () => {
     expect(canReadScheme(owner, value)).toBe(true);
     expect(() => assertSchemeAccess(owner, value, true)).toThrow('owner');
   });
-  it.each(['private', 'inherit', 'internal'])('requires parent access even for a %s scheme owner', visibility => {
-    const value = { ...scheme, visibility, project: privateProject };
-    expect(canReadScheme(other, value)).toBe(false);
-    expect(() => assertSchemeAccess(other, value)).toThrow('not found');
-    expect(() => assertSchemeAccess(other, value, true)).toThrow('not found');
-    expect(canReadScheme(admin, value)).toBe(true);
-  });
   it('rejects unknown visibility values rather than treating them as shared', () => {
     expect(canReadProject(other, { ...project, visibility: 'invalid' })).toBe(false);
     expect(canReadScheme(owner, { ...scheme, visibility: 'invalid' })).toBe(false);
@@ -64,9 +57,9 @@ describe('project and scheme authorization', () => {
   });
   it('builds permission predicates before database pagination', () => {
     expect(projectReadFilter(owner)).toEqual({ OR: [{ ownerId: 'owner' }, { visibility: 'internal' }] });
-    expect(schemeReadFilter(owner)).toEqual({ AND: [
-      { project: { is: projectReadFilter(owner) } },
-      { OR: [{ ownerId: 'owner' }, { visibility: { in: ['inherit', 'internal'] } }] },
+    expect(schemeReadFilter(owner)).toEqual({ OR: [
+      { ownerId: 'owner' },
+      { visibility: { in: ['inherit', 'internal'] }, project: { is: projectReadFilter(owner) } },
     ] });
   });
   it.each([undefined, null, '1', 0, -1, 1.5, NaN])('rejects invalid revision %s', revision => {

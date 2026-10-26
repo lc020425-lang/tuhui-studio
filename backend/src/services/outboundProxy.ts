@@ -1,5 +1,7 @@
 import { prisma } from '../utils/prisma';
 import { HttpError } from '../utils/httpError';
+import { subscribeQueueChannel, withControlRedis } from '../queue/redis';
+import { logger } from '../utils/logger';
 import {
   decryptSiteConfigSecret,
   encryptSiteConfigSecret,
@@ -41,6 +43,13 @@ export interface OutboundProxyTestResult {
 }
 
 const TEST_URL = 'https://api.ipify.org?format=json';
+export const OUTBOUND_PROXY_CHANNEL = 'generation:outbound-proxy';
+
+export function subscribeOutboundProxy(onReload: () => void): Promise<() => Promise<void>> {
+  return subscribeQueueChannel(OUTBOUND_PROXY_CHANNEL, message => {
+    if (message === 'reload') onReload();
+  }, onReload);
+}
 
 function siteMap(records: Array<{ key: string; value: string }>): Map<string, string> {
   return new Map(records.map(record => [record.key, record.value]));
@@ -148,6 +157,11 @@ export async function updateOutboundProxy(
 
   const next = new Map(Object.entries(values));
   setGlobalOutboundProxyUrl(composedOutboundProxyUrl(next));
+  // Publish only invalidation, never credentials. The durable DB value is also
+  // periodically reloaded by workers, so a missed pubsub update self-heals.
+  await withControlRedis(client => client.publish(OUTBOUND_PROXY_CHANNEL, 'reload')).catch(() => {
+    logger.warn('Outbound proxy saved; worker notification unavailable, periodic refresh will retry');
+  });
   return publicOutboundProxy(next);
 }
 
@@ -200,7 +214,7 @@ export async function testOutboundProxy(draft?: OutboundProxyUpdate): Promise<Ou
       ok: false,
       status: null,
       egressIp: null,
-      error: error instanceof Error ? error.message : 'Outbound proxy test failed',
+      error: 'Outbound proxy test failed',
     };
   }
 }

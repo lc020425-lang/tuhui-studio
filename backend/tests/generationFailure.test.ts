@@ -3,9 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(), updateMany: vi.fn(), findMany: vi.fn(),
   release: vi.fn(), failure: vi.fn(),
+  chatUpdate: vi.fn(),
 }));
 vi.mock('../src/utils/prisma', () => {
-  const tx = { generatedImage: { findUnique: mocks.findUnique, updateMany: mocks.updateMany } };
+  const tx = { generatedImage: { findUnique: mocks.findUnique, updateMany: mocks.updateMany }, imageChatTurn: { updateMany: mocks.chatUpdate } };
   return { prisma: { ...tx, generatedImage: { ...tx.generatedImage, findMany: mocks.findMany }, $transaction: (fn: any) => fn(tx) } };
 });
 vi.mock('../src/utils/databaseRetry', () => ({
@@ -24,9 +25,19 @@ vi.mock('../src/services/generationQuota', () => ({
   reserveGenerationSlot: vi.fn(),
   localDayBounds: (date: Date) => ({ date: date.toISOString().slice(0, 10) }),
 }));
-import { cleanupStaleGenerations, failGeneration, recoverInterruptedGenerations } from '../src/services/generation';
+import { failGeneration } from '../src/services/generation';
 
 describe('image failure compensation', () => {
+  it('marks a linked chat turn failed in the same quota compensation transaction', async () => {
+    mocks.findUnique.mockResolvedValue({ status: 'running', userId: 'test-user', provider: 'test-provider', createdAt, imageChatTurn: { id: 'turn' } });
+    expect(await failGeneration('chat-task', 'upstream unavailable')).toBe(true);
+    expect(mocks.chatUpdate).toHaveBeenCalledWith({
+      where: { generationId: 'chat-task', status: { in: ['pending', 'running'] } },
+      data: { status: 'failed', error: 'upstream unavailable', completedAt: expect.any(Date) },
+    });
+    expect(mocks.release).toHaveBeenCalledTimes(1);
+  });
+
   const createdAt = new Date('2026-08-31T12:00:00Z');
   beforeEach(() => {
     vi.clearAllMocks();
@@ -49,9 +60,35 @@ describe('image failure compensation', () => {
     expect(mocks.release).not.toHaveBeenCalled();
     expect(mocks.failure).not.toHaveBeenCalled();
   });
-  it('uses the same compensation path for cleanup and startup recovery', async () => {
-    expect(await cleanupStaleGenerations()).toBe(1);
-    expect(await recoverInterruptedGenerations()).toBe(1);
-    expect(mocks.release).toHaveBeenCalledTimes(2);
+  it('fences reconciliation against an attempt claimed after its queue snapshot', async () => {
+    mocks.updateMany.mockImplementation(async ({ where }: any) => ({ count: where.attempts === 3 ? 0 : 1 }));
+    expect(await failGeneration('test-task', 'reconciliation', {}, { expectedAttempts: 3 })).toBe(false);
+    expect(mocks.release).not.toHaveBeenCalled();
+  });
+  it('never refunds an in-flight attempt after an ambiguous producer timeout', async () => {
+    mocks.updateMany.mockImplementation(async ({ where }: any) => ({ count: where.status === 'pending' && where.attempts === 0 ? 0 : 1 }));
+    expect(await failGeneration('test-task', 'enqueue timeout', {}, { onlyUnstarted: true })).toBe(false);
+    expect(mocks.release).not.toHaveBeenCalled();
+  });
+  it('rechecks failed-job ownership inside the compensation transaction', async () => {
+    expect(await failGeneration('test-task', 'old failure', {}, { canFail: async () => false })).toBe(false);
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.release).not.toHaveBeenCalled();
+  });
+  it('keeps phase timings when a failed attempt overwrites diagnostics', async () => {
+    mocks.findUnique.mockResolvedValue({
+      status: 'running', userId: 'test-user', provider: 'test-provider', createdAt, attempts: 2,
+      diagnostics: JSON.stringify({ phase: 'generate', attempt: 2, phaseStartedAt: 10, timings: { request: 400, generate: 1200 }, error_type: 'stale' }),
+    });
+    expect(await failGeneration('test-task', 'upstream busy', { error_type: 'provider', retryable: false })).toBe(true);
+    expect(JSON.parse(mocks.updateMany.mock.calls[0][0].data.diagnostics)).toEqual({
+      phase: 'generate',
+      attempt: 2,
+      phaseStartedAt: 10,
+      timings: { request: 400, generate: 1200 },
+      error_type: 'provider',
+      retryable: false,
+    });
+    expect(mocks.updateMany.mock.calls[0][0].data.jobPayload).toBe('{}');
   });
 });

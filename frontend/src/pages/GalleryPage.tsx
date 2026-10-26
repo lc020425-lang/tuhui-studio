@@ -2,13 +2,15 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, Heart, X, Download, Grid3X3, LayoutGrid, Check,
-  FolderPlus, Pencil, Images, Trash2,
+  FolderPlus, Folder, FolderOpen, ArrowLeft, ChevronRight, Pencil, Images, Trash2,
 } from 'lucide-react';
 import {
   createGalleryGroup,
   dissolveGalleryGroup,
   GalleryGroup,
+  GalleryFolder,
   GalleryImage,
+  getGalleryFolders,
   getGallery,
   getGalleryGroups,
   toggleFavorite,
@@ -17,7 +19,9 @@ import {
 import toast from 'react-hot-toast';
 import { OverlayPortal } from '../components/common/OverlayPortal';
 import { useDialogFocus } from '../hooks/useDialogFocus';
-import { usePreviewImageZoom } from '../hooks/usePreviewImageZoom';
+import { ImageLightbox } from '../components/common/ImageLightbox';
+import { PageToolbar } from '../components/layout/PageToolbar';
+import { DIALOG_DURATION_SECONDS, EASE_OUT_STRONG, ENTER_DURATION_SECONDS } from '../utils/motion';
 
 function localDateKey(value: Date | string): string {
   const date = typeof value === 'string' ? new Date(value) : value;
@@ -48,6 +52,16 @@ function groupImages(editor: GroupEditor): GalleryImage[] {
 }
 
 export function GalleryPage() {
+  const [folders, setFolders] = useState<GalleryFolder[]>([]);
+  const [folderTotal, setFolderTotal] = useState(0);
+  const [activeFolder, setActiveFolder] = useState<GalleryFolder | null>(null);
+  const [foldersLoading, setFoldersLoading] = useState(true);
+  const [foldersError, setFoldersError] = useState('');
+  const [imagesError, setImagesError] = useState('');
+  const [groupsError, setGroupsError] = useState('');
+  const [groupsLoading, setGroupsLoading] = useState(false);
+  const folderRequestVersion = useRef(0);
+  const activeOwnerId = activeFolder ? activeFolder.ownerId ?? 'unassigned' : undefined;
   const [items, setItems] = useState<GalleryImage[]>([]);
   const [groups, setGroups] = useState<GalleryGroup[]>([]);
   const [total, setTotal] = useState(0);
@@ -68,9 +82,6 @@ export function GalleryPage() {
   const [cols, setCols] = useState<4 | 8>(4);
   const requestVersion = useRef(0);
   const groupRequestVersion = useRef(0);
-  const galleryGridClass = cols === 8
-    ? 'grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8'
-    : 'grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4';
 
   useEffect(() => {
     const timer = setTimeout(() => setSearch(searchInput.trim()), 400);
@@ -81,21 +92,45 @@ export function GalleryPage() {
     search: search || undefined,
     favorite: favOnly || undefined,
     mine: mineOnly || undefined,
+    ownerId: activeOwnerId,
   };
 
+  const loadFolders = useCallback(async () => {
+    const requestId = ++folderRequestVersion.current;
+    setFoldersLoading(true);
+    setFoldersError('');
+    try {
+      const data = await getGalleryFolders({ search: search || undefined, favorite: favOnly || undefined, mine: mineOnly || undefined });
+      if (requestId !== folderRequestVersion.current) return;
+      setFolders(data.folders);
+      setFolderTotal(data.total);
+    } catch (error: unknown) {
+      if (requestId === folderRequestVersion.current) setFoldersError(error instanceof Error ? error.message : '加载用户文件夹失败');
+    } finally {
+      if (requestId === folderRequestVersion.current) setFoldersLoading(false);
+    }
+  }, [mineOnly, search, favOnly]);
+
   const loadGroups = useCallback(async () => {
+    if (!activeOwnerId) return;
+    setGroupsLoading(true);
+    setGroupsError('');
     const requestId = ++groupRequestVersion.current;
     try {
       const data = await getGalleryGroups(galleryQuery);
       if (requestId === groupRequestVersion.current) setGroups(data);
     } catch (error: unknown) {
       if (requestId === groupRequestVersion.current) {
-        toast.error(error instanceof Error ? error.message : '加载图组失败');
+        setGroupsError(error instanceof Error ? error.message : '加载图组失败');
       }
+    } finally {
+      if (requestId === groupRequestVersion.current) setGroupsLoading(false);
     }
-  }, [mineOnly, search, favOnly]);
+  }, [mineOnly, search, favOnly, activeOwnerId]);
 
   const load = useCallback(async (reset = false) => {
+    if (!activeOwnerId) return;
+    setImagesError('');
     const requestId = ++requestVersion.current;
     setLoading(true);
     try {
@@ -110,26 +145,42 @@ export function GalleryPage() {
       setCursor(data.nextCursor);
     } catch (error: unknown) {
       if (requestId === requestVersion.current) {
-        toast.error(error instanceof Error ? error.message : '加载画廊失败');
+        setImagesError(error instanceof Error ? error.message : '加载画廊失败');
       }
     } finally {
       if (requestId === requestVersion.current) setLoading(false);
     }
-  }, [cursor, mineOnly, search, favOnly]);
+  }, [cursor, mineOnly, search, favOnly, activeOwnerId]);
 
   const refreshGallery = useCallback(async () => {
     setCursor(null);
     setSelectedIds(new Set());
-    await Promise.all([load(true), loadGroups()]);
-  }, [load, loadGroups]);
+    await Promise.all([loadFolders(), load(true), loadGroups()]);
+  }, [load, loadGroups, loadFolders]);
 
   useEffect(() => {
+    setItems([]);
+    setGroups([]);
+    setTotal(0);
+    setCursor(null);
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    setImagesError('');
+    setGroupsError('');
+    setExpandedGroup(null);
+    setLightbox(null);
     void refreshGallery();
-  }, [search, mineOnly, favOnly]);
+    return () => {
+      requestVersion.current += 1;
+      groupRequestVersion.current += 1;
+      folderRequestVersion.current += 1;
+    };
+  }, [search, mineOnly, favOnly, activeOwnerId]);
 
   useEffect(() => () => {
     requestVersion.current += 1;
     groupRequestVersion.current += 1;
+    folderRequestVersion.current += 1;
   }, []);
 
   const patchFavorite = (imageId: string, isFavorite: boolean) => {
@@ -245,18 +296,6 @@ export function GalleryPage() {
     Boolean(expandedGroup && !groupEditor && !lightbox),
     () => setExpandedGroup(null),
   );
-  const lightboxDialogRef = useDialogFocus<HTMLDivElement>(
-    Boolean(lightbox && !groupEditor),
-    () => setLightbox(null),
-  );
-  const {
-    viewportRef: lightboxZoomRef,
-    scale: lightboxScale,
-    position: lightboxPosition,
-    dragging: lightboxDragging,
-    resetZoom: resetLightboxZoom,
-    viewportHandlers: lightboxPanHandlers,
-  } = usePreviewImageZoom(Boolean(lightbox));
 
   const datedItems = useMemo(() => {
     const sections: Array<{ key: string; label: string; items: GalleryImage[] }> = [];
@@ -270,96 +309,164 @@ export function GalleryPage() {
   }, [items]);
 
   const hasContent = groups.length > 0 || items.length > 0;
+  const currentFolder = activeFolder ? folders.find(folder => folder.ownerId === activeFolder.ownerId) || activeFolder : null;
+  const folderImageCount = currentFolder ? total + groups.reduce((sum, group) => sum + group.imageCount, 0) : folderTotal;
+  const dense = cols === 8;
+  const gridClass = 'gallery-grid' + (dense ? ' is-dense' : '');
+
+  const imageCard = (item: GalleryImage, index: number) => {
+    const selected = selectedIds.has(item.id);
+    return (
+      <motion.div
+        key={item.id}
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: ENTER_DURATION_SECONDS, ease: EASE_OUT_STRONG, delay: Math.min(index * 0.02, 0.16) }}
+        className={'gallery-card' + (selected ? ' is-selected' : '') + (selectionMode ? ' is-selecting' : '')}
+        onClick={event => selectionMode ? toggleSelection(item.id, event) : setLightbox(item)}
+        onKeyDown={event => {
+          if (event.currentTarget !== event.target) return;
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            selectionMode ? toggleSelection(item.id) : setLightbox(item);
+          }
+        }}
+        role="button"
+        tabIndex={0}
+        aria-pressed={selectionMode ? selected : undefined}
+        aria-label={selectionMode ? `选择图片 ${item.prompt}` : `查看图片 ${item.prompt}`}
+      >
+        <img src={item.thumbnailUrl || item.imageUrl} alt={item.prompt} style={dense ? undefined : { aspectRatio: `${item.width}/${item.height}` }} loading="lazy" />
+        {!dense && !selectionMode && (
+          <div className="gallery-card-overlay">
+            <p>{item.prompt}</p>
+            <span>{item.ownerName || '未知用户'}{item.isMine ? ' · 我的' : ''}</span>
+          </div>
+        )}
+        {item.kept && !selectionMode && <span className="badge badge-on-media is-kept gallery-card-badge"><Check size={11} />已保存</span>}
+        {selectionMode ? (
+          <span className="gallery-card-check" aria-hidden="true"><Check size={13} /></span>
+        ) : (
+          <button type="button" onClick={event => handleFav(item.id, event)} className={'gallery-card-fav' + (item.isFavorite ? ' is-active' : '')} aria-label={item.isFavorite ? '取消收藏' : '收藏'} title={item.isFavorite ? '取消收藏' : '收藏'}>
+            <Heart size={14} className={item.isFavorite ? 'fill-current' : ''} />
+          </button>
+        )}
+      </motion.div>
+    );
+  };
 
   return (
-    <div className="product-surface gallery-surface min-h-screen p-4 sm:p-6 lg:p-8">
-      <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h2 className="mb-2 text-3xl font-bold neon-text">共享画廊</h2>
-          <p className="text-sm" style={{ color: 'var(--theme-primary-soft)' }}>近 7 天 {total} 张作品 · {groups.length} 个图组</p>
-        </div>
-        <div className="flex items-center gap-1 rounded-md border border-surface-border bg-surface-card p-1">
-          <button type="button" onClick={() => setCols(4)} aria-label="四列并排" title="四列并排" className={`p-1.5 ${cols === 4 ? 'text-white' : ''}`} style={cols === 4 ? { background: 'var(--theme-primary)' } : { color: 'var(--theme-text-muted)' }}><LayoutGrid size={15} /></button>
-          <button type="button" onClick={() => setCols(8)} aria-label="八列并排" title="八列并排" className={`p-1.5 ${cols === 8 ? 'text-white' : ''}`} style={cols === 8 ? { background: 'var(--theme-primary)' } : { color: 'var(--theme-text-muted)' }}><Grid3X3 size={15} /></button>
-        </div>
-      </div>
+    <div className="page gallery-page">
+      <PageToolbar>
+        <span className="toolbar-note">近 7 天 {folderImageCount} 张作品{currentFolder ? ' · ' + currentFolder.ownerName : ' · ' + folders.length + ' 个用户'}</span>
+      </PageToolbar>
 
-      <div className="mb-5 flex flex-wrap items-center gap-3">
-        <div className="relative min-w-60 flex-1 max-w-sm">
-          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--theme-primary-soft)' }} />
-          <input className="input-field py-2.5 pl-9 text-sm" placeholder="搜索提示词..." value={searchInput} onChange={event => setSearchInput(event.target.value)} />
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setMineOnly(value => !value)}
-            className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${mineOnly ? 'text-white' : 'border border-surface-border bg-surface-card hover:border-primary'}`}
-            style={mineOnly ? { background: 'var(--theme-primary)' } : { color: 'var(--theme-text-muted)' }}
-          >仅看我的</button>
-          <button
-            type="button"
-            onClick={() => setFavOnly(value => !value)}
-            className={`flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium ${favOnly ? 'border-pink-500/60 bg-pink-600/20' : 'border-surface-border bg-surface-card'}`}
-            style={{ color: favOnly ? 'var(--status-favorite)' : 'var(--theme-text-muted)' }}
-          >
+      {currentFolder && (
+        <nav className="gallery-folder-breadcrumb" aria-label="画廊位置">
+          <button type="button" className="btn-quiet btn-sm" onClick={() => setActiveFolder(null)}><ArrowLeft size={15} />全部用户</button>
+          <ChevronRight size={14} aria-hidden="true" />
+          <FolderOpen size={17} aria-hidden="true" />
+          <h1 title={currentFolder.ownerName}>{currentFolder.ownerName}</h1>
+          {currentFolder.isMine && <span className="badge">我</span>}
+        </nav>
+      )}
+      <div className="gallery-filters">
+        <label className="gallery-search">
+          <Search size={15} aria-hidden="true" />
+          <input className="input-field" placeholder="搜索提示词…" aria-label="搜索提示词" value={searchInput} onChange={event => setSearchInput(event.target.value)} />
+        </label>
+        <div className="gallery-filter-chips">
+          <button type="button" className="chip" aria-pressed={mineOnly} onClick={() => setMineOnly(value => !value)}>仅看我的</button>
+          <button type="button" className="chip" aria-pressed={favOnly} onClick={() => setFavOnly(value => !value)}>
             <Heart size={13} className={favOnly ? 'fill-current' : ''} />仅看收藏
           </button>
-          <button
+          {currentFolder?.isMine && <button
             type="button"
+            className="chip"
+            aria-pressed={selectionMode}
             onClick={() => {
               setSelectionMode(value => !value);
               setSelectedIds(new Set());
             }}
-            className={`flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium ${selectionMode ? 'text-white' : 'border-surface-border bg-surface-card'}`}
-            style={selectionMode ? { background: 'var(--theme-primary)', borderColor: 'var(--theme-primary)' } : { color: 'var(--theme-text-muted)' }}
           >
             <Check size={13} />{selectionMode ? '结束选择' : '选择图片'}
-          </button>
+          </button>}
         </div>
+        {currentFolder && <div className="segmented segmented-sm gallery-density" role="group" aria-label="网格密度">
+          <button type="button" onClick={() => setCols(4)} aria-pressed={cols === 4} aria-label="四列并排" title="宽松"><LayoutGrid size={14} /></button>
+          <button type="button" onClick={() => setCols(8)} aria-pressed={cols === 8} aria-label="八列并排" title="紧凑"><Grid3X3 size={14} /></button>
+        </div>}
       </div>
 
+      {!currentFolder && (
+        <section aria-label="用户文件夹">
+          <div className="section-heading"><h1 className="page-section-title">用户文件夹</h1><span className="badge tabular">{folders.length}</span><span className="ml-auto text-xs text-[var(--fg-subtle)]">按用户名排列</span></div>
+          {foldersError ? <div className="empty-state py-12"><p role="alert" className="field-error">{foldersError}</p><button type="button" className="btn-ghost" onClick={() => void loadFolders()}>重试加载文件夹</button></div>
+            : foldersLoading ? <div className="gallery-folder-grid" role="status" aria-label="正在加载用户文件夹">{Array.from({ length: 6 }, (_, index) => <div key={index} className="skeleton h-24 rounded-[var(--radius-lg)]" />)}</div>
+              : folders.length ? <div className="gallery-folder-grid">{folders.map(folder => (
+                <button key={folder.ownerId ?? 'unassigned'} type="button" className="gallery-owner-folder" onClick={() => setActiveFolder(folder)} aria-label={'打开用户文件夹 ' + folder.ownerName}>
+                  <span className="gallery-folder-icon"><Folder size={28} strokeWidth={1.5} /></span>
+                  <span className="gallery-folder-info"><strong title={folder.ownerName}>{folder.ownerName}</strong><span className="tabular">{folder.imageCount} 张图片</span></span>
+                  {folder.isMine && <span className="badge">我</span>}<ChevronRight size={16} className="gallery-folder-chevron" aria-hidden="true" />
+                </button>
+              ))}</div>
+                : <div className="empty-state py-20"><span className="empty-state-icon"><Folder size={24} /></span><h2 className="empty-state-title">暂无用户图片</h2><p className="empty-state-text">当前筛选条件下，近 7 天还没有可查看的作品。</p></div>}
+        </section>
+      )}
+
+      {currentFolder && <>
+      {imagesError && <div className="mb-4 flex flex-wrap items-center gap-3"><p role="alert" className="field-error">{imagesError}</p><button type="button" className="btn-ghost btn-sm" onClick={() => void load(items.length === 0)}>重试加载图片</button></div>}
+      {groupsError && <div className="mb-4 flex flex-wrap items-center gap-3"><p role="alert" className="field-error">{groupsError}</p><button type="button" className="btn-ghost btn-sm" onClick={() => void loadGroups()}>重试加载图组</button></div>}
       {selectionMode && (
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border border-surface-border bg-surface-card px-4 py-3">
-          <span className="text-sm" style={{ color: 'var(--theme-text-soft)' }}>已选择 {selectedIds.size} 张图片</span>
-          <button type="button" onClick={openCreateGroup} disabled={selectedIds.size < 2} className="btn-primary flex items-center gap-1.5 px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-50">
+        <div className="selection-bar" role="status">
+          <span>已选择 <strong className="tabular">{selectedIds.size}</strong> 张图片{selectedIds.size < 2 ? '，至少选择 2 张可创建图组' : ''}</span>
+          <button type="button" onClick={openCreateGroup} disabled={selectedIds.size < 2} className="btn-primary btn-sm">
             <FolderPlus size={14} />创建图组
           </button>
         </div>
       )}
 
-      {!hasContent && !loading ? (
-        <div className="flex flex-col items-center justify-center py-32 text-center">
-          <Images size={64} className="mb-4" style={{ color: 'var(--theme-text-subtle)' }} />
-          <p className="text-lg" style={{ color: 'var(--theme-primary-soft)' }}>暂无作品</p>
+      {!hasContent && !loading && !groupsLoading && !imagesError && !groupsError ? (
+        <div className="empty-state py-24">
+          <span className="empty-state-icon"><Images size={20} /></span>
+          <p className="empty-state-title">暂无作品</p>
+          <p className="empty-state-text">当前筛选条件下还没有公开或收藏的作品</p>
         </div>
       ) : (
-        <div className="space-y-8">
+        <div className="grid gap-8">
           {groups.length > 0 && (
             <section>
-              <div className="mb-3 flex items-center gap-2"><FolderPlus size={16} style={{ color: 'var(--theme-primary-soft)' }} /><h3 className="text-sm font-semibold" style={{ color: 'var(--theme-text-soft)' }}>图组</h3></div>
-              <div className={galleryGridClass}>
+              <div className="section-heading"><FolderPlus size={15} className="text-[var(--fg-subtle)]" /><h2 className="page-section-title">图组</h2><span className="badge tabular">{groups.length}</span></div>
+              <div className="gallery-group-grid">
                 {groups.map((group, index) => (
                   <motion.div
                     key={group.id}
-                    initial={{ opacity: 0, y: 12 }}
+                    initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: index * 0.03 }}
-                    className="card group relative cursor-pointer overflow-hidden"
+                    transition={{ duration: ENTER_DURATION_SECONDS, ease: EASE_OUT_STRONG, delay: Math.min(index * 0.03, 0.21) }}
+                    className="gallery-group"
                     onClick={() => setExpandedGroup(group)}
                     onKeyDown={event => {
                       if (event.currentTarget !== event.target) return;
-                      if (event.key === 'Enter' || event.key === ' ') setExpandedGroup(group);
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setExpandedGroup(group);
+                      }
                     }}
                     role="button"
                     tabIndex={0}
                     aria-label={`展开图组 ${group.name}`}
                   >
-                    <div className="relative overflow-hidden">
-                      <img src={group.cover.thumbnailUrl || group.cover.imageUrl} alt={group.name} className="w-full object-cover transition-transform duration-500 group-hover:scale-105" style={{ aspectRatio: `${group.cover.width}/${group.cover.height}` }} loading="lazy" />
-                      <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 bg-black/60 px-3 py-2.5">
-                        <div className="min-w-0"><p className="truncate text-sm font-semibold text-white">{group.name}</p><p className="mt-0.5 text-xs text-white/70">{group.imageCount} 张图片{group.isMine ? ' · 我的图组' : ''}</p></div>
-                        {group.isMine && <button type="button" onClick={event => openGroupEditor(group, event)} className="rounded-md bg-black/35 p-1.5 text-white hover:bg-white/20" aria-label={`编辑图组 ${group.name}`} title="编辑图组"><Pencil size={14} /></button>}
+                    <div className="gallery-group-cover">
+                      <img src={group.cover.thumbnailUrl || group.cover.imageUrl} alt={group.name} loading="lazy" />
+                      <span className="badge badge-on-media gallery-card-badge"><Images size={11} />{group.imageCount} 张</span>
+                    </div>
+                    <div className="gallery-group-meta">
+                      <div className="min-w-0">
+                        <p className="gallery-group-name" title={group.name}>{group.name}</p>
+                        <p className="gallery-group-sub">{group.isMine ? '我的图组' : '团队图组'}</p>
                       </div>
+                      {group.isMine && <button type="button" onClick={event => openGroupEditor(group, event)} className="icon-btn icon-btn-sm" aria-label={`编辑图组 ${group.name}`} title="编辑图组"><Pencil size={14} /></button>}
                     </div>
                   </motion.div>
                 ))}
@@ -367,117 +474,99 @@ export function GalleryPage() {
             </section>
           )}
 
-          <section>
-            {groups.length > 0 && <div className="mb-3 flex items-center gap-2"><Images size={16} style={{ color: 'var(--theme-primary-soft)' }} /><h3 className="text-sm font-semibold" style={{ color: 'var(--theme-text-soft)' }}>未分组作品</h3></div>}
-            <div className="space-y-8">
-              {datedItems.map(section => (
-                <div key={section.key}>
-                  <div className="mb-3 flex items-center gap-2">
-                    <h3 className="text-sm font-semibold" style={{ color: 'var(--theme-text-soft)' }}>{section.label}</h3>
-                    <span className="text-xs" style={{ color: 'var(--theme-text-muted)' }}>{section.items.length} 张</span>
-                  </div>
-                  <div className={galleryGridClass}>
-                    {section.items.map((item, index) => {
-                      const selected = selectedIds.has(item.id);
-                      return (
-                        <motion.div
-                          key={item.id}
-                          initial={{ opacity: 0, y: 12 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{ delay: index * 0.025 }}
-                          className={`card group relative cursor-pointer overflow-hidden ${selected ? 'ring-2 ring-primary' : ''}`}
-                          onClick={event => selectionMode ? toggleSelection(item.id, event) : setLightbox(item)}
-                          onKeyDown={event => {
-                            if (event.currentTarget !== event.target) return;
-                            if (event.key === 'Enter' || event.key === ' ') {
-                              event.preventDefault();
-                              selectionMode ? toggleSelection(item.id) : setLightbox(item);
-                            }
-                          }}
-                          role="button"
-                          tabIndex={0}
-                          aria-label={selectionMode ? `选择图片 ${item.prompt}` : `查看图片 ${item.prompt}`}
-                        >
-                          <div className="relative overflow-hidden">
-                            <img src={item.thumbnailUrl || item.imageUrl} alt={item.prompt} className="w-full object-cover transition-transform duration-500 group-hover:scale-105" style={{ aspectRatio: `${item.width}/${item.height}` }} loading="lazy" />
-                            {item.kept && <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-emerald-600/90 px-2 py-1 text-[10px] font-medium text-white shadow"><Check size={11} />已保存</span>}
-                            {!selectionMode && <div className="absolute inset-0 flex items-end bg-gradient-to-t from-black/70 via-transparent to-transparent p-3 opacity-0 transition-opacity duration-300 group-hover:opacity-100"><p className="line-clamp-2 text-xs text-white">{item.prompt}</p></div>}
-                            {selectionMode ? (
-                              <span className={`absolute left-2 top-2 flex h-6 w-6 items-center justify-center rounded-full border ${selected ? 'border-primary bg-primary text-white' : 'border-white/70 bg-black/35 text-transparent'}`}><Check size={14} /></span>
-                            ) : (
-                              <button type="button" onClick={event => handleFav(item.id, event)} className="absolute right-2 top-2 rounded-full bg-black/40 p-1.5 opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100" aria-label={item.isFavorite ? '取消收藏' : '收藏'} title={item.isFavorite ? '取消收藏' : '收藏'}><Heart size={14} className={item.isFavorite ? 'fill-current text-pink-400' : 'text-white'} /></button>
-                            )}
-                          </div>
-                          <div className={cols === 8 ? 'px-2 py-1.5' : 'px-3 py-2'}><p className="truncate text-xs" style={{ color: 'var(--theme-primary-soft)' }}>{item.ownerName || '未知用户'}{cols === 8 ? '' : ` · ${new Date(item.createdAt).toLocaleString()}`}{item.isMine ? ' · 我的' : ''}</p></div>
-                        </motion.div>
-                      );
-                    })}
-                  </div>
+          <section className="grid gap-8">
+            {datedItems.map(section => (
+              <div key={section.key}>
+                <div className="section-heading">
+                  <h2 className="page-section-title">{groups.length > 0 && section === datedItems[0] ? '未分组作品 · ' : ''}{section.label}</h2>
+                  <span className="badge tabular">{section.items.length} 张</span>
                 </div>
-              ))}
-              {loading && (
-                <div className={galleryGridClass}>
-                  {Array.from({ length: 8 }).map((_, index) => <div key={index} className="shimmer-bg aspect-square overflow-hidden rounded-lg border border-surface-border" />)}
+                <div className={gridClass}>
+                  {section.items.map(imageCard)}
                 </div>
-              )}
-            </div>
+              </div>
+            ))}
+            {(loading || groupsLoading) && (
+              <div className="gallery-grid is-dense">
+                {Array.from({ length: 8 }).map((_, index) => <div key={index} className="skeleton aspect-square rounded-[var(--radius-lg)]" />)}
+              </div>
+            )}
           </section>
         </div>
       )}
 
       {cursor !== null && (
-        <div className="mt-8 flex justify-center"><button type="button" onClick={() => void load(false)} disabled={loading} className="btn-ghost px-8 py-3 disabled:cursor-not-allowed disabled:opacity-50">{loading ? '加载中...' : '加载更多'}</button></div>
+        <div className="mt-8 flex justify-center"><button type="button" onClick={() => void load(false)} disabled={loading} className="btn-ghost px-8">{loading ? '加载中…' : '加载更多'}</button></div>
       )}
+
+      </>}
 
       <AnimatePresence>
         {groupEditor && (
           <OverlayPortal>
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm" onClick={() => closeGroupEditor()}>
-            <motion.div ref={groupDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={groupEditor.kind === 'create' ? '创建图组' : '编辑图组'} initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }} className="theme-dialog w-full max-w-2xl border border-surface-border bg-surface-card shadow-2xl" onClick={event => event.stopPropagation()}>
-              <div className="flex items-center justify-between border-b border-surface-border px-5 py-4"><h3 className="text-base font-semibold text-[var(--theme-text)]">{groupEditor.kind === 'create' ? '创建图组' : '编辑图组'}</h3><button type="button" onClick={() => closeGroupEditor()} className="btn-ghost p-1.5" aria-label="关闭"><X size={18} /></button></div>
-              <div className="space-y-5 p-5">
-                <label className="block"><span className="mb-1.5 block text-xs font-medium" style={{ color: 'var(--theme-text-muted)' }}>图组名称</span><input value={groupName} onChange={event => setGroupName(event.target.value)} className="input-field h-10 text-sm" maxLength={80} autoFocus /></label>
-                <div><p className="mb-2 text-xs font-medium" style={{ color: 'var(--theme-text-muted)' }}>选择展示封面</p><div className="grid grid-cols-3 gap-3 sm:grid-cols-5">{groupImages(groupEditor).map(image => <button key={image.id} type="button" onClick={() => setCoverImageId(image.id)} className={`relative overflow-hidden border ${coverImageId === image.id ? 'border-primary ring-2 ring-primary' : 'border-surface-border'}`}><img src={image.thumbnailUrl || image.imageUrl} alt={image.prompt} className="aspect-square w-full object-cover" />{coverImageId === image.id && <span className="absolute right-1 top-1 rounded-full bg-primary p-1 text-white"><Check size={12} /></span>}</button>)}</div></div>
-              </div>
-              <div className="flex items-center justify-between gap-3 border-t border-surface-border px-5 py-4">
-                {groupEditor.kind === 'edit' ? <button type="button" onClick={() => void dissolveGroup()} disabled={savingGroup} className="flex items-center gap-1.5 text-xs disabled:opacity-50" style={{ color: 'var(--status-danger)' }}><Trash2 size={14} />解散图组</button> : <span />}
-                <button type="button" onClick={() => void saveGroup()} disabled={savingGroup} className="btn-primary px-4 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-50">{savingGroup ? '保存中...' : '保存'}</button>
-            </div>
-          </motion.div>
-        </motion.div>
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: DIALOG_DURATION_SECONDS, ease: EASE_OUT_STRONG }} className="dialog-overlay is-sheet" onClick={() => closeGroupEditor()}>
+              <motion.div ref={groupDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={groupEditor.kind === 'create' ? '创建图组' : '编辑图组'} initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.97 }} transition={{ duration: DIALOG_DURATION_SECONDS, ease: EASE_OUT_STRONG }} className="dialog w-full max-w-2xl" onClick={event => event.stopPropagation()}>
+                <div className="dialog-header"><h3 className="dialog-title">{groupEditor.kind === 'create' ? '创建图组' : '编辑图组'}</h3><button type="button" onClick={() => closeGroupEditor()} className="icon-btn" aria-label="关闭"><X size={18} /></button></div>
+                <div className="dialog-body grid gap-5 p-5">
+                  <label className="field"><span className="field-label">图组名称</span><input value={groupName} onChange={event => setGroupName(event.target.value)} className="input-field" maxLength={80} autoFocus /></label>
+                  <div className="field">
+                    <span className="field-label">选择展示封面</span>
+                    <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">{groupImages(groupEditor).map(image => <button key={image.id} type="button" onClick={() => setCoverImageId(image.id)} aria-pressed={coverImageId === image.id} className={'cover-option' + (coverImageId === image.id ? ' is-active' : '')}><img src={image.thumbnailUrl || image.imageUrl} alt={image.prompt} />{coverImageId === image.id && <span className="cover-option-check"><Check size={12} /></span>}</button>)}</div>
+                  </div>
+                </div>
+                <div className="dialog-footer justify-between">
+                  {groupEditor.kind === 'edit' ? <button type="button" onClick={() => void dissolveGroup()} disabled={savingGroup} className="btn-danger btn-sm"><Trash2 size={14} />解散图组</button> : <span />}
+                  <button type="button" onClick={() => void saveGroup()} disabled={savingGroup} className="btn-primary">{savingGroup ? '保存中…' : '保存'}</button>
+                </div>
+              </motion.div>
+            </motion.div>
           </OverlayPortal>
-      )}
+        )}
       </AnimatePresence>
 
       <AnimatePresence>
         {expandedGroup && (
           <OverlayPortal>
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[90] overflow-y-auto bg-black/85 p-4 backdrop-blur-sm" onClick={() => setExpandedGroup(null)}>
-            <motion.div ref={expandedGroupDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`图组 ${expandedGroup.name}`} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }} className="theme-dialog mx-auto w-full max-w-6xl border border-surface-border bg-surface-card shadow-2xl" onClick={event => event.stopPropagation()}>
-              <div className="sticky top-0 z-10 flex items-center justify-between border-b border-surface-border bg-surface-card px-5 py-4"><div><h3 className="text-lg font-semibold text-[var(--theme-text)]">{expandedGroup.name}</h3><p className="mt-1 text-xs" style={{ color: 'var(--theme-text-muted)' }}>{expandedGroup.imageCount} 张图片</p></div><button type="button" onClick={() => setExpandedGroup(null)} className="btn-ghost p-1.5" aria-label="关闭"><X size={18} /></button></div>
-              <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3">{expandedGroup.images.map(image => <button key={image.id} type="button" onClick={() => setLightbox(image)} className="group relative overflow-hidden border border-surface-border text-left"><img src={image.thumbnailUrl || image.imageUrl} alt={image.prompt} className="aspect-square w-full object-cover transition-transform duration-300 group-hover:scale-105" />{image.kept && <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-emerald-600/90 px-2 py-1 text-[10px] font-medium text-white"><Check size={11} />已保存</span>}<span className="block truncate px-3 py-2 text-xs" style={{ color: 'var(--theme-text-muted)' }}>{image.ownerName || '未知用户'} · {new Date(image.createdAt).toLocaleString()}</span></button>)}</div>
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: DIALOG_DURATION_SECONDS, ease: EASE_OUT_STRONG }} className="dialog-overlay" onClick={() => setExpandedGroup(null)}>
+              <motion.div ref={expandedGroupDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`图组 ${expandedGroup.name}`} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} transition={{ duration: DIALOG_DURATION_SECONDS, ease: EASE_OUT_STRONG }} className="dialog w-full max-w-6xl" onClick={event => event.stopPropagation()}>
+                <div className="dialog-header"><div className="min-w-0"><h3 className="dialog-title truncate">{expandedGroup.name}</h3><p className="dialog-subtitle">{expandedGroup.imageCount} 张图片</p></div><button type="button" onClick={() => setExpandedGroup(null)} className="icon-btn" aria-label="关闭"><X size={18} /></button></div>
+                <div className="dialog-body p-5">
+                  <div className="gallery-grid">{expandedGroup.images.map(image => <button key={image.id} type="button" onClick={() => setLightbox(image)} className="gallery-card" aria-label={`查看图片 ${image.prompt}`}><img src={image.thumbnailUrl || image.imageUrl} alt={image.prompt} style={{ aspectRatio: `${image.width}/${image.height}` }} />{image.kept && <span className="badge badge-on-media is-kept gallery-card-badge"><Check size={11} />已保存</span>}</button>)}</div>
+                </div>
+              </motion.div>
             </motion.div>
-          </motion.div>
           </OverlayPortal>
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
+      <ImageLightbox
+        src={lightbox?.imageUrl}
+        alt={lightbox?.prompt}
+        title={lightbox?.prompt}
+        downloadName={lightbox ? `gallery-${lightbox.id}.png` : undefined}
+        onClose={() => setLightbox(null)}
+      >
         {lightbox && (
-          <OverlayPortal>
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 p-4 backdrop-blur-md" onClick={() => setLightbox(null)}>
-            <motion.div ref={lightboxDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="图片预览" initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }} className="theme-dialog relative w-full max-w-4xl overflow-hidden border border-surface-border bg-surface-card shadow-2xl" onClick={event => event.stopPropagation()}>
-        <div ref={lightboxZoomRef} className={`relative flex max-h-[70vh] min-h-64 touch-none items-center justify-center overflow-hidden bg-black/30 ${lightboxScale > 1 ? (lightboxDragging ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-default'}`} onDoubleClick={resetLightboxZoom} {...lightboxPanHandlers}>
-      <img src={lightbox.imageUrl} alt={lightbox.prompt} draggable={false} className="max-h-[70vh] w-full select-none object-contain transition-transform duration-100" style={{ transform: `translate3d(${lightboxPosition.x}px, ${lightboxPosition.y}px, 0) scale(${lightboxScale})` }} />
-      <span className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/65 px-3 py-1.5 text-[11px] text-white">Ctrl/⌘ + 滚轮缩放 · 放大后拖动查看 · {Math.round(lightboxScale * 100)}% · 双击重置</span>
-    </div>
-              <div className="flex items-start justify-between gap-4 p-5"><div className="min-w-0 flex-1"><p className="text-sm leading-relaxed text-[var(--theme-text-soft)]">{lightbox.prompt}</p><div className="mt-3 flex flex-wrap items-center gap-3 text-xs" style={{ color: 'var(--theme-primary-soft)' }}><span>{lightbox.ownerName || '未知用户'}</span><span>{lightbox.width} × {lightbox.height}</span><span>{new Date(lightbox.createdAt).toLocaleString()}</span>{lightbox.kept && <span className="inline-flex items-center gap-1 text-emerald-500"><Check size={12} />已保存{lightbox.keptAt ? ` · ${new Date(lightbox.keptAt).toLocaleString()}` : ''}</span>}</div></div><div className="flex flex-shrink-0 gap-2"><button type="button" onClick={event => handleFav(lightbox.id, event)} className="btn-ghost p-2" aria-label={lightbox.isFavorite ? '取消收藏' : '收藏'} title={lightbox.isFavorite ? '取消收藏' : '收藏'}><Heart size={15} className={lightbox.isFavorite ? 'fill-current text-pink-400' : ''} /></button><a href={lightbox.imageUrl} download className="btn-ghost p-2" aria-label="下载" title="下载"><Download size={15} /></a></div></div>
-            </motion.div>
-            <button type="button" onClick={() => setLightbox(null)} className="fixed right-6 top-6 z-[110] flex h-11 w-11 items-center justify-center rounded-full border border-white/30 bg-black/90 text-white shadow-2xl hover:bg-black" aria-label="关闭预览" title="关闭"><X size={20} /></button>
-          </motion.div>
-          </OverlayPortal>
+          <div className="image-details">
+            <section>
+              <h3 className="section-title">提示词</h3>
+              <p className="image-details-prompt">{lightbox.prompt}</p>
+            </section>
+            <dl className="account-facts">
+              <div><dt>作者</dt><dd>{lightbox.ownerName || '未知用户'}{lightbox.isMine ? '（我）' : ''}</dd></div>
+              <div><dt>尺寸</dt><dd className="tabular">{lightbox.width} × {lightbox.height}</dd></div>
+              <div><dt>创建时间</dt><dd>{new Date(lightbox.createdAt).toLocaleString()}</dd></div>
+              {lightbox.kept && <div><dt>作者已保存</dt><dd>{lightbox.keptAt ? new Date(lightbox.keptAt).toLocaleString() : '是'}</dd></div>}
+            </dl>
+            <div className="image-details-actions">
+              <button type="button" onClick={event => handleFav(lightbox.id, event)} className={lightbox.isFavorite ? 'btn-ghost text-[var(--status-favorite)]' : 'btn-ghost'} aria-pressed={lightbox.isFavorite}>
+                <Heart size={15} className={lightbox.isFavorite ? 'fill-current' : ''} />{lightbox.isFavorite ? '已收藏' : '收藏'}
+              </button>
+              <a href={lightbox.imageUrl} download className="btn-primary" aria-label="下载"><Download size={15} />下载原图</a>
+            </div>
+          </div>
         )}
-      </AnimatePresence>
+      </ImageLightbox>
     </div>
   );
 }

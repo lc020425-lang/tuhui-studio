@@ -57,7 +57,6 @@ const KEEP_SELECT = {
   lifecycle: true,
   galleryGroupId: true,
   keptAt: true,
-  imageUrl: true,
 } as const;
 
 function keepRate(keptCount: number, successCount: number): number {
@@ -87,66 +86,68 @@ export async function setImagesKept(
   const uniqueIds = [...new Set(ids)];
   if (uniqueIds.length === 0) return [];
 
-  return prisma.$transaction(async tx => {
-    const images = await tx.generatedImage.findMany({
-      where: { id: { in: uniqueIds }, userId },
-      select: KEEP_SELECT,
-    });
-    if (images.length !== uniqueIds.length) {
-      throw new HttpError(404, 'One or more images were not found');
-    }
-
-    // Validate the entire batch before writing. A deletion claim is irreversible:
-    // even a failed/partial file removal must never become keepable again.
-    for (const image of images) {
-      if (image.status !== 'completed') throw new HttpError(409, 'Only completed images can be saved');
-      if ((image.lifecycle !== IMAGE_LIFECYCLE.active && image.lifecycle !== IMAGE_LIFECYCLE.kept) || !image.imageUrl) {
-        throw new HttpError(409, 'Discarded or unavailable images cannot be saved');
-      }
-      if (!keep && image.galleryGroupId) {
-        throw new HttpError(409, 'Images in a gallery group stay saved until the group is dissolved');
-      }
-    }
-
-    const now = new Date();
-    const from = keep ? IMAGE_LIFECYCLE.active : IMAGE_LIFECYCLE.kept;
-    const to = keep ? IMAGE_LIFECYCLE.kept : IMAGE_LIFECYCLE.active;
-    const changedIds = images.filter(image => image.lifecycle === from).map(image => image.id);
-    if (changedIds.length > 0) {
-      const where: Prisma.GeneratedImageWhereInput = {
-        id: { in: changedIds }, userId, status: 'completed', lifecycle: from,
-        imageUrl: { not: '' },
-        ...(!keep ? { galleryGroupId: null } : {}),
-      };
-      const updated = await tx.generatedImage.updateMany({
-        where,
-        data: { lifecycle: to, keptAt: keep ? now : null, discardedAt: null },
-      });
-      if (updated.count !== changedIds.length) {
-        throw new HttpError(409, 'Images changed while saving; reload before retrying');
-      }
-    }
-    // Preserve existing kept timestamps and the established unique-result API.
-    return images.map((image): KeepImageResult => ({
-      id: image.id,
-      kept: keep,
-      lifecycle: to,
-      keptAt: keep ? (image.lifecycle === IMAGE_LIFECYCLE.kept ? image.keptAt : now) : null,
-    }));
+  const images = await prisma.generatedImage.findMany({
+    where: { id: { in: uniqueIds }, userId },
+    select: KEEP_SELECT,
   });
+  if (images.length !== uniqueIds.length) {
+    throw new HttpError(404, 'One or more images were not found');
+  }
+
+  const now = new Date();
+  const results: KeepImageResult[] = [];
+  for (const image of images) {
+    if (image.status !== 'completed') {
+      throw new HttpError(409, 'Only completed images can be saved');
+    }
+    if (image.lifecycle === IMAGE_LIFECYCLE.discarded) {
+      throw new HttpError(409, 'Discarded images cannot be saved');
+    }
+
+    let lifecycle: ImageLifecycle = image.lifecycle as ImageLifecycle;
+    let keptAt = image.keptAt;
+    if (keep) {
+      if (lifecycle !== IMAGE_LIFECYCLE.kept) {
+        const updated = await prisma.generatedImage.update({
+          where: { id: image.id },
+          data: {
+            lifecycle: IMAGE_LIFECYCLE.kept,
+            keptAt: now,
+            discardedAt: null,
+          },
+          select: { lifecycle: true, keptAt: true },
+        });
+        lifecycle = updated.lifecycle as ImageLifecycle;
+        keptAt = updated.keptAt;
+      }
+    } else if (image.galleryGroupId) {
+      throw new HttpError(409, 'Images in a gallery group stay saved until the group is dissolved');
+    } else if (lifecycle === IMAGE_LIFECYCLE.kept) {
+      const updated = await prisma.generatedImage.update({
+        where: { id: image.id },
+        data: {
+          lifecycle: IMAGE_LIFECYCLE.active,
+          keptAt: null,
+          discardedAt: null,
+        },
+        select: { lifecycle: true, keptAt: true },
+      });
+      lifecycle = updated.lifecycle as ImageLifecycle;
+      keptAt = updated.keptAt;
+    }
+
+    results.push({
+      id: image.id,
+      kept: lifecycle === IMAGE_LIFECYCLE.kept,
+      lifecycle,
+      keptAt,
+    });
+  }
+  return results;
 }
 
-// Preview and execution must agree, including partially removed/crash-interrupted
-// tombstones. Otherwise an administrator could see zero work and never retry IO.
-function wasteCleanupWhere(now: number): Prisma.GeneratedImageWhereInput {
-  const pendingRemoval: Prisma.GeneratedImageWhereInput = {
-    status: 'completed', lifecycle: IMAGE_LIFECYCLE.discarded, galleryGroupId: null,
-    OR: [{ imageUrl: { not: '' } }, { thumbnailUrl: { not: '' } }],
-  };
-  return { OR: [wasteImageWhere(now), pendingRemoval] };
-}
 export async function previewWasteImages(now = Date.now()): Promise<WasteImagePreview> {
-  const where = wasteCleanupWhere(now);
+  const where = wasteImageWhere(now);
   const [eligibleCount, oldest, newest] = await Promise.all([
     prisma.generatedImage.count({ where }),
     prisma.generatedImage.findFirst({
@@ -169,62 +170,71 @@ export async function previewWasteImages(now = Date.now()): Promise<WasteImagePr
 }
 
 export async function cleanupWasteImages(now = Date.now()): Promise<WasteImageCleanupResult> {
-  const candidates = wasteCleanupWhere(now);
   const images = await prisma.generatedImage.findMany({
-    where: candidates,
+    where: wasteImageWhere(now),
     take: WASTE_IMAGE_CLEANUP_LIMIT,
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    orderBy: { createdAt: 'asc' },
     select: {
-      id: true, imageUrl: true, thumbnailUrl: true, storageDir: true,
-      lifecycle: true, discardedAt: true,
+      id: true,
+      imageUrl: true,
+      thumbnailUrl: true,
+      storageDir: true,
+      galleryGroupId: true,
+      lifecycle: true,
     },
   });
 
   let discarded = 0;
   let failed = 0;
   let skipped = 0;
-  for (const image of images) {
-    try {
-      // Commit the claim BEFORE touching files. Keep and group assignment use
-      // lifecycle predicates, so whichever transaction wins excludes the other.
-      const snapshot: Prisma.GeneratedImageWhereInput = {
-        id: image.id, imageUrl: image.imageUrl, thumbnailUrl: image.thumbnailUrl,
-        storageDir: image.storageDir,
-      };
-      const claimed = await prisma.generatedImage.updateMany({
-        where: { AND: [snapshot, candidates], lifecycle: image.lifecycle },
-        data: {
-          lifecycle: IMAGE_LIFECYCLE.discarded,
-          discardedAt: image.discardedAt || new Date(now),
-          keptAt: null,
-          isPublic: false,
-        },
-      });
-      if (claimed.count !== 1) {
-        skipped += 1;
-        continue;
-      }
+  const discardedAt = new Date(now);
 
-      const storageDirectory = await resolveImageStorageDirectory(image.storageDir, [image.imageUrl, image.thumbnailUrl]);
+  for (const image of images) {
+    if (image.galleryGroupId || image.lifecycle !== IMAGE_LIFECYCLE.active) {
+      skipped += 1;
+      continue;
+    }
+    try {
+      const storageDirectory = await resolveImageStorageDirectory(
+        image.storageDir,
+        [image.imageUrl, image.thumbnailUrl],
+      );
       const removal = await getImageStorage(storageDirectory).remove([image.imageUrl, image.thumbnailUrl]);
       if (removal.failedPaths.length > 0) {
-        // Some paths may already be gone. Keep the hidden tombstone and original
-        // paths for a later retry; never restore active/kept or public visibility.
         failed += 1;
         continue;
       }
       const updated = await prisma.generatedImage.updateMany({
-        where: { ...snapshot, status: 'completed', lifecycle: IMAGE_LIFECYCLE.discarded, galleryGroupId: null },
-        data: { imageUrl: '', thumbnailUrl: '' },
+        where: {
+          id: image.id,
+          status: 'completed',
+          lifecycle: IMAGE_LIFECYCLE.active,
+          galleryGroupId: null,
+        },
+        data: {
+          lifecycle: IMAGE_LIFECYCLE.discarded,
+          discardedAt,
+          imageUrl: '',
+          thumbnailUrl: '',
+          isPublic: false,
+        },
       });
-      if (updated.count === 1) discarded += 1;
-      else skipped += 1; // Another cleanup may have completed the same tombstone.
+      if (updated.count === 0) {
+        skipped += 1;
+        continue;
+      }
+      discarded += 1;
     } catch {
-      // A committed claim survives IO/metadata failure and process interruption.
       failed += 1;
     }
   }
-  return { scanned: images.length, discarded, failed, skipped };
+
+  return {
+    scanned: images.length,
+    discarded,
+    failed,
+    skipped,
+  };
 }
 
 export async function getKeepRateStats(now = Date.now()): Promise<KeepRateStats> {

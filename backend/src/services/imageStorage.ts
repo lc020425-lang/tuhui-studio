@@ -10,14 +10,14 @@ import sharp from 'sharp';
 import { environment } from '../config/environment';
 import { logger } from '../utils/logger';
 import { GenerateResult } from './aiProviders/types';
+import { storedImageMaxDimension } from './imageDimensions';
 
 const ALLOWED_IMAGE_FORMATS = new Set(['png', 'jpeg', 'webp']);
+const ORIGINAL_EXTENSIONS: Record<string, string> = { png: 'png', jpeg: 'jpg', webp: 'webp' };
 const PUBLIC_PREFIX = '/uploads/';
+const LIMITED_IMAGE_MAX_BYTES = 5_000_000;
 
 export interface StoredImage {
-  /** Decoded dimensions of the committed file; never copied from requested parameters. */
-  width?: number;
-  height?: number;
   imageUrl: string;
   thumbnailUrl: string;
 }
@@ -28,7 +28,7 @@ export interface StorageRemovalResult {
 
 interface ImageStorage {
   ensureReady(): Promise<void>;
-  save(id: string, result: GenerateResult, requestedSize?: { width?: number; height?: number }): Promise<StoredImage>;
+  save(id: string, result: GenerateResult, requestedSize?: { width?: number; height?: number; limitFileSize?: boolean; preserveOriginal?: boolean }): Promise<StoredImage>;
   remove(urls: Array<string | null | undefined>): Promise<StorageRemovalResult>;
 }
 
@@ -57,7 +57,7 @@ export function storageDirectoryForRecord(directory = getUploadDirectory()): str
   return absolute;
 }
 
-function localStoragePath(root: string, publicUrl: string): string | null {
+export function localStoragePath(root: string, publicUrl: string): string | null {
   const urlPath = publicUrl.split('?', 1)[0];
   if (!urlPath.startsWith(PUBLIC_PREFIX)) return null;
 
@@ -228,7 +228,7 @@ const safeLookup = ((hostname: string, options: unknown, callback: LookupCallbac
     });
 }) as NonNullable<http.RequestOptions['lookup']>;
 
-function requestRemoteImage(url: URL): Promise<IncomingMessage> {
+function requestRemoteImage(url: URL, headers?: Record<string, string>): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     const client = url.protocol === 'https:' ? https : http;
     const request = client.get({
@@ -236,7 +236,7 @@ function requestRemoteImage(url: URL): Promise<IncomingMessage> {
       hostname: url.hostname,
       port: url.port || undefined,
       path: `${url.pathname}${url.search}`,
-      headers: { Accept: 'image/png,image/jpeg,image/webp' },
+      headers: { Accept: 'image/png,image/jpeg,image/webp', ...headers },
       lookup: safeLookup,
       agent: false,
     }, response => resolve(response));
@@ -263,11 +263,11 @@ async function readLimitedBody(response: IncomingMessage, maxBytes: number): Pro
   return Buffer.concat(chunks, total);
 }
 
-async function downloadImage(source: string): Promise<Buffer> {
+async function downloadImage(source: string, maxBytes = environment.maxImageBytes, headers?: Record<string, string>): Promise<Buffer> {
   let current = new URL(source);
   for (let redirect = 0; redirect <= 3; redirect += 1) {
     assertSafeRemoteUrl(current);
-    const response = await requestRemoteImage(current);
+    const response = await requestRemoteImage(current, headers);
     const status = response.statusCode || 0;
 
     if (status >= 300 && status < 400) {
@@ -289,9 +289,31 @@ async function downloadImage(source: string): Promise<Buffer> {
       response.resume();
       throw new Error(`Remote response is not an image (${contentType})`);
     }
-    return readLimitedBody(response, environment.maxImageBytes);
+    return readLimitedBody(response, maxBytes);
   }
   throw new Error('Remote image download failed');
+}
+
+const TREND_DOWNLOAD_MAX_BYTES = 8 * 1024 * 1024;
+const TREND_OUTPUT_MAX_BYTES = 2 * 1024 * 1024;
+
+export async function downloadRemoteImageDataUri(source: string, referer?: string): Promise<string> {
+  // ponytail: 8MB download then 1024px JPEG under 2MB; raise the cap if CDNs serve larger originals.
+  const headers: Record<string, string> = {
+    Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8',
+    'User-Agent': 'Mozilla/5.0 (compatible; DrawBot/1.0)',
+  };
+  if (referer && /^https:\/\//i.test(referer)) headers.Referer = referer;
+  const input = await downloadImage(source, TREND_DOWNLOAD_MAX_BYTES, headers);
+  let jpeg = await sharp(input, { limitInputPixels: 40_000_000, failOn: 'error', animated: false })
+    .rotate()
+    .resize({ width: 1024, height: 1024, fit: 'inside', withoutEnlargement: true })
+    .flatten({ background: '#ffffff' })
+    .jpeg({ quality: 80 })
+    .toBuffer();
+  if (jpeg.length > TREND_OUTPUT_MAX_BYTES) jpeg = await sharp(jpeg).jpeg({ quality: 60 }).toBuffer();
+  if (!jpeg.length || jpeg.length > TREND_OUTPUT_MAX_BYTES) throw new Error('Remote image exceeds the configured size limit');
+  return `data:image/jpeg;base64,${jpeg.toString('base64')}`;
 }
 
 function decodeDataUrl(source: string): Buffer {
@@ -303,6 +325,11 @@ function decodeDataUrl(source: string): Buffer {
     throw new Error('Image data exceeds the configured size limit');
   }
   return buffer;
+}
+
+/** Read provider output using the same size limits and SSRF protection as storage. */
+export async function readGeneratedImageBuffer(source: string): Promise<Buffer> {
+  return source.startsWith('data:') ? decodeDataUrl(source) : downloadImage(source);
 }
 
 export class LocalImageStorage implements ImageStorage {
@@ -321,20 +348,28 @@ export class LocalImageStorage implements ImageStorage {
     ]);
   }
 
-  async save(id: string, result: GenerateResult, requestedSize?: { width?: number; height?: number }): Promise<StoredImage> {
+  async save(id: string, result: GenerateResult, requestedSize?: { width?: number; height?: number; limitFileSize?: boolean; preserveOriginal?: boolean }): Promise<StoredImage> {
     await this.ensureReady();
-    const input = result.imageUrl.startsWith('data:')
-      ? decodeDataUrl(result.imageUrl)
-      : await downloadImage(result.imageUrl);
+    const input = await readGeneratedImageBuffer(result.imageUrl);
 
     const metadata = await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' }).metadata();
     if (!metadata.format || !ALLOWED_IMAGE_FORMATS.has(metadata.format)) {
       throw new Error('Generated image format is not supported');
     }
 
-    // 仅显式 4K 方图请求保留 4096px，其余请求仍限制为 2048px，不放大小图。
-    const maxDimension = requestedSize?.width === 4096 && requestedSize?.height === 4096 ? 4096 : 2048;
-    const originalName = `${id}.png`;
+    // 按请求尺寸保留（最大 4096px，至少沿用 2048px 上限），不放大小图。
+    const maxDimension = storedImageMaxDimension(requestedSize?.width, requestedSize?.height);
+    // Re-encoding a result that already fits only costs time and quality, so keep the provider's bytes.
+    const keepOriginal = !requestedSize?.limitFileSize
+      && (requestedSize?.preserveOriginal === true || (Boolean(metadata.width && metadata.height)
+      && Math.max(metadata.width!, metadata.height!) <= maxDimension
+      && (metadata.orientation ?? 1) === 1));
+    const transparent = requestedSize?.limitFileSize && metadata.hasAlpha
+      && !(await sharp(input).stats()).isOpaque;
+    const extension = keepOriginal
+      ? ORIGINAL_EXTENSIONS[metadata.format]
+      : requestedSize?.limitFileSize && !transparent ? 'jpg' : 'png';
+    const originalName = `${id}.${extension}`;
     const thumbnailName = `${id}.webp`;
     const originalPath = path.join(this.root, originalName);
     const thumbnailPath = path.join(this.thumbnailRoot, thumbnailName);
@@ -343,18 +378,38 @@ export class LocalImageStorage implements ImageStorage {
     const temporaryThumbnail = `${thumbnailPath}.${token}.tmp`;
 
     try {
-      const output = await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' })
+      if (requestedSize?.limitFileSize) {
+        let encoded: Buffer | undefined;
+        // PNG keeps transparency; opaque images use JPEG. Resize only after compression cannot meet the cap.
+        for (let dimension = maxDimension; dimension >= 256 && !encoded; dimension = Math.floor(dimension * 0.8)) {
+          for (const quality of transparent ? [90] : [92, 85, 75, 65]) {
+            const image = sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' })
+              .rotate()
+              .resize({ width: dimension, height: dimension, fit: 'inside', withoutEnlargement: true });
+            const candidate = await (transparent ? image.png({ compressionLevel: 6 }) : image.jpeg({ quality })).toBuffer();
+            if (candidate.length < LIMITED_IMAGE_MAX_BYTES) { encoded = candidate; break; }
+          }
+        }
+        if (!encoded) throw new Error('Unable to compress generated image below 5MB');
+        await fs.writeFile(temporaryOriginal, encoded);
+      } else if (keepOriginal) {
+        await fs.writeFile(temporaryOriginal, input);
+      } else {
+        await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' })
+          .rotate()
+          .resize({ width: maxDimension, height: maxDimension, fit: 'inside', withoutEnlargement: true })
+          // No effort/quality/colours options: sharp treats any of them as a request for a 256-colour palette.
+          .png({ compressionLevel: 6 })
+          .toFile(temporaryOriginal);
+      }
+      // Decode the in-memory input: libvips can keep a file it read open, which blocks the rename on Windows.
+      await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' })
         .rotate()
-        .resize({ width: maxDimension, height: maxDimension, fit: 'inside', withoutEnlargement: true })
-        .png({ compressionLevel: 8, effort: 9 })
-        .toFile(temporaryOriginal);
-      await sharp(temporaryOriginal)
         .resize({ width: 480, height: 480, fit: 'inside', withoutEnlargement: true })
         .webp({ quality: 80 })
         .toFile(temporaryThumbnail);
       await fs.rename(temporaryOriginal, originalPath);
       await fs.rename(temporaryThumbnail, thumbnailPath);
-      return { imageUrl: `${PUBLIC_PREFIX}${originalName}`, thumbnailUrl: `${PUBLIC_PREFIX}thumbnails/${thumbnailName}`, width: output.width, height: output.height };
     } catch (error) {
       await Promise.allSettled([
         fs.rm(temporaryOriginal, { force: true, maxRetries: 3, retryDelay: 100 }),
@@ -365,6 +420,10 @@ export class LocalImageStorage implements ImageStorage {
       throw error;
     }
 
+    return {
+      imageUrl: `${PUBLIC_PREFIX}${originalName}`,
+      thumbnailUrl: `${PUBLIC_PREFIX}thumbnails/${thumbnailName}`,
+    };
   }
 
   async remove(urls: Array<string | null | undefined>): Promise<StorageRemovalResult> {

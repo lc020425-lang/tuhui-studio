@@ -1,5 +1,8 @@
 /** @type {import('tailwindcss').Config} */
 export default {
+  future: {
+    hoverOnlyWhenSupported: true,
+  },
   darkMode: ['class', '[data-color-mode="dark"]'],
   content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
   theme: {
@@ -25,6 +28,18 @@ export default {
           taupe:  'rgb(var(--theme-text-muted-rgb) / <alpha-value>)',
           sand:   'rgb(var(--theme-text-soft-rgb) / <alpha-value>)',
         },
+        // ── 画布运行时（infinite-canvas）shadcn 兼容令牌 ──
+        background: 'var(--canvas-bg)',
+        foreground: 'var(--canvas-fg)',
+        border: 'var(--canvas-border)',
+        input: 'var(--canvas-input)',
+        ring: 'var(--canvas-ring)',
+        card: { DEFAULT: 'var(--canvas-card)', foreground: 'var(--canvas-card-fg)' },
+        popover: { DEFAULT: 'var(--canvas-popover)', foreground: 'var(--canvas-popover-fg)' },
+        muted: { DEFAULT: 'var(--canvas-muted)', foreground: 'var(--canvas-muted-fg)' },
+        accent: { DEFAULT: 'var(--canvas-accent)', foreground: 'var(--canvas-accent-fg)' },
+        secondary: { DEFAULT: 'var(--canvas-secondary)', foreground: 'var(--canvas-secondary-fg)' },
+        destructive: { DEFAULT: 'var(--canvas-destructive)', foreground: 'var(--canvas-destructive-fg)' },
       },
       borderRadius: {
         'apple-sm': '6px',
@@ -33,8 +48,11 @@ export default {
         'apple-xl': '20px',
         'apple-2xl': '28px',
       },
+      transitionTimingFunction: {
+        'out-strong': 'var(--ease-out-strong)',
+      },
       fontFamily: {
-        sans: ['"Inter"', '"Noto Sans SC"', 'sans-serif'],
+        sans: ['var(--font-sans, system-ui)', 'sans-serif'],
       },
       backgroundImage: {
         'gradient-radial': 'radial-gradient(var(--tw-gradient-stops))',

@@ -43,7 +43,7 @@ export function AppleHelloOverlay({ onComplete }: { userName?: string; onComplet
           initial={{ pathLength: 0, opacity: 0 }}
           animate={{ pathLength: 1, opacity: 1 }}
           transition={{ pathLength: { duration: 1.45, ease: [0.16, 1, 0.3, 1] }, opacity: { duration: 0.25 } }}
-          className="text-[var(--accent-primary)]"
+          className="text-[var(--theme-primary)]"
         />
         <motion.circle
           cx="298"
@@ -53,7 +53,7 @@ export function AppleHelloOverlay({ onComplete }: { userName?: string; onComplet
           initial={{ scale: 0, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
           transition={{ delay: 1.4, duration: 0.2 }}
-          className="text-[var(--accent-primary)]"
+          className="text-[var(--theme-primary)]"
         />
       </svg>
     </motion.div>

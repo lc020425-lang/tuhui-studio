@@ -1,6 +1,7 @@
-# Credentials and environment files (templates require separate review)
+# Credentials and environment files (only sanitized templates are committed)
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 *.p12
@@ -43,6 +44,7 @@ change-backups/
 /backend/scripts/
 
 # Tooling and test artifacts
+.yanagent/
 coverage/
 .vite/
 .pytest_cache/
@@ -50,26 +52,5 @@ __pycache__/
 *.pyc
 .DS_Store
 
-# Windows local-only environment, fixtures, process state, and verification artifacts
-/.local/
-*.db-journal
-*.sqlite-journal
-*.sqlite-wal
-*.sqlite-shm
-
-# Reviewed templates only; actual environments remain ignored
-!/.env.example
-!/backend/.env.example
-!/frontend/.env.example
-
-# Private release installations (even if copied into deploy by hand)
-*.env
-/deploy/**/secrets/
-/deploy/private/
-/deploy/data/
-/deploy/control/
-
-# SQLite sidecars are private even for .sqlite3 or alternate journal names
-*.db-*
-*.sqlite-*
-*.sqlite3-*
+# Private conversation uploads
+/backend/chat-attachments/

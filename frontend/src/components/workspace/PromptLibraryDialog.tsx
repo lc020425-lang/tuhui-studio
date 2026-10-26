@@ -9,6 +9,7 @@ import {
   type PromptLibraryResponse,
 } from '../../api';
 import { OverlayPortal } from '../common/OverlayPortal';
+import { PromptReferenceSection } from '../common/PromptReferenceSection';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { getBrowserPromptLibrary } from '../../services/promptLibraryFallback';
 
@@ -205,6 +206,7 @@ export function PromptLibraryDialog({ open, onClose, onSelect }: PromptLibraryDi
           )}
         </div>
         <main className={'min-h-0 flex-1 overflow-y-auto p-4 sm:p-5'}>
+          <PromptReferenceSection className="mb-5 border-b border-[var(--theme-border)] pb-5" />
           {loading ? (
             <div className={'flex min-h-64 items-center justify-center gap-2 text-sm'} style={{ color: 'var(--theme-text-muted)' }}>
               <LoaderCircle size={18} className={'animate-spin'} />正在拉取提示词库…

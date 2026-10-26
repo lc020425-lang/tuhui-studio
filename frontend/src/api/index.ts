@@ -1,38 +1,26 @@
 import axios, { AxiosHeaders } from 'axios';
 import { useAdminStore, useUserStore } from '../store';
-import type { GeneratedImageSize } from '../features/generation/GenerationResultSize';
 
-export const api = axios.create({ baseURL: '/api', timeout: 120_000, withCredentials: true });
+const api = axios.create({ baseURL: '/api', timeout: 120_000, withCredentials: true });
 
-const requestSessions = new WeakMap<object, { userToken: string | null; adminToken: string | null }>();
-function authorizationMatches(headers: unknown, token: string | null): boolean {
-  if (!token || !headers || typeof headers !== 'object') return false;
-  const sent = headers instanceof AxiosHeaders ? headers.get('Authorization')
-    : Reflect.get(headers, 'Authorization') ?? Reflect.get(headers, 'authorization');
-  return typeof sent === 'string' && sent === 'Bearer ' + token;
+function isAdminApiRequest(url: string): boolean {
+  const path = url.split(/[?#]/, 1)[0];
+  return ['/admin', '/config/admin', '/prompt-library/admin', '/platforms/admin', '/projects/admin', '/schemes/admin']
+    .some(prefix => path === prefix || path.startsWith(`${prefix}/`))
+    || path === '/auth/change-password';
 }
 
 api.interceptors.request.use(cfg => {
-  requestSessions.set(cfg, { userToken: useUserStore.getState().token, adminToken: useAdminStore.getState().token });
-  const path = cfg.url || '';
-  const isAdminRequest = path.startsWith('/admin/')
-    || path.startsWith('/config/admin/')
-    || path.startsWith('/prompt-library/admin/')
-    || path.startsWith('/agent/admin/')
-    || path.startsWith('/platforms/admin')
-    || path.startsWith('/projects/admin')
-    || path.startsWith('/schemes/admin')
-    || path === '/auth/change-password';
-  const token = isAdminRequest
+  const token = isAdminApiRequest(cfg.url || '')
     ? useAdminStore.getState().token
-    : useUserStore.getState().token;
+    : useUserStore.getState().token || ((cfg.url || '').split(/[?#]/, 1)[0] === '/runtime-status' ? useAdminStore.getState().token : null);
   if (token) cfg.headers.Authorization = `Bearer ${token}`;
   return cfg;
 });
 
 // 响应拦截器：
 // 1) 把后端的 { error } 文案覆盖到 err.message，让所有调用点的 err.message 显示真实原因
-// 2) 401（token 过期/无效）时自动登出，交由路由跳回登录页
+// 2) 401 只使本次请求携带的对应会话失效，不能清除后来登录的新会话
 api.interceptors.response.use(
   res => res,
   (error) => {
@@ -50,29 +38,20 @@ api.interceptors.response.use(
         : backendMsg;
     }
     if (error?.response?.status === 401 && !isLoginRequest) {
-      const isAdminRequest = requestPath.startsWith('/admin/')
-        || requestPath.startsWith('/config/admin/')
-        || requestPath.startsWith('/prompt-library/admin/')
-        || requestPath.startsWith('/agent/admin/')
-        || requestPath.startsWith('/platforms/admin')
-        || requestPath.startsWith('/projects/admin')
-        || requestPath.startsWith('/schemes/admin')
-        || requestPath === '/auth/change-password';
-      const submitted = error.config && typeof error.config === 'object' ? requestSessions.get(error.config) : undefined;
-      const currentUser = useUserStore.getState().token;
-      const currentAdmin = useAdminStore.getState().token;
-      const currentToken = isAdminRequest ? currentAdmin : currentUser;
-      // A late response from a previous account must not invalidate the account now using the page.
-      if (authorizationMatches(error.config?.headers, currentToken)) {
-        if (isAdminRequest) {
-          useAdminStore.getState().logout();
-          if (submitted && currentUser === submitted.userToken) useUserStore.getState().logout();
-        } else {
-          useUserStore.getState().logout();
-          if (submitted && currentAdmin === submitted.adminToken) useAdminStore.getState().logout();
+      const adminRequest = isAdminApiRequest(requestPath);
+      const store = adminRequest ? useAdminStore.getState() : useUserStore.getState();
+      const authorization = AxiosHeaders.from(error?.config?.headers).get('Authorization');
+      if (store.token && authorization === `Bearer ${store.token}`) {
+        store.logout();
+        const path = window.location.pathname;
+        const onAdminPage = /^\/(?:admin(?:\/|$)|admin-embedded(?:\/|$)|platform-admin(?:\/|$))/.test(path);
+        if (adminRequest && useUserStore.getState().token) {
+          // An expired admin capability must not destroy a valid ordinary-user session.
+          if (onAdminPage) window.location.href = '/no-access';
+        } else if (path !== '/login') {
+          const redirect = path + window.location.search + window.location.hash;
+          window.location.href = `/login?redirect=${encodeURIComponent(redirect)}`;
         }
-        // UserRoute/AdminRoute own navigation in response to these store changes.
-        // Do not force a browser reload from a transport callback.
       }
     }
     return Promise.reject(error);
@@ -86,10 +65,7 @@ export const login = (username: string, password: string) =>
 export const changeAdminPassword = (oldPassword: string, newPassword: string) =>
   api.post<{ success: true }>('/auth/change-password', { oldPassword, newPassword }).then(r => r.data);
 
-export type AccountRole = 'operator'|'designer'|'reviewer'|'admin';
 export interface UserSession {
-  roles: AccountRole[];
-  userId: string;
   token: string;
   username: string;
   isAdmin: boolean;
@@ -107,10 +83,10 @@ export interface UserPermissions {
 }
 
 export interface CurrentUserProfile {
-  roles: AccountRole[];
-  isAdmin: boolean;
   id: string;
   username: string;
+  displayName?: string | null;
+  email?: string | null;
   dailyGenerationQuota: number;
   createdAt: string;
   permissions: UserPermissions;
@@ -118,20 +94,43 @@ export interface CurrentUserProfile {
     used: number;
     limit: number;
     remaining: number;
+    site?: { used: number; limit: number; remaining: number };
   };
 }
 
 export const getCurrentUser = () =>
   api.get<CurrentUserProfile>('/user-auth/me').then(r => r.data);
 
+export interface UserProfileUpdate {
+  displayName?: string | null;
+  email?: string | null;
+}
+
+export type UpdatedUserProfile = Pick<CurrentUserProfile, 'id' | 'username'> & {
+  displayName: string | null;
+  email: string | null;
+};
+
+export const updateUserProfile = (data: UserProfileUpdate) =>
+  api.patch<UpdatedUserProfile>('/user-auth/profile', {
+    ...(Object.prototype.hasOwnProperty.call(data, 'displayName') && data.displayName !== undefined ? { displayName: data.displayName } : {}),
+    ...(Object.prototype.hasOwnProperty.call(data, 'email') && data.email !== undefined ? { email: data.email } : {}),
+  }).then(r => r.data);
+
 export const changeUserPassword = (currentPassword: string, newPassword: string) =>
   api.post<{ success: true }>('/user-auth/change-password', { currentPassword, newPassword }).then(r => r.data);
 
 export interface RuntimeStatus {
-  images?: {generating:number;queued:number;saving:number;unknown:number;mine:number;updatedAt:string};
+  images?: { active: number; queued: number } | null;
   active: number;
   limit: number;
   queued: number;
+  degraded?: boolean;
+  redis?: 'ok' | 'unavailable';
+  worker?: 'ok' | 'unavailable';
+  workers?: number;
+  failure?: 'redis_unavailable' | 'worker_unavailable';
+  limitScope?: 'image-queue-global;other-ai-per-api-process';
 }
 
 export const getRuntimeStatus = () =>
@@ -167,18 +166,57 @@ export type CreationStage = 'requirements' | 'directions' | 'samples' | 'configu
 export interface CreationScheme {
   id: string; projectId: string; platformId: string; name: string; ownerId: string; createdById: string;
   visibility: 'inherit' | 'internal' | 'private'; stage: CreationStage; revision: number;
-  managed: boolean; archivedAt: string | null; createdAt: string; updatedAt: string;
+  requirements: string; draft: Record<string, any>; createdAt: string; updatedAt: string;
 }
 export const getCreationSchemes = (projectId: string) => api.get<{ items: CreationScheme[] }>('/schemes', { params: { projectId } }).then(r => r.data.items);
-export const createCreationScheme = (data: { projectId: string; platformId: string; name: string; visibility?: CreationScheme['visibility']; stage?: 'requirements'; requirements?: string; draft?: Record<string, unknown> }) => api.post<CreationScheme>('/schemes', data).then(r => r.data);
-/** Legacy metadata/draft edits only. Managed workspaces use /creation; stage changes are rejected. */
-export const updateCreationScheme = (id: string, data: { name?: string; visibility?: CreationScheme['visibility']; stage?: CreationStage; requirements?: string; draft?: Record<string, unknown>; revision: number }) => api.put<CreationScheme>(`/schemes/${encodeURIComponent(id)}`, data).then(r => r.data);
+export const createCreationScheme = (data: { projectId: string; platformId: string; name: string; visibility?: CreationScheme['visibility']; stage?: CreationStage; requirements?: string; draft?: Record<string, any> }) => api.post<CreationScheme>('/schemes', data).then(r => r.data);
+export const updateCreationScheme = (id: string, data: { name: string; visibility: CreationScheme['visibility']; stage: CreationStage; requirements: string; draft: Record<string, any>; revision: number }) => api.put<CreationScheme>(`/schemes/${encodeURIComponent(id)}`, data).then(r => r.data);
+
+export type SuiteExpandStage = 'samples' | 'results';
+export interface SuiteShotTask {
+  taskId: string; slotId: string; kind: 'main' | 'scene' | 'detail' | 'selling-point' | 'custom';
+  title: string; index: number; count: number; prompt: string; dependsOn: string[];
+  source: 'product'; styleRef: 'sample' | 'none';
+}
+export interface SuitePlan {
+  packId: string; packVersion: number; skillId?: string; stage: SuiteExpandStage; tasks: SuiteShotTask[];
+}
+export const expandSuitePack = (data: {
+  packId?: string; packVersion?: number; stage: SuiteExpandStage;
+  requirement: string; directionPrompt: string; counts?: Record<string, number>; skillId?: string;
+}) => api.post<SuitePlan>('/suite-packs/expand', data).then(r => r.data);
 
 // ─── Generate ─────────────────────────────────────────────────────────────────
+export const IMAGE_ASPECT_RATIOS = ['1:1', '4:5', '3:4', '2:3', '9:16', '4:3', '3:2', '16:9'] as const;
+export type ImageAspectRatio = typeof IMAGE_ASPECT_RATIOS[number];
+export function isCustomImageAspectRatio(value: unknown): value is string {
+  if (typeof value !== 'string' || value !== value.trim() || !/^\d{1,4}:\d{1,4}$/.test(value)) return false;
+  const [width, height] = value.split(':').map(Number);
+  return width > 0 && height > 0 && width <= 1000 && height <= 1000
+    && Math.max(width / height, height / width) <= 3;
+}
+export interface ImageModelPreset {
+  resolution?: '1k' | '2k' | '4k';
+  resolutions?: ImageOutputResolution[];
+  qualities?: ImageOutputQuality[];
+  applyQuality?: boolean;
+  sizes: Partial<Record<ImageAspectRatio, { width: number; height: number }>>;
+  quality: 'low' | 'medium' | 'high' | 'standard' | 'hd';
+  strength?: number;
+}
+
+export type ImageOutputResolution = '1k' | '2k' | '4k';
+export type ImageOutputQuality = 'low' | 'medium' | 'high' | 'standard' | 'hd';
+
 export interface GeneratePayload {
+  resolution?: ImageOutputResolution;
   prompt: string; negPrompt?: string; provider: string; model: string;
   style?: string; productCategory?: string; width?: number; height?: number; quality?: string;
-  sourceImage?: string; mask?: string; strength?: number; seed?: number;
+  aspectRatio?: ImageAspectRatio;
+  customAspectRatio?: string;
+  limitFileSize?: boolean;
+  sourceImage?: string; mask?: string; maskMode?: 'guided' | 'native'; strength?: number; seed?: number;
+  idempotencyKey?: string;
 }
 
 const GENERATION_SIZES = new Set(['256x256', '512x512', '1024x1024', '2048x2048', '1792x1024', '1024x1792', '4096x4096']);
@@ -197,9 +235,22 @@ function normalizedGeneratePayload(data: GeneratePayload): GeneratePayload {
 
   const width = Number.isInteger(data.width) ? data.width! : 1024;
   const height = Number.isInteger(data.height) ? data.height! : 1024;
-  if (!GENERATION_SIZES.has(`${width}x${height}`)) {
+  const ratioMode = data.aspectRatio !== undefined || data.customAspectRatio !== undefined;
+  if (data.customAspectRatio !== undefined) {
+    if (data.aspectRatio !== undefined) throw new Error('请选择固定比例或自定义比例');
+    if (!isCustomImageAspectRatio(data.customAspectRatio)) {
+      throw new Error('自定义比例需填写 1–1000 的正整数，比例范围为 1:3 至 3:1');
+    }
+  }
+  if (data.aspectRatio !== undefined && !IMAGE_ASPECT_RATIOS.includes(data.aspectRatio)) {
+    throw new Error('Unsupported image aspect ratio');
+  }
+  if (!ratioMode && !GENERATION_SIZES.has(`${width}x${height}`)) {
     throw new Error(`Unsupported image size: ${width}x${height}`);
   }
+
+  if (data.resolution !== undefined && !['1k', '2k', '4k'].includes(data.resolution)) throw new Error('请选择 1K、2K 或 4K 清晰度');
+  if (ratioMode && data.quality !== undefined && !['low', 'medium', 'high', 'standard', 'hd'].includes(data.quality)) throw new Error('请选择有效画质');
 
   const sourceImage = data.sourceImage?.replace(/^data:image\/jpg;/i, 'data:image/jpeg;');
   if (sourceImage && !/^data:image\/(png|jpeg|webp|gif);base64,/i.test(sourceImage)) {
@@ -209,8 +260,10 @@ function normalizedGeneratePayload(data: GeneratePayload): GeneratePayload {
   const mask = data.mask;
   if (mask && !/^data:image\/png;base64,/i.test(mask)) throw new Error('Mask must be a PNG data URI');
   if (mask && !sourceImage) throw new Error('Mask requires a source image');
+  if (data.maskMode && (!mask || !sourceImage)) throw new Error('Mask editing requires a source image and mask');
+  if (data.maskMode && !['guided', 'native'].includes(data.maskMode)) throw new Error('Unsupported mask edit mode');
 
-  if (data.strength !== undefined && (
+  if (!ratioMode && data.strength !== undefined && (
     !Number.isFinite(data.strength)
     || data.strength < 0.01
     || data.strength > 1
@@ -225,35 +278,59 @@ function normalizedGeneratePayload(data: GeneratePayload): GeneratePayload {
     model,
     style: data.style?.trim() || 'default',
     productCategory: data.productCategory,
-    width,
-    height,
-    quality: data.quality === 'hd' || data.quality === 'high' ? 'high' : data.quality === 'low' ? 'low' : 'medium',
+    ...(ratioMode ? (data.customAspectRatio !== undefined
+      ? { customAspectRatio: data.customAspectRatio }
+      : { aspectRatio: data.aspectRatio }) : {
+      width,
+      height,
+      quality: data.quality === 'hd' || data.quality === 'high' ? 'high' : data.quality === 'low' ? 'low' : 'medium',
+      ...(data.strength !== undefined ? { strength: data.strength } : {}),
+      ...(Number.isInteger(data.seed) ? { seed: data.seed } : {}),
+    }),
+    ...(data.resolution ? { resolution: data.resolution } : {}),
+    ...(ratioMode && data.quality !== undefined ? { quality: data.quality } : {}),
+    ...(data.limitFileSize === true ? { limitFileSize: true } : {}),
     ...(sourceImage ? { sourceImage } : {}),
-    ...(mask ? { mask } : {}),
-    ...(data.strength !== undefined ? { strength: data.strength } : {}),
-    ...(Number.isInteger(data.seed) ? { seed: data.seed } : {}),
+    ...(mask ? { mask, ...(data.maskMode ? { maskMode: data.maskMode } : {}) } : {}),
+    ...(data.idempotencyKey?.trim() ? { idempotencyKey: data.idempotencyKey.trim() } : {}),
   };
 }
 
 export const generate = (data: GeneratePayload) =>
-  api.post<{ id: string; imageUrl: string; duration: number; pending: boolean }>(
-    '/generate', normalizedGeneratePayload(data), { timeout: 30_000 },  // 只等前置校验，30s 足够；实际生成异步进行
+  api.post<{ id: string; imageUrl: string; duration: number; pending: boolean; execution?: 'server' }>(
+    '/generate', normalizedGeneratePayload(data), { timeout: 30_000 },
   ).then(r => r.data);
 
 /** 轮询生成状态，直到 completed/failed 或超时 */
 export interface GenerateStatus {
   id: string;
   status: 'pending' | 'running' | 'completed' | 'failed';
+  execution?: 'server';
   imageUrl: string | null;
   error: string | null;
   duration: number;
   errorType?: string | null;
   statusCode?: number | null;
   retryable?: boolean;
-  imageSize?: GeneratedImageSize | null;
+  phase?: 'request' | 'generate' | 'download' | null;
+  attempt?: number | null;
+  timings?: Partial<Record<'request' | 'generate' | 'download', number>> | null;
+  phaseStartedAt?: number | null;
+  /** Small preview of a completed result, shown while the original loads. */
+  thumbnailUrl?: string;
+  /** Typical submit-to-visible time of similar recent tasks, while in flight. */
+  expectedMs?: number;
 }
 export const getGenerateStatus = (id: string) =>
   api.get<GenerateStatus>(`/generate/status/${id}`, { timeout: 10_000 }).then(r => r.data);
+
+export const getGenerationByIdempotencyKey = (key: string) =>
+  api.get<{ id: string }>(`/generate/by-idempotency/${encodeURIComponent(key)}`, { timeout: 10_000 }).then(r => r.data);
+
+/** Reports once how long the user waited from submitting until the image was visible. */
+export const reportGenerationViewed = (id: string, firstViewMs: number) =>
+  api.post<{ success: true }>(`/generate/${encodeURIComponent(id)}/viewed`, { firstViewMs: Math.max(0, Math.round(firstViewMs)) }, { timeout: 10_000 })
+    .then(r => r.data);
 
 export interface KeepImageResult {
   id: string;
@@ -301,7 +378,15 @@ export interface GalleryGroup {
   images: GalleryImage[];
 }
 
+export interface GalleryFolder {
+  ownerId: string | null;
+  ownerName: string;
+  imageCount: number;
+  isMine: boolean;
+}
+
 export interface GalleryQuery {
+  ownerId?: string;
   limit?: number;
   search?: string;
   favorite?: boolean;
@@ -309,11 +394,14 @@ export interface GalleryQuery {
   cursor?: string;
 }
 
-export const getGallery = (params?: {
-  limit?: number; search?: string;
-  favorite?: boolean; mine?: boolean; cursor?: string;
-}) =>
+export const getGallery = (params?: GalleryQuery) =>
   api.get<{ items: GalleryImage[]; total: number; nextCursor: string | null }>('/gallery', { params }).then(r => r.data);
+
+export const getMyAssets = (params?: { limit?: number; search?: string; cursor?: string }) =>
+  api.get<{ items: GalleryImage[]; total: number; nextCursor: string | null }>('/gallery/assets', { params }).then(r => r.data);
+
+export const getGalleryFolders = (params?: GalleryQuery) =>
+  api.get<{ folders: GalleryFolder[]; total: number }>('/gallery/folders', { params }).then(r => r.data);
 
 export const getGalleryGroups = (params?: GalleryQuery) =>
   api.get<GalleryGroup[]>('/gallery/groups', { params }).then(r => r.data);
@@ -347,7 +435,28 @@ export interface PublicProvider {
   provider: string;
   label?: string;
   models: string[];
+  /** Display names; set for 推荐模型 (logical models) whose ids are routing slugs. */
+  modelLabels?: Record<string, string>;
+  modelDescriptions?: Record<string, string>;
   capabilities?: Record<string, ModelCapabilities>;
+  aspectRatios?: Record<string, ImageAspectRatio[]>;
+  imageOptions?: Record<string, { resolutions: ImageOutputResolution[]; qualities: ImageOutputQuality[] }>;
+}
+
+/** Drop stale task preferences that are no longer enabled for the selected model. */
+export function imageOutputChoices(provider: PublicProvider | undefined, model: string, params: { outputResolution?: ImageOutputResolution; outputQuality?: ImageOutputQuality }): Pick<GeneratePayload, 'resolution' | 'quality'> {
+  const allowed = provider?.imageOptions?.[model];
+  return {
+    ...(params.outputResolution && allowed?.resolutions.includes(params.outputResolution) ? { resolution: params.outputResolution } : {}),
+    ...(params.outputQuality && allowed?.qualities.includes(params.outputQuality) ? { quality: params.outputQuality } : {}),
+  };
+}
+
+/** Reserved provider id of 推荐模型; the server routes it across channels. */
+export const LOGICAL_PROVIDER = 'logical';
+
+export function providerModelLabel(provider: Pick<PublicProvider, 'modelLabels'> | undefined, model: string): string {
+  return provider?.modelLabels?.[model] || model;
 }
 
 export const getImageModelProviders = () =>
@@ -427,6 +536,8 @@ export const getPublicSiteConfig = () =>
 
 export interface AdminProvider extends PublicProvider {
   apiKey: string;
+  apiKeyConfigured: boolean;
+  apiKeyHint: string;
   isActive: boolean;
   baseUrl?: string;
   apiProtocol?: CustomApiProtocol;
@@ -434,6 +545,7 @@ export interface AdminProvider extends PublicProvider {
   proxyConfigured?: boolean;
   displayName: string;
   kind: 'built-in' | 'custom';
+  imagePresets?: Record<string, ImageModelPreset>;
 }
 
 export type LanguageApiProtocol = 'openai-completions' | 'openai-messages' | 'anthropic-messages' | 'google-gemini';
@@ -497,43 +609,38 @@ export type Sub2ApiModelGroup = 'language' | 'text' | 'multimodal' | 'image' | '
 
 export interface Sub2ApiCatalogItem {
   id: string;
-  groupId: number;
-  groupName: string;
+  keyName: string;
   model: string;
   suggestedGroup: Sub2ApiModelGroup;
-  source: 'admin-group-candidates';
-  availability: 'unverified';
 }
 
 export interface Sub2ApiSyncConfig {
   baseUrl: string;
-  adminKey: '';
+  adminKey: string;
   adminKeyConfigured: boolean;
-  revision: string;
+  userId: number;
   models: string[];
   catalog: Sub2ApiCatalogItem[];
-  lastSyncedAt: string | null;
-  warnings: string[];
-  catalogCurrent: boolean;
 }
 
-export interface Sub2ApiSyncResult extends Sub2ApiSyncConfig {
+export interface Sub2ApiSyncResult {
   success: true;
-  activeGroupCount: number;
-  failedGroupCount: number;
+  models: string[];
+  catalog: Sub2ApiCatalogItem[];
+  activeKeyCount: number;
+  failedKeyCount: number;
+  warnings: string[];
 }
 
-export const getSub2ApiSyncConfig = (signal?: AbortSignal) =>
-  api.get<Sub2ApiSyncConfig>('/config/admin/sub2api', { signal }).then(r => r.data);
+export const getSub2ApiSyncConfig = () =>
+  api.get<Sub2ApiSyncConfig>('/config/admin/sub2api').then(r => r.data);
 
-export const syncSub2ApiModels = (
-  { baseUrl, apiKey, revision }: { baseUrl: string; apiKey: string; revision: string },
-  signal?: AbortSignal,
-) => api.post<Sub2ApiSyncResult>('/config/admin/sub2api/sync', { baseUrl, apiKey, revision }, { signal }).then(r => r.data);
+export const syncSub2ApiModels = (data: { baseUrl: string; apiKey: string; userId: number }) =>
+  api.post<Sub2ApiSyncResult>('/config/admin/sub2api/sync', data).then(r => r.data);
 
 export interface ImportSub2ApiModelPayload {
   bindingId: string;
-  revision: string;
+  maskEditing?: boolean;
   group: Sub2ApiModelGroup;
   apiProtocol: LanguageApiProtocol | 'openai-images' | 'openai-chat' | 'agnes-video' | 'grok-video';
   textToImage?: boolean;
@@ -544,29 +651,19 @@ export interface ImportSub2ApiModelPayload {
   keyframes?: boolean;
 }
 
-export interface Sub2ApiImportResult {
-  success: true;
-  group: Sub2ApiModelGroup;
-  model: string;
-  provider: string;
-  requiresApiKey: boolean;
-  isActive: boolean;
-  alreadyImported: boolean;
-}
-
-export const importSub2ApiModel = (
-  { bindingId, revision, group, apiProtocol, textToImage, imageToImage, strength, textToVideo, imageToVideo, keyframes }: ImportSub2ApiModelPayload,
-  signal?: AbortSignal,
-) => api.post<Sub2ApiImportResult>('/config/admin/sub2api/import', {
-  bindingId, revision, group, apiProtocol, textToImage, imageToImage, strength, textToVideo, imageToVideo, keyframes,
-}, { signal }).then(r => r.data);
+export const importSub2ApiModel = (data: ImportSub2ApiModelPayload) =>
+  api.post<{ success: true; group: Sub2ApiModelGroup; model: string; provider: string }>(
+    '/config/admin/sub2api/import', data,
+  ).then(r => r.data);
 
 export interface CustomProviderPayload {
   displayName: string;
   apiKey: string;
+  clearApiKey?: boolean;
   isActive: boolean;
   models: string[];
   capabilities: Record<string, ModelCapabilities>;
+  imagePresets?: Record<string, ImageModelPreset>;
   baseUrl: string;
   apiProtocol: CustomApiProtocol;
   proxyUrl?: string;
@@ -633,13 +730,25 @@ export interface KeepRateStats {
 
 export interface StatsRange { start: string; end: string; days: number }
 
+export interface DashboardRecentImage {
+  providerLabel?: string;
+  id: string;
+  prompt: string;
+  provider: string;
+  status: string;
+  createdAt: string;
+  imageUrl?: string;
+  thumbnailUrl?: string;
+}
+
 export interface DashboardStats {
   totalImages?: number;
   todayImages?: number;
   range?: StatsRange;
   rangeSummary?: { total: number; imageSuccess: number; kept: number; failed: number; pending: number; keepRate: number };
   keepRate?: KeepRateStats;
-  providers?: Array<{ isActive: boolean }>;
+  providers?: Array<{ provider: string; isActive: boolean }>;
+  recentImages?: DashboardRecentImage[];
 }
 
 export interface ModelTrendResponse {
@@ -718,11 +827,14 @@ export interface UserModelUsage {
   failed: number;
 }
 
+export type ImageExecution = 'server';
+
 interface AccountUsageItem {
   id: string;
   username: string;
   isActive: boolean;
   dailyGenerationQuota: number;
+  imageExecution: ImageExecution;
   createdAt: string;
   permissions: UserPermissions;
   usage: {
@@ -752,6 +864,7 @@ export interface ManagedUser {
   username: string;
   isActive: boolean;
   dailyGenerationQuota: number;
+  imageExecution: ImageExecution;
   createdAt: string;
   permissions: UserPermissions;
 }
@@ -766,13 +879,56 @@ export const createManagedUser = (data: {
 export const updateManagedUser = (id: string, data: {
   dailyGenerationQuota?: number;
   isActive?: boolean;
+  imageExecution?: 'server';
 }) => api.patch<ManagedUser>(`/admin/users/${id}`, data).then(r => r.data);
+
+export interface GenerationExperienceItem {
+  execution: ImageExecution;
+  provider: string;
+  providerLabel: string;
+  model: string;
+  size: string;
+  total: number;
+  completed: number;
+  failed: number;
+  viewed: number;
+  viewP50Ms: number | null;
+  viewP90Ms: number | null;
+  generateP50Ms: number | null;
+}
+
+export interface GenerationExperience {
+  range: StatsRange;
+  items: GenerationExperienceItem[];
+}
+
+export const getGenerationExperience = (params?: { start?: string; end?: string }) =>
+  api.get<GenerationExperience>('/admin/generation-experience', { params }).then(r => r.data);
 
 export const updateManagedUserPermissions = (id: string, permissions: UserPermissions) =>
   api.patch<ManagedUser>(`/admin/users/${id}/permissions`, permissions).then(r => r.data);
 
+export interface UserImageApiKeyConfig {
+  provider: string;
+  displayName: string | null;
+  baseUrl: string | null;
+  isActive: boolean;
+  configured: boolean;
+  needsReplacement?: boolean;
+  maskedApiKey: string;
+}
+
+export const getUserImageApiKeys = (id: string) =>
+  api.get<UserImageApiKeyConfig[]>(`/admin/users/${id}/image-api-keys`).then(r => r.data);
+
+export const saveUserImageApiKey = (id: string, provider: string, apiKey: string) =>
+  api.put<{ success: true }>(`/admin/users/${id}/image-api-keys`, { provider, apiKey }).then(r => r.data);
+
 export const resetManagedUserPassword = (id: string, newPassword: string) =>
   api.post<{ success: true }>(`/admin/users/${id}/reset-password`, { newPassword }).then(r => r.data);
+
+export const deleteManagedUser = (id: string) =>
+  api.delete<{ success: true; username: string; retainedImages: number }>(`/admin/users/${id}`).then(r => r.data);
 
 export const getLogs = (params?: { page?: number; limit?: number }) =>
   api.get('/admin/logs', { params }).then(r => r.data);
@@ -861,6 +1017,20 @@ export const getStorageInfo = () =>
 
 export const updateSiteConfig = (data: Record<string, string>) =>
   api.put('/admin/site-config', data).then(r => r.data);
+
+export const submitFeedback = (content: string) =>
+  api.post<{ id: string; createdAt: string }>('/feedback', { content }).then(r => r.data);
+
+export interface AdminFeedback {
+  id: string;
+  username: string;
+  content: string;
+  createdAt: string;
+}
+export const getAdminFeedback = () =>
+  api.get<{ items: AdminFeedback[] }>('/admin/feedback').then(r => r.data);
+export const deleteAdminFeedback = (id: string) =>
+  api.delete<{ success: true }>(`/admin/feedback/${id}`).then(r => r.data);
 
 export const deleteImage = (id: string) =>
   api.delete(`/admin/images/${id}`).then(r => r.data);
@@ -1067,24 +1237,6 @@ export interface Img2ImgPromptOptions extends PromptOptions {
 export const generateMultimodalImg2ImgPrompt = (data: Img2ImgPromptOptions) =>
   api.post<Img2ImgPromptResult>('/prompt/img2img', data, { timeout: 70_000 }).then(r => r.data);
 
-export interface MultiScenePromptItem {
-  scene: string;
-  goal: string;
-  prompt: string;
-  negativePrompt: string;
-}
-
-export interface MultiScenePromptResult {
-  scenes: MultiScenePromptItem[];
-}
-
-export const generateMultiScenePrompts = (data: {
-  productPrompt: string;
-  count: number;
-  extra?: string;
-  productImages?: string[];
-}) => api.post<MultiScenePromptResult>('/prompt/multi-scene', data, { timeout: 90_000 }).then(r => r.data);
-
 type ProductAnalysisDimensionKey =
   | 'subjectClarity'
   | 'composition'
@@ -1138,7 +1290,8 @@ export const generateProductCopyWithMultimodal = (data: ProductCopyOptions) =>
 
 export type ProductSuitePlatform =
   | 'taobao' | 'jd' | 'douyin' | 'xiaohongshu' | 'pinduoduo'
-  | 'amazon' | 'shopify' | 'ebay' | 'etsy' | 'tiktok' | 'shopee';
+  | 'amazon' | 'shopify' | 'ebay' | 'etsy' | 'tiktok' | 'shopee'
+  | 'temu' | 'shein' | 'aliexpress' | 'walmart' | 'lazada';
 
 export interface ProductSuitePromptOptions {
   product: string;
@@ -1152,6 +1305,7 @@ export interface ProductSuitePromptOptions {
   presetId?: string;
   categoryPresetId?: string;
   subcategoryId?: string;
+  webSearch?: boolean;
 }
 
 export interface ProductSuitePromptItem {
@@ -1161,15 +1315,51 @@ export interface ProductSuitePromptItem {
   prompt: string;
   negativePrompt: string;
   size: '1024x1024' | '1792x1024' | '1024x1792';
+  aspectRatio?: ImageAspectRatio;
   conversionDriver?: 'visual' | 'pain' | 'emotion';
   onImageHeadline?: string;
   supportLabels?: string[];
   styleLock?: string;
 }
 
+export interface TrendSearchHit {
+  title: string;
+  url: string;
+  snippet: string;
+  imageUrl?: string;
+}
+
+export interface TrendReferenceImage {
+  url: string;
+  title: string;
+  sourceUrl: string;
+}
+
+export interface TrendStyle {
+  id: string;
+  name: string;
+  cues: string;
+  avoid: string;
+  sourceTitles: string[];
+}
+
+export interface TrendBrief {
+  platform: string;
+  category: string;
+  queriedAt: string;
+  query: string;
+  skipped?: boolean;
+  reason?: string;
+  styles: TrendStyle[];
+  hits: TrendSearchHit[];
+  images: TrendReferenceImage[];
+}
+
 export interface ProductSuitePromptResult {
   platform: string;
   prompts: ProductSuitePromptItem[];
+  trendBrief?: TrendBrief;
+  categoryBoard?: string;
 }
 
 export interface EcommerceSkill {
@@ -1184,73 +1374,101 @@ export interface EcommerceSkill {
 export const getEcommerceSkills = () =>
   api.get<{ skills: EcommerceSkill[] }>('/prompt/ecommerce-skills').then(r => r.data);
 
-export const getAdminAgentSkills = () =>
-  api.get<{ skills: EcommerceSkill[]; defaults: EcommerceSkill[] }>('/agent/admin/skills').then(r => r.data);
+// ─── Agent Skill 库 ───────────────────────────────────────────────────────────
+export type SkillWorkspace = 'agent' | 'workspace' | 'canvas' | 'video' | 'suite';
+export const SKILL_WORKSPACE_LABELS: Record<SkillWorkspace, string> = {
+  agent: '创作 Agent', workspace: '对话生图', canvas: '画布', video: 'AI 视频', suite: '电商套图',
+};
 
-export const updateAdminAgentSkills = (skills: EcommerceSkill[]) =>
-  api.put<{ success: true; skills: EcommerceSkill[] }>('/agent/admin/skills', { skills }).then(r => r.data);
+export interface SkillDefaultConfig {
+  ratio?: ImageAspectRatio;
+  quality?: 'low' | 'medium' | 'high' | 'standard' | 'hd';
+  count?: number;
+}
 
-export const updateAdminAgentSkill = (id: string, skill: EcommerceSkill) =>
-  api.put<{ success: true; skills: EcommerceSkill[] }>(`/agent/admin/skills/${encodeURIComponent(id)}`, { skill }).then(r => r.data);
+export interface AgentSkillSummary {
+  id: string;
+  name: string;
+  description: string;
+  keywords: string[];
+  workspaces: SkillWorkspace[];
+  action: 'generate' | 'edit';
+  requiresReference: boolean;
+  defaultConfig: SkillDefaultConfig;
+  promptSuffix: string;
+}
 
-export const downloadAdminAgentSkills = (id?: string) =>
+export interface AgentSkill extends AgentSkillSummary {
+  plannerSummary: string;
+  instructions: string;
+  enabled: boolean;
+  analysisFocus: string[];
+  taskPlan: string[];
+  qualityRules: string[];
+  source: 'builtin' | 'custom' | 'json' | 'github';
+  sourceUrl: string;
+  sourceRepository: string;
+  sourcePath: string;
+  sourceCommit: string;
+  sourceContentHash: string;
+  license: string;
+  sortOrder: number;
+  updatedAt?: string;
+}
+
+export interface AdminSkillsView {
+  skills: AgentSkill[];
+  builtinIds: string[];
+  workspaces: SkillWorkspace[];
+  imported?: number;
+}
+
+export interface SkillImportPreview {
+  repository: string;
+  ref: string;
+  candidates: Array<{ path: string; name: string }>;
+  draft?: AgentSkill;
+  refined?: boolean;
+  refineError?: string;
+}
+
+export const getAgentSkills = (workspace: SkillWorkspace = 'workspace') =>
+  api.get<{ skills: AgentSkillSummary[] }>('/skills', { params: { workspace } }).then(r => r.data.skills);
+
+export const getAdminSkills = () =>
+  api.get<AdminSkillsView>('/admin/skills').then(r => r.data);
+
+export const createAdminSkill = (skill: Partial<AgentSkill>) =>
+  api.post<AdminSkillsView>('/admin/skills', skill).then(r => r.data);
+
+export const updateAdminSkill = (id: string, skill: Partial<AgentSkill>) =>
+  api.put<AdminSkillsView>(`/admin/skills/${encodeURIComponent(id)}`, skill).then(r => r.data);
+
+export const setAdminSkillEnabled = (id: string, enabled: boolean) =>
+  api.patch<AdminSkillsView>(`/admin/skills/${encodeURIComponent(id)}`, { enabled }).then(r => r.data);
+
+export const deleteAdminSkill = (id: string) =>
+  api.delete<AdminSkillsView>(`/admin/skills/${encodeURIComponent(id)}`).then(r => r.data);
+
+export const resetAdminSkill = (id: string) =>
+  api.post<AdminSkillsView>(`/admin/skills/${encodeURIComponent(id)}/reset`).then(r => r.data);
+
+export const reorderAdminSkills = (ids: string[]) =>
+  api.put<AdminSkillsView>('/admin/skills/order', { ids }).then(r => r.data);
+
+export const downloadAdminSkills = (id?: string) =>
   api.get<Blob>(id
-    ? `/agent/admin/skills/${encodeURIComponent(id)}/download`
-    : '/agent/admin/skills/download', { responseType: 'blob' }).then(r => r.data);
+    ? `/admin/skills/${encodeURIComponent(id)}/download`
+    : '/admin/skills/download', { responseType: 'blob' }).then(r => r.data);
 
-export const deleteAdminAgentSkill = (id: string) =>
-  api.delete<{ success: true; skills: EcommerceSkill[] }>(`/agent/admin/skills/${encodeURIComponent(id)}`).then(r => r.data);
+export const importAdminSkillsFile = (content: unknown) =>
+  api.post<AdminSkillsView>('/admin/skills/import', Array.isArray(content) ? { skills: content } : content, { timeout: 60_000 }).then(r => r.data);
 
 export const importAdminSkillFromUrl = (url: string) =>
-  api.post<{ success: true; skills: EcommerceSkill[] }>('/agent/admin/skills/import-url', { url }).then(r => r.data);
+  api.post<AdminSkillsView>('/admin/skills/import-url', { url }, { timeout: 60_000 }).then(r => r.data);
 
-export interface EcommerceAgentTaskItem {
-  id: string;
-  imageType: 'main' | 'detail';
-  title: string;
-  prompt: string;
-  negativePrompt: string;
-  size: '1024x1024' | '1024x1792';
-  conversionDriver: 'visual' | 'pain' | 'emotion';
-  onImageHeadline: string;
-  supportLabels: string[];
-  styleLock: string;
-  status: 'queued' | 'planning' | 'generating' | 'completed' | 'partial' | 'failed';
-  imageUrl: string;
-  generationId: string;
-  error: string;
-}
-
-export interface EcommerceAgentTask {
-  id: string;
-  status: 'queued' | 'planning' | 'generating' | 'completed' | 'partial' | 'failed';
-  skill: EcommerceSkill;
-  items: EcommerceAgentTaskItem[];
-  error: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export const createEcommerceAgentTask = (data: {
-  product: string;
-  productImage: string;
-  productImages: string[];
-  referenceImages: string[];
-  platform: ProductSuitePlatform;
-  requirement?: string;
-  skillId: string;
-  provider: string;
-  model: string;
-  count: number;
-  mainCount: number;
-  detailCount: number;
-  width: number;
-  height: number;
-  strength?: number;
-}) => api.post<EcommerceAgentTask>('/agent/ecommerce', data, { timeout: 30_000 }).then(r => r.data);
-
-export const getEcommerceAgentTask = (id: string) =>
-  api.get<EcommerceAgentTask>(`/agent/ecommerce/${encodeURIComponent(id)}`).then(r => r.data);
+export const previewGitHubSkill = (data: { url: string; path?: string; refine?: boolean }) =>
+  api.post<SkillImportPreview>('/admin/skills/github/preview', data, { timeout: 180_000 }).then(r => r.data);
 
 export const generateProductSuitePromptsWithMultimodal = (data: ProductSuitePromptOptions & { skillId?: string }) =>
   api.post<ProductSuitePromptResult>('/prompt/product-suite', data, { timeout: 120_000 }).then(r => r.data);
@@ -1260,3 +1478,8 @@ export const getPublicProductSuitePresets = () =>
 
 export const getPublicProductCategoryPresets = () =>
   api.get<ProductCategoryPreset[]>('/prompt/product-suite/category-presets').then(r => r.data);
+
+// 共享 axios 实例：Agent 等增量模块复用它，不再各自 create（token 与错误处理只有一处）。
+// 注意：不要在这里 re-export 使用本实例的模块，否则会形成循环依赖。
+export { api as apiClient };
+

@@ -1,7 +1,10 @@
-import { AIProvider, GenerateOptions, GenerateResult, ModelCapabilities, ProviderCredentials } from './types';
+import { AIProvider, GenerateOptions, GenerateResult, ModelCapabilities, ProviderCredentials, ProviderGenerationError } from './types';
 import { applyImageStyle } from './imageStyles';
 import { modelListEndpoint, requestAvailableModels } from './modelDiscovery';
 import { fetchThroughProxy, outboundFetch } from './proxyFetch';
+import { geminiImageConfig } from './gemini';
+import { finalImagePartIndex } from '../imageChatHistory';
+import type { GeminiContentPart } from './types';
 
 export const customImageApiProtocols = ['openai-images', 'openai-chat', 'gemini'] as const;
 export const customVideoApiProtocols = ['agnes-video', 'grok-video'] as const;
@@ -59,6 +62,7 @@ export function parseCustomModelCapabilities(value: string | null | undefined): 
         textToImage: entry.textToImage === true,
         imageToImage: entry.imageToImage === true,
         strength: entry.strength === true,
+        ...(typeof entry.maskEditing === 'boolean' ? { maskEditing: entry.maskEditing } : {}),
         textToVideo: entry.textToVideo === true,
         imageToVideo: entry.imageToVideo === true,
         keyframes: entry.keyframes === true,
@@ -110,17 +114,36 @@ function promptWithStyle(options: GenerateOptions): string {
 
 function imageQuality(options: GenerateOptions): string | undefined {
   const model = (options.model || '').trim().toLowerCase();
-  if (shouldRequestGrokBase64Image(model) || model === 'dall-e-2') return undefined;
+  if (model === 'dall-e-2') return undefined;
+  if (shouldRequestGrokBase64Image(model)) return options.qualityOverride ? options.quality : undefined;
   const quality = options.quality;
   if (/^gpt-image(?:-|$)/.test(model) || model === 'chatgpt-image-latest') {
     if (quality === 'high' || quality === 'hd') return 'high';
     return quality === 'low' ? 'low' : 'medium';
   }
   if (model === 'dall-e-3') return quality === 'high' || quality === 'hd' ? 'hd' : 'standard';
+  // Explicit administrator-approved tokens must survive custom model aliases.
+  if (options.qualityPassthrough) return quality;
   // 未知兼容模型沿用原来的两档约定，避免把新枚举直接传给旧接口。
   if (quality === 'high') return 'hd';
   if (quality === 'low' || quality === 'medium') return 'standard';
   return quality;
+}
+
+/** Shared by the worker and browser transport so model tuning stays identical. */
+export function openAIImageRequestValues(options: GenerateOptions): Record<string, string | number> {
+  const quality = imageQuality(options);
+  return {
+    model: options.model,
+    prompt: promptWithStyle(options),
+    n: 1,
+    size: imageSize(options),
+    ...(shouldRequestGrokBase64Image(options.model) && options.resolution ? { resolution: options.resolution, aspect_ratio: aspectRatio(options) } : {}),
+    ...(quality ? { quality } : {}),
+    ...(options.strength !== undefined ? { strength: options.strength } : {}),
+    ...(options.seed !== undefined ? { seed: options.seed } : {}),
+    ...(shouldRequestGrokBase64Image(options.model) ? { response_format: 'b64_json' } : {}),
+  };
 }
 
 function imageSize(options: GenerateOptions): string {
@@ -133,12 +156,12 @@ function shouldRequestGrokBase64Image(model: string | undefined): boolean {
   return /^grok-(?:imagine-image|\d+(?:\.\d+)?-image)(?:-|$)/.test(normalized);
 }
 
-function aspectRatio(options: GenerateOptions): '1:1' | '16:9' | '9:16' {
+function aspectRatio(options: GenerateOptions): '1:1' | '4:3' | '3:4' | '16:9' | '9:16' {
   const width = options.width || 1024;
   const height = options.height || 1024;
-  if (width > height) return '16:9';
-  if (height > width) return '9:16';
-  return '1:1';
+  const target = width / height;
+  const ratios = [['1:1', 1], ['4:3', 4 / 3], ['3:4', 3 / 4], ['16:9', 16 / 9], ['9:16', 9 / 16]] as const;
+  return ratios.reduce((best, item) => Math.abs(target - item[1]) < Math.abs(target - best[1]) ? item : best)[0];
 }
 
 interface SourceImage {
@@ -163,17 +186,33 @@ function readSourceImage(sourceImage: string): SourceImage {
   };
 }
 
-async function requestJson(url: URL, init: RequestInit, proxyUrl?: string | null): Promise<unknown> {
-  const retryableStatuses = new Set([429, 502, 503, 504]);
-  // An Idempotency-Key header does not prove upstream replay support.
-  const readOnly = ['GET', 'HEAD'].includes((init.method || 'GET').toUpperCase());
-  const maxAttempts = readOnly ? 3 : 1;
+const DEFAULT_IMAGE_REQUEST_TIMEOUT_SECONDS = 600;
+
+/** 4K presets routinely take two to five minutes, so one request may run this long. */
+export function imageRequestTimeoutSeconds(): number {
+  const parsed = Number(process.env.IMAGE_REQUEST_TIMEOUT_SECONDS);
+  return Number.isFinite(parsed) && parsed >= 30 && parsed <= 3600
+    ? Math.floor(parsed)
+    : DEFAULT_IMAGE_REQUEST_TIMEOUT_SECONDS;
+}
+
+async function requestJson(
+  url: URL,
+  init: RequestInit,
+  proxyUrl?: string | null,
+  onPhase?: GenerateOptions['onPhase'],
+): Promise<unknown> {
+  // Only rejections issued before the upstream starts work are retried. A timeout or a
+  // gateway error may already have produced (and billed) an image, so it is never resent.
+  const rejectedBeforeWork = new Set([429, 503]);
+  const timeoutSeconds = imageRequestTimeoutSeconds();
   let lastError: Error | undefined;
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 120_000);
+    const timer = setTimeout(() => controller.abort(), timeoutSeconds * 1_000);
     try {
-      const response = await outboundFetch(url, { ...init, redirect: 'error', signal: controller.signal }, proxyUrl);
+      onPhase?.('generate');
+      const response = await outboundFetch(url, { ...init, signal: controller.signal }, proxyUrl);
       const contentType = response.headers.get('content-type')?.toLowerCase() || '';
       const responseBytes = Buffer.from(await response.arrayBuffer());
       const payload = /^image\/(?:png|jpeg|webp)/i.test(contentType)
@@ -186,9 +225,10 @@ async function requestJson(url: URL, init: RequestInit, proxyUrl?: string | null
           ? '绘图上游账号池繁忙，暂无可用兼容账号'
           : response.status === 504
             ? '绘图上游响应超时'
-            : `绘图上游暂时不可用（HTTP ${response.status}）${!readOnly && response.status >= 500 ? '；结果可能未知，请先核对，系统不会自动重发' : ''}`;
-        lastError = new Error(message);
-        if (retryableStatuses.has(response.status) && attempt < maxAttempts) {
+            : `绘图上游暂时不可用（HTTP ${response.status}）${compact ? `：${compact}` : ''}`;
+        const retryable = noAccounts || rejectedBeforeWork.has(response.status);
+        lastError = new ProviderGenerationError(message, { status_code: response.status, retryable });
+        if (retryable && attempt < 3) {
           await new Promise(resolve => setTimeout(resolve, attempt === 1 ? 5_000 : 12_000));
           continue;
         }
@@ -219,15 +259,11 @@ async function requestJson(url: URL, init: RequestInit, proxyUrl?: string | null
       }
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
-        lastError = new Error(readOnly ? '绘图上游请求超过 120 秒' : '绘图请求已中断或超时，结果未知；请先核对，系统不会自动重发');
-        if (attempt < maxAttempts) {
-          await new Promise(resolve => setTimeout(resolve, attempt === 1 ? 5_000 : 12_000));
-          continue;
-        }
-        throw lastError;
+        throw new ProviderGenerationError(`绘图上游请求超过 ${timeoutSeconds} 秒`, { error_type: 'timeout', retryable: false });
       }
       if (isConnectTimeout(error)) {
-        throw new Error('绘图上游连接超时');
+        // The request never reached the upstream, so the queue may safely try again.
+        throw new ProviderGenerationError('绘图上游连接超时', { error_type: 'connect_timeout', retryable: true });
       }
       throw error;
     } finally {
@@ -351,7 +387,7 @@ function openAIImageResult(payload: unknown, startedAt: number, preferBase64 = f
     ...(Array.isArray(body?.images) ? body.images : []),
     ...(Array.isArray(body?.output) ? body.output : []),
   ];
-  for (const candidate of candidates) {
+  for (const candidate of candidates.slice(0, 1)) {
     const result = resultFromImageObject(candidate, startedAt, preferBase64);
     if (result) return result;
   }
@@ -489,10 +525,11 @@ function openAIChatImageResult(payload: unknown, startedAt: number): GenerateRes
 
 function geminiImageResult(payload: unknown, startedAt: number): GenerateResult {
   if (Array.isArray(payload)) {
-    for (const event of payload) {
-      try { return geminiImageResult(event, startedAt); } catch { /* inspect remaining events */ }
-    }
-    throw new Error('Custom Gemini provider returned no image data');
+    const parts = payload.flatMap(event => {
+      const value = (event as { candidates?: Array<{ content?: { parts?: unknown } }> })?.candidates?.[0]?.content?.parts;
+      return Array.isArray(value) ? value : [];
+    });
+    return geminiImageResult({ candidates: [{ content: { parts } }] }, startedAt);
   }
   const candidates = (payload as { candidates?: unknown })?.candidates;
   if (!Array.isArray(candidates)) throw new Error('Custom Gemini provider returned an invalid generateContent response');
@@ -502,10 +539,9 @@ function geminiImageResult(payload: unknown, startedAt: number): GenerateResult 
     if (!content || typeof content !== 'object' || Array.isArray(content)) continue;
     const parts = (content as { parts?: unknown }).parts;
     if (!Array.isArray(parts)) continue;
-    for (const part of parts) {
-      const result = resultFromImageObject(part, startedAt);
-      if (result) return result;
-    }
+    const index = finalImagePartIndex(parts as GeminiContentPart[]);
+    const result = index >= 0 ? resultFromImageObject(parts[index], startedAt) : null;
+    if (result) return { ...result, modelParts: parts as GeminiContentPart[] };
   }
   throw new Error('Custom Gemini provider returned no image data');
 }
@@ -567,29 +603,19 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
     credentials: ProviderCredentials,
   ): Promise<GenerateResult> {
     const startedAt = Date.now();
-    const quality = imageQuality(options);
-    const common = {
-      model: options.model,
-      prompt: promptWithStyle(options),
-      n: 1,
-      size: imageSize(options),
-      ...(quality ? { quality } : {}),
-      ...(options.strength !== undefined ? { strength: options.strength } : {}),
-      ...(options.seed !== undefined ? { seed: options.seed } : {}),
-      ...(shouldRequestGrokBase64Image(options.model) ? { response_format: 'b64_json' } : {}),
-    };
+    const common = openAIImageRequestValues(options);
     const headers = {
       Authorization: `Bearer ${credentials.apiKey}`,
       Accept: 'application/json',
       ...(options.jobId ? { 'Idempotency-Key': options.jobId } : {}),
     };
     const payload = options.sourceImage
-      ? await this.generateOpenAIEdit(credentials, common, options.sourceImage, options.mask, headers)
+      ? await this.generateOpenAIEdit(credentials, common, options.sourceImage, options.mask, headers, options.onPhase)
       : await requestJson(endpoint(credentials.baseUrl, 'images/generations'), {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify(common),
-      }, credentials.proxyUrl);
+      }, credentials.proxyUrl, options.onPhase);
     const grok = shouldRequestGrokBase64Image(options.model);
     const result = openAIImageResult(payload, startedAt, grok);
     return grok ? hydrateGrokImageResult(result, credentials, startedAt) : result;
@@ -601,6 +627,7 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
     sourceImage: string,
     maskDataUri: string | undefined,
     headers: Record<string, string>,
+    onPhase?: GenerateOptions['onPhase'],
   ): Promise<unknown> {
     const source = readSourceImage(sourceImage);
     const mask = maskDataUri ? readSourceImage(maskDataUri) : null;
@@ -614,7 +641,7 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
         method: 'POST',
         headers,
         body: form,
-      }, credentials.proxyUrl);
+      }, credentials.proxyUrl, onPhase);
     } catch (error) {
       const message = error instanceof Error ? error.message : '图生图请求失败';
       if (/404|not supported|not_found|images api/i.test(message)) {
@@ -651,7 +678,7 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
         stream: false,
         ...(options.seed !== undefined ? { seed: options.seed } : {}),
       }),
-    }, credentials.proxyUrl);
+    }, credentials.proxyUrl, options.onPhase);
     try {
       return openAIChatImageResult(payload, startedAt);
     } catch (error) {
@@ -685,19 +712,21 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
           Authorization: `Bearer ${credentials.apiKey}`,
         },
         body: JSON.stringify({
-          contents: [{ parts }],
+          contents: options.geminiContents ?? [{ role: 'user', parts }],
           generationConfig: {
             responseModalities: ['TEXT', 'IMAGE'],
-            imageConfig: { aspectRatio: aspectRatio(options) },
+            imageConfig: geminiImageConfig({ ...options, aspectRatio: options.aspectRatio || aspectRatio(options) }),
             ...(options.seed !== undefined ? { seed: options.seed } : {}),
           },
         }),
       },
       credentials.proxyUrl,
+      options.onPhase,
     );
     try {
       return geminiImageResult(payload, startedAt);
     } catch (geminiError) {
+      if (options.geminiContents) throw geminiError;
       try {
         return openAIImageResult(payload, startedAt);
       } catch {

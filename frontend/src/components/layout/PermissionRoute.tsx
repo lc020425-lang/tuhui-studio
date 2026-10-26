@@ -10,10 +10,3 @@ export function PermissionRoute({ permission }: { permission: keyof UserPermissi
   }
   return <Outlet />;
 }
-
-/** Formal assets are available to creators and gallery users; the backend enforces the same union. */
-export function AnyPermissionRoute({ permissions: required }: { permissions: readonly (keyof UserPermissions)[] }) {
-  const permissions = useUserStore(state => state.permissions);
-  if (!required.some(permission => permissions?.[permission])) return <Navigate to={firstAllowedPath(permissions)} replace />;
-  return <Outlet />;
-}

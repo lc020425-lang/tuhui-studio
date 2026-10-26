@@ -1,4 +1,3 @@
-import { confirmMaintenanceResponseComplete } from '../services/maintenance';
 import { Request, Response, NextFunction } from 'express';
 import { environment } from '../config/environment';
 import { HttpError } from '../utils/httpError';
@@ -32,5 +31,4 @@ export function errorHandler(
 
   logger.error(error);
   res.status(status).json({ error: message || 'Internal server error' });
-  confirmMaintenanceResponseComplete(res);
 }

@@ -18,10 +18,21 @@ if [[ ! -f "$BACKEND_DIR/dist/server.js" ]]; then
   exit 1
 fi
 
+if [[ -f "$ROOT/.aiproject/maintenance.lock" ]]; then
+  echo "maintenance.lock is still present; verify the backend is stopped, then run:" >&2
+  echo "  node $ROOT/scripts/maintenance.cjs off --offline" >&2
+  exit 1
+fi
+
+if [[ ! -x "$BACKEND_DIR/node_modules/.bin/prisma" ]]; then
+  echo "missing local Prisma CLI; run npm ci in backend first" >&2
+  exit 1
+fi
+
 mkdir -p "$ROOT/.aiproject" "$ROOT/data/uploads" "$ROOT/data/videos" "$ROOT/data/logs" "$ROOT/data/aicat-jobs"
 
-# Schema migrations are a separate explicitly approved operation, not a restart side effect.
-# Application bootstrap still performs its existing initialization/recovery writes.
+# Apply committed schema migrations before starting the API.
+"$BACKEND_DIR/node_modules/.bin/prisma" migrate deploy
 
 # Run in the foreground so the BT AI project manager can track the real PID.
 exec "$NODE_BIN" "$BACKEND_DIR/dist/server.js" >>"$LOG_FILE" 2>&1

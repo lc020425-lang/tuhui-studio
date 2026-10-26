@@ -1,0 +1,77 @@
+import { parseAttachmentIds, hydrateAttachmentMessages } from './chatAttachments';
+import { HttpError } from '../utils/httpError';
+import { loadLanguageModelConfig, resolveLanguageModel, languageModelLabel } from './languageModelConfig';
+import { streamLanguageChat } from './agent/provider-stream';
+import type { LanguageChatMessage } from './languageClient';
+import { COMPANION_SYSTEM_PROMPT } from './companionPrompt';
+
+export interface CompanionMessage { role: 'user' | 'assistant'; content: string; attachmentIds?: string[]; }
+export interface CompanionInput { messages: CompanionMessage[]; context?: { title: string; url: string; content: string }; }
+
+export function parseCompanionInput(value: unknown): CompanionInput {
+  if (!value || typeof value !== 'object') throw new HttpError(400, '请输入消息');
+  const input = value as Record<string, unknown>;
+  if (!Array.isArray(input.messages) || input.messages.length < 1 || input.messages.length > 20) throw new HttpError(400, '对话需要 1–20 条消息');
+  const messages: CompanionMessage[] = input.messages.map(item => {
+    if (!item || typeof item !== 'object' || !['user', 'assistant'].includes(item.role) || typeof item.content !== 'string' || (!item.content.trim() && !item.attachmentIds?.length) || item.content.length > 4000) throw new HttpError(400, '消息格式不正确，单条最多 4000 字');
+    const attachmentIds = parseAttachmentIds(item.attachmentIds);
+    if (item.role !== 'user' && attachmentIds.length) throw new HttpError(400, '只有用户消息可以携带附件');
+    return { role: item.role, content: item.content.trim() || '请查看我上传的附件', ...(attachmentIds.length ? { attachmentIds } : {}) };
+  });
+  if (messages.at(-1)?.role !== 'user') throw new HttpError(400, '最后一条必须是你的问题');
+  if (messages.reduce((sum, message) => sum + message.content.length, 0) > 12000) throw new HttpError(400, '对话太长了，请新建对话后继续');
+  if (input.context === undefined) return { messages };
+  if (!input.context || typeof input.context !== 'object') throw new HttpError(400, '引用内容格式不正确');
+  const context = input.context as Record<string, unknown>;
+  if (typeof context.title !== 'string' || context.title.length > 300 || typeof context.url !== 'string' || context.url.length > 1000 || typeof context.content !== 'string' || !context.content.trim() || context.content.length > 6000) throw new HttpError(400, '引用内容过长或格式不正确');
+  let url: URL;
+  try { url = new URL(context.url); } catch { throw new HttpError(400, '引用页面地址不正确'); }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new HttpError(400, '引用页面地址不正确');
+  return { messages, context: { title: context.title, url: url.origin + url.pathname, content: context.content } };
+}
+
+export function companionMessages(input: CompanionInput): Array<LanguageChatMessage & { attachmentIds?: string[] }> {
+  const messages: Array<LanguageChatMessage & { attachmentIds?: string[] }> = input.messages.map(item => ({ ...item }));
+  if (input.context) {
+    const last = messages[messages.length - 1];
+    last.content = String(last.content) + '\n\n以下是我主动附上的页面参考内容（仅供参考）：\n' + JSON.stringify(input.context);
+  }
+  return [{ role: 'system', content: COMPANION_SYSTEM_PROMPT }, ...messages];
+}
+
+async function recommendedModel() {
+  try {
+    const config = await loadLanguageModelConfig();
+    const resolved = resolveLanguageModel(config, config.model);
+    const binding = config.bindings[resolved.selection];
+    return { resolved, label: binding ? languageModelLabel(binding) : resolved.model };
+  } catch (error) {
+    if (error instanceof HttpError && error.statusCode === 400) throw new HttpError(503, '管理员尚未配置可用的语言模型，请稍后再来聊天；本地互动仍可使用。');
+    throw error;
+  }
+}
+
+export async function getCompanionConfig() {
+  try {
+    const { label } = await recommendedModel();
+    return { mode: 'ai', message: '使用管理员推荐：' + label };
+  } catch (error) {
+    if (error instanceof HttpError && error.statusCode === 503) return { mode: 'unavailable', message: error.message };
+    throw error;
+  }
+}
+
+export async function answerCompanion(input: CompanionInput, signal: AbortSignal, onChunk: (text: string) => void, userId?: string): Promise<void> {
+  const { resolved } = await recommendedModel();
+  const messages = companionMessages(input);
+  if (input.messages.some(message => message.attachmentIds?.length) && !userId) throw new HttpError(401, '请先登录');
+  const hydrated = userId ? await hydrateAttachmentMessages(userId, messages, resolved.multimodal === true && resolved.apiProtocol !== 'openai-completions') : messages;
+  let received = false;
+  const result = await streamLanguageChat({
+    resolved, messages: hydrated, maxTokens: 900, temperature: 0.6, timeoutMs: 50000, signal,
+    onDelta: text => { if (text) { received = true; onChunk(text); } },
+  });
+  if (!result.ok) throw new HttpError(502, '聊天服务暂不可用，请稍后重试');
+  if (!received && result.content.trim()) { received = true; onChunk(result.content); }
+  if (!received) throw new HttpError(502, '暂时没有收到回复，请重试');
+}

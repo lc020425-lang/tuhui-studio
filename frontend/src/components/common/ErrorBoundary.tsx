@@ -4,6 +4,7 @@ import { AlertCircle } from 'lucide-react';
 interface Props {
   children: ReactNode;
   fallback?: ReactNode;
+  resetKey?: string | number;
 }
 
 interface State {
@@ -26,6 +27,12 @@ export class ErrorBoundary extends Component<Props, State> {
     // 可以上报到错误监控服务
   }
 
+  componentDidUpdate(previousProps: Props) {
+    if (this.state.hasError && previousProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, error: null });
+    }
+  }
+
   render() {
     if (this.state.hasError) {
       if (this.props.fallback) {
@@ -33,7 +40,7 @@ export class ErrorBoundary extends Component<Props, State> {
       }
 
       return (
-        <div className="flex min-h-screen items-center justify-center p-6">
+        <div className="flex min-h-[100dvh] items-center justify-center p-6">
           <div className="text-center">
             <AlertCircle size={48} className="mx-auto text-red-500" />
             <h2 className="mt-4 text-xl font-semibold">出错了</h2>
