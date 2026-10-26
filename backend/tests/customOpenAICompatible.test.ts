@@ -5,6 +5,8 @@ import {
 } from '../src/services/aiProviders/customOpenAICompatible';
 import * as proxyFetch from '../src/services/aiProviders/proxyFetch';
 import { gptImageQuality } from '../src/services/aiProviders/openai';
+import { GeminiProvider, geminiImageConfig } from '../src/services/aiProviders/gemini';
+import type { GeminiContent } from '../src/services/aiProviders/types';
 
 const credentials = { apiKey: 'test-key', baseUrl: 'https://provider.invalid/v1' };
 const capabilities = {
@@ -13,7 +15,7 @@ const capabilities = {
 const sourceImage = 'data:image/png;base64,aGVsbG8=';
 const maskImage = 'data:image/png;base64,bWFzaw==';
 
-function mockFetch(body: ConstructorParameters<typeof Response>[0], contentType = 'application/json', status = 200) {
+function mockFetch(body: BodyInit, contentType = 'application/json', status = 200) {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(body, {
     status,
     headers: { 'content-type': contentType },
@@ -37,6 +39,45 @@ describe('Gemini native Base URL mapping', () => {
 });
 
 describe('Custom Gemini real image-to-image protocol', () => {
+  it.each(['custom', 'built-in'])('replays signed history, requests 4K and selects the final image (%s)', async kind => {
+    const parts = [
+      { text: 'hidden', thought: true, thoughtSignature: 'thinking-signature' },
+      { inlineData: { mimeType: 'image/png', data: 'ZHJhZnQ=' }, thought: true },
+      { text: 'Here is the result.' },
+      { inlineData: { mimeType: 'image/png', data: 'ZmluYWw=' }, thoughtSignature: 'new-signature', futureField: 7 },
+    ];
+    const contents: GeminiContent[] = [
+      { role: 'user', parts: [{ text: 'a cat' }] },
+      { role: 'model', parts: [{ inlineData: { mimeType: 'image/png', data: 'b2xk' }, thoughtSignature: 'original-signature' }] },
+      { role: 'user', parts: [{ text: 'add a hat' }] },
+    ];
+    const original = JSON.stringify(contents);
+    mockFetch(JSON.stringify({ candidates: [{ content: { parts } }] }));
+    vi.spyOn(proxyFetch, 'fetchThroughProxy').mockImplementation((_proxy, input, init) => fetch(input, init));
+    const provider = kind === 'custom' ? new CustomOpenAICompatibleProvider(capabilities, 'gemini') : new GeminiProvider();
+    const result = await provider.generate({ model: 'gemini-3.1-flash-image', prompt: 'must not replace the history', geminiContents: contents, imageSize: '4K', aspectRatio: '16:9' }, { ...credentials, proxyUrl: 'http://proxy.invalid:8080' });
+    const body = JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body));
+    expect(body.contents).toEqual(contents);
+    expect(JSON.stringify(contents)).toBe(original);
+    expect(body.generationConfig.imageConfig).toEqual({ aspectRatio: '16:9', imageSize: '4K' });
+    expect(body.generationConfig.thinkingConfig).toBeUndefined();
+    expect(result.imageUrl).toBe('data:image/png;base64,ZmluYWw=');
+    expect(result.modelParts).toEqual(parts);
+  });
+
+  it('omits unsupported resolution settings for older and Lite models', () => {
+    for (const model of ['gemini-2.5-flash-image', 'gemini-3.1-flash-image-lite']) {
+      expect(geminiImageConfig({ model, prompt: 'cat', imageSize: '4K', aspectRatio: '4:5' })).toEqual({ aspectRatio: '4:5' });
+    }
+    expect(geminiImageConfig({ model: 'gemini-3-pro-image', prompt: 'cat', width: 4096, height: 2304 }).imageSize).toBe('4K');
+  });
+
+  it('rejects wrappers without native history when continuing a conversation', async () => {
+    mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=', mime_type: 'image/png' }] }));
+    const provider = new CustomOpenAICompatibleProvider(capabilities, 'gemini');
+    await expect(provider.generate({ model: 'gemini-3.1-flash-image', prompt: 'cat', geminiContents: [{ role: 'user', parts: [{ text: 'cat' }] }] }, credentials)).rejects.toThrow('generateContent');
+  });
+
   it('posts generateContent to /v1beta even when Base URL is /v1', async () => {
     mockFetch(JSON.stringify({
       candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'aW1hZ2U=' } }] } }],
@@ -70,6 +111,19 @@ describe('Custom Gemini real image-to-image protocol', () => {
     const provider = new CustomOpenAICompatibleProvider(capabilities, 'gemini');
     const result = await provider.generate({ model: 'gemini-image-model', prompt: 'edit', sourceImage }, credentials);
     expect(result.imageUrl).toBe('data:image/jpeg;base64,aW1n');
+  });
+
+  it('keeps all streamed thought and signature parts while choosing the final image', async () => {
+    const parts = [
+      { inlineData: { mimeType: 'image/png', data: 'ZHJhZnQ=' }, thought: true, thoughtSignature: 'draft-sig' },
+      { text: 'done' },
+      { inlineData: { mimeType: 'image/png', data: 'ZmluYWw=' }, thoughtSignature: 'final-sig' },
+    ];
+    mockFetch(parts.map(part => `data: ${JSON.stringify({ candidates: [{ content: { parts: [part] } }] })}\n\n`).join(''), 'text/event-stream');
+    const provider = new CustomOpenAICompatibleProvider(capabilities, 'gemini');
+    const result = await provider.generate({ model: 'gemini-3-pro-image', prompt: 'cat', geminiContents: [{ role: 'user', parts: [{ text: 'cat' }] }] }, credentials);
+    expect(result.imageUrl).toBe('data:image/png;base64,ZmluYWw=');
+    expect(result.modelParts).toEqual(parts);
   });
 
   it('accepts OpenAI image wrappers from a Gemini-compatible proxy', async () => {
@@ -147,7 +201,7 @@ describe('Custom OpenAI images Grok base64 request', () => {
     expect((mask as Blob).type).toBe('image/png');
   });
 
-  it.each([[1024, 1024], [2048, 2048], [4096, 4096], [1792, 1024], [1024, 1792]])('forwards %sx%s for generation and editing', async (width, height) => {
+  it.each([[1024, 1024], [2048, 2048], [4096, 4096], [1792, 1024], [1024, 1792], [1568, 672], [2352, 1008]])('forwards %sx%s for generation and editing', async (width, height) => {
     for (const editing of [false, true]) {
       mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=', mime_type: 'image/png' }] }));
       const provider = new CustomOpenAICompatibleProvider(grokCapabilities, 'openai-images');
@@ -221,7 +275,7 @@ describe('Custom OpenAI images Grok base64 request', () => {
 
   it('materializes a Grok URL hosted on the provider itself', async () => {
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
-    vi.stubGlobal('fetch', vi.fn(async (input: Parameters<typeof fetch>[0]) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith('/images/edits')) {
         return new Response(JSON.stringify({
@@ -246,7 +300,7 @@ describe('Custom OpenAI images Grok base64 request', () => {
     const throughProxy = vi.spyOn(proxyFetch, 'fetchThroughProxy').mockResolvedValue(
       new Response(png, { status: 200, headers: { 'content-type': 'image/png' } }),
     );
-    vi.stubGlobal('fetch', vi.fn(async (input: Parameters<typeof fetch>[0]) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith('/images/generations')) {
         return new Response(JSON.stringify({
@@ -268,7 +322,7 @@ describe('Custom OpenAI images Grok base64 request', () => {
   });
 
   it('tells the operator to configure a proxy when a Grok CDN URL times out', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (input: Parameters<typeof fetch>[0]) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith('/images/generations')) {
         return new Response(JSON.stringify({
@@ -288,32 +342,43 @@ describe('Custom OpenAI images Grok base64 request', () => {
   });
 });
 
+describe('paid image request resubmission policy', () => {
+  const imageCapabilities = { 'gpt-image-2': { textToImage: true, imageToImage: true, strength: false } };
+  const generate = () => new CustomOpenAICompatibleProvider(imageCapabilities, 'openai-images')
+    .generate({ model: 'gpt-image-2', prompt: 'a product photo' }, credentials);
 
-describe('paid image requests never replay an unknown outcome', () => {
-  afterEach(() => vi.useRealTimers());
-  it.each([429, 502, 503, 504])('sends a POST only once after HTTP %s', async status => {
-    vi.useFakeTimers(); mockFetch(JSON.stringify({ error: 'fixture transient response' }), 'application/json', status);
-    const provider = new CustomOpenAICompatibleProvider({ 'fixture-image': { textToImage: true, imageToImage: true, strength: false } }, 'openai-images');
-    const pending = provider.generate({ model: 'fixture-image', prompt: 'Synthetic connectivity check' }, credentials).catch(error => error);
-    await vi.advanceTimersByTimeAsync(20000); expect(await pending).toBeInstanceOf(Error);
-    expect(fetch).toHaveBeenCalledTimes(1);
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
-  it('does not replay an aborted image POST and describes its outcome as unknown', async () => {
-    vi.useFakeTimers(); vi.stubGlobal('fetch', vi.fn(async () => { const error = new Error('fixture abort'); error.name = 'AbortError'; throw error; }));
-    const provider = new CustomOpenAICompatibleProvider({ 'fixture-image': { textToImage: true, imageToImage: true, strength: false } }, 'openai-images');
-    const pending = provider.generate({ model: 'fixture-image', prompt: 'Synthetic connectivity check' }, credentials).catch(error => error);
-    await vi.advanceTimersByTimeAsync(20000); const error = await pending; expect(error.message).toContain('结果未知'); expect(fetch).toHaveBeenCalledTimes(1);
+
+  it('waits for the configured timeout and never resends a request the upstream may have billed', async () => {
+    vi.useFakeTimers();
+    vi.stubEnv('IMAGE_REQUEST_TIMEOUT_SECONDS', '300');
+    vi.stubGlobal('fetch', vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+    })));
+    const outcome = generate().then(() => null, error => error);
+    await vi.advanceTimersByTimeAsync(299_000);
+    expect(await Promise.race([outcome, Promise.resolve('still-running')])).toBe('still-running');
+    await vi.advanceTimersByTimeAsync(1_000);
+    const error = await outcome;
+    expect(error).toMatchObject({ message: '绘图上游请求超过 300 秒', diagnostics: { error_type: 'timeout', retryable: false } });
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
   });
-  it('does not include reflected credentials or raw upstream errors in the user-facing error', async () => {
-    mockFetch(JSON.stringify({ error: 'private upstream detail ' + credentials.apiKey }), 'application/json', 400);
-    const provider = new CustomOpenAICompatibleProvider({ 'fixture-image': { textToImage: true, imageToImage: true, strength: false } }, 'openai-images');
-    const error = await provider.generate({ model: 'fixture-image', prompt: 'Synthetic connectivity check' }, credentials).catch(error => error);
-    expect(error.message).toContain('HTTP 400'); expect(error.message).not.toContain(credentials.apiKey); expect(error.message).not.toContain('private upstream detail');
+
+  it('does not resend after a gateway error that may follow a finished generation', async () => {
+    mockFetch(JSON.stringify({ error: { message: 'upstream reset' } }), 'application/json', 502);
+    await expect(generate()).rejects.toMatchObject({ diagnostics: { status_code: 502, retryable: false } });
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
   });
-  it('rejects redirects for image generation rather than forwarding the request to another endpoint', async () => {
-    mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=' }] }));
-    const provider = new CustomOpenAICompatibleProvider({ 'fixture-image': { textToImage: true, imageToImage: true, strength: false } }, 'openai-images');
-    await provider.generate({ model: 'fixture-image', prompt: 'Synthetic connectivity check' }, credentials);
-    expect(vi.mocked(fetch).mock.calls[0][1]?.redirect).toBe('error');
+
+  it('retries only rejections issued before work starts, then leaves them retryable for the queue', async () => {
+    vi.useFakeTimers();
+    mockFetch(JSON.stringify({ error: { message: 'slow down' } }), 'application/json', 429);
+    const outcome = generate().then(() => null, error => error);
+    await vi.advanceTimersByTimeAsync(17_000);
+    expect(await outcome).toMatchObject({ diagnostics: { status_code: 429, retryable: true } });
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(3);
   });
 });

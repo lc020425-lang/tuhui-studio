@@ -13,9 +13,10 @@ export async function recordGenerationSuccess(
     INSERT INTO "UsageStat" ("id", "date", "provider", "count", "success", "failed", "avgDuration")
     VALUES (${uuidv4()}, ${date}, ${provider}, 1, 1, 0, ${duration})
     ON CONFLICT ("date", "provider") DO UPDATE SET
-      "avgDuration" = (("avgDuration" * "success") + excluded."avgDuration") / ("success" + 1.0),
-      "count" = "count" + 1,
-      "success" = "success" + 1
+      -- PostgreSQL needs the target row qualified inside DO UPDATE (excluded.* shares the column names).
+      "avgDuration" = (("UsageStat"."avgDuration" * "UsageStat"."success") + excluded."avgDuration") / ("UsageStat"."success" + 1.0),
+      "count" = "UsageStat"."count" + 1,
+      "success" = "UsageStat"."success" + 1
   `;
 }
 
@@ -28,7 +29,7 @@ export async function recordGenerationFailure(
     INSERT INTO "UsageStat" ("id", "date", "provider", "count", "success", "failed", "avgDuration")
     VALUES (${uuidv4()}, ${date}, ${provider}, 1, 0, 1, 0)
     ON CONFLICT ("date", "provider") DO UPDATE SET
-      "count" = "count" + 1,
-      "failed" = "failed" + 1
+      "count" = "UsageStat"."count" + 1,
+      "failed" = "UsageStat"."failed" + 1
   `;
 }

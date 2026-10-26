@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+
 const DEFAULT_JWT_SECRETS = new Set([
   'secret',
   'your_super_secret_jwt_key_change_this_in_production',
@@ -54,8 +56,27 @@ export function getTrustProxySetting(): boolean | number | string {
   if (value.toLowerCase() === 'false') return false;
   if (value.toLowerCase() === 'true') return 1;
 
-  const numeric = Number.parseInt(value, 10);
-  return Number.isNaN(numeric) ? value : numeric;
+  const invalid = () => new Error('TRUST_PROXY must be false, true, a non-negative safe integer, or a comma-separated list of proxy aliases and IP/CIDR addresses');
+  if (/^\d+$/.test(value)) {
+    const hops = Number(value);
+    if (!Number.isSafeInteger(hops)) throw invalid();
+    return hops;
+  }
+
+  const aliases = new Set(['loopback', 'linklocal', 'uniquelocal']);
+  const rules = value.split(',').map(rule => rule.trim());
+  for (const rule of rules) {
+    if (aliases.has(rule)) continue;
+    const [address, prefix, ...extra] = rule.split('/');
+    const family = isIP(address);
+    // net.isIP rejects hexadecimal, octal and abbreviated IPv4 forms that
+    // the downstream proxy parser otherwise accepts with surprising meaning.
+    if (!family || address.includes('%') || extra.length > 0) throw invalid();
+    if (prefix !== undefined && (!/^\d+$/.test(prefix) || Number(prefix) > (family === 4 ? 32 : 128))) {
+      throw invalid();
+    }
+  }
+  return rules.join(',');
 }
 
 export interface EnvironmentValidationResult {

@@ -22,7 +22,7 @@ function errorCode(error: unknown): string {
     : '';
 }
 
-/** Whether a retry can help with a temporary SQLite lock or Prisma query timeout. */
+/** Whether a retry can help with a transient database lock or Prisma query timeout. */
 export function isTransientDatabaseError(error: unknown): boolean {
   if (TRANSIENT_DATABASE_CODES.has(errorCode(error))) return true;
 
@@ -66,7 +66,7 @@ export async function withDatabaseRetry<T>(
   throw new Error(`${operation} did not return a result`);
 }
 
-/** Serialize short SQLite write transactions while keeping reads and external work concurrent. */
+/** Serialize short write transactions while keeping reads and external work concurrent. */
 export function withSerializedDatabaseWrite<T>(
   operation: string,
   action: () => Promise<T>,

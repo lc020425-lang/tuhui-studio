@@ -1,0 +1,56 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  release: vi.fn(),
+  transaction: vi.fn(),
+  findUnique: vi.fn(),
+  updateMany: vi.fn(),
+}));
+
+vi.mock('../src/utils/prisma', () => ({
+  prisma: { $transaction: mocks.transaction },
+}));
+vi.mock('../src/utils/databaseRetry', () => ({
+  withDatabaseRetry: async (_label: string, action: () => Promise<unknown>) => action(),
+}));
+vi.mock('../src/services/generationQuota', () => ({
+  releaseGenerationSlot: mocks.release,
+}));
+
+import { failVideoGeneration } from '../src/services/videoGenerationLifecycle';
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  mocks.transaction.mockImplementation(async (action: (tx: unknown) => Promise<unknown>) => action({
+    generatedVideo: { findUnique: mocks.findUnique, updateMany: mocks.updateMany },
+  }));
+  mocks.findUnique
+    .mockResolvedValueOnce({
+      status: 'queued',
+      userId: 'user-1',
+      createdAt: new Date('2026-09-21T01:00:00Z'),
+    })
+    .mockResolvedValueOnce({ id: 'video-1', status: 'failed' });
+  mocks.updateMany.mockResolvedValue({ count: 1 });
+});
+
+describe('video generation compensation', () => {
+  it('fails a queued video and refunds its creation-day quota once', async () => {
+    await expect(failVideoGeneration('video-1', 'provider rejected')).resolves.toMatchObject({
+      id: 'video-1',
+      status: 'failed',
+    });
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { id: 'video-1', status: 'queued' },
+      data: { status: 'failed', error: 'provider rejected' },
+    });
+    expect(mocks.release).toHaveBeenCalledWith(expect.anything(), 'user-1', new Date('2026-09-21T01:00:00Z'));
+  });
+
+  it('does not refund a task that is already terminal', async () => {
+    mocks.findUnique.mockReset().mockResolvedValue({ status: 'failed', userId: 'user-1', createdAt: new Date() });
+    await expect(failVideoGeneration('video-1', 'late failure')).resolves.toBeNull();
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    expect(mocks.release).not.toHaveBeenCalled();
+  });
+});

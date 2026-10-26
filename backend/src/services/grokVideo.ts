@@ -36,9 +36,9 @@ export function resolveGrokVideoAssetUrl(assetUrl: string, baseUrl: string | nul
 
   try {
     const provider = new URL(baseUrl);
-    if (resolved.hostname === provider.hostname || resolved.hostname === 'localhost') {
+    if (['localhost', '127.0.0.1', '[::1]'].includes(resolved.hostname)) {
       resolved.protocol = provider.protocol;
-      resolved.hostname = '127.0.0.1';
+      resolved.hostname = provider.hostname;
       resolved.port = provider.port;
     }
   } catch {

@@ -25,6 +25,7 @@ export interface LanguageChatRequest {
   maxTokens?: number;
   jsonMode?: boolean;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface LanguageChatResult {
@@ -52,14 +53,14 @@ function endpoint(baseUrl: string, path: string): string {
   return `${baseUrl.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`;
 }
 
-function messageText(message: LanguageChatMessage): string {
+export function messageText(message: LanguageChatMessage): string {
   if (typeof message.content === 'string') return message.content;
   return message.content.flatMap(part => (
     part.type === 'text' && typeof part.text === 'string' ? [part.text] : []
   )).join('\n').trim();
 }
 
-function messageImages(message: LanguageChatMessage): Array<{ mimeType: string; data: string }> {
+export function messageImages(message: LanguageChatMessage): Array<{ mimeType: string; data: string }> {
   if (typeof message.content === 'string') return [];
   return message.content.flatMap(part => {
     if (part.type !== 'image_url' || typeof part.image_url?.url !== 'string') return [];
@@ -256,9 +257,10 @@ async function postLanguageChat(input: LanguageChatRequest, jsonMode: boolean): 
       method: 'POST',
       headers: request.headers,
       body: JSON.stringify(request.body),
-      signal: AbortSignal.timeout(input.timeoutMs ?? 60_000),
+      signal: input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(input.timeoutMs ?? 60_000)]) : AbortSignal.timeout(input.timeoutMs ?? 60_000),
     });
   } catch (error) {
+    if (input.signal?.aborted) throw new HttpError(499, '请求已取消');
     if (error instanceof HttpError) throw error;
     if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name)) {
       throw new HttpError(504, 'The language model request timed out');
@@ -267,6 +269,7 @@ async function postLanguageChat(input: LanguageChatRequest, jsonMode: boolean): 
   }
 
   const payload = await response.json().catch(() => ({})) as LanguageChatPayload;
+  if (input.signal?.aborted) throw new HttpError(499, '请求已取消');
   return {
     ok: response.ok,
     status: response.status,

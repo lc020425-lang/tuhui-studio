@@ -1,29 +1,30 @@
+import { startAgentEvents, stopAgentEvents } from './services/agent/events';
+import { closeAgentStreams } from './services/agent/sse';
+import { interruptAgentRuns, reconcileAgentTurns, startAgentRecovery, stopAgentRecovery } from './services/agent/runtime';
 import 'dotenv/config';
 import { Server } from 'http';
 import app from './app';
 import { environment, validateEnvironment } from './config/environment';
 import { getImageStorage, getUploadDirectory, setUploadDirectory } from './services/imageStorage';
-import { prisma, applySqlitePragmas } from './utils/prisma';
+import { prisma } from './utils/prisma';
 import { logger } from './utils/logger';
 import { migrateApiConfigSecrets } from './utils/apiKeyCrypto';
 import { assertProductionAdminSecurity, seedAdmin } from './utils/seed';
-import { cleanupStaleGenerations, recoverInterruptedGenerations, waitForActiveGenerations } from './services/generation';
 import { migrateSiteConfigSecrets } from './utils/siteConfigSecret';
 import { migratePrivateImageAccessTokens } from './services/imageAccess';
 import { withDatabaseRetry } from './utils/databaseRetry';
 import { getAiConcurrencyStatus, initializeAiConcurrencyLimit } from './services/aiConcurrency';
 import { getVideoStorage, getVideoUploadDirectory, setVideoUploadDirectory } from './services/videoStorage';
 import { recoverInterruptedVideoGenerations } from './routes/video';
+import { ensureAgentSkillsSeeded } from './services/agentSkills';
 import { applyOutboundProxyFromDatabase } from './services/outboundProxy';
-import { startSampleWorkers } from './samples/runtime';
-import { startMaintenanceAwareWorkers } from './updates/startup';
+import { closeGenerationQueue, waitForGenerationQueueReady } from './queue/generationQueue';
+import { withQueueDeadline } from './queue/redis';
 
-import { beginMaintenance, isMaintenanceActive, maintenanceStatus, trackMaintenanceWork } from './services/maintenance';
+import { beginMaintenance, maintenanceStatus } from './services/maintenance';
 
 let server: Server | undefined;
-let staleGenerationCleanup: ReturnType<typeof setInterval> | undefined;
 let shuttingDown = false;
-let sampleWorkers: Awaited<ReturnType<typeof startMaintenanceAwareWorkers>> | null = null;
 
 async function listen(): Promise<Server> {
   return new Promise((resolve, reject) => {
@@ -35,19 +36,12 @@ async function listen(): Promise<Server> {
   });
 }
 
-export async function bootstrap(): Promise<Server> {
+async function startServer(): Promise<Server> {
   const { warnings } = validateEnvironment();
   warnings.forEach(warning => logger.warn(warning));
 
-  let recovered = false;
-  let cleaned = false;
-  const recoverModels = async () => {
-    await Promise.all([recoverInterruptedGenerations(), recoverInterruptedVideoGenerations()]);
-    recovered = true;
-  };
   const storageConfig = await withDatabaseRetry('Database startup', async () => {
     await prisma.$connect();
-    await applySqlitePragmas();
     const migratedSiteConfigSecrets = await migrateSiteConfigSecrets(prisma);
     if (migratedSiteConfigSecrets > 0) {
       logger.info(`Migrated ${migratedSiteConfigSecrets} split language-model site-config value(s)`);
@@ -56,8 +50,7 @@ export async function bootstrap(): Promise<Server> {
     if (migratedPrivateImageTokens > 0) {
       logger.info(`Issued access tokens for ${migratedPrivateImageTokens} existing private image(s)`);
     }
-    // Seed/security/storage checks still run under a hold; model recovery does not.
-    if (!isMaintenanceActive()) await recoverModels();
+    await recoverInterruptedVideoGenerations();
     await seedAdmin();
     await assertProductionAdminSecurity();
     const [uploadDirCfg, videoUploadDirCfg] = await Promise.all([
@@ -81,16 +74,16 @@ export async function bootstrap(): Promise<Server> {
     },
   });
   logger.info('Database connected');
+  await waitForGenerationQueueReady();
+  logger.info('Generation queue connected');
+  await startAgentEvents().catch(() => logger.warn('agent_events_unavailable_database_fallback'));
+  await reconcileAgentTurns();
+  startAgentRecovery();
   await initializeAiConcurrencyLimit();
   logger.info(`AI concurrency limit: ${getAiConcurrencyStatus().limit}`);
+  await ensureAgentSkillsSeeded().catch(error => logger.warn(`Agent skill seeding failed; it will retry on first use: ${String(error)}`));
   const outboundProxy = await applyOutboundProxyFromDatabase();
   logger.info(outboundProxy ? 'Global outbound proxy enabled' : 'Global outbound proxy disabled (direct)');
-  staleGenerationCleanup = setInterval(() => {
-    if (isMaintenanceActive()) return;
-    void trackMaintenanceWork(cleanupStaleGenerations).catch(error => logger.error('Stale generation cleanup failed', error));
-  }, 15 * 60 * 1000);
-  staleGenerationCleanup.unref();
-  if (!isMaintenanceActive()) { await cleanupStaleGenerations(); cleaned = true; }
 
   // Apply the configured storage directory only after its database value is read successfully.
   if (storageConfig.uploadDir) {
@@ -104,15 +97,18 @@ export async function bootstrap(): Promise<Server> {
   await getImageStorage().ensureReady();
   await getVideoStorage().ensureReady();
 
-  sampleWorkers = await startMaintenanceAwareWorkers(async () => {
-    if (!recovered) await withDatabaseRetry('Generation startup recovery', recoverModels);
-    if (!cleaned) { await cleanupStaleGenerations(); cleaned = true; }
-    return startSampleWorkers(prisma);
-  }, () => logger.error('Deferred model startup failed; maintenance remains enabled and no automatic retry will occur'));
   server = await listen();
   logger.info(`Server listening on ${environment.host}:${environment.port}`);
   logger.info(`Environment: ${process.env.NODE_ENV || 'development'}`);
   return server;
+}
+
+export async function bootstrap(): Promise<Server> {
+  try { return await startServer(); }
+  catch (error) {
+    await Promise.allSettled([closeGenerationQueue(), stopAgentEvents(), withQueueDeadline(prisma.$disconnect())]);
+    throw error;
+  }
 }
 
 export async function shutdown(signal: string): Promise<void> {
@@ -121,6 +117,10 @@ export async function shutdown(signal: string): Promise<void> {
   logger.info(`${signal} received; shutting down`);
 
   beginMaintenance();
+  stopAgentRecovery();
+  closeAgentStreams();
+  interruptAgentRuns();
+  await stopAgentEvents();
   const deadline = Date.now() + 60_000;
   while (!maintenanceStatus().drained && Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 250));
@@ -130,8 +130,6 @@ export async function shutdown(signal: string): Promise<void> {
     shuttingDown = false;
     return;
   }
-  clearInterval(staleGenerationCleanup);
-  await sampleWorkers?.stop();
 
   try {
     if (server) {
@@ -139,9 +137,7 @@ export async function shutdown(signal: string): Promise<void> {
         server!.close(error => error ? reject(error) : resolve());
       });
     }
-    const completed = await waitForActiveGenerations(8_000);
-    if (!completed) logger.warn('Generation shutdown grace period elapsed; remaining jobs will be recovered on startup');
-    await prisma.$disconnect();
+    await Promise.allSettled([closeGenerationQueue(), withQueueDeadline(prisma.$disconnect())]);
     process.exitCode = 0;
   } catch (error) {
     shuttingDown = false;
@@ -155,10 +151,9 @@ if (require.main === module) {
       process.on('SIGTERM', () => void shutdown('SIGTERM'));
       process.on('SIGINT', () => void shutdown('SIGINT'));
     })
-    .catch(async error => {
-      logger.error('Failed to start server', error);
-      await prisma.$disconnect().catch(() => undefined);
-      process.exitCode = 1;
+    .catch(() => {
+      logger.error('Failed to start server; check database, queue and server configuration');
+      process.exit(1);
     });
 }
 

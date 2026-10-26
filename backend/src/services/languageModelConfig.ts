@@ -19,6 +19,8 @@ import {
 } from './aiProviders';
 import { LanguageModelGroup, normalizeLanguageModelGroup } from './modelGroups';
 import { normalizeLanguageApiProtocol } from './languageClient';
+import { LOGICAL_PROVIDER, LOGICAL_PROVIDER_LABEL, logicalLanguageSelection } from './logicalProvider';
+import { logger } from '../utils/logger';
 
 export type LanguageModelKind = LanguageModelGroup | 'text' | 'multimodal';
 
@@ -29,8 +31,12 @@ export interface LanguageModelBinding {
   apiKey: string;
   baseUrl: string;
   apiProtocol: CustomLanguageApiProtocol;
-  /** Declared image-input capability; omitted means unclassified. Other language consumers may ignore it. */
-  supportsImages?: boolean;
+  /** Picker label override (logical text models show their display name). */
+  displayLabel?: string;
+  /** Logical text models: further channel routes in failover order. */
+  fallbacks?: LanguageModelBinding[];
+  /** Whether the model accepts image input (logical routes report their primary route). */
+  multimodal?: boolean;
 }
 
 export interface LanguageModelConfig {
@@ -43,12 +49,15 @@ export interface LanguageModelConfig {
 }
 
 export interface ResolvedLanguageModel {
+  multimodal?: boolean;
   selection: string;
   provider: string;
   model: string;
   apiKey: string;
   baseUrl: string;
   apiProtocol: CustomLanguageApiProtocol;
+  /** Present for logical selections; see requestLanguageChatWithFailover. */
+  fallbacks?: LanguageModelBinding[];
 }
 
 const LEGACY_KEYS = {
@@ -95,24 +104,6 @@ function parseProtocolMap(value: string | undefined): Record<string, CustomLangu
   }
 }
 
-/** Preserve per-model declarations; group markers classify catalogs, not image-input support. */
-function declaredImageCapabilities(value: string | null): Record<string, boolean | undefined> {
-  if (!value) return {};
-  try {
-    const parsed: unknown = JSON.parse(value);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    return Object.fromEntries(Object.entries(parsed).flatMap(([model, capability]) => {
-      if (model === LANGUAGE_GROUP_CAPABILITY_KEY || !capability || typeof capability !== 'object' || Array.isArray(capability)
-          || !Object.prototype.hasOwnProperty.call(capability, 'multimodal')) return [];
-      const multimodal = (capability as Record<string, unknown>).multimodal;
-      // Explicit false is retained; invalid declarations remain unknown rather than truthy opt-ins.
-      return [[model, typeof multimodal === 'boolean' ? multimodal : undefined]];
-    }));
-  } catch {
-    return {};
-  }
-}
-
 function languageModelsFromCapabilities(
   capabilities: ReturnType<typeof parseCustomModelCapabilities>,
   models: string[],
@@ -148,10 +139,8 @@ function bindingsFromApiConfigs(configs: Array<{
     const apiKey = decryptApiKey(config.apiKey, config.provider);
     const baseUrl = (config.baseUrl || '').replace(/\/$/, '');
     const models = languageModelsFromCapabilities(parseCustomModelCapabilities(config.capabilities), parseModelList(config.models));
-    const imageCapabilities = declaredImageCapabilities(config.capabilities);
+    const capabilities = parseCustomModelCapabilities(config.capabilities);
     for (const model of models) {
-      const supportsImages = Object.prototype.hasOwnProperty.call(imageCapabilities, model)
-        ? imageCapabilities[model] : undefined;
       addBinding(bindings, languageModelSelection(config.provider, model), {
         provider: config.provider,
         providerLabel: config.displayName || config.provider,
@@ -159,7 +148,7 @@ function bindingsFromApiConfigs(configs: Array<{
         apiKey,
         baseUrl,
         apiProtocol: config.apiProtocol,
-        ...(supportsImages === undefined ? {} : { supportsImages }),
+        multimodal: (capabilities[model] ?? capabilities[LANGUAGE_GROUP_CAPABILITY_KEY])?.multimodal === true,
       });
     }
   }
@@ -201,7 +190,7 @@ function legacyBindings(values: Record<string, string>): { bindings: Record<stri
   for (const model of textModels) {
     const selection = languageModelSelection('legacy-text', model);
     addBinding(bindings, selection, {
-      provider: 'legacy-text', providerLabel: '原文本模型', model, apiKey: textApi, baseUrl: textBase, supportsImages: false,
+      provider: 'legacy-text', providerLabel: '原文本模型', model, apiKey: textApi, baseUrl: textBase,
       apiProtocol: protocolMap[model] || defaultProtocol,
     });
     if (model === textDefault) preferred.push(selection);
@@ -214,7 +203,7 @@ function legacyBindings(values: Record<string, string>): { bindings: Record<stri
   for (const model of visionModels) {
     const selection = languageModelSelection('legacy-multimodal', model);
     addBinding(bindings, selection, {
-      provider: 'legacy-multimodal', providerLabel: '原多模态模型', model, apiKey: visionApi, baseUrl: visionBase, supportsImages: true,
+      provider: 'legacy-multimodal', providerLabel: '原多模态模型', model, apiKey: visionApi, baseUrl: visionBase, multimodal: true,
       apiProtocol: protocolMap[model] || defaultProtocol,
     });
     if (model === visionDefault) preferred.push(selection);
@@ -278,6 +267,15 @@ export async function loadLanguageModelConfig(_kind?: LanguageModelKind): Promis
   );
 }
 
+/** Picker label for a selection. */
+export function languageModelLabel(binding: LanguageModelBinding): string {
+  return binding.displayLabel || `${binding.providerLabel} / ${binding.model}`;
+}
+
+export function isLogicalLanguageBinding(binding: Pick<LanguageModelBinding, 'displayLabel'> | undefined, selection: string): boolean {
+  return Boolean(binding) && selection.startsWith(`${LOGICAL_PROVIDER}::`);
+}
+
 export function selectLanguageModel(config: LanguageModelConfig, requestedModel?: string): string {
   const requested = (requestedModel || config.model).trim();
   if (config.bindings[requested]) return requested;
@@ -298,5 +296,7 @@ export function resolveLanguageModel(config: LanguageModelConfig, requestedModel
     apiKey: binding.apiKey,
     baseUrl: binding.baseUrl,
     apiProtocol: binding.apiProtocol,
+    multimodal: binding.multimodal === true,
+    ...(binding.fallbacks?.length ? { fallbacks: binding.fallbacks } : {}),
   };
 }

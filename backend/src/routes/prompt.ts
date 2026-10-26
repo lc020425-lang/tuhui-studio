@@ -19,17 +19,10 @@ import {
   serializeProductSuitePreset,
 } from '../services/productSuitePresets';
 import {
-  analyzeProductImage,
-  generateProductCopy,
-  generateMultiScenePrompts,
   generateProductSuitePrompts,
-  getEcommerceSkills,
   loadConfiguredEcommerceSkills,
   generateVisionPrompt,
   isSupportedVisionImageDataUri,
-  MAX_MULTI_SCENE_COUNT,
-  MIN_MULTI_SCENE_COUNT,
-  ProductCopyRequest,
   ProductSuitePromptRequest,
   VisionPromptRequest,
 } from '../services/visionPrompt';
@@ -169,65 +162,7 @@ promptRouter.post(
   }),
 );
 
-promptRouter.post(
-  '/product-analysis',
-  requireUserPermission('canUseProductTools'),
-  visionPromptRateLimit,
-  body('productImage')
-    .isString().withMessage('productImage must be a string')
-    .bail()
-    .custom(isSupportedVisionImageDataUri).withMessage('productImage must be a PNG, JPEG, or WebP data URI within the size limit'),
-  body('model').optional().isString().trim().isLength({ min: 1, max: 300 }).withMessage('model is not supported'),
-  handleValidationErrors,
-  asyncHandler(async (req: Request, res: Response) => {
-    const result = await analyzeProductImage(req.body.productImage as string, req.body.model as string | undefined);
-    res.json(result);
-  }),
-);
-
-promptRouter.post(
-  '/product-copy',
-  requireUserPermission('canUseProductTools'),
-  visionPromptRateLimit,
-  body('productImage')
-    .isString().withMessage('productImage must be a string')
-    .bail()
-    .custom(isSupportedVisionImageDataUri).withMessage('productImage must be a PNG, JPEG, or WebP data URI within the size limit'),
-  body('productName').optional().isString().trim().isLength({ max: 100 }).withMessage('productName must contain at most 100 characters'),
-  body('platform').optional().isIn(['general', 'taobao', 'jd', 'douyin', 'xiaohongshu']).withMessage('platform is not supported'),
-  body('tone').optional().isIn(['professional', 'concise', 'lifestyle']).withMessage('tone is not supported'),
-  body('extra').optional().isString().trim().isLength({ max: 300 }).withMessage('extra must contain at most 300 characters'),
-  body('model').optional().isString().trim().isLength({ min: 1, max: 300 }).withMessage('model is not supported'),
-  handleValidationErrors,
-  asyncHandler(async (req: Request, res: Response) => {
-    const result = await generateProductCopy(req.body as ProductCopyRequest);
-    res.json(result);
-  }),
-);
-
-promptRouter.post(
-  '/multi-scene',
-  requireUserPermission('canUseWorkspace'),
-  visionPromptRateLimit,
-  body('productPrompt').isString().trim().isLength({ min: 1, max: 4000 }).withMessage('productPrompt must contain 1 to 4000 characters'),
-  body('count').isInt({ min: MIN_MULTI_SCENE_COUNT, max: MAX_MULTI_SCENE_COUNT }).withMessage(`count must be an integer from ${MIN_MULTI_SCENE_COUNT} to ${MAX_MULTI_SCENE_COUNT}`).toInt(),
-  body('extra').optional().isString().trim().isLength({ max: 500 }).withMessage('extra must contain at most 500 characters'),
-  body('productImages').optional().isArray({ min: 1, max: 5 }).withMessage('productImages must contain 1 to 5 images'),
-  body('productImages.*')
-    .isString().withMessage('each product image must be a string')
-    .bail()
-    .custom(isSupportedVisionImageDataUri).withMessage('each product image must be a PNG, JPEG, or WebP data URI within the size limit'),
-  handleValidationErrors,
-  asyncHandler(async (req: Request, res: Response) => {
-    const result = await generateMultiScenePrompts({
-      productPrompt: req.body.productPrompt as string,
-      count: req.body.count as number,
-      extra: typeof req.body.extra === 'string' ? req.body.extra : undefined,
-      productImages: Array.isArray(req.body.productImages) ? req.body.productImages as string[] : undefined,
-    });
-    res.json(result);
-  }),
-);
+promptRouter.all('/multi-scene', (_req, res) => { res.status(404).json({ error: '多场景提示词功能已移除' }); });
 
 promptRouter.post(
   '/product-suite',
@@ -240,6 +175,7 @@ promptRouter.post(
   body('mainCount').optional().isInt({ min: 1, max: 5 }).toInt(),
   body('detailCount').optional().isInt({ min: 0, max: 9 }).toInt(),
   body('extra').optional().isString().trim().isLength({ max: 500 }).withMessage('extra must contain at most 500 characters'),
+  body('webSearch').optional().isBoolean().toBoolean(),
   body('productImage')
     .isString().withMessage('productImage must be a string')
     .bail()

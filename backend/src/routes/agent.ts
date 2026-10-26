@@ -1,199 +1,171 @@
-import { Router } from 'express';
+import { openAgentSessionEvents } from '../services/agent/session-events';
+import { trackMaintenanceWork } from '../services/maintenance';
+import { acceptAgentTurn } from '../services/agent/turn-repository';
+import { Router, type Response } from 'express';
 import { body, param } from 'express-validator';
 import { asyncHandler } from '../utils/asyncHandler';
+import { logger } from '../utils/logger';
+import { requireUserPermission, userAuthMiddleware, type UserAuthRequest } from '../middleware/auth';
 import { handleValidationErrors } from '../middleware/validation';
-import { requireUserPermission, userAuthMiddleware, UserAuthRequest } from '../middleware/auth';
-import { isSupportedVisionImageDataUri } from '../services/visionPrompt';
-import { createAgentTask, getAgentTask } from '../services/agentOrchestrator';
-import { authMiddleware } from '../middleware/auth';
-import { fetch as undiciFetch } from 'undici';
-import { prisma } from '../utils/prisma';
+import { agentChatRateLimit } from '../middleware/rateLimits';
 import {
-  ECOMMERCE_SKILLS_CONFIG_KEY,
-  EcommerceSkill,
-  getEcommerceSkills,
-  loadConfiguredEcommerceSkills,
-  normalizeEcommerceSkill,
-} from '../services/visionPrompt';
+  AGENT_MAX_TITLE_LENGTH,
+  AGENT_MAX_TEXT_LENGTH,
+  cancelAgentMessage,
+  createAgentSession,
+  deleteAgentSession,
+  getAgentSession,
+  listAgentModels,
+  listAgentSessions,
+  prepareAgentTurn,
+  runAgentTurn,
+  updateAgentSession,
+} from '../services/agentChat';
 
+/**
+ * 作图 Agent：会话 CRUD + SSE 流式对话。
+ *
+ * 传的是纯文本，body 上限用全局 64kb 即可，不像 image-chat 需要大 body。
+ * 契约见 docs/AGENT_MODULE_DESIGN.md；本文件的字段名与前端 `src/api/agent.ts` 严格一致。
+ */
 export const agentRouter = Router();
 
-const agentTaskRouter = Router();
-agentTaskRouter.use(userAuthMiddleware, requireUserPermission('canUseProductSuite'));
+const signedIn = [userAuthMiddleware, requireUserPermission('canUseWorkspace')];
 
-const adminAgentRouter = Router();
-adminAgentRouter.use(authMiddleware);
+const sessionId = param('id').isUUID().withMessage('id 必须是 UUID');
+const messageId = param('messageId').isUUID().withMessage('messageId 必须是 UUID');
+const titleRule = body('title').optional().isString().trim().isLength({ max: AGENT_MAX_TITLE_LENGTH })
+  .withMessage(`标题最多 ${AGENT_MAX_TITLE_LENGTH} 个字符`);
+const modelRule = body('model').optional({ values: 'falsy' }).isString().trim().isLength({ min: 1, max: 300 })
+  .withMessage('model 不合法');
+const imageProviderRule = body('imageProvider').optional().isString().trim().isLength({ min: 1, max: 128 }).withMessage('imageProvider 不合法');
+const imageModelRule = body('imageModel').optional().isString().trim().isLength({ min: 1, max: 300 }).withMessage('imageModel 不合法');
+const providerRule = body('provider').optional({ values: 'falsy' }).isString().trim().isLength({ min: 1, max: 128 })
+  .withMessage('provider 不合法');
 
-agentRouter.use('/ecommerce', agentTaskRouter);
-agentRouter.use('/admin', adminAgentRouter);
-
-agentTaskRouter.post(
-  '/',
-  body('product').isString().trim().isLength({ min: 1, max: 200 }),
-  body('productImage').isString().custom(isSupportedVisionImageDataUri),
-  body('productImages').isArray({ min: 1, max: 5 }),
-  body('productImages.*').isString().custom(isSupportedVisionImageDataUri),
-  body('referenceImages').isArray({ min: 0, max: 4 }),
-  body('referenceImages.*').isString().custom(isSupportedVisionImageDataUri),
-  body('platform').isIn(['taobao', 'jd', 'douyin', 'xiaohongshu', 'pinduoduo', 'amazon', 'shopify', 'ebay', 'etsy', 'tiktok', 'shopee']),
-  body('requirement').optional().isString().trim().isLength({ max: 1000 }),
-  body('skillId').isString().matches(/^[a-z0-9][a-z0-9_-]{2,63}$/),
-  body('provider').isString().trim().isLength({ min: 1, max: 128 }),
-  body('model').isString().trim().isLength({ min: 1, max: 128 }),
-  body('count').isInt({ min: 2, max: 14 }).toInt(),
-  body('mainCount').isInt({ min: 1, max: 5 }).toInt(),
-  body('detailCount').isInt({ min: 1, max: 9 }).toInt(),
-  body().custom(value => {
-    if (Number(value?.mainCount) + Number(value?.detailCount) !== Number(value?.count)) {
-      throw new Error('mainCount + detailCount must equal count');
-    }
-    return true;
+agentRouter.get(
+  '/models',
+  ...signedIn,
+  asyncHandler<UserAuthRequest>(async (_req, res: Response) => {
+    const catalog = await listAgentModels();
+    res.set('Cache-Control', 'no-store').json(catalog);
   }),
-  body('width').isIn([1024, 1792]).toInt(),
-  body('height').isIn([1024, 1792]).toInt(),
-  body('strength').optional().isFloat({ min: 0.01, max: 1 }).toFloat(),
+);
+
+agentRouter.get(
+  '/sessions',
+  ...signedIn,
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const limit = Number.parseInt(String(req.query.limit ?? ''), 10);
+    const items = await listAgentSessions(req.userId!, Number.isFinite(limit) ? limit : 50);
+    res.set('Cache-Control', 'no-store').json({ items });
+  }),
+);
+
+agentRouter.post(
+  '/sessions',
+  providerRule, modelRule, titleRule,
   handleValidationErrors,
-  asyncHandler<UserAuthRequest>(async (req, res) => {
-    const task = await createAgentTask({
-      userId: req.userId!,
-      product: req.body.product,
-      productImage: req.body.productImage,
-      productImages: req.body.productImages,
-      referenceImages: req.body.referenceImages,
-      platform: req.body.platform,
-      requirement: req.body.requirement,
-      skillId: req.body.skillId,
+  ...signedIn,
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const session = await createAgentSession(req.userId!, {
       provider: req.body.provider,
       model: req.body.model,
-      count: req.body.count,
-      mainCount: req.body.mainCount,
-      detailCount: req.body.detailCount,
-      width: req.body.width,
-      height: req.body.height,
-      strength: req.body.strength,
+      title: req.body.title,
     });
-    res.status(202).json(task);
+    res.status(201).json(session);
   }),
 );
 
-agentTaskRouter.get(
-  '/:id',
-  param('id').isUUID(),
+agentRouter.get(
+  '/sessions/:id',
+  sessionId,
   handleValidationErrors,
-  asyncHandler<UserAuthRequest>(async (req, res) => {
-    const task = getAgentTask(req.params.id, req.userId!);
-    if (!task) {
-      res.status(404).json({ error: 'Agent task not found or server was restarted' });
-      return;
-    }
-    res.json(task);
+  ...signedIn,
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    res.set('Cache-Control', 'no-store').json(await getAgentSession(req.userId!, req.params.id));
   }),
 );
 
-async function saveEcommerceSkills(skills: EcommerceSkill[]): Promise<EcommerceSkill[]> {
-  await prisma.siteConfig.upsert({
-    where: { key: ECOMMERCE_SKILLS_CONFIG_KEY },
-    update: { value: JSON.stringify(skills) },
-    create: { key: ECOMMERCE_SKILLS_CONFIG_KEY, value: JSON.stringify(skills) },
-  });
-  return loadConfiguredEcommerceSkills();
-}
+agentRouter.get('/sessions/:id/events', sessionId, handleValidationErrors, ...signedIn, asyncHandler<UserAuthRequest>(async (req, res) => { await openAgentSessionEvents(req.userId!, req.params.id, res); }));
 
-function normalizedSkillList(value: unknown): EcommerceSkill[] {
-  if (!Array.isArray(value) || value.length < 1 || value.length > 50) {
-    throw new Error('Skill 列表必须包含 1 到 50 个项目');
-  }
-  const skills = value.map(normalizeEcommerceSkill);
-  if (skills.some(skill => !skill)) throw new Error('Skill 文件包含无效字段');
-  const normalized = skills as EcommerceSkill[];
-  if (new Set(normalized.map(skill => skill.id)).size !== normalized.length) {
-    throw new Error('Skill ID 不能重复');
-  }
-  return normalized;
-}
-
-function skillDownloadName(id?: string): string {
-  return `${id || 'ecommerce-skills'}.json`;
-}
-
-adminAgentRouter.get('/skills', asyncHandler(async (_req, res) => {
-  res.json({ skills: await loadConfiguredEcommerceSkills(), defaults: getEcommerceSkills() });
-}));
-
-adminAgentRouter.get('/skills/download', asyncHandler(async (_req, res) => {
-  const skills = await loadConfiguredEcommerceSkills();
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="${skillDownloadName()}"`);
-  res.send(`${JSON.stringify({ skills }, null, 2)}\n`);
-}));
-
-adminAgentRouter.get(
-  '/skills/:id/download',
-  param('id').matches(/^[a-z0-9][a-z0-9_-]{2,63}$/),
+agentRouter.patch(
+  '/sessions/:id',
+  sessionId, providerRule, modelRule, titleRule,
   handleValidationErrors,
-  asyncHandler(async (req, res) => {
-    const skill = (await loadConfiguredEcommerceSkills()).find(item => item.id === req.params.id);
-    if (!skill) {
-      res.status(404).json({ error: 'Skill 不存在' });
-      return;
-    }
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${skillDownloadName(skill.id)}"`);
-    res.send(`${JSON.stringify(skill, null, 2)}\n`);
+  ...signedIn,
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    res.json(await updateAgentSession(req.userId!, req.params.id, {
+      title: req.body.title,
+      provider: req.body.provider,
+      model: req.body.model,
+    }));
   }),
 );
 
-adminAgentRouter.put('/skills',
-  body('skills').isArray({ min: 1, max: 50 }),
+agentRouter.delete(
+  '/sessions/:id',
+  sessionId,
   handleValidationErrors,
-  asyncHandler(async (req, res) => {
-    const skills = normalizedSkillList(req.body.skills);
-    res.json({ success: true, skills: await saveEcommerceSkills(skills) });
+  ...signedIn,
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    await deleteAgentSession(req.userId!, req.params.id);
+    res.json({ success: true });
   }),
 );
 
-adminAgentRouter.put(
-  '/skills/:id',
-  param('id').matches(/^[a-z0-9][a-z0-9_-]{2,63}$/),
-  body('skill').isObject(),
+/**
+ * SSE 发送消息。
+ *
+ * 状态先写库再推送；客户端断开不会中止本轮（库里照常走完），
+ * 只有显式 cancel 才中断上游请求。
+ */
+agentRouter.post(
+  '/sessions/:id/messages',
+  agentChatRateLimit,
+  sessionId,
+  body('content').isString().withMessage('content 必须是字符串').trim()
+    .isLength({ min: 0, max: AGENT_MAX_TEXT_LENGTH })
+    .withMessage(`content 需要 1-${AGENT_MAX_TEXT_LENGTH} 个字符`),
+  providerRule, modelRule, imageProviderRule, imageModelRule,
   handleValidationErrors,
-  asyncHandler(async (req, res) => {
-    const skill = normalizeEcommerceSkill(req.body.skill);
-    if (!skill) throw new Error('Skill JSON 格式无效');
-    if (skill.id !== req.params.id) throw new Error('编辑时不能修改 Skill ID');
-    const skills = await loadConfiguredEcommerceSkills();
-    const index = skills.findIndex(item => item.id === req.params.id);
-    if (index < 0) {
-      res.status(404).json({ error: 'Skill 不存在' });
-      return;
-    }
-    skills[index] = skill;
-    res.json({ success: true, skills: await saveEcommerceSkills(skills) });
+  ...signedIn,
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const plan = await prepareAgentTurn(
+      req.userId!,
+      req.params.id,
+      { content: req.body.content, attachmentIds: req.body.attachmentIds, provider: req.body.provider, model: req.body.model, imageProvider: req.body.imageProvider, imageModel: req.body.imageModel, requestId: req.body.requestId },
+      req.ip || '',
+    );
+
+    plan.accepted = await acceptAgentTurn(plan);
+    const controller = new AbortController();
+    /*
+     * 客户端断开 **不** 中止本轮（方案 B）。
+     *
+     * 生图任务提交时已经扣了额度，用户刷新页面/切标签页就把它丢掉是纯浪费。
+     * 断开后 `sse.emit` 因 `sse.closed` 变空操作，但 `runAgentTurn` 继续
+     * 提交、轮询、保活、写库到终态；用户回到页面时 `GET /sessions/:id`
+     * 以 `GeneratedImage` 为唯一真相读回完整结果。
+     *
+     * 唯一的中止来源是显式取消：`/sessions/:id/messages/:messageId/cancel`
+     * 会 abort `activeRuns` 里登记的同一个 controller。
+     */
+    void trackMaintenanceWork(() => runAgentTurn(plan, res, controller)).catch(error => {
+      logger.error('[agent] SSE 轮次异常结束；详情以轮次状态为准');
+      if (!res.writableEnded) {
+        try { res.end(); } catch { /* socket already gone */ }
+      }
+    });
   }),
 );
 
-adminAgentRouter.delete('/skills/:id', asyncHandler(async (req, res) => {
-  const skills = (await loadConfiguredEcommerceSkills()).filter(skill => skill.id !== req.params.id);
-  if (skills.length === 0) throw new Error('至少保留一个 Skill');
-  await prisma.siteConfig.upsert({
-    where: { key: ECOMMERCE_SKILLS_CONFIG_KEY },
-    update: { value: JSON.stringify(skills) },
-    create: { key: ECOMMERCE_SKILLS_CONFIG_KEY, value: JSON.stringify(skills) },
-  });
-  res.json({ success: true, skills });
-}));
-
-adminAgentRouter.post('/skills/import-url', body('url').isURL({ protocols: ['http', 'https'], require_protocol: true }), handleValidationErrors, asyncHandler(async (req, res) => {
-  const response = await undiciFetch(req.body.url, { headers: { accept: 'application/json' } });
-  if (!response.ok) throw new Error(`Skill URL returned HTTP ${response.status}`);
-  const imported: unknown = await response.json();
-  const importedRecord = imported && typeof imported === 'object' && !Array.isArray(imported)
-    ? imported as Record<string, unknown>
-    : null;
-  const incoming = Array.isArray(imported) ? imported : Array.isArray(importedRecord?.skills) ? importedRecord.skills : [];
-  const current = await loadConfiguredEcommerceSkills();
-  const merged = [...current, ...incoming];
-  await prisma.siteConfig.upsert({ where: { key: ECOMMERCE_SKILLS_CONFIG_KEY }, update: { value: JSON.stringify(merged) }, create: { key: ECOMMERCE_SKILLS_CONFIG_KEY, value: JSON.stringify(merged) } });
-  res.json({ success: true, skills: await loadConfiguredEcommerceSkills() });
-}));
-
+agentRouter.post(
+  '/sessions/:id/messages/:messageId/cancel',
+  sessionId, messageId,
+  handleValidationErrors,
+  ...signedIn,
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    res.json(await cancelAgentMessage(req.userId!, req.params.id, req.params.messageId));
+  }),
+);

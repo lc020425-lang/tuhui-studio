@@ -8,6 +8,7 @@ import { normalizeVisionImage, ProductSuitePromptItem } from './visionPrompt';
 export const PRODUCT_SUITE_PLATFORMS = [
   'taobao', 'jd', 'douyin', 'xiaohongshu', 'pinduoduo',
   'amazon', 'shopify', 'ebay', 'etsy', 'tiktok', 'shopee',
+  'temu', 'shein', 'aliexpress', 'walmart', 'lazada',
 ] as const;
 
 type ProductSuiteRegion = 'domestic' | 'overseas';

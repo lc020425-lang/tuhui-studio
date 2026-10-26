@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+import { themeDocumentPlugin } from './theme-bootstrap';
 
 const frontendRoot = fileURLToPath(new URL('.', import.meta.url));
 const backendEnvironmentPath = resolve(frontendRoot, '..', 'backend', '.env');
@@ -35,23 +36,6 @@ function allowedHosts(value: string | undefined): string[] | undefined {
   return hosts.length ? hosts : undefined;
 }
 
-// Vite's public middleware does not serve directory indexes before SPA fallback.
-// Handle the embedded /canvas SPA route too; keep its theme/version query intact.
-export function rewriteCanvasRuntimeUrl(url: string): string {
-  return url.replace(/^\/canvas-runtime-v016(?:\/canvas)?\/?(?=\?|$)/, '/canvas-runtime-v016/index.html');
-}
-
-const canvasRuntimeDirectoryIndex: Plugin = {
-  name: 'local-canvas-directory-index',
-  apply: 'serve',
-  configureServer(server) {
-    server.middlewares.use((req, _res, next) => {
-      if (req.url) req.url = rewriteCanvasRuntimeUrl(req.url);
-      next();
-    });
-  },
-};
-
 export function createProxyConfiguration(backendPort: number) {
   const target = `http://127.0.0.1:${backendPort}`;
   return {
@@ -82,7 +66,18 @@ export default defineConfig(({ mode }) => {
   const proxy = createProxyConfiguration(backendPort);
 
   return {
-  plugins: [react(), canvasRuntimeDirectoryIndex],
+  plugins: [themeDocumentPlugin(), react()],
+  define: {
+    // Required by the vendored infinite-canvas runtime (see src/infinite-canvas).
+    __APP_VERSION__: JSON.stringify(process.env.npm_package_version || '1.0.0'),
+    __APP_RELEASES__: JSON.stringify([]),
+  },
+  resolve: {
+    alias: {
+      '@': resolve(frontendRoot, 'src'),
+      '@ic': resolve(frontendRoot, 'src', 'infinite-canvas'),
+    },
+  },
   server: {
     port: frontendPort,
     host,
@@ -107,6 +102,8 @@ export default defineConfig(({ mode }) => {
           'charts':       ['recharts'],          // 仅管理后台用
           'motion':       ['framer-motion'],     // 动画库
           'ui-vendor':    ['lucide-react', 'react-hot-toast'],
+          'canvas-antd':  ['antd', '@ant-design/icons'],
+          'canvas-markdown': ['streamdown'],
         },
       },
     },

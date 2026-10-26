@@ -74,11 +74,38 @@ describe('Grok video protocol helpers', () => {
     });
   });
 
+  it.each([
+    ['https://api.example.com/v1/videos/task/content?download=1', 'https://api.example.com/v1'],
+    ['https://cdn.example.com/video.mp4?signature=example', 'https://api.example.com/v1'],
+    ['http://api.example.com:8080/video.mp4', 'https://api.example.com/v1'],
+  ])('preserves the absolute video URL %s', (assetUrl, baseUrl) => {
+    expect(resolveGrokVideoAssetUrl(assetUrl, baseUrl)).toBe(assetUrl);
+  });
+
+  it.each(['localhost', '127.0.0.1', '[::1]'])(
+    'repairs video URLs containing %s using the configured provider', hostname => {
+      expect(resolveGrokVideoAssetUrl(
+        `http://${hostname}:8080/v1/videos/task/content?download=1`,
+        'https://api.example.com/v1',
+      )).toBe('https://api.example.com/v1/videos/task/content?download=1');
+      expect(resolveGrokVideoAssetUrl(
+        `https://${hostname}/v1/videos/task/content`,
+        'http://provider.example.com:8090/v1',
+      )).toBe('http://provider.example.com:8090/v1/videos/task/content');
+    },
+  );
+
+  it('resolves provider-relative content paths with their query strings', () => {
+    expect(resolveGrokVideoAssetUrl(
+      'videos/task/content?download=1', 'https://api.example.com/v1/',
+    )).toBe('https://api.example.com/v1/videos/task/content?download=1');
+  });
+
   it('rewrites relative Grok content URLs onto the provider Base URL', () => {
     expect(resolveGrokVideoAssetUrl(
       '/v1/videos/cd6b94ac-8c66-9255-8e6e-261545f82524/content',
       'http://47.96.17.99:8080/v1',
-    )).toBe('http://127.0.0.1:8080/v1/videos/cd6b94ac-8c66-9255-8e6e-261545f82524/content');
+    )).toBe('http://47.96.17.99:8080/v1/videos/cd6b94ac-8c66-9255-8e6e-261545f82524/content');
     expect(withResolvedGrokVideoUrl({
       taskId: 'cd6b94ac-8c66-9255-8e6e-261545f82524',
       videoId: '',
@@ -87,7 +114,7 @@ describe('Grok video protocol helpers', () => {
       videoUrl: '',
       error: '',
     }, 'http://47.96.17.99:8080/v1').videoUrl).toBe(
-      'http://127.0.0.1:8080/v1/videos/cd6b94ac-8c66-9255-8e6e-261545f82524/content',
+      'http://47.96.17.99:8080/v1/videos/cd6b94ac-8c66-9255-8e6e-261545f82524/content',
     );
   });
 });

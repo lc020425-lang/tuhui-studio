@@ -1,5 +1,176 @@
-import { describe, expect, it } from 'vitest';
-import { galleryWindowStart } from '../src/routes/gallery';
+import jwt from 'jsonwebtoken';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  secret: 'gallery-http-fixture-not-a-deployment-secret',
+  db: {
+    user: { findUnique: vi.fn(), findMany: vi.fn() },
+    generatedImage: {
+      findMany: vi.fn(), groupBy: vi.fn(), count: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(),
+      delete: vi.fn(), deleteMany: vi.fn(),
+    },
+    galleryGroup: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    galleryFavorite: { findUnique: vi.fn(), create: vi.fn(), delete: vi.fn() },
+    $transaction: vi.fn(),
+  },
+}));
+
+vi.mock('../src/utils/prisma', () => ({ prisma: mocks.db }));
+vi.mock('../src/config/environment', () => ({ getJwtSecret: () => mocks.secret }));
+vi.mock('../src/services/imageStorage', () => ({}));
+// Rate limiting is unrelated to these authorization tests; no sockets or real database are used.
+vi.mock('express-rate-limit', () => ({
+  default: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
+
+import { galleryRouter, galleryWindowStart } from '../src/routes/gallery';
+
+type Row = Record<string, any>;
+const ownerId = '10000000-0000-4000-8000-000000000001';
+const otherId = '10000000-0000-4000-8000-000000000002';
+const imageId = (number: number) => `20000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
+const groupId = '30000000-0000-4000-8000-000000000001';
+const privateGroupId = '30000000-0000-4000-8000-000000000002';
+const oldDate = new Date('2000-01-01T12:00:00.000Z');
+let users: Row[];
+let images: Row[];
+let groups: Row[];
+
+function image(number: number, overrides: Row = {}): Row {
+  return {
+    id: imageId(number), userId: ownerId, status: 'completed', lifecycle: 'kept',
+    prompt: 'saved portrait', style: 'realistic', width: 1024, height: 1024,
+    provider: 'fixture', createdAt: new Date(), keptAt: new Date(), galleryGroupId: null,
+    isPublic: false, accessToken: 'fixture-access-token', tags: 'internal tags',
+    imageUrl: `/images/${imageId(number)}.png`,
+    thumbnailUrl: `/images/${imageId(number)}.webp?size=small`,
+    user: { username: 'Owner' }, favorites: [],
+    ...overrides,
+  };
+}
+
+function matches(row: Row, where: Row = {}): boolean {
+  return Object.entries(where).every(([key, value]) => {
+    if (key === 'AND') return value.every((entry: Row) => matches(row, entry));
+    if (key === 'OR') return value.some((entry: Row) => matches(row, entry));
+    if (value && typeof value === 'object' && !(value instanceof Date)) {
+      if ('in' in value) return value.in.includes(row[key]);
+      if ('not' in value) return !matches(row, { [key]: value.not });
+      if ('contains' in value) return row[key].includes(value.contains);
+      if ('gte' in value) return row[key] >= value.gte;
+      if ('some' in value) return row[key].some((entry: Row) => matches(entry, value.some));
+      throw new Error(`Unsupported fixture predicate: ${key}`);
+    }
+    return row[key] === value;
+  });
+}
+
+function projected(row: Row | undefined, select?: Row): Row | null {
+  if (!row) return null;
+  if (!select) return { ...row };
+  return Object.fromEntries(Object.entries(select).filter(([, value]) => value).map(([key, value]) => [
+    key,
+    value === true ? row[key] : Array.isArray(row[key])
+      ? row[key].filter((entry: Row) => matches(entry, value.where)).map((entry: Row) => projected(entry, value.select))
+      : projected(row[key], value.select),
+  ]));
+}
+
+function selected(rows: Row[], args: Row): Array<Row | null> {
+  const order = Array.isArray(args.orderBy) ? args.orderBy : args.orderBy ? [args.orderBy] : [];
+  const matching = rows.filter(row => matches(row, args.where)).sort((left, right) => {
+    for (const entry of order) {
+      const [key, direction] = Object.entries(entry)[0];
+      const comparison = left[key] < right[key] ? -1 : left[key] > right[key] ? 1 : 0;
+      if (comparison) return direction === 'desc' ? -comparison : comparison;
+    }
+    return 0;
+  });
+  const anchor = args.cursor ? matching.findIndex(row => row.id === args.cursor.id) : 0;
+  if (anchor < 0) return [];
+  const start = anchor + (args.skip || 0);
+  return matching.slice(start, args.take === undefined ? undefined : start + args.take)
+    .map(row => projected(row, args.select));
+}
+
+// Follow accountRegression's socket-free HTTP dispatch convention, with real JWT/auth/validators.
+function dispatch(method: string, url: string, caller: string | null = ownerId, body: Row = {}): Promise<{ status: number; body: any }> {
+  return new Promise((resolve, reject) => {
+    const token = caller ? jwt.sign({ userId: caller, tokenVersion: 0, tokenType: 'user' }, mocks.secret) : undefined;
+    const req: any = {
+      method, url, originalUrl: url, body, params: {},
+      query: Object.fromEntries(new URL(url, 'http://gallery.test').searchParams),
+      headers: token ? { authorization: `Bearer ${token}` } : {}, ip: '127.0.0.1',
+    };
+    const res: any = {
+      statusCode: 200,
+      status(code: number) { this.statusCode = code; return this; },
+      json(value: unknown) { resolve({ status: this.statusCode, body: JSON.parse(JSON.stringify(value)) }); return this; },
+    };
+    (galleryRouter as any).handle(req, res, (error: any) => {
+      if (error) res.status(error.statusCode || 500).json({ error: error.message });
+      else reject(new Error(`No route handled ${method} ${url}`));
+    });
+  });
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  users = [ownerId, otherId].map(id => ({
+    id, username: id === ownerId ? 'Owner' : 'Other', tokenVersion: 0, isActive: true, canUseWorkspace: true, canUseGallery: true,
+  }));
+  const keptAt = new Date();
+  images = [
+    image(1, { keptAt, favorites: [{ id: 'own-favorite', visitorId: ownerId }] }),
+    image(2, { keptAt, createdAt: oldDate, galleryGroupId: groupId, favorites: [{ id: 'other-favorite', visitorId: otherId }] }),
+    image(3, { userId: otherId }),
+    image(4, { isPublic: true, createdAt: oldDate, keptAt: new Date(keptAt.getTime() - 60_000) }),
+    image(5, { lifecycle: 'active', keptAt: null }),
+    image(6, { lifecycle: 'discarded', keptAt: null }),
+    image(7, { status: 'failed' }),
+    image(8, { status: 'pending' }),
+    image(9, { userId: null }),
+  ];
+  groups = [];
+  mocks.db.user.findUnique.mockImplementation(async ({ where }) => users.find(user => user.id === where.id) || null);
+  mocks.db.user.findMany.mockImplementation(async args => selected(users, args));
+  mocks.db.generatedImage.groupBy.mockImplementation(async ({ where }) => {
+    const counts = new Map<string | null, number>();
+    for (const item of images.filter(row => matches(row, where))) counts.set(item.userId, (counts.get(item.userId) || 0) + 1);
+    return [...counts].map(([userId, count]) => ({ userId, _count: { _all: count } }));
+  });
+  mocks.db.generatedImage.findMany.mockImplementation(async args => selected(images, args));
+  mocks.db.generatedImage.count.mockImplementation(async ({ where }) => images.filter(row => matches(row, where)).length);
+  mocks.db.generatedImage.findFirst.mockImplementation(async ({ where, select }) => projected(images.find(row => matches(row, where)), select));
+  mocks.db.generatedImage.updateMany.mockImplementation(async ({ where, data }) => {
+    const matching = images.filter(row => matches(row, where));
+    matching.forEach(row => Object.assign(row, data));
+    return { count: matching.length };
+  });
+  mocks.db.galleryGroup.findMany.mockImplementation(async args => groups.map(group => ({
+    ...group, images: images.filter(row => row.galleryGroupId === group.id),
+  })).filter(group => matches(group, args.where)).map(group => ({
+    ...group, images: selected(group.images, args.include.images),
+  })));
+  mocks.db.galleryGroup.findFirst.mockImplementation(async ({ where, select }) => projected(groups.find(row => matches(row, where)), select));
+  mocks.db.galleryGroup.create.mockImplementation(async ({ data }) => {
+    const group = { ...data, createdAt: new Date(), updatedAt: new Date() };
+    groups.push(group);
+    return { ...group };
+  });
+  mocks.db.galleryGroup.update.mockImplementation(async ({ where, data }) => {
+    const group = groups.find(row => matches(row, where))!;
+    Object.assign(group, data);
+    return { ...group };
+  });
+  mocks.db.galleryGroup.delete.mockImplementation(async ({ where }) => {
+    groups = groups.filter(row => !matches(row, where));
+    return { id: where.id };
+  });
+  mocks.db.galleryFavorite.findUnique.mockResolvedValue(null);
+  mocks.db.galleryFavorite.create.mockResolvedValue({ id: 'new-favorite' });
+  mocks.db.$transaction.mockImplementation(async action => typeof action === 'function' ? action(mocks.db) : Promise.all(action));
+});
 
 describe('galleryWindowStart', () => {
   it('keeps the last 7 local calendar days including today', () => {
@@ -10,5 +181,292 @@ describe('galleryWindowStart', () => {
     expect(start.getDate()).toBe(21);
     expect(start.getHours()).toBe(0);
     expect(start.getMinutes()).toBe(0);
+  });
+
+  it('crosses month boundaries without changing the supplied date', () => {
+    const now = new Date(2026, 0, 3, 15, 30, 45, 123);
+    const original = now.getTime();
+    expect(galleryWindowStart(now)).toEqual(new Date(2025, 11, 28));
+    expect(now.getTime()).toBe(original);
+  });
+});
+
+describe('GET /api/gallery/assets', () => {
+  const ownedKeptWhere = { userId: ownerId, status: 'completed', lifecycle: 'kept' };
+
+  it('pins owned, completed, kept records despite crafted filters, including old and grouped assets', async () => {
+    const response = await dispatch('GET', `/assets?mine=false&favorite=true&userId=${otherId}&lifecycle=active&status=pending&isPublic=true&galleryGroupId=null&page=999`);
+    expect(response.status).toBe(200);
+    expect(response.body.items.map((item: Row) => item.id)).toEqual([imageId(2), imageId(1), imageId(4)]);
+    expect(response.body).toMatchObject({ total: 3, nextCursor: null });
+    expect(Object.keys(response.body).sort()).toEqual(['items', 'nextCursor', 'total']);
+    const args = mocks.db.generatedImage.findMany.mock.calls[0][0];
+    expect(args.where).toEqual(ownedKeptWhere);
+    expect(args.where).not.toHaveProperty('createdAt');
+    expect(args.where).not.toHaveProperty('galleryGroupId');
+    expect(args.where).not.toHaveProperty('isPublic');
+    expect(args).toMatchObject({ take: 20, orderBy: [{ keptAt: 'desc' }, { id: 'desc' }] });
+    expect(mocks.db.generatedImage.count).toHaveBeenCalledWith({ where: ownedKeptWhere });
+    expect(mocks.db.generatedImage.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('uses the gallery shape and signed URLs without exposing the accessToken field', async () => {
+    const response = await dispatch('GET', '/assets');
+    const grouped = response.body.items.find((item: Row) => item.id === imageId(2));
+    expect(grouped).toMatchObject({
+      id: imageId(2), userId: ownerId, ownerName: 'Owner', isMine: true, kept: true,
+      lifecycle: 'kept', galleryGroupId: groupId, createdAt: oldDate.toISOString(), isFavorite: false,
+      imageUrl: `/images/${imageId(2)}.png?access_token=fixture-access-token`,
+      thumbnailUrl: `/images/${imageId(2)}.webp?size=small&access_token=fixture-access-token`,
+    });
+    expect(response.body.items.find((item: Row) => item.id === imageId(1)).isFavorite).toBe(true);
+    expect(response.body.items.find((item: Row) => item.id === imageId(4)).imageUrl).toBe(`/images/${imageId(4)}.png`);
+    for (const item of response.body.items) {
+      for (const field of ['accessToken', 'isPublic', 'favorites', 'tags', 'user']) expect(item).not.toHaveProperty(field);
+    }
+    expect(mocks.db.generatedImage.findMany.mock.calls[0][0].select).toMatchObject({
+      accessToken: true, favorites: { where: { visitorId: ownerId }, select: { id: true } },
+    });
+  });
+
+  it('allows workspace-only users before the public-gallery gate, but requires workspace permission', async () => {
+    users[0].canUseGallery = false;
+    expect((await dispatch('GET', '/assets')).status).toBe(200);
+    expect((await dispatch('GET', '/')).status).toBe(403);
+    users[0].canUseWorkspace = false;
+    users[0].canUseGallery = true;
+    expect((await dispatch('GET', '/assets')).status).toBe(403);
+    expect(mocks.db.generatedImage.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('denies anonymous, inactive and unknown users before any image query', async () => {
+    expect((await dispatch('GET', '/assets', null)).status).toBe(401);
+    users[0].isActive = false;
+    expect((await dispatch('GET', '/assets')).status).toBe(401);
+    expect((await dispatch('GET', '/assets', imageId(99))).status).toBe(401);
+    expect(mocks.db.generatedImage.findMany).not.toHaveBeenCalled();
+    expect(mocks.db.generatedImage.count).not.toHaveBeenCalled();
+  });
+
+  it('trims search and paginates by keptAt then id with an owner-scoped cursor and count', async () => {
+    const first = await dispatch('GET', '/assets?limit=1&search=%20portrait%20');
+    expect(first.status).toBe(200);
+    expect(first.body).toMatchObject({ items: [{ id: imageId(2) }], total: 3, nextCursor: imageId(2) });
+    const second = await dispatch('GET', `/assets?limit=2&search=portrait&cursor=${first.body.nextCursor}`);
+    expect(second.status).toBe(200);
+    expect(second.body.items.map((item: Row) => item.id)).toEqual([imageId(1), imageId(4)]);
+    expect(second.body).toMatchObject({ total: 3, nextCursor: imageId(4) });
+    const where = { ...ownedKeptWhere, prompt: { contains: 'portrait' } };
+    expect(mocks.db.generatedImage.findFirst).toHaveBeenCalledWith({ where: { ...where, id: imageId(2) }, select: { id: true } });
+    expect(mocks.db.generatedImage.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where, cursor: { id: imageId(2) }, skip: 1, take: 2, orderBy: [{ keptAt: 'desc' }, { id: 'desc' }],
+    }));
+    expect(mocks.db.generatedImage.count).toHaveBeenLastCalledWith({ where });
+    const last = await dispatch('GET', `/assets?limit=2&search=portrait&cursor=${imageId(4)}`);
+    expect(last.body).toEqual({ items: [], total: 3, nextCursor: null });
+  });
+
+  it.each([3, 5, 6, 7, 8, 9, 99])('rejects foreign, unsaved, unfinished, orphaned or missing cursor %i without widening scope', async number => {
+    const response = await dispatch('GET', `/assets?mine=false&userId=${otherId}&cursor=${imageId(number)}`);
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({ error: 'Invalid assets cursor' });
+    expect(mocks.db.generatedImage.findFirst).toHaveBeenCalledWith({
+      where: { ...ownedKeptWhere, id: imageId(number) }, select: { id: true },
+    });
+    expect(mocks.db.generatedImage.findMany).not.toHaveBeenCalled();
+    expect(mocks.db.generatedImage.count).not.toHaveBeenCalled();
+  });
+
+  it('keeps search filtering in empty results and cursor validation', async () => {
+    expect((await dispatch('GET', '/assets?search=unmatched')).body).toEqual({ items: [], total: 0, nextCursor: null });
+    expect((await dispatch('GET', `/assets?search=unmatched&cursor=${imageId(1)}`)).status).toBe(400);
+    expect(mocks.db.generatedImage.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['limit=0', 'limit=101', 'limit=1.5', 'limit=abc', 'cursor=invalid', `search=${'x'.repeat(201)}`])('validates %s before database access', async query => {
+    expect((await dispatch('GET', `/assets?${query}`)).status).toBe(400);
+    expect(mocks.db.generatedImage.findMany).not.toHaveBeenCalled();
+    expect(mocks.db.generatedImage.findFirst).not.toHaveBeenCalled();
+    expect(mocks.db.generatedImage.count).not.toHaveBeenCalled();
+  });
+});
+
+describe('public gallery privacy and existing group management', () => {
+  beforeEach(() => {
+    images.push(
+      image(10, { userId: otherId, isPublic: true, lifecycle: 'active', keptAt: null, favorites: [{ id: 'favorite', visitorId: ownerId }] }),
+      image(11, { isPublic: true, galleryGroupId: groupId }),
+      image(12, { galleryGroupId: groupId }),
+      image(13, { isPublic: true, lifecycle: 'discarded' }),
+      image(14, { isPublic: true, status: 'failed' }),
+      image(15, { userId: otherId, galleryGroupId: privateGroupId }),
+    );
+    groups = [
+      { id: groupId, userId: ownerId, name: 'Mixed group', coverImageId: imageId(12), createdAt: new Date(), updatedAt: new Date() },
+      { id: privateGroupId, userId: otherId, name: 'Private group', coverImageId: imageId(15), createdAt: new Date(), updatedAt: new Date() },
+    ];
+  });
+
+  it('filters list items and total by isPublic with the existing seven-day and ungrouped rules', async () => {
+    const response = await dispatch('GET', '/?favorite=true&search=portrait&isPublic=false');
+    expect(response.status).toBe(200);
+    expect(response.body.items.map((item: Row) => item.id)).toEqual([imageId(10)]);
+    expect(response.body.total).toBe(1);
+    const where = {
+      status: 'completed', isPublic: true, lifecycle: { not: 'discarded' },
+      createdAt: { gte: galleryWindowStart() }, galleryGroupId: null,
+      prompt: { contains: 'portrait' }, favorites: { some: { visitorId: ownerId } },
+    };
+    expect(mocks.db.generatedImage.findMany.mock.calls[0][0].where).toEqual(where);
+    expect(mocks.db.generatedImage.count).toHaveBeenCalledWith({ where });
+    const mine = await dispatch('GET', '/?mine=true');
+    expect(mine.body.items).toEqual([]);
+    expect(mine.body.total).toBe(0);
+    expect(mocks.db.generatedImage.findMany.mock.calls[1][0].where).toMatchObject({ userId: ownerId, isPublic: true });
+  });
+
+  it('filters group membership and included images, with no private cover ID or signed URLs', async () => {
+    const response = await dispatch('GET', '/groups?mine=true&search=portrait&isPublic=false');
+    expect(response.status).toBe(200);
+    expect(response.body).toHaveLength(1);
+    expect(response.body[0]).toMatchObject({
+      id: groupId, coverImageId: imageId(11), imageCount: 1, cover: { id: imageId(11) }, images: [{ id: imageId(11) }],
+    });
+    const args = mocks.db.galleryGroup.findMany.mock.calls[0][0];
+    expect(args.where.images.some).toEqual({
+      status: 'completed', isPublic: true, lifecycle: { not: 'discarded' },
+      createdAt: { gte: galleryWindowStart() }, userId: ownerId, prompt: { contains: 'portrait' },
+    });
+    expect(args.include.images.where).toEqual(args.where.images.some);
+    const payload = JSON.stringify(response.body);
+    for (const hidden of [imageId(2), imageId(12), imageId(15), privateGroupId, 'access_token', 'accessToken']) expect(payload).not.toContain(hidden);
+  });
+
+  it.each([1, 3, 12, 15])('hides private image %i in detail and favorite targets, including owned ones', async number => {
+    expect((await dispatch('GET', `/${imageId(number)}`)).status).toBe(404);
+    expect((await dispatch('PATCH', `/${imageId(number)}/favorite`)).status).toBe(404);
+    const calls = mocks.db.generatedImage.findFirst.mock.calls;
+    expect(calls[0][0].where).toEqual({ id: imageId(number), status: 'completed', isPublic: true, createdAt: { gte: galleryWindowStart() } });
+    expect(calls[1][0].where).toEqual({ id: imageId(number), status: 'completed', isPublic: true });
+    expect(mocks.db.galleryFavorite.findUnique).not.toHaveBeenCalled();
+    expect(mocks.db.galleryFavorite.create).not.toHaveBeenCalled();
+    expect(mocks.db.galleryFavorite.delete).not.toHaveBeenCalled();
+  });
+
+  it('preserves public detail/favorites and the detail seven-day cutoff', async () => {
+    const detail = await dispatch('GET', `/${imageId(10)}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body).toMatchObject({ id: imageId(10), isMine: false, imageUrl: `/images/${imageId(10)}.png` });
+    expect(detail.body).not.toHaveProperty('accessToken');
+    expect((await dispatch('GET', `/${imageId(4)}`)).status).toBe(404);
+    expect((await dispatch('PATCH', `/${imageId(10)}/favorite`)).body).toEqual({ isFavorite: true });
+    expect(mocks.db.galleryFavorite.create).toHaveBeenCalledWith({ data: { imageId: imageId(10), visitorId: ownerId } });
+    mocks.db.galleryFavorite.findUnique.mockResolvedValueOnce({ id: 'existing-favorite' });
+    expect((await dispatch('PATCH', `/${imageId(10)}/favorite`)).body).toEqual({ isFavorite: false });
+    expect(mocks.db.galleryFavorite.delete).toHaveBeenCalledWith({ where: { id: 'existing-favorite' } });
+  });
+
+  it.each([
+    ['GET', '/'], ['GET', '/groups'], ['GET', `/${imageId(10)}`], ['PATCH', `/${imageId(10)}/favorite`],
+    ['POST', '/groups'], ['PATCH', `/groups/${groupId}`], ['DELETE', `/groups/${groupId}`],
+  ])('keeps authentication and gallery permission on %s %s', async (method, url) => {
+    expect((await dispatch(method, url, null)).status).toBe(401);
+    users[0].canUseGallery = false;
+    expect((await dispatch(method, url)).status).toBe(403);
+    expect(mocks.db.generatedImage.findMany).not.toHaveBeenCalled();
+    expect(mocks.db.generatedImage.findFirst).not.toHaveBeenCalled();
+    expect(mocks.db.galleryGroup.findMany).not.toHaveBeenCalled();
+    expect(mocks.db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('does not add workspace permission to public routes', async () => {
+    users[0].canUseWorkspace = false;
+    expect((await dispatch('GET', '/')).status).toBe(200);
+    expect((await dispatch('GET', '/groups')).status).toBe(200);
+    expect((await dispatch('GET', `/${imageId(10)}`)).status).toBe(200);
+  });
+
+  it('keeps owner-only private group creation, editing and dissolution without deleting or publishing images', async () => {
+    const created = await dispatch('POST', '/groups', ownerId, { imageIds: [imageId(1), imageId(5)], name: 'My private group' });
+    expect(created.status).toBe(201);
+    const id = created.body.id;
+    expect(mocks.db.generatedImage.findMany.mock.calls[0][0].where).toEqual({
+      id: { in: [imageId(1), imageId(5)] }, userId: ownerId, status: 'completed',
+      lifecycle: { not: 'discarded' }, createdAt: { gte: galleryWindowStart() }, galleryGroupId: null,
+    });
+    expect((await dispatch('PATCH', `/groups/${id}`, otherId, { name: 'Forbidden' })).status).toBe(404);
+    expect((await dispatch('PATCH', `/groups/${id}`, ownerId, { name: 'Renamed', coverImageId: imageId(5) })).status).toBe(200);
+    expect((await dispatch('DELETE', `/groups/${id}`, otherId)).status).toBe(404);
+    expect((await dispatch('GET', '/groups')).body.map((group: Row) => group.id)).not.toContain(id);
+    expect((await dispatch('DELETE', `/groups/${id}`)).status).toBe(200);
+    expect(mocks.db.generatedImage.updateMany).toHaveBeenLastCalledWith({ where: { userId: ownerId, galleryGroupId: id }, data: { galleryGroupId: null } });
+    for (const number of [1, 5]) {
+      expect(images.find(row => row.id === imageId(number))).toMatchObject({ lifecycle: 'kept', isPublic: false, galleryGroupId: null });
+    }
+    expect(mocks.db.generatedImage.delete).not.toHaveBeenCalled();
+    expect(mocks.db.generatedImage.deleteMany).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('automatic gallery user folders', () => {
+  it('counts all visible images including grouped and later pages, ordered by username', async () => {
+    users[0].username = 'zebra';
+    users[1].username = 'alice';
+    images = [
+      ...Array.from({ length: 27 }, (_, index) => image(index + 100, { isPublic: true, galleryGroupId: index < 5 ? groupId : null })),
+      image(200, { isPublic: true, userId: otherId }),
+      image(201, { isPublic: true, userId: null, user: null }),
+      image(202, { isPublic: false }),
+      image(203, { isPublic: true, status: 'pending' }),
+      image(204, { isPublic: true, lifecycle: 'discarded' }),
+      image(205, { isPublic: true, createdAt: oldDate }),
+    ];
+    const response = await dispatch('GET', '/folders?limit=1');
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ folders: [
+      { ownerId: otherId, ownerName: 'alice', imageCount: 1, isMine: false },
+      { ownerId, ownerName: 'zebra', imageCount: 27, isMine: true },
+      { ownerId: null, ownerName: '未知用户', imageCount: 1, isMine: false },
+    ], total: 29 });
+    expect(mocks.db.generatedImage.groupBy.mock.calls[0][0].where).toMatchObject({ isPublic: true, status: 'completed', lifecycle: { not: 'discarded' } });
+    expect(mocks.db.generatedImage.findMany).not.toHaveBeenCalled();
+    expect(JSON.stringify(response.body)).not.toMatch(/accessToken|fixture-access-token/);
+  });
+
+  it('applies search, favorite and mine filters before computing folder counts', async () => {
+    images = [
+      image(100, { isPublic: true, prompt: 'cup', favorites: [{ id: 'f1', visitorId: ownerId }] }),
+      image(101, { isPublic: true, prompt: 'cup', userId: otherId, favorites: [{ id: 'f2', visitorId: ownerId }] }),
+      image(102, { isPublic: true, prompt: 'cup', favorites: [{ id: 'f3', visitorId: otherId }] }),
+      image(103, { isPublic: true, prompt: 'soap', favorites: [{ id: 'f4', visitorId: ownerId }] }),
+    ];
+    const response = await dispatch('GET', '/folders?search=cup&favorite=true&mine=true');
+    expect(response.body).toEqual({ folders: [{ ownerId, ownerName: 'Owner', imageCount: 1, isMine: true }], total: 1 });
+  });
+
+  it('scopes both ungrouped pages and existing groups to the selected owner', async () => {
+    groups = [{ id: groupId, userId: ownerId, name: 'Owner group', coverImageId: imageId(102), createdAt: new Date(), updatedAt: new Date() }];
+    images = [
+      image(100, { isPublic: true }), image(101, { isPublic: true, userId: otherId }),
+      image(102, { isPublic: true, galleryGroupId: groupId }),
+      image(103, { isPublic: true, userId: null, user: null }),
+    ];
+    expect((await dispatch('GET', '/?ownerId=' + otherId)).body.items.map((item: Row) => item.id)).toEqual([imageId(101)]);
+    expect((await dispatch('GET', '/groups?ownerId=' + otherId)).body).toEqual([]);
+    expect((await dispatch('GET', '/groups?ownerId=' + ownerId)).body[0].images.map((item: Row) => item.id)).toEqual([imageId(102)]);
+    expect((await dispatch('GET', '/?ownerId=unassigned')).body.items.map((item: Row) => item.id)).toEqual([imageId(103)]);
+    expect((await dispatch('GET', '/?mine=true&ownerId=' + otherId)).body.total).toBe(0);
+    expect((await dispatch('GET', '/folders?mine=true&ownerId=' + otherId)).body.folders).toEqual([]);
+  });
+
+  it('retains authentication, gallery permission and strict owner query validation', async () => {
+    expect((await dispatch('GET', '/folders', null)).status).toBe(401);
+    users[0].canUseGallery = false;
+    expect((await dispatch('GET', '/folders')).status).toBe(403);
+    users[0].canUseGallery = true;
+    expect((await dispatch('GET', '/?ownerId=invalid')).status).toBe(400);
+    expect((await dispatch('GET', '/groups?ownerId=invalid')).status).toBe(400);
+    expect(mocks.db.generatedImage.groupBy).not.toHaveBeenCalled();
   });
 });

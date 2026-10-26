@@ -1,0 +1,13 @@
+# Replace Semgrep's defaults: tests, vendor and legacy modules remain scanned.
+.git/
+**/node_modules/
+**/dist/
+**/dist-before-*/
+**/dist-release-*/
+**/coverage/
+**/__pycache__/
+**/.pytest_cache/
+**/.venv/
+security-reports/
+# Deliberately vulnerable gate tests are scanned separately by --self-test.
+security/fixtures/

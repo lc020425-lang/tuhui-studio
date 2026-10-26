@@ -27,7 +27,7 @@ function encryptApiConfigSecret(value: string, provider: string, field: ApiConfi
   if (!value) return value;
 
   const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', encryptionKey(), iv);
+  const cipher = createCipheriv('aes-256-gcm', encryptionKey(), iv, { authTagLength: 16 });
   cipher.setAAD(additionalAuthenticatedData(provider, field));
   const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
   const tag = cipher.getAuthTag();
@@ -48,6 +48,7 @@ function decryptApiConfigSecret(value: string, provider: string, field: ApiConfi
       'aes-256-gcm',
       encryptionKey(),
       Buffer.from(parts[2], 'base64url'),
+      { authTagLength: 16 },
     );
     decipher.setAAD(additionalAuthenticatedData(provider, field));
     decipher.setAuthTag(Buffer.from(parts[3], 'base64url'));

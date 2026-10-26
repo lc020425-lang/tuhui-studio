@@ -1,0 +1,156 @@
+import axios, { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AdminRoute } from '../src/components/layout/AdminRoute';
+import { useAdminStore, useUserStore } from '../src/store';
+import toast from 'react-hot-toast';
+
+vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }));
+const originalAdapter = axios.defaults.adapter;
+const adapter = vi.fn<(config: InternalAxiosRequestConfig) => Promise<AxiosResponse>>();
+let UserLoginPage: typeof import('../src/pages/UserLoginPage')['UserLoginPage'];
+const permissions = { canUseWorkspace: true, canUseProductTools: true, canUseProductSuite: true, canUseGallery: true, canUseSharedPresets: true };
+
+beforeAll(async () => {
+  axios.defaults.adapter = config => adapter(config);
+  ({ UserLoginPage } = await import('../src/pages/UserLoginPage'));
+});
+afterAll(() => { axios.defaults.adapter = originalAdapter; });
+beforeEach(() => { adapter.mockReset(); useAdminStore.getState().logout(); useUserStore.getState().logout(); });
+afterEach(cleanup);
+function user() {
+  useUserStore.getState().setAuth('user-token', 'alice');
+  useUserStore.getState().applyProfile('user-token', { id: 'u1', username: 'alice', permissions });
+}
+function routerAt(entry: string, login = true) {
+  const router = createMemoryRouter([
+    { path: '/login', element: login ? <UserLoginPage /> : <p>登录页面</p> },
+    // Keep the opposite endpoint a sentinel in red tests, rather than hanging in the known login/admin loop.
+    { path: '/admin/*', element: login ? <p>管理后台</p> : <AdminRoute />, children: [{ path: '*', element: <p>管理后台</p> }] },
+    { path: '*', element: <p>安全落点</p> },
+  ], { initialEntries: [entry] });
+  render(<RouterProvider router={router} />);
+  return router;
+}
+
+describe('real-router account redirects', () => {
+  it.each(['/canvas', '/canvas/old-project', '/asset-library', '/inspiration', '/image-chat', '/image-chat?session=existing'])('uses a permitted fallback for the retired login redirect %s', async target => {
+    user(); const router = routerAt('/login?redirect=' + encodeURIComponent(target));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/workspace'));
+  });
+  it('sends a non-admin user directly to no-access rather than starting a login loop', async () => {
+    user();
+    const router = routerAt('/admin/dashboard', false);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/no-access'));
+  });
+  it('preserves the requested admin path and query for an unauthenticated visitor', async () => {
+    const router = routerAt('/admin/dashboard?tab=users', false);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
+    expect(new URLSearchParams(router.state.location.search).get('redirect')).toBe('/admin/dashboard?tab=users');
+  });
+  it('admits an authenticated admin', () => {
+    useAdminStore.getState().setAuth('admin-token', 'admin');
+    routerAt('/admin/dashboard', false);
+    expect(screen.getByText('管理后台')).toBeInTheDocument();
+  });
+  it.each(['/admin/dashboard', '/admin-embedded', '/platform-admin'])('blocks the ordinary-user redirect %s', async redirect => {
+    user();
+    const router = routerAt(`/login?redirect=${encodeURIComponent(redirect)}`);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/no-access'));
+  });
+  it.each([
+    '/login', '/login?redirect=/login', '/admin/login', '//outside.example/path', '/\\outside.example/path',
+    '/%5c%5coutside.example/path', '/%2flogin', '/unknown', '/gallery/../login', 'https://outside.example/path',
+  ])('rejects unsafe, unreachable or looping redirect %s', async redirect => {
+    user();
+    const router = routerAt(`/login?redirect=${encodeURIComponent(redirect)}`);
+     await waitFor(() => expect(router.state.location.pathname).toBe('/workspace'));
+  });
+  it('preserves an allowed internal path, query and hash', async () => {
+    user();
+    const router = routerAt(`/login?redirect=${encodeURIComponent('/gallery?mine=1#recent')}`);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/gallery'));
+    expect(router.state.location.search).toBe('?mine=1');
+    expect(router.state.location.hash).toBe('#recent');
+  });
+  it.each(['/mask-edit'])('preserves the creative conversation redirect %s', async target => {
+    user();
+    const router = routerAt('/login?redirect=' + encodeURIComponent(target));
+    await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe(target));
+  });
+  it('chooses a permitted module instead of a denied user module', async () => {
+    user();
+    useUserStore.setState({ permissions: { ...permissions, canUseWorkspace: false, canUseProductTools: false, canUseProductSuite: false } });
+    const router = routerAt('/login?redirect=/workspace');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/gallery'));
+  });
+  it.each(['/image-compress', '/product-suite'])('redirects to compression from %s without generation permissions', async path => {
+    user();
+    useUserStore.setState({ permissions: { ...permissions, canUseWorkspace: false, canUseProductSuite: false } });
+    const router = routerAt(`/login?redirect=${encodeURIComponent(path)}`);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/image-compress'));
+  });
+
+  it('offers compression when only the removed suite permission remains', async () => {
+    user();
+    useUserStore.setState({ permissions: { ...permissions, canUseWorkspace: false, canUseGallery: false } });
+    const router = routerAt('/login');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/image-compress'));
+  });
+
+  it.each([false, true])('uses the newly authenticated role for redirect (admin=%s)', async isAdmin => {
+    adapter.mockImplementation(config => Promise.resolve({ config, headers: {}, status: 200, statusText: 'OK',
+      data: { token: 'new-user', username: 'alice', isAdmin, ...(isAdmin ? { adminToken: 'new-admin' } : {}) },
+    }));
+    const router = routerAt('/login?redirect=/admin/dashboard');
+    fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'alice' } });
+    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'password' } });
+    fireEvent.submit(screen.getByRole('button', { name: '继续进入' }).closest('form')!);
+    await screen.findByRole('dialog', { name: '登录成功' });
+    act(() => { fireEvent.keyDown(window, { key: 'Enter' }); });
+    await waitFor(() => expect(router.state.location.pathname).toBe(isAdmin ? '/admin/dashboard' : '/no-access'));
+  });
+
+  it.each(['resolve', 'reject'] as const)('ignores a late login %s after a different session is established', async outcome => {
+    let finish!: () => void;
+    adapter.mockImplementation(config => {
+      if ((config.url || '').includes('/config/site')) {
+        return Promise.resolve({ config, headers: {}, status: 200, statusText: 'OK', data: {} });
+      }
+      return new Promise((resolve, reject) => {
+        finish = () => outcome === 'resolve'
+          ? resolve({ config, headers: {}, status: 200, statusText: 'OK', data: { token: 'old-login', username: 'old-user', isAdmin: false } })
+          : reject(new AxiosError('Old login failure', 'ERR_BAD_REQUEST', config));
+      });
+    });
+    routerAt('/login');
+    fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'alice' } });
+    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'password' } });
+    fireEvent.submit(screen.getByRole('button', { name: '继续进入' }).closest('form')!);
+    await waitFor(() => expect(finish).toBeTypeOf('function'));
+    act(() => {
+      useUserStore.getState().setAuth('new-user-token', 'bob');
+      useAdminStore.getState().setAuth('new-admin-token', 'bob');
+    });
+    await act(async () => { finish(); });
+    expect(useUserStore.getState().token).toBe('new-user-token');
+    expect(useUserStore.getState().username).toBe('bob');
+    expect(useAdminStore.getState().token).toBe('new-admin-token');
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('settles with the actual login page and admin guard mounted in the same router', async () => {
+    user();
+    const router = createMemoryRouter([
+      { path: '/login', element: <UserLoginPage /> },
+      { path: '/admin/*', element: <AdminRoute />, children: [{ path: '*', element: <p>管理后台</p> }] },
+      { path: '/no-access', element: <p>没有后台权限</p> },
+    ], { initialEntries: ['/admin/dashboard'] });
+    render(<RouterProvider router={router} />);
+    await screen.findByText('没有后台权限');
+    expect(router.state.location.pathname).toBe('/no-access');
+    expect(adapter).not.toHaveBeenCalled();
+  });
+});

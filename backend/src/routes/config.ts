@@ -1,7 +1,7 @@
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { Router, Request, Response } from 'express';
 import { body, param, ValidationChain } from 'express-validator';
-import { authMiddleware, AuthRequest, identityActor } from '../middleware/auth';
+import { authMiddleware, AuthRequest } from '../middleware/auth';
 import { handleValidationErrors } from '../middleware/validation';
 import { prisma } from '../utils/prisma';
 import { asyncHandler } from '../utils/asyncHandler';
@@ -30,7 +30,7 @@ import {
   resolveProviderApiKey,
   supportedProviderNames,
 } from '../services/aiProviders';
-import { ModelCapabilities } from '../services/aiProviders/types';
+import { maskEditingSupported, ModelCapabilities } from '../services/aiProviders/types';
 import {
   GenerationModelGroup,
   LanguageModelGroup,
@@ -48,10 +48,21 @@ import {
 } from '../utils/siteConfigSecret';
 import { normalizeLanguageApiProtocol } from '../services/languageClient';
 import { loadLanguageModelConfig } from '../services/languageModelConfig';
-import { createSub2ApiCatalogRouter } from './sub2api';
-import { createImageTaskProfiles } from '../samples/profiles';
+import { Sub2ApiCatalogBinding, syncSub2ApiModels } from '../services/sub2apiModelSync';
+import {
+  IMAGE_ASPECT_RATIOS,
+  imageAspectRatios,
+  imageOutputOptions,
+  imageModelPresetsKey,
+  ImageModelPresets,
+  loadProviderImagePresets,
+  saveImageModelPresets,
+} from '../services/imageModelPresets';
+import { languageModelLabel } from '../services/languageModelConfig';
 
 export const configRouter = Router();
+// Retired before /admin/:provider can treat routing as a provider identifier.
+configRouter.use('/admin/routing', (_req, res) => { res.status(404).json({ error: '模型路由已移除，请直接配置供应商模型' }); });
 
 const BUILT_IN_LABELS: Record<string, string> = {
   aicat: 'AICAT 988665',
@@ -107,6 +118,11 @@ const apiKeyValidator = body('apiKey')
   .isString().withMessage('apiKey must be a string')
   .isLength({ max: 4096 }).withMessage('apiKey is too long');
 
+const clearApiKeyValidator = body('clearApiKey')
+  .optional()
+  .isBoolean().withMessage('clearApiKey must be a boolean')
+  .toBoolean();
+
 const baseUrlValidator = body('baseUrl')
   .optional({ nullable: true })
   .isString().withMessage('baseUrl must be a string')
@@ -161,7 +177,7 @@ const capabilitiesValidator = body('capabilities')
         || typeof record.strength !== 'boolean') {
         throw new Error('each model capability must include boolean textToImage, imageToImage and strength values');
       }
-      for (const field of ['textToVideo', 'imageToVideo', 'keyframes', 'text', 'multimodal']) {
+      for (const field of ['maskEditing', 'textToVideo', 'imageToVideo', 'keyframes', 'text', 'multimodal']) {
         if (record[field] !== undefined && typeof record[field] !== 'boolean') {
           throw new Error(`each model capability ${field} value must be a boolean`);
         }
@@ -170,7 +186,7 @@ const capabilitiesValidator = body('capabilities')
     return true;
   });
 
-function configuredCustomCapabilities(value: unknown, models: string[]): Record<string, ModelCapabilities> {
+function configuredCustomCapabilities(value: unknown, models: string[], apiProtocol: string): Record<string, ModelCapabilities> {
   const input = value as Record<string, ModelCapabilities>;
   const capabilities: Record<string, ModelCapabilities> = {};
   for (const model of models) {
@@ -184,6 +200,9 @@ function configuredCustomCapabilities(value: unknown, models: string[]): Record<
     if (!capability.textToImage && !capability.imageToImage && !textToVideo && !imageToVideo && !keyframes && !text && !multimodal) {
       throw new HttpError(400, `Model ${model} must have at least one language or generation capability`);
     }
+    if (capability.maskEditing === true && (!capability.imageToImage || apiProtocol !== 'openai-images')) {
+      throw new HttpError(400, `模型 ${model} 的蒙版能力需要同时开启图生图并使用 OpenAI Images 协议`);
+    }
     if (capability.strength && !capability.imageToImage) {
       throw new HttpError(400, `Model ${model} cannot support strength without image-to-image`);
     }
@@ -194,6 +213,7 @@ function configuredCustomCapabilities(value: unknown, models: string[]): Record<
       textToImage: capability.textToImage,
       imageToImage: capability.imageToImage,
       strength: capability.strength,
+      ...(capability.maskEditing === undefined ? {} : { maskEditing: capability.maskEditing }),
       textToVideo,
       imageToVideo,
       keyframes,
@@ -228,9 +248,12 @@ function serialiseProvider(config: {
     })) : {};
 
   const { proxyUrl, apiProtocol, ...safeConfig } = config;
+  const apiKey = decryptApiKey(config.apiKey, config.provider);
   return {
     ...safeConfig,
-    apiKey: maskApiKey(decryptApiKey(config.apiKey, config.provider)),
+    apiKey,
+    apiKeyConfigured: Boolean(apiKey),
+    apiKeyHint: apiKey ? maskApiKey(apiKey) : '',
     proxyUrl: '',
     proxyConfigured: (config.provider === 'gemini' || custom)
       && Boolean(decryptProxyUrl(proxyUrl || '', config.provider)),
@@ -248,7 +271,7 @@ function publicProvider(config: {
   models: string;
   capabilities: string | null;
   apiProtocol?: string;
-}) {
+}, imagePresets: ImageModelPresets = {}) {
   const models = parseModels(config.models);
   const custom = isCustomProviderName(config.provider);
   const capabilities = custom
@@ -261,20 +284,28 @@ function publicProvider(config: {
     provider: config.provider,
     label: custom ? config.displayName || config.provider : BUILT_IN_LABELS[config.provider] || config.provider,
     models,
+    aspectRatios: Object.fromEntries(models
+      .filter(model => capabilities[model]?.textToImage || capabilities[model]?.imageToImage)
+      .map(model => [model, imageAspectRatios(config.provider, model, imagePresets)])),
+    imageOptions: Object.fromEntries(models.filter(model => capabilities[model]?.textToImage || capabilities[model]?.imageToImage).map(model => [model, imageOutputOptions(model, imagePresets)])),
     capabilities: Object.fromEntries(Object.entries(capabilities).map(([model, capability]) => [model, {
       ...capability,
-      maskEditing: capability.imageToImage === true && config.apiProtocol === 'openai-images',
+      maskEditing: maskEditingSupported(capability, { protocol: config.apiProtocol, builtIn: !custom }),
     }])),
   };
 }
 
-function publicProviderForGroup(config: Parameters<typeof publicProvider>[0], group: GenerationModelGroup) {
-  const provider = publicProvider(config);
+function publicProviderForGroup(config: Parameters<typeof publicProvider>[0], group: GenerationModelGroup, imagePresets: ImageModelPresets) {
+  const provider = publicProvider(config, imagePresets);
   const models = provider.models.filter(model => modelSupportsGenerationGroup(provider.capabilities[model], group));
   if (models.length === 0) return null;
   return {
     ...provider,
     models,
+    aspectRatios: group === 'image'
+      ? Object.fromEntries(models.map(model => [model, provider.aspectRatios[model]]))
+      : undefined,
+    imageOptions: group === 'image' ? Object.fromEntries(models.map(model => [model, provider.imageOptions[model]])) : undefined,
     capabilities: Object.fromEntries(models.map(model => [model, provider.capabilities[model]])),
     group,
   };
@@ -284,10 +315,11 @@ function storedOrSubmittedApiKey(
   existing: { apiKey: string } | null,
   provider: string,
   submittedApiKey: string,
+  clearApiKey = false,
 ): { apiKey: string; encryptedApiKey: string } {
   const currentPlaintext = existing ? decryptApiKey(existing.apiKey, provider) : '';
-  const keepExisting = Boolean(existing) && submittedApiKey === maskApiKey(currentPlaintext);
-  const apiKey = keepExisting ? currentPlaintext : submittedApiKey;
+  const keepExisting = !clearApiKey && Boolean(existing) && (submittedApiKey === '' || submittedApiKey === maskApiKey(currentPlaintext));
+  const apiKey = clearApiKey ? '' : keepExisting ? currentPlaintext : submittedApiKey;
   return { apiKey, encryptedApiKey: keepExisting ? existing!.apiKey : encryptApiKey(apiKey, provider) };
 }
 
@@ -326,7 +358,8 @@ configRouter.get('/providers', asyncHandler(async (_req: Request, res: Response)
     },
     select: { provider: true, displayName: true, models: true, capabilities: true, apiProtocol: true },
   });
-  res.json(configs.map(publicProvider));
+  const presets = await loadProviderImagePresets(configs.map(config => ({ provider: config.provider, models: parseModels(config.models) })));
+  res.json(configs.map(config => publicProvider(config, presets.get(config.provider))));
 }));
 
 configRouter.get(
@@ -345,10 +378,12 @@ configRouter.get(
       },
       select: { provider: true, displayName: true, models: true, capabilities: true, apiProtocol: true },
     });
-    res.json(configs.flatMap(config => {
-      const provider = publicProviderForGroup(config, group);
+    const presets = await loadProviderImagePresets(configs.map(config => ({ provider: config.provider, models: parseModels(config.models) })));
+    const channelProviders = configs.flatMap(config => {
+      const provider = publicProviderForGroup(config, group, presets.get(config.provider) || {});
       return provider ? [provider] : [];
-    }));
+    });
+    res.json(channelProviders);
   }),
 );
 
@@ -357,7 +392,9 @@ configRouter.get('/site', asyncHandler(async (_req: Request, res: Response) => {
     where: { key: { in: ['site_name', 'site_desc', 'default_provider', 'default_model', 'announcement_enabled', 'announcement_title', 'announcement_content', 'announcement_revision'] } },
     select: { key: true, value: true },
   });
-  res.json(Object.fromEntries(configs.map(config => [config.key, config.value])));
+  const site: Record<string, string> = Object.fromEntries(configs.map(config => [config.key, config.value]));
+  if (site.default_provider === 'logical') { delete site.default_provider; delete site.default_model; }
+  res.json(site);
 }));
 
 configRouter.use(authMiddleware);
@@ -383,12 +420,220 @@ function parseProtocolMap(value: string | undefined): Record<string, string> {
   }
 }
 
-configRouter.get('/admin/image-tasks',asyncHandler<AuthRequest>(async(req,res)=>res.json(await createImageTaskProfiles(prisma).get(identityActor(req)))));
-configRouter.put('/admin/image-tasks',asyncHandler<AuthRequest>(async(req,res)=>res.json(await createImageTaskProfiles(prisma).put(identityActor(req),req.body))));
+configRouter.get('/admin/sub2api', asyncHandler<AuthRequest>(async (_req, res: Response) => {
+  const keys = SUB2API_MODEL_SYNC_KEYS;
+  const configs = await prisma.siteConfig.findMany({
+    where: { key: { in: [keys.baseUrl, keys.adminKey, keys.userId, keys.models, keys.catalog] } },
+  });
+  const values = Object.fromEntries(configs.map(config => [config.key, config.value]));
+  let catalog: Array<Omit<Sub2ApiCatalogBinding, 'apiKey'>> = [];
+  try {
+    const decrypted = decryptSiteConfigSecret(values[keys.catalog] || '', keys.catalog);
+    const parsed: unknown = decrypted ? JSON.parse(decrypted) : [];
+    if (Array.isArray(parsed)) {
+      catalog = parsed.flatMap(item => {
+        if (!item || typeof item !== 'object') return [];
+        const binding = item as Sub2ApiCatalogBinding;
+        return typeof binding.id === 'string'
+          && typeof binding.keyName === 'string'
+          && typeof binding.model === 'string'
+          && ['language', 'text', 'multimodal', 'image', 'video'].includes(binding.suggestedGroup)
+          ? [{ id: binding.id, keyName: binding.keyName, model: binding.model, suggestedGroup: binding.suggestedGroup }]
+          : [];
+      });
+    }
+  } catch {
+    catalog = [];
+  }
+  res.json({
+    baseUrl: values[keys.baseUrl] || '',
+    adminKey: '',
+    adminKeyConfigured: Boolean(decryptSiteConfigSecret(values[keys.adminKey] || '', keys.adminKey)),
+    userId: Number.parseInt(values[keys.userId] || '1', 10) || 1,
+    models: parseModels(values[keys.models] || ''),
+    catalog,
+  });
+}));
 
-configRouter.use('/admin/sub2api', createSub2ApiCatalogRouter());
+configRouter.post(
+  '/admin/sub2api/sync',
+  apiKeyValidator,
+  body('baseUrl')
+    .isString().trim().isLength({ min: 1, max: 2048 })
+    .custom(isHttpUrl).withMessage('baseUrl must be an absolute HTTP(S) URL without credentials'),
+  body('userId').isInt({ min: 1, max: 2_147_483_647 }).withMessage('userId must be a positive integer').toInt(),
+  handleValidationErrors,
+  asyncHandler<AuthRequest>(async (req, res: Response) => {
+    const keys = SUB2API_MODEL_SYNC_KEYS;
+    const existing = await prisma.siteConfig.findMany({
+      where: { key: { in: [keys.adminKey] } },
+    });
+    const values = Object.fromEntries(existing.map(config => [config.key, config.value]));
+    const submittedAdminKey = String(req.body.apiKey || '').trim();
+    const storedAdminKey = decryptSiteConfigSecret(values[keys.adminKey] || '', keys.adminKey);
+    const adminKey = submittedAdminKey || storedAdminKey;
+    if (!adminKey) throw new HttpError(400, 'A Sub2API management key is required');
+    const baseUrl = new URL(normaliseBaseUrl(req.body.baseUrl)!).origin;
+    const userId = Number(req.body.userId);
+
+    let result: Awaited<ReturnType<typeof syncSub2ApiModels>>;
+    try {
+      result = await syncSub2ApiModels(baseUrl, adminKey, userId);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'Unknown Sub2API error';
+      throw new HttpError(502, `Sub2API model sync failed: ${detail.slice(0, 500)}`);
+    }
+
+    const encryptedBindings = encryptSiteConfigSecret(JSON.stringify(result.bindings), keys.bindings);
+    const encryptedCatalog = encryptSiteConfigSecret(JSON.stringify(result.catalog), keys.catalog);
+    await prisma.$transaction([
+      prisma.siteConfig.upsert({
+        where: { key: keys.baseUrl },
+        update: { value: baseUrl },
+        create: { key: keys.baseUrl, value: baseUrl },
+      }),
+      prisma.siteConfig.upsert({
+        where: { key: keys.adminKey },
+        update: { value: encryptSiteConfigSecret(adminKey, keys.adminKey) },
+        create: { key: keys.adminKey, value: encryptSiteConfigSecret(adminKey, keys.adminKey) },
+      }),
+      prisma.siteConfig.upsert({
+        where: { key: keys.userId },
+        update: { value: String(userId) },
+        create: { key: keys.userId, value: String(userId) },
+      }),
+      prisma.siteConfig.upsert({
+        where: { key: keys.models },
+        update: { value: JSON.stringify(result.models) },
+        create: { key: keys.models, value: JSON.stringify(result.models) },
+      }),
+      prisma.siteConfig.upsert({
+        where: { key: keys.bindings },
+        update: { value: encryptedBindings },
+        create: { key: keys.bindings, value: encryptedBindings },
+      }),
+      prisma.siteConfig.upsert({
+        where: { key: keys.catalog },
+        update: { value: encryptedCatalog },
+        create: { key: keys.catalog, value: encryptedCatalog },
+      }),
+    ]);
+    res.json({
+      success: true,
+      models: result.models,
+      activeKeyCount: result.activeKeyCount,
+      failedKeyCount: result.failedKeyCount,
+      warnings: result.warnings,
+      catalog: result.catalog.map(({ apiKey: _apiKey, ...item }) => item),
+    });
+  }),
+);
+
+configRouter.post(
+  '/admin/sub2api/import',
+  body('bindingId').isString().matches(/^[a-f0-9]{24}$/).withMessage('bindingId is invalid'),
+  body('group').isIn(['language', 'text', 'multimodal', 'image', 'video']).withMessage('group is invalid'),
+  body('apiProtocol').isIn([
+    ...customLanguageApiProtocols, 'openai-images', 'openai-chat', 'agnes-video', 'grok-video',
+  ]).withMessage('apiProtocol is invalid'),
+  body('textToImage').optional().isBoolean().toBoolean(),
+  body('imageToImage').optional().isBoolean().toBoolean(),
+  body('strength').optional().isBoolean().toBoolean(),
+  body('maskEditing').optional().isBoolean().toBoolean(),
+  body('textToVideo').optional().isBoolean().toBoolean(),
+  body('imageToVideo').optional().isBoolean().toBoolean(),
+  body('keyframes').optional().isBoolean().toBoolean(),
+  handleValidationErrors,
+  asyncHandler<AuthRequest>(async (req, res: Response) => {
+    const keys = SUB2API_MODEL_SYNC_KEYS;
+    const configs = await prisma.siteConfig.findMany({
+      where: { key: { in: [keys.baseUrl, keys.bindings, keys.catalog] } },
+    });
+    const values = Object.fromEntries(configs.map(config => [config.key, config.value]));
+    const decryptedCatalog = decryptSiteConfigSecret(values[keys.catalog] || '', keys.catalog);
+    const parsedCatalog: unknown = decryptedCatalog ? JSON.parse(decryptedCatalog) : [];
+    const catalog = Array.isArray(parsedCatalog) ? parsedCatalog as Sub2ApiCatalogBinding[] : [];
+    const binding = catalog.find(item => item.id === req.body.bindingId);
+    if (!binding?.apiKey) throw new HttpError(404, 'The selected Sub2API model binding is no longer available; synchronize again');
+    const requestedGroup = String(req.body.group);
+    const group = isLanguageModelGroup(requestedGroup) ? 'language' : requestedGroup as 'image' | 'video';
+    const apiProtocol = group === 'video' && /grok[-_.]?imagine[-_.]?video/i.test(binding.model)
+      ? 'grok-video'
+      : String(req.body.apiProtocol);
+    const baseUrl = values[keys.baseUrl];
+    if (!baseUrl) throw new HttpError(400, 'Configure and synchronize Sub2API before importing models');
+
+    if (group === 'language' && !isCustomLanguageApiProtocol(apiProtocol)) {
+      throw new HttpError(400, 'Language models require OpenAI Chat, OpenAI Completions, Anthropic Messages, or Gemini generateContent');
+    }
+    if (group === 'image' && !['openai-images', 'openai-chat'].includes(apiProtocol)) {
+      throw new HttpError(400, 'Drawing models require OpenAI Images or OpenAI Chat Image protocol');
+    }
+    if (group === 'video' && !['agnes-video', 'grok-video'].includes(apiProtocol)) {
+      throw new HttpError(400, 'Video models require Agnes Video or Grok Video protocol');
+    }
+
+    const providerHash = createHash('sha256')
+      .update(`sub2api\0${binding.id}\0${group}\0${apiProtocol}`, 'utf8')
+      .digest('hex')
+      .slice(0, 24);
+    const provider = `custom-${providerHash}`;
+    const imageCapabilities = {
+      textToImage: req.body.textToImage !== false,
+      imageToImage: req.body.imageToImage === true,
+      strength: req.body.strength === true,
+      ...(req.body.maskEditing === undefined ? {} : { maskEditing: req.body.maskEditing === true }),
+    };
+    const videoCapabilities = {
+      textToImage: false,
+      imageToImage: false,
+      strength: false,
+      textToVideo: req.body.textToVideo !== false,
+      imageToVideo: req.body.imageToVideo === true,
+      keyframes: req.body.keyframes === true && req.body.imageToVideo === true,
+    };
+    const languageCapabilities = {
+      textToImage: false,
+      imageToImage: false,
+      strength: false,
+      text: true,
+      multimodal: true,
+    };
+    const capabilities = group === 'language' ? languageCapabilities : group === 'image'
+      ? configuredCustomCapabilities({ [binding.model]: imageCapabilities }, [binding.model], apiProtocol)[binding.model] : videoCapabilities;
+    const displayName = `Sub2API · ${binding.keyName} · ${group === 'language' ? '语言' : group === 'image' ? '绘图' : '视频'}`.slice(0, 80);
+    const encryptedApiKey = encryptApiKey(binding.apiKey, provider);
+    await prisma.$transaction(async transaction => {
+      await transaction.apiConfig.upsert({
+        where: { provider },
+        update: {
+          displayName,
+          apiKey: encryptedApiKey,
+          isActive: true,
+          models: JSON.stringify([binding.model]),
+          capabilities: JSON.stringify({ [binding.model]: capabilities }),
+          baseUrl: `${baseUrl}/v1`,
+          apiProtocol,
+        },
+        create: {
+          provider,
+          displayName,
+          apiKey: encryptedApiKey,
+          isActive: true,
+          models: JSON.stringify([binding.model]),
+          capabilities: JSON.stringify({ [binding.model]: capabilities }),
+          baseUrl: `${baseUrl}/v1`,
+          apiProtocol,
+        },
+      });
+      await saveImageModelPresets(transaction, provider, [binding.model], undefined);
+    });
+    res.json({ success: true, group, model: binding.model, provider });
+  }),
+);
 
 configRouter.get('/admin/language-providers', asyncHandler<AuthRequest>(async (_req, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
   const configs = await prisma.apiConfig.findMany({
     where: { provider: { startsWith: 'custom-' } },
     orderBy: { createdAt: 'asc' },
@@ -402,7 +647,7 @@ configRouter.get('/admin/language-providers', asyncHandler<AuthRequest>(async (_
     providers,
     defaultModel: current?.model || '',
     models: current?.models || [],
-    labels: current ? Object.fromEntries(Object.entries(current.bindings).map(([selection, binding]) => [selection, `${binding.providerLabel} / ${binding.model}`])) : {},
+    labels: current ? Object.fromEntries(Object.entries(current.bindings).map(([selection, binding]) => [selection, languageModelLabel(binding)])) : {},
   });
 }));
 
@@ -598,8 +843,10 @@ configRouter.put(
 );
 
 configRouter.get('/admin/all', asyncHandler<AuthRequest>(async (_req, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
   const configs = await prisma.apiConfig.findMany();
-  res.json(configs.map(serialiseProvider));
+  const presets = await loadProviderImagePresets(configs.map(config => ({ provider: config.provider, models: parseModels(config.models) })));
+  res.json(configs.map(config => ({ ...serialiseProvider(config), imagePresets: presets.get(config.provider) || {} })));
 }));
 
 configRouter.post(
@@ -647,6 +894,7 @@ configRouter.put(
   providerNameParamValidation,
   supportedProviderParamValidation,
   apiKeyValidator,
+  clearApiKeyValidator,
   body('isActive').isBoolean().withMessage('isActive must be a boolean').toBoolean(),
   ...modelValidators(),
   baseUrlValidator,
@@ -657,12 +905,14 @@ configRouter.put(
     const provider = req.params.provider;
     const {
       apiKey: submittedApiKey,
+      clearApiKey,
       isActive,
       baseUrl,
       proxyUrl,
       clearProxyUrl,
     } = req.body as {
       apiKey: string;
+      clearApiKey?: boolean;
       isActive: boolean;
       baseUrl?: string | null;
       proxyUrl?: string | null;
@@ -670,7 +920,7 @@ configRouter.put(
     };
     const models = [...new Set((req.body.models as string[]).map(model => model.trim()))];
     const existing = await prisma.apiConfig.findUnique({ where: { provider } });
-    const { apiKey: configuredApiKey, encryptedApiKey } = storedOrSubmittedApiKey(existing, provider, submittedApiKey);
+    const { apiKey: configuredApiKey, encryptedApiKey } = storedOrSubmittedApiKey(existing, provider, submittedApiKey, clearApiKey);
     const apiKey = resolveProviderApiKey(provider, configuredApiKey);
     const proxy = resolvedProviderProxy(existing, provider, proxyUrl, clearProxyUrl);
     if (isActive && (!apiKey || models.length === 0)) {
@@ -681,23 +931,27 @@ configRouter.put(
       res.status(400).json({ error: 'An active Gemini provider requires an HTTP proxy configuration' });
       return;
     }
-    const config = await prisma.apiConfig.upsert({
-      where: { provider },
-      update: {
-        apiKey: encryptedApiKey,
-        isActive,
-        models: JSON.stringify(models),
-        baseUrl: normaliseBaseUrl(baseUrl),
-        proxyUrl: proxy.encrypted,
-      },
-      create: {
-        provider,
-        apiKey: encryptedApiKey,
-        isActive,
-        models: JSON.stringify(models),
-        baseUrl: normaliseBaseUrl(baseUrl),
-        proxyUrl: proxy.encrypted,
-      },
+    const config = await prisma.$transaction(async transaction => {
+      const saved = await transaction.apiConfig.upsert({
+        where: { provider },
+        update: {
+          apiKey: encryptedApiKey,
+          isActive,
+          models: JSON.stringify(models),
+          baseUrl: normaliseBaseUrl(baseUrl),
+          proxyUrl: proxy.encrypted,
+        },
+        create: {
+          provider,
+          apiKey: encryptedApiKey,
+          isActive,
+          models: JSON.stringify(models),
+          baseUrl: normaliseBaseUrl(baseUrl),
+          proxyUrl: proxy.encrypted,
+        },
+      });
+      await saveImageModelPresets(transaction, provider, models, req.body.imagePresets);
+      return saved;
     });
     res.json({ success: true, provider: config.provider, isActive: config.isActive });
   }),
@@ -716,8 +970,8 @@ async function saveCustomProvider(
   const apiProtocol = bodyValue.apiProtocol === undefined
     ? normalizeCustomApiProtocol(existing?.apiProtocol)
     : normalizeCustomApiProtocol(bodyValue.apiProtocol);
-  const capabilities = configuredCustomCapabilities(bodyValue.capabilities, models);
-  const { apiKey, encryptedApiKey } = storedOrSubmittedApiKey(existing, provider, submittedApiKey);
+  const capabilities = configuredCustomCapabilities(bodyValue.capabilities, models, apiProtocol);
+  const { apiKey, encryptedApiKey } = storedOrSubmittedApiKey(existing, provider, submittedApiKey, bodyValue.clearApiKey === true);
   const proxy = resolvedProviderProxy(existing, provider, bodyValue.proxyUrl, bodyValue.clearProxyUrl);
   const hasImageModels = Object.values(capabilities)
     .some(capability => capability.textToImage || capability.imageToImage);
@@ -727,7 +981,7 @@ async function saveCustomProvider(
     .some(capability => capability.text === true || capability.multimodal === true);
   if (!displayName) throw new HttpError(400, 'A custom provider display name is required');
   if (isActive && !baseUrl) throw new HttpError(400, 'An active custom provider requires a Base URL');
-  if (isActive && !apiKey) throw new HttpError(400, 'An active custom provider requires an API key');
+  if (isActive && !apiKey && apiProtocol !== 'openai-images') throw new HttpError(400, 'An active custom provider requires an API key');
   if (isActive && models.length === 0) throw new HttpError(400, 'An active custom provider requires at least one model');
   if (hasImageModels && !isCustomImageApiProtocol(apiProtocol)) {
     throw new HttpError(400, `API protocol ${apiProtocol} does not support image model capabilities`);
@@ -752,12 +1006,13 @@ async function saveCustomProvider(
     apiProtocol,
     proxyUrl: proxy.encrypted,
   };
-  return { data, isActive };
+  return { data, isActive, models };
 }
 
 const customProviderSaveValidators = [
   body('displayName').isString().trim().isLength({ min: 1, max: 80 }).withMessage('displayName must contain 1 to 80 characters'),
   apiKeyValidator,
+  clearApiKeyValidator,
   body('isActive').isBoolean().withMessage('isActive must be a boolean').toBoolean(),
   ...modelValidators(),
   capabilitiesValidator,
@@ -791,6 +1046,7 @@ async function deleteProviderConfig(provider: string): Promise<void> {
     });
 
     await transaction.apiConfig.delete({ where: { provider } });
+    await transaction.siteConfig.deleteMany({ where: { key: imageModelPresetsKey(provider) } });
     const languageDefault = await transaction.siteConfig.findUnique({
       where: { key: LANGUAGE_MODEL_PROTOCOL_KEYS.defaultBinding },
       select: { value: true },
@@ -839,8 +1095,11 @@ configRouter.post(
   handleValidationErrors,
   asyncHandler<AuthRequest>(async (req, res: Response) => {
     const provider = `custom-${randomUUID()}`;
-    const { data, isActive } = await saveCustomProvider(provider, null, req.body as Record<string, unknown>);
-    await prisma.apiConfig.create({ data: { provider, ...data } });
+    const { data, isActive, models } = await saveCustomProvider(provider, null, req.body as Record<string, unknown>);
+    await prisma.$transaction(async transaction => {
+      await transaction.apiConfig.create({ data: { provider, ...data } });
+      await saveImageModelPresets(transaction, provider, models, req.body.imagePresets);
+    });
     res.status(201).json({ success: true, provider, isActive });
   }),
 );
@@ -854,8 +1113,11 @@ configRouter.put(
     const provider = req.params.provider;
     const existing = await prisma.apiConfig.findUnique({ where: { provider } });
     if (!existing) throw new HttpError(404, `Provider ${provider} not found`);
-    const { data, isActive } = await saveCustomProvider(provider, existing, req.body as Record<string, unknown>);
-    await prisma.apiConfig.update({ where: { provider }, data });
+    const { data, isActive, models } = await saveCustomProvider(provider, existing, req.body as Record<string, unknown>);
+    await prisma.$transaction(async transaction => {
+      await transaction.apiConfig.update({ where: { provider }, data });
+      await saveImageModelPresets(transaction, provider, models, req.body.imagePresets);
+    });
     res.json({ success: true, provider, isActive });
   }),
 );

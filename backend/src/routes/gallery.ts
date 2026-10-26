@@ -13,7 +13,6 @@ import { IMAGE_LIFECYCLE } from '../services/imageLifecycle';
 
 export const galleryRouter = Router();
 galleryRouter.use(userAuthMiddleware);
-galleryRouter.use(requireUserPermission('canUseGallery'));
 
 const MAX_IMAGES_PER_GROUP = 50;
 const MAX_GROUP_NAME_LENGTH = 80;
@@ -26,13 +25,18 @@ export function galleryWindowStart(now = new Date()): Date {
   return start;
 }
 
-const galleryQueryValidation = [
-  query('page').optional().isInt({ min: 1, max: 100_000 }).withMessage('page must be a positive integer').toInt(),
+const assetsQueryValidation = [
   query('limit').optional().isInt({ min: 1, max: 100 }).withMessage('limit must be between 1 and 100').toInt(),
   query('search').optional().isString().trim().isLength({ max: 200 }).withMessage('search is too long'),
+  query('cursor').optional().isUUID().withMessage('cursor must be a UUID'),
+];
+
+const galleryQueryValidation = [
+  ...assetsQueryValidation,
+  query('page').optional().isInt({ min: 1, max: 100_000 }).withMessage('page must be a positive integer').toInt(),
   query('favorite').optional().isBoolean().withMessage('favorite must be a boolean').toBoolean(),
   query('mine').optional().isBoolean().withMessage('mine must be a boolean').toBoolean(),
-  query('cursor').optional().isUUID().withMessage('cursor must be a UUID'),
+  query('ownerId').optional().isString().bail().matches(/^(?:unassigned|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i).withMessage('ownerId must be a UUID or unassigned'),
 ];
 
 const GALLERY_SELECT = {
@@ -98,19 +102,20 @@ function withFavoriteState<T extends {
 
 function imageWhereFor(
   userId: string,
-  queryValue: { search?: unknown; favorite?: unknown; mine?: unknown },
+  queryValue: { search?: unknown; favorite?: unknown; mine?: unknown; ownerId?: unknown },
 ): Prisma.GeneratedImageWhereInput {
   const search = typeof queryValue.search === 'string' && queryValue.search ? queryValue.search : undefined;
   const favorite = queryValue.favorite === true || queryValue.favorite === 'true';
   const mine = queryValue.mine === true || queryValue.mine === 'true';
+  const ownerId = typeof queryValue.ownerId === 'string' ? queryValue.ownerId : undefined;
   return {
     status: 'completed',
-    lifecycle: { in: [IMAGE_LIFECYCLE.active, IMAGE_LIFECYCLE.kept] },
-    imageUrl: { not: '' },
+    isPublic: true,
+    lifecycle: { not: IMAGE_LIFECYCLE.discarded },
     createdAt: { gte: galleryWindowStart() },
-    // Authorization is part of every database query, including counts and nested groups.
-    OR: [{ userId }, { isPublic: true }],
     ...(mine ? { userId } : {}),
+    // Conjoin owner filtering so it cannot override the authenticated mine-only scope.
+    ...(ownerId ? { AND: [{ userId: ownerId === 'unassigned' ? null : ownerId }] } : {}),
     ...(search ? { prompt: { contains: search } } : {}),
     ...(favorite ? { favorites: { some: { visitorId: userId } } } : {}),
   };
@@ -151,6 +156,88 @@ const groupUpdateValidation = [
   body('coverImageId').optional().isUUID().withMessage('coverImageId must be a UUID'),
 ];
 
+// Deliberately saved personal assets are independent of public gallery access and its window.
+galleryRouter.get(
+  '/assets',
+  requireUserPermission('canUseWorkspace'),
+  assetsQueryValidation,
+  handleValidationErrors,
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const userId = req.userId!;
+    const limit = typeof req.query.limit === 'number' ? req.query.limit : 20;
+    const search = typeof req.query.search === 'string' && req.query.search ? req.query.search : undefined;
+    const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
+    const where: Prisma.GeneratedImageWhereInput = {
+      userId,
+      status: 'completed',
+      lifecycle: IMAGE_LIFECYCLE.kept,
+      ...(search ? { prompt: { contains: search } } : {}),
+    };
+
+    if (cursor) {
+      const anchor = await prisma.generatedImage.findFirst({
+        where: { ...where, id: cursor },
+        select: { id: true },
+      });
+      if (!anchor) throw new HttpError(400, 'Invalid assets cursor');
+    }
+
+    const [items, total] = await Promise.all([
+      prisma.generatedImage.findMany({
+        where,
+        take: limit,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        orderBy: [{ keptAt: 'desc' }, { id: 'desc' }],
+        select: selectForOwner(userId),
+      }),
+      prisma.generatedImage.count({ where }),
+    ]);
+
+    res.json({
+      items: items.map(item => withFavoriteState(item, userId)),
+      total,
+      nextCursor: items.length === limit ? items[items.length - 1].id : null,
+    });
+  }),
+);
+
+galleryRouter.use(requireUserPermission('canUseGallery'));
+
+// Aggregate all visible images, including custom groups, before any image pagination.
+galleryRouter.get(
+  '/folders',
+  galleryQueryValidation,
+  handleValidationErrors,
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const userId = req.userId!;
+    const counts = await prisma.generatedImage.groupBy({
+      by: ['userId'],
+      where: imageWhereFor(userId, req.query),
+      _count: { _all: true },
+    });
+    const ownerIds = counts.flatMap(folder => folder.userId ? [folder.userId] : []);
+    const owners = ownerIds.length ? await prisma.user.findMany({
+      where: { id: { in: ownerIds } },
+      select: { id: true, username: true },
+    }) : [];
+    const names = new Map(owners.map(owner => [owner.id, owner.username]));
+    const folders = counts.map(folder => ({
+      ownerId: folder.userId,
+      ownerName: folder.userId ? names.get(folder.userId) || '未知用户' : '未知用户',
+      imageCount: folder._count._all,
+      isMine: folder.userId === userId,
+    }));
+    folders.sort((left, right) => {
+      if (left.ownerId === null) return right.ownerId === null ? 0 : 1;
+      if (right.ownerId === null) return -1;
+      return left.ownerName.localeCompare(right.ownerName, 'zh-CN', { numeric: true, sensitivity: 'base' })
+        || left.ownerId.localeCompare(right.ownerId);
+    });
+    res.json({ folders, total: folders.reduce((sum, folder) => sum + folder.imageCount, 0) });
+  }),
+);
+
+
 galleryRouter.get(
   '/',
   galleryQueryValidation,
@@ -162,15 +249,6 @@ galleryRouter.get(
     const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
     const baseWhere = imageWhereFor(userId, req.query);
     const where: Prisma.GeneratedImageWhereInput = { ...baseWhere, galleryGroupId: null };
-    // A private/nonmatching cursor must not become an ordering oracle for rows
-    // outside this user's authorized result set.
-    if (cursor) {
-      const anchor = await prisma.generatedImage.findFirst({
-        where: { AND: [where, { id: cursor }] },
-        select: { id: true },
-      });
-      if (!anchor) throw new HttpError(404, 'Gallery cursor not found');
-    }
 
     const [items, total] = await Promise.all([
       prisma.generatedImage.findMany({
@@ -247,8 +325,7 @@ galleryRouter.post(
           id: { in: imageIds },
           userId: req.userId!,
           status: 'completed',
-          lifecycle: { in: [IMAGE_LIFECYCLE.active, IMAGE_LIFECYCLE.kept] },
-          imageUrl: { not: '' },
+          lifecycle: { not: IMAGE_LIFECYCLE.discarded },
           createdAt: { gte: galleryWindowStart() },
           galleryGroupId: null,
         },
@@ -271,8 +348,7 @@ galleryRouter.post(
           id: { in: imageIds },
           userId: req.userId!,
           status: 'completed',
-          lifecycle: { in: [IMAGE_LIFECYCLE.active, IMAGE_LIFECYCLE.kept] },
-          imageUrl: { not: '' },
+          lifecycle: { not: IMAGE_LIFECYCLE.discarded },
           createdAt: { gte: galleryWindowStart() },
           galleryGroupId: null,
         },
@@ -353,8 +429,10 @@ galleryRouter.get(
     const userId = req.userId!;
     const image = await prisma.generatedImage.findFirst({
       where: {
-        ...imageWhereFor(userId, {}),
         id: req.params.id,
+        status: 'completed',
+        isPublic: true,
+        createdAt: { gte: galleryWindowStart() },
       },
       select: selectForOwner(userId),
     });
@@ -374,7 +452,7 @@ galleryRouter.patch(
   asyncHandler<UserAuthRequest>(async (req, res: Response) => {
     const userId = req.userId!;
     const image = await prisma.generatedImage.findFirst({
-      where: { ...imageWhereFor(userId, {}), id: req.params.id },
+      where: { id: req.params.id, status: 'completed', isPublic: true },
       select: { id: true },
     });
     if (!image) {

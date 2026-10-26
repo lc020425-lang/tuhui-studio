@@ -1,0 +1,9 @@
+flowchart TD
+A[Disconnected browser] --> B[Backend turn continues]
+B --> C[Snapshot on re-entry]
+D[Explicit cancel] --> E[DB conditional terminal write]
+E --> F[Redis and DB checks stop holder]
+G[Expired lease] --> H[Failed interrupted message]
+H --> I[Explicit retry only]
+J[Image already submitted] --> K[Existing worker continues]
+K --> L[Kept image and owned detail recovery]

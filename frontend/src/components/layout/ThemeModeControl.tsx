@@ -8,7 +8,7 @@ interface ThemeModeControlProps {
 }
 
 const OPTIONS: Array<{ mode: ThemeMode; label: string; icon: typeof Sun }> = [
-  { mode: 'light', label: '浅色', icon: Sun },
+  { mode: 'light', label: '白板', icon: Sun },
   { mode: 'dark', label: '夜间', icon: Moon },
 ];
 

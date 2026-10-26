@@ -12,7 +12,7 @@ const config: LanguageModelConfig = {
   apiProtocol: 'openai-messages',
   bindings: {
     [primary]: {
-      provider: 'custom-primary', providerLabel: '主供应商', model: 'openai/gpt-5',
+      provider: 'custom-primary', providerLabel: '主供应商', model: 'openai/gpt-5', multimodal: true,
       apiKey: 'primary-key', baseUrl: 'https://primary.test/v1', apiProtocol: 'openai-messages',
     },
     [backup]: {
@@ -26,7 +26,7 @@ describe('language model multi-provider selection', () => {
   it('uses the configured provider-specific default', () => {
     expect(selectLanguageModel(config)).toBe(primary);
     expect(resolveLanguageModel(config)).toEqual({
-      selection: primary, provider: 'custom-primary', model: 'openai/gpt-5',
+      selection: primary, provider: 'custom-primary', model: 'openai/gpt-5', multimodal: true,
       apiKey: 'primary-key', baseUrl: 'https://primary.test/v1', apiProtocol: 'openai-messages',
     });
   });
@@ -34,7 +34,7 @@ describe('language model multi-provider selection', () => {
   it('resolves another provider binding and keeps the original model ID', () => {
     expect(canonicalLanguageModelId('anthropic/claude-sonnet')).toBe('anthropic/claude-sonnet');
     expect(resolveLanguageModel(config, backup)).toEqual({
-      selection: backup, provider: 'custom-backup', model: 'anthropic/claude-sonnet',
+      selection: backup, provider: 'custom-backup', model: 'anthropic/claude-sonnet', multimodal: false,
       apiKey: 'backup-key', baseUrl: 'https://backup.test/v1', apiProtocol: 'anthropic-messages',
     });
   });

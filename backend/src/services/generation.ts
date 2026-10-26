@@ -1,80 +1,32 @@
+import { publishGenerationState } from '../queue/generationEvents';
+import { validateGuidedMaskEditInput } from './guidedMaskEdit';
 import { v4 as uuidv4 } from 'uuid';
 import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
 import { HttpError } from '../utils/httpError';
-import { decryptApiKey, decryptProxyUrl } from '../utils/apiKeyCrypto';
-import {
-  AIProvider,
-  diagnosticsFromProviderError,
-  GenerateOptions,
-} from './aiProviders/types';
-import {
-  CustomOpenAICompatibleProvider,
-  getProvider,
-  isCustomProviderName,
-  isSupportedProvider,
-  normalizeCustomApiProtocol,
-  normalizeProviderName,
-  parseCustomModelCapabilities,
-  resolveProviderApiKey,
-} from './aiProviders';
-import {
-  getImageStorage,
-  getUploadDirectory,
-  storageDirectoryForRecord,
-  StoredImage,
-} from './imageStorage';
-import { recordGenerationFailure, recordGenerationSuccess } from './usageStats';
-import { withAiConcurrencyLimit } from './aiConcurrency';
-import { galleryTagLabel } from './galleryTags';
-import {
-  isTransientDatabaseError,
-  withDatabaseRetry,
-  withSerializedDatabaseWrite,
-} from '../utils/databaseRetry';
+import { isTransientDatabaseError, withDatabaseRetry } from '../utils/databaseRetry';
 import { localDayBounds, releaseGenerationSlot, reserveGenerationSlot } from './generationQuota';
+import { galleryTagLabel } from './galleryTags';
+import { getUploadDirectory, storageDirectoryForRecord } from './imageStorage';
+import { recordGenerationFailure } from './usageStats';
+import { imageUrlForAccess } from './imageAccess';
+import { generationProgressFromDiagnostics, resolveGenerationSeed, resolveImageProvider, resolveLogicalImageRoute, validateImageProviderMode, type GenerationTaskRequest, type ResolvedImageProvider } from './generationRunner';
+import * as generationQueue from '../queue/generationQueue';
+import { assertGenerationAvailable, enqueueGenerationJob, GENERATION_JOB_SCHEMA_VERSION } from '../queue/generationQueue';
+import { isLogicalProvider } from './logicalProvider';
+import { IMAGE_SCALES, validateLegacyImageOutputChoices, resolveUserImageModelPreset, ImageAspectRatio, aspectRatioError, customAspectRatioError, isCustomImageAspectRatio, isImageAspectRatio, loadImageModelPresets, resolveCustomImageModelPreset, resolveImageModelPreset } from './imageModelPresets';
 
-import { trackMaintenanceWork } from './maintenance';
-import { measuredImageSize } from './generationImageSize';
-
-const activeGenerations = new Map<string, Promise<void>>();
-const STALE_GENERATION_AGE_MS = 2 * 60 * 60 * 1000;
-
-export async function cleanupStaleGenerations(): Promise<number> {
-  const cutoff = new Date(Date.now() - STALE_GENERATION_AGE_MS);
-  const records = await prisma.generatedImage.findMany({
-    where: { status: { in: ['pending', 'running'] }, createdAt: { lt: cutoff } },
-    select: { id: true },
-  });
-  let count = 0;
-  for (const record of records) {
-    if (await failGeneration(record.id, 'Generation timed out and was cleared by the server')) count += 1;
-  }
-  if (count > 0) logger.warn(`Marked ${count} stale generation(s) as failed`);
-  return count;
-}
-
-export interface GenerateImageRequest extends GenerateOptions {
-  provider: string;
-  negPrompt: string;
-  style: string;
-  productCategory?: string;
-  width: number;
-  height: number;
-  quality: string;
-  /** Base64 data URI of the source image (img2img mode) */
-  sourceImage?: string;
-  /** PNG inpainting mask; transparent pixels are editable. */
-  mask?: string;
-  /** Transformation strength 0–1 (img2img only) */
-  strength?: number;
-  seed?: number;
-}
-
-function resolveGenerationSeed(seed?: number): number | undefined {
-  if (seed === undefined) return undefined;
-  if (Number.isInteger(seed) && seed >= 0 && seed <= 2_147_483_647) return seed;
-  throw new HttpError(400, 'seed 必须是 0–2147483647 的整数；未填写时不会发送。');
+export interface GenerateImageRequest extends Omit<GenerationTaskRequest, 'width' | 'height' | 'quality'> {
+  aspectRatio?: ImageAspectRatio;
+  customAspectRatio?: string;
+  width?: number;
+  height?: number;
+  quality?: string;
+  /**
+   * Optional client-supplied key. A repeated submission with the same key and
+   * user returns the original task instead of creating a duplicate.
+   */
+  idempotencyKey?: string;
 }
 
 export interface GenerateImageResponse {
@@ -83,286 +35,323 @@ export interface GenerateImageResponse {
   imageUrl: string;
   duration: number;
   pending: boolean;
+  execution?: 'server';
 }
 
-function configuredModels(value: string): string[] {
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return Array.isArray(parsed) && parsed.every(model => typeof model === 'string') ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-export async function failGeneration(id: string, error: string, diagnostics: object = {}): Promise<boolean> {
-  return withSerializedDatabaseWrite('Persist failed generation', () => prisma.$transaction(async tx => {
+/**
+ * Terminal failure compensation: marks a pending/running task failed, refunds the
+ * quota slot reserved on its creation date and records the provider failure.
+ * Idempotent; safe to call from the worker more than once.
+ */
+export async function failGeneration(
+  id: string, error: string, diagnostics: object = {},
+  guard: { onlyUnstarted?: boolean; expectedAttempts?: number; canFail?: () => Promise<boolean> } = {},
+): Promise<boolean> {
+  let agentTurnId: string | undefined;
+  const failed = await withDatabaseRetry('Compensate failed generation', () => prisma.$transaction(async tx => {
     const record = await tx.generatedImage.findUnique({
       where: { id },
-      select: { status: true, userId: true, createdAt: true, provider: true },
+      select: { status: true, userId: true, createdAt: true, provider: true, attempts: true, diagnostics: true, jobPayload: true, imageChatTurn: { select: { id: true } } },
     });
     if (!record || !['pending', 'running'].includes(record.status)) return false;
+    try { agentTurnId = JSON.parse(record.jobPayload || '{}').agentTurnId; } catch { /* legacy payload */ }
+    if (guard.canFail && !await guard.canFail()) return false;
     const changed = await tx.generatedImage.updateMany({
-      where: { id, status: { in: ['pending', 'running'] } },
-      data: { status: 'failed', error, diagnostics: JSON.stringify(diagnostics) },
+      where: {
+        id, status: guard.onlyUnstarted ? 'pending' : { in: ['pending', 'running'] },
+        attempts: guard.onlyUnstarted ? 0 : guard.expectedAttempts ?? record.attempts,
+      },
+      data: {
+        status: 'failed',
+        error,
+        diagnostics: JSON.stringify({ ...generationProgressFromDiagnostics(record.diagnostics), ...diagnostics }),
+        // A failed task never runs again; drop its source image instead of keeping it forever.
+        jobPayload: '{}',
+      },
     });
     if (!changed.count) return false;
+    if (record.imageChatTurn) await tx.imageChatTurn.updateMany({
+      where: { generationId: id, status: { in: ['pending', 'running'] } },
+      data: { status: 'failed', error, completedAt: new Date() },
+    });
     if (record.userId) await releaseGenerationSlot(tx, record.userId, record.createdAt);
     await recordGenerationFailure(tx, localDayBounds(record.createdAt).date, record.provider);
     return true;
   }));
+  if (failed) await publishGenerationState(id, 'failed', agentTurnId);
+  return failed;
 }
 
-export async function recoverInterruptedGenerations(): Promise<number> {
-  const records = await prisma.generatedImage.findMany({
-    where: { status: { in: ['pending', 'running'] } },
-    select: { id: true },
-  });
-  let count = 0;
-  for (const record of records) {
-    if (await failGeneration(record.id, 'Generation was interrupted while the server was restarting')) count += 1;
-  }
-  if (count > 0) logger.warn(`Marked ${count} interrupted generation(s) as failed`);
-  return count;
+function uniqueConstraint(error: unknown): { model: string; target: string[] } | null {
+  if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'P2002') return null;
+  const meta = 'meta' in error ? error.meta as { modelName?: string; target?: string | string[] } : undefined;
+  return { model: meta?.modelName || '', target: Array.isArray(meta?.target) ? meta.target : [meta?.target || ''] };
 }
 
-export async function waitForActiveGenerations(timeoutMs: number): Promise<boolean> {
-  const tasks = [...activeGenerations.values()];
-  if (tasks.length === 0) return true;
-
-  return new Promise(resolve => {
-    const timeout = setTimeout(() => resolve(false), timeoutMs);
-    Promise.allSettled(tasks).then(() => {
-      clearTimeout(timeout);
-      resolve(true);
-    });
-  });
+function isIdempotencyConflict(error: unknown): boolean {
+  const constraint = uniqueConstraint(error);
+  return Boolean(constraint && (!constraint.model || constraint.model === 'GeneratedImage')
+    && (constraint.target.includes('idempotencyKey') || constraint.target.includes('GeneratedImage_userId_idempotencyKey_key')));
 }
 
-/** 在后台执行真正的 AI 生成 + 存储，失败时更新 DB */
-async function runGeneration(
-  id: string,
-  request: GenerateImageRequest,
-  providerName: string,
-  provider: AIProvider,
-  apiKey: string,
-  baseUrl: string | null | undefined,
-  proxyUrl: string | null | undefined,
-  storageDir: string,
-  userId: string,
-) {
-  const today = localDayBounds().date;
-  const storage = getImageStorage(storageDir);
-  let stored: StoredImage | undefined;
-
-  try {
-    const result = await withAiConcurrencyLimit(async () => {
-      const claimed = await withDatabaseRetry('Mark generation running', () => (
-        prisma.generatedImage.updateMany({
-          where: { id, status: 'pending' },
-          data: { status: 'running' },
-        })
-      ));
-      if (!claimed.count) throw new Error('Generation is no longer pending');
-      return provider.generate(
-        { ...request, jobId: id },
-        { apiKey, baseUrl, proxyUrl },
-      );
-    });
-    const currentRecord = await prisma.generatedImage.findUnique({
-      where: { id },
-      select: { status: true },
-    });
-    if (!currentRecord || !['pending', 'running'].includes(currentRecord.status)) {
-      logger.warn(`Discarding late generation result [${providerName}] id=${id} status=${currentRecord?.status || 'missing'}`);
-      return;
-    }
-    stored = await storage.save(id, result, { width: request.width, height: request.height });
-    const imageSize = measuredImageSize(request, stored);
-
-    await withSerializedDatabaseWrite('Persist completed generation', () => (
-      prisma.$transaction(async tx => {
-        const changed = await tx.generatedImage.updateMany({
-          where: { id, status: 'running' },
-          data: {
-            status: 'completed',
-            imageUrl: stored!.imageUrl,
-            thumbnailUrl: stored!.thumbnailUrl,
-            duration: result.duration,
-            ...(imageSize ? { width: imageSize.actualWidth, height: imageSize.actualHeight } : {}),
-            diagnostics: JSON.stringify({ ...(result.diagnostics || {}), image_size: imageSize }),
-          },
-        });
-        if (!changed.count) throw new Error('Generation ended before its result could be saved');
-        await recordGenerationSuccess(tx, today, providerName, result.duration);
-      })
-    ), {
-      onRetry: ({ attempt, maxAttempts, delayMs }) => {
-        logger.warn(`Completion persistence was busy; retrying in ${delayMs}ms (${attempt}/${maxAttempts})`);
-      },
-    });
-
-    logger.info(`Generation completed [${providerName}] id=${id} duration=${result.duration}ms`);
-  } catch (error) {
-    if (stored) {
-      const removal = await storage.remove([stored.imageUrl, stored.thumbnailUrl]);
-      if (removal.failedPaths.length > 0) {
-        logger.warn(`Failed to clean up ${removal.failedPaths.length} generated file(s) for ${id}`);
-      }
-    }
-
-    const userMessage = error instanceof Error && error.message
-      ? error.message
-      : 'Generation failed';
-    const diagnostics = diagnosticsFromProviderError(error);
-
-    logger.error(`Generation failed [${providerName}] id=${id}`, error);
-
-    try {
-      await failGeneration(id, userMessage, diagnostics);
-    } catch (persistenceError) {
-      logger.error(`Failed to persist generation failure [${id}]`, persistenceError);
-    }
-  }
+function isQuotaConflict(error: unknown): boolean {
+  const constraint = uniqueConstraint(error);
+  if (!constraint) return false;
+  if (constraint.model && !['DailyGenerationQuota', 'UserDailyGenerationQuota'].includes(constraint.model)) return false;
+  return constraint.target.includes('DailyGenerationQuota_date_key')
+    || constraint.target.includes('UserDailyGenerationQuota_userId_date_key')
+    || (constraint.target.includes('date') && constraint.target.every(field => ['date', 'userId'].includes(field)));
 }
 
 function isRetryableQuotaTransactionError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
   const code = 'code' in error && typeof error.code === 'string' ? error.code : '';
-  if (code === 'P2002' || isTransientDatabaseError(error)) return true;
+  if (code === 'P2002') return isQuotaConflict(error);
+  if (isTransientDatabaseError(error)) return true;
   const message = error instanceof Error ? error.message.toLowerCase() : '';
   return message.includes('database is locked') || message.includes('transaction already closed');
 }
 
-async function createQueuedGeneration(
-  id: string,
-  request: GenerateImageRequest,
-  providerName: string,
-  ipAddress: string,
-  userId: string,
-  storageDir: string,
-): Promise<void> {
-  await withSerializedDatabaseWrite('Queue image generation', () => (
-    prisma.$transaction(async tx => {
-        const createdAt = new Date();
-        const { allowPublic } = await reserveGenerationSlot(tx, userId, createdAt);
+interface QueuedGenerationInput {
+  id: string;
+  request: GenerationTaskRequest;
+  providerName: string;
+  ipAddress: string;
+  userId: string;
+  storageDir: string;
+  idempotencyKey: string | null;
+  schemaVersion: number;
+  execution: 'server';
+}
 
-        await tx.generatedImage.create({
-          data: {
-            id,
-            createdAt,
-            prompt: request.prompt,
-            negPrompt: request.negPrompt,
-            provider: providerName,
-            model: request.model,
-            style: request.style || 'default',
-            tags: galleryTagLabel(request.productCategory, request.prompt),
-            width: request.width,
-            height: request.height,
-            quality: request.quality,
-            mode: request.sourceImage ? 'img2img' : 'txt2img',
-            sourceImageUrl: '',
-            status: 'pending',
-            ipAddress,
-            userId,
-            imageUrl: '',
-            isPublic: allowPublic,
-            storageDir,
-            accessToken: allowPublic ? '' : uuidv4(),
-          },
+async function createQueuedGeneration(input: QueuedGenerationInput): Promise<void> {
+  const { id, request, providerName, idempotencyKey } = input;
+  await withDatabaseRetry('Queue image generation', () => (
+    prisma.$transaction(async tx => {
+      const createdAt = new Date();
+      const { allowPublic } = await reserveGenerationSlot(tx, input.userId, createdAt);
+
+      await tx.generatedImage.create({
+        data: {
+          id,
+          createdAt,
+          prompt: request.prompt,
+          negPrompt: request.negPrompt,
+          provider: providerName,
+          model: request.model,
+          style: request.style || 'default',
+          tags: galleryTagLabel(request.productCategory, request.prompt),
+          width: request.width,
+          height: request.height,
+          quality: request.quality,
+          mode: request.sourceImage ? 'img2img' : 'txt2img',
+          sourceImageUrl: '',
+          status: 'pending',
+          ipAddress: input.ipAddress,
+          userId: input.userId,
+          imageUrl: '',
+          isPublic: allowPublic,
+          storageDir: storageDirectoryForRecord(input.storageDir),
+          accessToken: allowPublic ? '' : uuidv4(),
+          idempotencyKey,
+          schemaVersion: input.schemaVersion,
+          execution: input.execution,
+          jobPayload: JSON.stringify(request),
+        },
+      });
+      if (request.chatTurnId) {
+        const linked = await tx.imageChatTurn.updateMany({
+          where: { id: request.chatTurnId, session: { userId: input.userId }, generationId: null, status: 'pending' },
+          data: { generationId: id },
         });
+        if (!linked.count) throw new HttpError(409, '连续改图轮次已结束或已删除，请重新提交');
+      }
     })
   ), {
     maxAttempts: 6,
     initialDelayMs: 250,
-    isRetryable: error => !(error instanceof HttpError) && isRetryableQuotaTransactionError(error),
+    isRetryable: error => (
+      !(error instanceof HttpError)
+      && isRetryableQuotaTransactionError(error)
+    ),
     onRetry: ({ attempt, maxAttempts, delayMs }) => {
       logger.warn(`Generation queue database was busy; retrying in ${delayMs}ms (${attempt}/${maxAttempts})`);
     },
   });
 }
 
+const IDEMPOTENCY_KEY_MAX_LENGTH = 128;
+
+function normalizeIdempotencyKey(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > IDEMPOTENCY_KEY_MAX_LENGTH) {
+    throw new HttpError(400, `idempotencyKey must contain at most ${IDEMPOTENCY_KEY_MAX_LENGTH} characters`);
+  }
+  return trimmed;
+}
+
+interface GenerationStatusRecord {
+  id: string;
+  status: string;
+  imageUrl: string;
+  isPublic: boolean;
+  accessToken: string;
+  duration: number;
+  execution?: string;
+}
+
+async function findByIdempotencyKey(userId: string, idempotencyKey: string): Promise<GenerationStatusRecord | null> {
+  return prisma.generatedImage.findFirst({
+    where: { userId, idempotencyKey },
+    select: { id: true, status: true, imageUrl: true, isPublic: true, accessToken: true, duration: true, execution: true },
+  });
+}
+
+function idempotentResponse(record: GenerationStatusRecord): GenerateImageResponse {
+  const terminal = record.status === 'completed' || record.status === 'failed';
+  return {
+    id: record.id,
+    imageUrl: record.status === 'completed' ? imageUrlForAccess(record) : '',
+    duration: record.duration,
+    pending: !terminal,
+  };
+}
+
+/**
+ * Submits one image generation: validates the provider configuration, persists the
+ * durable task (quota reserved, payload stored) and enqueues it for the worker.
+ * Returns immediately with a pending task id; the caller polls /status/:id.
+ */
 export async function generateImage(
   request: GenerateImageRequest,
   ipAddress: string,
   userId: string,
+  options: { execution?: 'server' } = {},
 ): Promise<GenerateImageResponse> {
+  const execution = options.execution ?? 'server';
+  if (isLogicalProvider(request.provider)) throw new HttpError(400, '模型路由已移除，请重新选择供应商模型');
   // ─── 前置校验（同步，快速失败）──────────────────────────────────────────────
-  const seed = resolveGenerationSeed(request.seed);
-  const providerName = normalizeProviderName(request.provider);
-  if (!isSupportedProvider(providerName) && !isCustomProviderName(providerName)) {
-    throw new HttpError(400, 'Unsupported AI provider');
+  const { aspectRatio, customAspectRatio, logicalModel: _retiredLogicalModel, ...legacyRequest } = request;
+  if (aspectRatio !== undefined && customAspectRatio !== undefined) {
+    throw new HttpError(400, 'aspectRatio and customAspectRatio cannot be submitted together');
+  }
+  if (aspectRatio !== undefined && !isImageAspectRatio(aspectRatio)) {
+    throw new HttpError(400, aspectRatioError());
+  }
+  if (customAspectRatio !== undefined && !isCustomImageAspectRatio(customAspectRatio)) {
+    throw new HttpError(400, customAspectRatioError());
+  }
+  if (request.maskMode !== undefined && !['native', 'guided'].includes(request.maskMode)) throw new HttpError(400, '不支持的蒙版编辑方式');
+  if (request.maskMode && (!request.sourceImage || !request.mask)) throw new HttpError(400, '蒙版改图需要原图和蒙版');
+  if (request.maskMode === 'guided' && request.limitFileSize) throw new HttpError(400, '蒙版改图需要无损保留原图，请在生成后使用图片压缩');
+  if (request.resolution !== undefined && !IMAGE_SCALES.includes(request.resolution)) throw new HttpError(400, 'resolution must be 1k, 2k or 4k');
+  const ratioMode = aspectRatio !== undefined || customAspectRatio !== undefined || request.resolution !== undefined
+    || (request.width === undefined && request.height === undefined);
+  const mode = {
+    hasSourceImage: Boolean(request.sourceImage),
+    hasMask: Boolean(request.mask),
+    maskMode: request.maskMode,
+    hasStrength: request.strength !== undefined,
+  };
+  let effective: GenerationTaskRequest = {
+    ...legacyRequest,
+    width: request.width ?? 1024,
+    height: request.height ?? 1024,
+    quality: request.quality ?? 'standard',
+  };
+  const tuning: { value?: Partial<GenerationTaskRequest> } = {};
+  // Resolve model defaults and then apply the user's explicit output choices.
+  const tuneForRatio = async (route: ResolvedImageProvider) => {
+    const presets = await loadImageModelPresets(route.providerName);
+    const configured = presets[route.model];
+    const resolution = request.resolution ?? configured?.resolution;
+    const preset = resolveUserImageModelPreset(route.providerName, route.model, aspectRatio, customAspectRatio, presets, { resolution: request.resolution, quality: request.quality });
+    const next = {
+      ...preset,
+      ...(resolution ? { resolution } : {}),
+      ...(request.quality !== undefined || configured?.applyQuality ? { qualityOverride: true } : {}),
+      ...(request.quality !== undefined || configured?.qualities?.length ? { qualityPassthrough: true } : {}),
+      strength: mode.hasSourceImage && route.capabilities?.strength ? preset.strength : undefined,
+      seed: undefined,
+    };
+    validateImageProviderMode(route, { ...mode, hasStrength: next.strength !== undefined });
+    tuning.value = next;
+  };
+  const resolved: ResolvedImageProvider = await resolveImageProvider(request.provider, request.model, ratioMode ? undefined : mode, userId, execution);
+  if (ratioMode) {
+    if (!tuning.value) await tuneForRatio(resolved);
+    effective = { ...effective, ...tuning.value };
+  } else {
+    const presets = await loadImageModelPresets(resolved.providerName);
+    validateLegacyImageOutputChoices(resolved.providerName, resolved.model, presets, {
+      width: effective.width, height: effective.height, quality: request.quality,
+    });
+    const configured = presets[resolved.model];
+    if (configured) effective = { ...effective, quality: request.quality ?? configured.quality, ...(configured.applyQuality ? { qualityOverride: true } : {}), ...(configured.qualities?.length ? { qualityPassthrough: true } : {}) };
   }
 
-  const config = await withDatabaseRetry('Load image provider configuration', () => (
-    prisma.apiConfig.findUnique({ where: { provider: providerName } })
-  ));
-  if (!config?.isActive) throw new HttpError(400, `Provider ${providerName} is not configured or enabled`);
-
-  const models = configuredModels(config.models);
-  const configuredModel = models.find(model => model.toLowerCase() === request.model.toLowerCase());
-  if (!configuredModel) {
-    throw new HttpError(400, `Model ${request.model} is not enabled for ${providerName}`);
+  const idempotencyKey = normalizeIdempotencyKey(request.idempotencyKey);
+  if (idempotencyKey) {
+    const existing = await findByIdempotencyKey(userId, idempotencyKey);
+    if (existing) return idempotentResponse(existing);
   }
 
-  const provider = isCustomProviderName(providerName)
-    ? new CustomOpenAICompatibleProvider(
-      parseCustomModelCapabilities(config.capabilities),
-      normalizeCustomApiProtocol(config.apiProtocol),
-    )
-    : getProvider(providerName);
-  const capabilities = provider.getModelCapabilities(configuredModel);
-  if (!request.sourceImage && !capabilities?.textToImage) {
-    throw new HttpError(400, `Model ${configuredModel} does not support text-to-image generation`);
-  }
-  if (request.sourceImage && !capabilities?.imageToImage) {
-    throw new HttpError(400, `Model ${configuredModel} does not support image editing`);
-  }
-  if (request.strength !== undefined && !capabilities?.strength) {
-    throw new HttpError(400, `Model ${configuredModel} does not support strength`);
-  }
-  if (request.mask && config.apiProtocol !== 'openai-images') {
-    throw new HttpError(400, 'Precise mask editing requires an OpenAI Images provider');
-  }
+  if (request.maskMode === 'guided') await validateGuidedMaskEditInput(request.sourceImage, request.mask);
 
-  const apiKey = resolveProviderApiKey(providerName, decryptApiKey(config.apiKey, providerName));
-  if (!apiKey) throw new HttpError(400, `Provider ${providerName} has no API key`);
-  const proxyUrl = decryptProxyUrl(config.proxyUrl || '', providerName) || null;
-  if (providerName === 'gemini' && !proxyUrl) {
-    throw new HttpError(400, 'Gemini requires an HTTP proxy configuration');
-  }
+  // A disconnected Redis or absent worker must not consume daily quota.
+  await assertGenerationAvailable();
 
-  // ─── 创建 pending 记录，立即返回 id ─────────────────────────────────────────
+  // ─── 持久化任务记录 + 预占配额，然后入队 ─────────────────────────────────────
   const id = uuidv4();
   const storageDir = getUploadDirectory();
-  await createQueuedGeneration(
-    id,
-    request,
-    providerName,
-    ipAddress,
-    userId,
-    storageDirectoryForRecord(storageDir),
-  );
+  const taskRequest: GenerationTaskRequest = {
+    ...effective,
+    provider: resolved.providerName,
+    model: resolved.model,
+    seed: resolveGenerationSeed(effective.seed),
+  };
 
-  // ─── 后台异步执行（不阻塞 HTTP 响应）────────────────────────────────────────
-  // 不 await，让请求立即返回 pending id，前端通过 /status/:id 轮询。
-  // 加 .catch 兜底，避免后台 promise rejection 被静默吞掉。
-  logger.info(`Generation queued [${providerName}] id=${id} mode=${request.sourceImage ? 'img2img' : 'txt2img'}`);
-  const task = trackMaintenanceWork(() => runGeneration(
-    id,
-    { ...request, provider: providerName, model: configuredModel, seed },
-    providerName,
-    provider,
-    apiKey,
-    config.baseUrl,
-    proxyUrl,
-    storageDir,
-    userId,
-  ));
-  activeGenerations.set(id, task);
-  void task.then(
-    () => undefined,
-    error => logger.error(`Unhandled generation error [${providerName}] id=${id}`, error),
-  ).finally(() => activeGenerations.delete(id));
+  try {
+    await createQueuedGeneration({
+      id,
+      request: taskRequest,
+      providerName: resolved.providerName,
+      ipAddress,
+      userId,
+      storageDir,
+      idempotencyKey,
+      schemaVersion: GENERATION_JOB_SCHEMA_VERSION,
+      execution: 'server',
+    });
+  } catch (error) {
+    if (idempotencyKey && isIdempotencyConflict(error)) {
+      const existing = await findByIdempotencyKey(userId, idempotencyKey);
+      if (existing) return idempotentResponse(existing);
+    }
+    throw error;
+  }
 
+  try {
+    // A logical route with another binding gets one extra attempt for channel failover.
+    if (taskRequest.logicalModel && (resolved.fallbackRoutes ?? 0) > 0) {
+      await enqueueGenerationJob(id, GENERATION_JOB_SCHEMA_VERSION, generationQueue.GENERATION_JOB_ATTEMPTS + 1);
+    } else {
+      await enqueueGenerationJob(id, GENERATION_JOB_SCHEMA_VERSION);
+    }
+  } catch (error) {
+    logger.error(`Unable to enqueue generation [${resolved.providerName}] id=${id}`, error);
+    try {
+      // An add timeout can mean Redis committed the command but lost its reply.
+      // Do not race a worker that has already claimed this accepted job.
+      await failGeneration(id, 'Generation queue is unavailable; the task was not accepted', {}, { onlyUnstarted: true });
+    } catch (persistenceError) {
+      logger.error(`Failed to release the unaccepted generation [${id}]`, persistenceError);
+    }
+    throw new HttpError(503, 'Generation queue is temporarily unavailable; please retry');
+  }
+
+  logger.info(`Generation queued [${resolved.providerName}] id=${id} mode=${request.sourceImage ? 'img2img' : 'txt2img'}`);
   return { id, imageUrl: '', duration: 0, pending: true };
 }

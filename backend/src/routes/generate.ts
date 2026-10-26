@@ -11,7 +11,9 @@ import {
   supportedProviderNames,
 } from '../services/aiProviders';
 import { generateImage, GenerateImageRequest } from '../services/generation';
-import { imageUrlForAccess } from '../services/imageAccess';
+import { generationProgressFromDiagnostics } from '../services/generationRunner';
+import { expectedGenerationMs } from '../services/generationEstimates';
+import { imageUrlForAccess, thumbnailUrlForAccess } from '../services/imageAccess';
 import {
   requireAnyUserPermission,
   userAuthMiddleware,
@@ -19,31 +21,43 @@ import {
 } from '../middleware/auth';
 import { withDatabaseRetry } from '../utils/databaseRetry';
 import { setImagesKept } from '../services/imageLifecycle';
-import { verifiedImageSize } from '../services/generationImageSize';
+import { aspectRatioError, customAspectRatioError, isCustomImageAspectRatio, isImageAspectRatio } from '../services/imageModelPresets';
 
 export const generateRouter = Router();
 
 // 注意：/api/generate 的 JSON body 上限(20MB)在 app.ts 里单独挂载，
 // 以容纳图生图的 base64 图片；其余路由仍受全局 64kb 限制。
 
-const ALLOWED_SIZES = new Set(['256x256', '512x512', '1024x1024', '2048x2048', '1792x1024', '1024x1792', '4096x4096']);
+const ALLOWED_SIZES = new Set(['256x256', '512x512', '1024x1024', '1024x1280', '768x1024', '1024x1536', '1024x1792', '1024x768', '1536x1024', '1792x1024', '2048x2048', '4096x4096']);
 const isConfiguredProviderIdentifier = (value: string) => isSupportedProvider(value) || isCustomProviderName(value);
 
-function publicGenerationDiagnostics(value: string | undefined) {
-  if (!value) return { errorType: null, statusCode: null, retryable: false };
+function publicGenerationDiagnostics(value: string | undefined, attempts = 0) {
+  const empty = {
+    errorType: null,
+    statusCode: null,
+    retryable: false,
+    phase: null as 'request' | 'generate' | 'download' | null,
+    attempt: attempts > 0 ? attempts : null,
+    timings: null as Record<string, number> | null,
+    phaseStartedAt: null as number | null,
+  };
+  if (!value) return empty;
   try {
     const parsed: unknown = JSON.parse(value);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { errorType: null, statusCode: null, retryable: false };
-    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return empty;
     const diagnostics = parsed as Record<string, unknown>;
+    const progress = generationProgressFromDiagnostics(value);
     return {
       errorType: typeof diagnostics.error_type === 'string' ? diagnostics.error_type : null,
       statusCode: typeof diagnostics.status_code === 'number' ? diagnostics.status_code : null,
       retryable: diagnostics.retryable === true,
+      phase: progress.phase ?? null,
+      attempt: progress.attempt ?? empty.attempt,
+      timings: progress.timings ?? null,
+      phaseStartedAt: progress.phaseStartedAt ?? null,
     };
   } catch {
-    return { errorType: null, statusCode: null, retryable: false };
+    return empty;
   }
 }
 
@@ -63,15 +77,25 @@ generateRouter.post(
     .isString().withMessage('provider must be a string')
     .customSanitizer(value => normalizeProviderName(String(value)))
     .custom(isConfiguredProviderIdentifier)
-    .withMessage(`provider must be one of: ${supportedProviderNames.join(', ')} or a configured custom provider`),
+    .withMessage(`provider must be one of: ${supportedProviderNames.join(', ')}, logical or a configured custom provider`),
   body('model')
     .isString().withMessage('model must be a string')
     .trim()
     .isLength({ min: 1, max: 128 }).withMessage('model must contain 1 to 128 characters'),
+  body('limitFileSize').optional().custom(value => typeof value === 'boolean').withMessage('limitFileSize must be a boolean'),
   body('style').optional().isString().trim().isLength({ max: 80 }).withMessage('style is too long'),
   body('productCategory').optional().isString().trim().isLength({ max: 80 }).withMessage('productCategory is too long'),
-  body('width').optional().isInt().withMessage('width must be an integer').toInt(),
-  body('height').optional().isInt().withMessage('height must be an integer').toInt(),
+  body('aspectRatio').optional().custom(isImageAspectRatio).withMessage(aspectRatioError()),
+  body('customAspectRatio').optional().custom(isCustomImageAspectRatio).withMessage(customAspectRatioError()),
+  body().custom((_value, { req }) => {
+    if (req.body.aspectRatio !== undefined && req.body.customAspectRatio !== undefined) {
+      throw new Error('aspectRatio and customAspectRatio cannot be submitted together');
+    }
+    return true;
+  }),
+  body('width').if((_value, { req }) => req.body.aspectRatio === undefined && req.body.customAspectRatio === undefined).optional().isInt().withMessage('width must be an integer').toInt(),
+  body('height').if((_value, { req }) => req.body.aspectRatio === undefined && req.body.customAspectRatio === undefined).optional().isInt().withMessage('height must be an integer').toInt(),
+  body('resolution').optional().isIn(['1k', '2k', '4k']).withMessage('resolution must be 1k, 2k or 4k'),
   body('quality').optional().isIn(['low', 'medium', 'high', 'standard', 'hd']).withMessage('quality must be low, medium, high, standard or hd'),
   body('sourceImage')
     .optional()
@@ -90,6 +114,7 @@ generateRouter.post(
       }
       return true;
     }),
+  body('maskMode').optional().isIn(['native', 'guided']).withMessage('Invalid mask edit mode'),
   body('mask')
     .optional()
     .isString().withMessage('mask must be a string')
@@ -104,12 +129,20 @@ generateRouter.post(
     return true;
   }),
   body('strength')
+    .if((_value, { req }) => req.body.aspectRatio === undefined && req.body.customAspectRatio === undefined)
     .optional()
     .isFloat({ min: 0.01, max: 1 }).withMessage('strength must be between 0.01 and 1').toFloat(),
   body('seed')
+    .if((_value, { req }) => req.body.aspectRatio === undefined && req.body.customAspectRatio === undefined)
     .optional()
     .isInt({ min: 0, max: 2_147_483_647 }).withMessage('seed must be an integer from 0 to 2147483647').toInt(),
+  body('idempotencyKey')
+    .optional()
+    .isString().withMessage('idempotencyKey must be a string')
+    .trim()
+    .isLength({ max: 128 }).withMessage('idempotencyKey must contain at most 128 characters'),
   body().custom((_value, { req }) => {
+    if (req.body.aspectRatio !== undefined || req.body.customAspectRatio !== undefined) return true;
     const width = req.body.width ?? 1024;
     const height = req.body.height ?? 1024;
     return ALLOWED_SIZES.has(`${width}x${height}`);
@@ -123,18 +156,42 @@ generateRouter.post(
       negPrompt:   req.body.negPrompt || '',
       provider:    req.body.provider,
       model:       req.body.model,
+      aspectRatio: req.body.aspectRatio,
+      customAspectRatio: req.body.customAspectRatio,
       style:       typeof req.body.style === 'string' && req.body.style.trim() ? req.body.style.trim() : 'default',
       productCategory: req.body.productCategory,
       width:       req.body.width  ?? 1024,
       height:      req.body.height ?? 1024,
-      quality:     req.body.quality || 'standard',
+      quality:     req.body.quality,
+      resolution:  req.body.resolution,
+      limitFileSize: req.body.limitFileSize,
       sourceImage: req.body.sourceImage,
       mask:        req.body.mask,
+      maskMode:    req.body.maskMode,
       strength:    req.body.strength,
       seed:        req.body.seed,
+      idempotencyKey: typeof req.body.idempotencyKey === 'string' && req.body.idempotencyKey.trim()
+        ? req.body.idempotencyKey.trim()
+        : req.get('Idempotency-Key') || undefined,
     };
     const result = await generateImage(request, req.ip || '', req.userId!);
     res.json(result);
+  }),
+);
+
+generateRouter.get(
+  '/by-idempotency/:key',
+  param('key').isString().trim().isLength({ min: 1, max: 128 }),
+  handleValidationErrors, userAuthMiddleware,
+  requireAnyUserPermission('canUseWorkspace', 'canUseProductSuite'),
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const image = await withDatabaseRetry('Find accepted generation', () => prisma.generatedImage.findUnique({
+      where: { userId_idempotencyKey: { userId: req.userId!, idempotencyKey: req.params.key } },
+      select: { id: true },
+    }));
+    if (!image) { res.status(404).json({ error: '尚未找到该提交记录' }); return; }
+    res.json(image);
   }),
 );
 
@@ -151,15 +208,19 @@ generateRouter.get(
         select: {
           id: true,
           status: true,
-          lifecycle: true,
           imageUrl: true,
           error: true,
           diagnostics: true,
-          width: true,
-          height: true,
+          attempts: true,
           duration: true,
+          execution: true,
           isPublic: true,
           accessToken: true,
+          thumbnailUrl: true,
+          provider: true,
+          model: true,
+          width: true,
+          height: true,
         },
       })
     ));
@@ -167,21 +228,35 @@ generateRouter.get(
       res.status(404).json({ error: 'Not found' });
       return;
     }
-    if (image.lifecycle === 'discarded' || (image.status === 'completed' && !image.imageUrl)) {
-      res.status(410).json({
-        error: '该图片已清理或文件不可用；生成历史仍保留，系统不会自动重新生成。',
-        code: image.lifecycle === 'discarded' ? 'IMAGE_DISCARDED' : 'IMAGE_UNAVAILABLE',
-        generationStatus: image.status,
-      });
-      return;
-    }
-    const { isPublic, accessToken, diagnostics, width, height, ...status } = image;
+    const { isPublic, accessToken, diagnostics, attempts, thumbnailUrl: _thumbnail, provider, model, width, height, ...status } = image;
+    const expectedMs = status.status === 'pending' || status.status === 'running'
+      ? expectedGenerationMs({ provider, model, width, height, execution: status.execution })
+      : undefined;
     res.json({
       ...status,
-      ...publicGenerationDiagnostics(diagnostics),
-      imageSize: verifiedImageSize(image),
+      ...publicGenerationDiagnostics(diagnostics, attempts),
       imageUrl: imageUrlForAccess(image),
+      // A small preview the page can show at once while the full-size original loads.
+      thumbnailUrl: thumbnailUrlForAccess(image),
+      ...(expectedMs !== undefined ? { expectedMs } : {}),
     });
+  }),
+);
+
+generateRouter.post(
+  '/:id/viewed',
+  param('id').isUUID().withMessage('id must be a UUID'),
+  body('firstViewMs').isInt({ min: 0, max: 3_600_000 }).withMessage('firstViewMs must be 0 to 3600000').toInt(),
+  handleValidationErrors,
+  userAuthMiddleware,
+  requireAnyUserPermission('canUseWorkspace', 'canUseProductSuite'),
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    // Only the first report counts, so later re-renders or other tabs cannot skew the comparison.
+    await prisma.generatedImage.updateMany({
+      where: { id: req.params.id, userId: req.userId!, firstViewMs: null },
+      data: { firstViewMs: req.body.firstViewMs as number },
+    });
+    res.json({ success: true });
   }),
 );
 

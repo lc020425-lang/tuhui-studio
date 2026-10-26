@@ -1,0 +1,304 @@
+import { useChatAttachments } from '../hooks/useChatAttachments';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { FolderOpen, MessageSquare, PencilLine, PanelLeft, PanelRightClose, Plus, Settings2, Trash2, X } from 'lucide-react';
+import { ImageLightbox } from '../components/common/ImageLightbox';
+import { PageToolbar } from '../components/layout/PageToolbar';
+import { AgentComposer } from '../components/agent/AgentComposer';
+import { AgentModelSettings } from '../components/agent/AgentModelSettings';
+import { AgentMessageList, AGENT_EXAMPLES } from '../components/agent/AgentMessageList';
+import { AgentFileSpace } from '../components/agent/AgentFileSpace';
+import { ModuleDrawer } from '../components/common/ModuleDrawer';
+import { agentFileLinks } from '../services/agentResources';
+import { useAgentStore } from '../store/agentStore';
+
+/**
+ * 「AI 助手」页：居中对话、按需展开的会话抽屉和右侧文件空间。
+ *
+ * 所有状态在 `useAgentStore`，本组件只做布局与交互编排。
+ * 会话选择放在 URL（`?session=`），刷新页面能回到同一条会话。
+ */
+export function AgentPage() {
+  const { queue: attachments } = useChatAttachments();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeSessionId = searchParams.get('session');
+
+  const sessions = useAgentStore(state => state.sessions);
+  const sessionsLoaded = useAgentStore(state => state.sessionsLoaded);
+  const session = useAgentStore(state => state.session);
+  const messages = useAgentStore(state => state.messages);
+  const detailLoading = useAgentStore(state => state.detailLoading);
+  const models = useAgentStore(state => state.models);
+  const modelsLoaded = useAgentStore(state => state.modelsLoaded);
+  const modelsError = useAgentStore(state => state.modelsError);
+  const selectedModel = useAgentStore(state => state.selectedModel);
+  const defaultModel = useAgentStore(state => state.defaultModel);
+  const defaultImageModel = useAgentStore(state => state.defaultImageModel);
+  const imageModels = useAgentStore(state => state.imageModels);
+  const selectedImageModel = useAgentStore(state => state.selectedImageModel);
+  const imageModelsError = useAgentStore(state => state.imageModelsError);
+  const selectImageModel = useAgentStore(state => state.selectImageModel);
+  const streamingMessageId = useAgentStore(state => state.streamingMessageId);
+  const error = useAgentStore(state => state.error);
+
+  const loadModels = useAgentStore(state => state.loadModels);
+  const loadSessions = useAgentStore(state => state.loadSessions);
+  const openSession = useAgentStore(state => state.openSession);
+  const renameSession = useAgentStore(state => state.renameSession);
+  const removeSession = useAgentStore(state => state.removeSession);
+  const selectModel = useAgentStore(state => state.selectModel);
+  const send = useAgentStore(state => state.send);
+  const stop = useAgentStore(state => state.stop);
+  const observeSession = useAgentStore(state => state.observeSession);
+  const detach = useAgentStore(state => state.detach);
+  const clearError = useAgentStore(state => state.clearError);
+
+  const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
+  const modelSettingsButtonRef = useRef<HTMLButtonElement>(null);
+  const [text, setText] = useState('');
+  const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [titleDraft, setTitleDraft] = useState<string | null>(null);
+  const [filesOpen, setFilesOpen] = useState(false);
+  const [resourceMessageId, setResourceMessageId] = useState<string | null>(null);
+  const [narrow, setNarrow] = useState(() => !window.matchMedia?.('(min-width: 1024px)').matches);
+  const filesOpenedForSession = useRef<string | null>(null);
+  const resourceCount = useMemo(() => messages.reduce((sum, message) => sum + message.images.length + agentFileLinks(message).length + (message.attachments?.length || 0), 0), [messages]);
+  const emptyConversation = messages.length === 0 && !detailLoading;
+
+  useEffect(() => {
+    const query = window.matchMedia?.('(min-width: 1024px)');
+    if (!query) return;
+    const update = () => setNarrow(!query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  useEffect(() => {
+    setFilesOpen(false);
+    setModelSettingsOpen(false);
+    setPreviewUrl(null);
+    setResourceMessageId(null);
+    setTitleDraft(null);
+    filesOpenedForSession.current = null;
+  }, [activeSessionId]);
+  useEffect(() => {
+    if (!narrow && session?.id === activeSessionId && resourceCount > 0 && filesOpenedForSession.current !== activeSessionId) {
+      filesOpenedForSession.current = activeSessionId;
+      setFilesOpen(true);
+    }
+  }, [activeSessionId, session?.id, narrow, resourceCount]);
+  useEffect(() => {
+    if (filesOpen && resourceMessageId) document.getElementById('agent-resource-' + resourceMessageId)?.scrollIntoView?.({ block: 'nearest' });
+  }, [filesOpen, resourceMessageId]);
+  const revealFiles = (messageId?: string) => {
+    setSessionsOpen(false);
+    setResourceMessageId(messageId || null);
+    setFilesOpen(true);
+  };
+
+  useEffect(() => { void loadModels(); }, [loadModels]);
+  useEffect(() => { void loadSessions(); }, [loadSessions]);
+
+  // URL 是会话选择的唯一真相，刷新/前进后退都能复原。
+  useEffect(() => {
+    void openSession(activeSessionId);
+  }, [activeSessionId, openSession]);
+
+  useEffect(() => observeSession(activeSessionId), [activeSessionId, observeSession]);
+  useEffect(() => () => detach(), [detach]);
+
+  const openSessionAndClose = useCallback((id: string) => {
+    if (id !== activeSessionId) { attachments.clear(); setText(''); setSearchParams({ session: id }); }
+    setSessionsOpen(false);
+  }, [activeSessionId, setSearchParams, attachments]);
+
+  const startNewSession = useCallback(() => {
+    attachments.clear();
+    setSearchParams({});
+    setModelSettingsOpen(false);
+    setSessionsOpen(false);
+    setFilesOpen(false);
+    setResourceMessageId(null);
+    setPreviewUrl(null);
+    setText('');
+  }, [setSearchParams, attachments]);
+
+  const handleSend = useCallback(() => {
+    const content = text.trim();
+    if ((!content && !attachments.ready.length) || attachments.blocked || streamingMessageId) return;
+    const files = attachments.ready;
+    void send(content, id => setSearchParams({ session: id }, { replace: true }), files, () => {
+      setText(current => current.trim() === content ? '' : current);
+      attachments.consume(files.map(file => file.id));
+    }).then(() => {
+      // send() 可能在内部新建了会话；从 store 读当前值，不要用闭包里过期的 activeSessionId。
+      const current = useAgentStore.getState().activeSessionId;
+      if (current) setSearchParams(previous => (
+        previous.get('session') === current ? previous : { session: current }
+      ), { replace: true });
+    });
+  }, [send, setSearchParams, streamingMessageId, text, attachments]);
+
+  const handleRemove = useCallback(async (id: string, title: string) => {
+    if (!window.confirm(`删除会话「${title || '未命名对话'}」？已生成的图片仍保留在图库中。`)) return;
+    await removeSession(id);
+    if (id === activeSessionId) setSearchParams({}, { replace: true });
+  }, [activeSessionId, removeSession, setSearchParams]);
+
+  const saveTitle = useCallback(async () => {
+    if (titleDraft === null) return;
+    const next = titleDraft;
+    setTitleDraft(null);
+    await renameSession(next);
+  }, [renameSession, titleDraft]);
+
+  const modelsMissing = modelsLoaded && models.length === 0;
+  const streaming = Boolean(streamingMessageId);
+
+  const sessionList = (
+    <div className="agent-sessions-inner">
+      <div className="agent-sessions-header">
+        <span className="section-title">最近对话</span>
+        {sessionsLoaded && sessions.length > 0 && <span className="tabular text-[11px] text-[var(--fg-subtle)]">{sessions.length}</span>}
+      </div>
+      <div className="agent-sessions-list">
+        {!sessionsLoaded && (
+          <div className="flex justify-center py-6"><span className="spinner" role="status" aria-label="加载对话列表" /></div>
+        )}
+        {sessionsLoaded && sessions.length === 0 && (
+          <p className="px-2.5 py-3 text-xs leading-5 text-[var(--fg-subtle)]">还没有对话，说句话就会出现在这里。</p>
+        )}
+        {sessions.map(item => {
+          const active = item.id === activeSessionId;
+          return (
+            <div key={item.id} className={'agent-session' + (active ? ' active' : '')}>
+              <button type="button" onClick={() => openSessionAndClose(item.id)} className="agent-session-open" aria-current={active ? 'page' : undefined}>
+                <span className="agent-session-title">{item.title || '未命名对话'}</span>
+                <span className="agent-session-preview">{item.lastMessagePreview || `${item.messageCount} 条消息`}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleRemove(item.id, item.title)}
+                className="icon-btn icon-btn-sm icon-btn-danger agent-session-delete"
+                aria-label={`删除会话 ${item.title || '未命名对话'}`}
+              >
+                <Trash2 size={13} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className={'agent-page' + (filesOpen && !narrow ? ' has-files' : '')}>
+      <PageToolbar>
+        <div className="agent-toolbar">
+          <button type="button" className="btn-quiet btn-sm agent-history-trigger" onClick={() => { setSessionsOpen(true); if (narrow) setFilesOpen(false); }} aria-label="我的对话" aria-expanded={sessionsOpen} aria-controls="agent-conversations" title="我的对话"><PanelLeft size={17} /><span>我的对话</span></button>
+          <div className="agent-toolbar-title">
+            {session && titleDraft !== null ? (
+              <input
+                autoFocus
+                className="input-field h-8 min-h-0 py-0 text-sm font-semibold"
+                value={titleDraft}
+                maxLength={80}
+                aria-label="对话名称"
+                onChange={event => setTitleDraft(event.target.value)}
+                onBlur={() => void saveTitle()}
+                onKeyDown={event => {
+                  if (event.key === 'Enter') { event.preventDefault(); void saveTitle(); }
+                  if (event.key === 'Escape') setTitleDraft(null);
+                }}
+              />
+            ) : (
+              <>
+                <span className="agent-toolbar-name" title={session?.title || '新对话'}>{session?.title || '新对话'}</span>
+                {session && (
+                  <button type="button" className="icon-btn icon-btn-sm" onClick={() => setTitleDraft(session.title)} aria-label="重命名对话" title="重命名">
+                    <PencilLine size={14} />
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+          <button type="button" className="icon-btn" onClick={startNewSession} aria-label="新对话" title="新对话">
+            <Plus size={17} />
+          </button>
+          <button type="button" className={'btn-quiet btn-sm agent-files-trigger' + (filesOpen ? ' is-active' : '')} onClick={() => filesOpen ? setFilesOpen(false) : revealFiles()} aria-label="文件空间" aria-expanded={filesOpen} aria-controls="agent-files" title="文件空间"><FolderOpen size={17} /><span>文件空间</span>{resourceCount > 0 && <span className="badge tabular">{resourceCount}</span>}</button>
+          <button ref={modelSettingsButtonRef} type="button" className={'icon-btn agent-settings-trigger' + (modelSettingsOpen ? ' is-active' : '')} onClick={() => { setModelSettingsOpen(open => !open); setSessionsOpen(false); if (narrow) setFilesOpen(false); }} aria-label="模型设置" title="模型设置" aria-expanded={modelSettingsOpen} aria-haspopup="dialog" aria-controls="agent-model-settings"><Settings2 size={18} /></button>
+        </div>
+      </PageToolbar>
+      <AgentModelSettings
+        open={modelSettingsOpen}
+        anchorRef={modelSettingsButtonRef}
+        onClose={() => setModelSettingsOpen(false)}
+        models={models}
+        model={selectedModel}
+        defaultModel={defaultModel}
+        imageModels={imageModels}
+        imageModel={selectedImageModel}
+        defaultImageModel={defaultImageModel}
+        loading={!modelsLoaded}
+        streaming={streaming}
+        modelsError={modelsError}
+        imageModelsError={imageModelsError}
+        onModelChange={value => void selectModel(value)}
+        onImageModelChange={selectImageModel}
+        onReloadModels={() => void loadModels()}
+      />
+
+      <ModuleDrawer open={sessionsOpen} onClose={() => setSessionsOpen(false)} title="我的对话" id="agent-conversations" actions={<button type="button" className="icon-btn" onClick={startNewSession} aria-label="新对话"><Plus size={17} /></button>}>
+        {sessionList}
+      </ModuleDrawer>
+
+      <section className={'agent-chat' + (emptyConversation ? ' is-empty' : '')} aria-label="AI 对话">
+        {error && (
+          <div className="agent-error">
+            <p role="alert" className="min-w-0 flex-1 break-words">{error}</p>
+            <button type="button" className="icon-btn icon-btn-sm" onClick={clearError} aria-label="关闭错误提示">
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
+        <div className="agent-messages">
+          <AgentMessageList
+            messages={messages}
+            loading={detailLoading}
+            modelsMissing={modelsMissing}
+            onOpenFiles={revealFiles}
+          />
+        </div>
+
+        <footer className="agent-dock">
+          {modelsError && modelsMissing && (
+            <p className="composer-hint mb-2 mt-0">{modelsError}</p>
+          )}
+          <AgentComposer
+            attachments={attachments}
+            text={text}
+            onTextChange={setText}
+            modelsLoading={!modelsLoaded}
+            streaming={streaming}
+            disabled={!modelsLoaded || modelsMissing}
+            onSend={handleSend}
+            onStop={() => void stop()}
+          />
+        </footer>
+        {emptyConversation && !modelsMissing && <div className="agent-examples" aria-label="示例问题">{AGENT_EXAMPLES.map((example, index) => <button key={example} type="button" className="agent-example" onClick={() => setText(example)}><MessageSquare size={14} /><span>{['白底产品图', '场景种草图', '优化提示词'][index]}</span></button>)}</div>}
+      </section>
+
+      {filesOpen && !narrow && <aside id="agent-files" className="agent-files" aria-label="文件空间" onKeyDown={event => { if (event.key === 'Escape' && !previewUrl) setFilesOpen(false); }}>
+        <header className="agent-files-header"><FolderOpen size={18} /><h2>文件空间</h2><span className="badge tabular">{resourceCount}</span><button type="button" className="icon-btn" onClick={() => setFilesOpen(false)} aria-label="收起文件空间" title="收起文件空间"><PanelRightClose size={18} /></button></header>
+        <AgentFileSpace messages={messages} onPreview={setPreviewUrl} />
+      </aside>}
+      <ModuleDrawer open={filesOpen && narrow} onClose={() => setFilesOpen(false)} title="文件空间" id="agent-files" side="right" suspended={Boolean(previewUrl)}>
+        <AgentFileSpace messages={messages} onPreview={setPreviewUrl} />
+      </ModuleDrawer>
+
+      <ImageLightbox src={previewUrl} alt="大图预览" label="查看大图" downloadName="ai-assistant-image.png" onClose={() => setPreviewUrl(null)} />
+    </div>
+  );
+}

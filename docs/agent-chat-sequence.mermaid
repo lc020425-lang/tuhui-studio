@@ -1,0 +1,16 @@
+sequenceDiagram
+participant UI
+participant API
+participant DB
+participant Model
+participant Worker
+UI->>API: POST messages + requestId
+API->>DB: transaction lock + message pair
+API->>Model: stream with cancellation signal
+Model-->>UI: text delta through API
+API->>DB: idempotent image task
+API-->>UI: done (text finished)
+Worker->>DB: image completed and kept
+Worker-->>API: Redis notice
+API->>DB: owned batched snapshot
+API-->>UI: session update

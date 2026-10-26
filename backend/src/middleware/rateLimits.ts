@@ -44,3 +44,28 @@ export const videoImageUploadRateLimit = rateLimit({
   limit: 60,
   message: { error: 'Image upload rate limit exceeded; try again later' },
 });
+
+/**
+ * 作图 Agent 对话限流（IP 维度，60 次/小时，站点配置 agent_chat_rate_limit 可覆盖）。
+ *
+ * 刻意不复用 `generateRateLimit`：那一份是「出图次数」的预算，一轮对话可能完全不出图，
+ * 混用会让纯聊天的用户几轮就被挡住。真正的出图预算仍由 `reserveGenerationSlot` 控制。
+ * 不自定义 keyGenerator：express-rate-limit@7 对自定义键会做 IPv6 校验并报错。
+ */
+export const agentChatRateLimit = rateLimit({
+  ...commonOptions,
+  windowMs: 60 * 60 * 1000,
+  max: async () => {
+    const val = await getSiteConfigValue('agent_chat_rate_limit');
+    const parsed = val ? Number.parseInt(val, 10) : Number.NaN;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 60;
+  },
+  message: { error: '对话太频繁了，请稍后再试' },
+});
+
+export const feedbackRateLimit = rateLimit({
+  ...commonOptions,
+  windowMs: 60 * 60 * 1000,
+  limit: 8,
+  message: { error: '反馈太频繁，请稍后再试' },
+});

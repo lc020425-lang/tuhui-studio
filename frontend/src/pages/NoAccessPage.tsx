@@ -2,7 +2,7 @@ import { ShieldX } from 'lucide-react';
 
 export function NoAccessPage() {
   return (
-    <div className="flex min-h-screen items-center justify-center px-6 text-center">
+    <div className="flex min-h-[100dvh] items-center justify-center px-6 text-center">
       <div>
         <ShieldX size={34} className="mx-auto" style={{ color: 'var(--theme-primary-soft)' }} />
         <h1 className="mt-4 text-lg font-semibold" style={{ color: 'var(--theme-text)' }}>当前账户暂无可用功能</h1>

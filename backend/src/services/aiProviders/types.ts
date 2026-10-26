@@ -1,4 +1,7 @@
 export interface GenerateOptions {
+  resolution?: '1k' | '2k' | '4k';
+  qualityOverride?: boolean;
+  qualityPassthrough?: boolean;
   prompt: string;
   negPrompt?: string;
   model: string;
@@ -17,7 +20,29 @@ export interface GenerateOptions {
   seed?: number;
   /** Server-generated identifier used to isolate provider-side temporary work. */
   jobId?: string;
+  /** Called once when the outbound model request starts. Repeat calls are ignored by the runner. */
+  onPhase?: (phase: 'generate') => void;
+  /**
+   * Gemini-native providers only (built-in `gemini`, custom `gemini` protocol): the complete
+   * multi-turn `contents`, ending with the current user turn. When set, the provider sends them
+   * as-is instead of building a single-turn prompt from prompt/style/sourceImage.
+   * Built by services/imageChatHistory for 连续改图; see docs/IMAGE_CHAT.md.
+   */
+  geminiContents?: GeminiContent[];
+  /** Gemini-native providers only: output resolution of Gemini 3 image models. */
+  imageSize?: '1K' | '2K' | '4K';
+  /** Gemini-native providers only: exact aspect ratio, overriding the one derived from width/height. */
+  aspectRatio?: string;
 }
+
+/** One entry of a Gemini generateContent `contents` array. Parts keep every field verbatim. */
+export interface GeminiContent {
+  role: 'user' | 'model';
+  parts: GeminiContentPart[];
+}
+
+/** A Gemini part as sent or received: text, inlineData, thought, thoughtSignature, … */
+export type GeminiContentPart = Record<string, unknown>;
 
 export interface GenerationDiagnostics {
   job_id?: string;
@@ -43,6 +68,11 @@ export interface GenerateResult {
   mimeType?: string;
   duration: number;
   diagnostics?: GenerationDiagnostics;
+  /**
+   * Gemini-native providers: the first candidate's `content.parts` exactly as received
+   * (inline image data and thoughtSignature included), so the next turn can replay them.
+   */
+  modelParts?: GeminiContentPart[];
 }
 
 export class ProviderGenerationError extends Error {
@@ -73,11 +103,20 @@ export interface ModelCapabilities {
   textToImage: boolean;
   imageToImage: boolean;
   strength: boolean;
+  maskEditing?: boolean;
   textToVideo?: boolean;
   imageToVideo?: boolean;
   keyframes?: boolean;
   text?: boolean;
   multimodal?: boolean;
+}
+
+export function maskEditingSupported(
+  capability: Pick<ModelCapabilities, 'imageToImage' | 'maskEditing'> | null | undefined,
+  { protocol, builtIn }: { protocol?: string | null; builtIn: boolean },
+): boolean {
+  if (builtIn) return capability?.maskEditing === true;
+  return protocol === 'openai-images' && capability?.imageToImage === true && capability.maskEditing !== false;
 }
 
 export interface AIProvider {

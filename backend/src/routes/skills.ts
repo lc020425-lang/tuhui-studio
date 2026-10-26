@@ -1,92 +1,178 @@
-import { json, Router } from 'express';
-import { identityActor, UserAuthRequest, userAuthMiddleware } from '../middleware/auth';
-import { createSkillsService, SkillsService } from '../skills/service';
-import { assertBodySize, fields, MAX_BODY_BYTES, skillId } from '../skills/validation';
+import { Router, Response } from 'express';
+import { body, param, query } from 'express-validator';
+import { fetch as undiciFetch } from 'undici';
 import { asyncHandler } from '../utils/asyncHandler';
+import { handleValidationErrors } from '../middleware/validation';
+import { authMiddleware, AuthRequest, requireUserPermission, userAuthMiddleware, UserAuthRequest } from '../middleware/auth';
 import { HttpError } from '../utils/httpError';
-import { prisma } from '../utils/prisma';
+import { previewGitHubSkill } from '../services/skillImport';
+import {
+  BUILTIN_AGENT_SKILLS,
+  createAgentSkill,
+  deleteAgentSkill,
+  exportableSkill,
+  getAgentSkill,
+  importAgentSkills,
+  isBuiltinSkillId,
+  listAgentSkills,
+  normalizeAgentSkillInput,
+  parseSkillFile,
+  reorderAgentSkills,
+  resetBuiltinSkill,
+  setAgentSkillEnabled,
+  SKILL_ID_PATTERN,
+  SKILL_WORKSPACES,
+  skillSummary,
+  updateAgentSkill,
+  type SkillWorkspace,
+} from '../services/agentSkills';
 
-/** Mount at /api/skills BEFORE a general-purpose JSON parser. The router uses
- * real canonical authentication by default; no caller-supplied role middleware.
- * Ownership transfers belong to the main-owned centralized identity handoff. */
-export function createSkillsRouter(service: SkillsService = createSkillsService(prisma)): Router {
-  const router = Router();
-  router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); res.vary('Authorization'); next(); });
-  router.use(userAuthMiddleware);
-  router.use((req, _res, next) => {
-    try {
-      if (['POST', 'PATCH', 'DELETE'].includes(req.method)) {
-        if (!req.is('application/json')) throw new HttpError(415, 'Content-Type application/json is required');
-        const length = req.headers['content-length'];
-        if (length && Number(length) > MAX_BODY_BYTES) throw new HttpError(413, 'Skill requests must not exceed 64 KiB');
-        fields(req.query, []);
-      }
-      next();
-    } catch (error) { next(error); }
-  });
-  router.use(json({ limit: MAX_BODY_BYTES, strict: true, inflate: false }));
-  router.use((req, _res, next) => {
-    try {
-      if (['POST', 'PATCH', 'DELETE'].includes(req.method)) assertBodySize(req.body);
-      next();
-    } catch (error) { next(error); }
-  });
+export const skillsRouter = Router();
+export const adminSkillsRouter = Router();
+skillsRouter.use(userAuthMiddleware, requireUserPermission('canUseWorkspace'));
+adminSkillsRouter.use(authMiddleware);
 
-  // Literal paths precede /:id so preference/import names are not treated as IDs.
-  router.get('/preferences', asyncHandler<UserAuthRequest>(async (req, res) => {
-    res.json(await service.listPreferences(identityActor(req), req.query));
-  }));
-  router.post('/preferences', asyncHandler<UserAuthRequest>(async (req, res) => {
-    res.status(201).json(await service.createPreference(identityActor(req), req.body));
-  }));
-  router.get('/preferences/:id', asyncHandler<UserAuthRequest>(async (req, res) => {
-    fields(req.query, []);
-    res.json(await service.getPreference(identityActor(req), req.params.id));
-  }));
-  router.patch('/preferences/:id', asyncHandler<UserAuthRequest>(async (req, res) => {
-    res.json(await service.updatePreference(identityActor(req), req.params.id, req.body));
-  }));
-  router.delete('/preferences/:id', asyncHandler<UserAuthRequest>(async (req, res) => {
-    await service.deletePreference(identityActor(req), req.params.id, req.body);
-    res.sendStatus(204);
-  }));
-  router.post('/imports', asyncHandler<UserAuthRequest>(async (req, res) => {
-    res.status(201).json(await service.importSkill(identityActor(req), req.body));
-  }));
+const skillIdParam = param('id').isString().matches(SKILL_ID_PATTERN).withMessage('invalid skill id');
 
-  router.get('/', asyncHandler<UserAuthRequest>(async (req, res) => {
-    res.json(await service.list(identityActor(req), req.query));
-  }));
-  router.post('/', asyncHandler<UserAuthRequest>(async (req, res) => {
-    res.status(201).json(await service.create(identityActor(req), req.body));
-  }));
-  router.get('/:id/versions', asyncHandler<UserAuthRequest>(async (req, res) => {
-    res.json(await service.versions(identityActor(req), req.params.id, req.query));
-  }));
-  router.get('/:id/versions/:versionId', asyncHandler<UserAuthRequest>(async (req, res) => {
-    fields(req.query, []);
-    res.json(await service.getVersion(identityActor(req), req.params.id, req.params.versionId));
-  }));
-  router.get('/:id/export', asyncHandler<UserAuthRequest>(async (req, res) => {
-    const query = fields(req.query, ['versionId']);
-    const versionId = query.versionId === undefined ? undefined : skillId(query.versionId);
-    const result = await service.exportSkill(identityActor(req), req.params.id, versionId);
-    res.set('Content-Disposition', `attachment; filename="skill-${result.source.skillId}-v${result.source.versionNumber}.json"`);
-    res.set('X-Content-Type-Options', 'nosniff');
-    res.json(result);
-  }));
-  router.post('/:id/restore', asyncHandler<UserAuthRequest>(async (req, res) => {
-    res.json(await service.restore(identityActor(req), req.params.id, req.body));
-  }));
-  router.get('/:id', asyncHandler<UserAuthRequest>(async (req, res) => {
-    fields(req.query, []);
-    res.json(await service.get(identityActor(req), req.params.id));
-  }));
-  router.patch('/:id', asyncHandler<UserAuthRequest>(async (req, res) => {
-    res.json(await service.update(identityActor(req), req.params.id, req.body));
-  }));
-  router.delete('/:id', asyncHandler<UserAuthRequest>(async (req, res) => {
-    res.json(await service.archive(identityActor(req), req.params.id, req.body));
-  }));
-  return router;
+async function adminSkillsView() {
+  const skills = await listAgentSkills();
+  return {
+    skills: skills.map(skill => ({ ...skill, workspaces: skill.workspaces.filter(workspace => workspace !== 'agent' && workspace !== 'canvas') })),
+    builtinIds: BUILTIN_AGENT_SKILLS.map(skill => skill.id),
+    workspaces: SKILL_WORKSPACES.filter(workspace => workspace !== 'agent' && workspace !== 'canvas'),
+  };
 }
+
+function sendJsonDownload(res: Response, filename: string, value: unknown): void {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.send(`${JSON.stringify(value, null, 2)}\n`);
+}
+
+adminSkillsRouter.get('/', asyncHandler<AuthRequest>(async (_req, res) => {
+  res.json(await adminSkillsView());
+}));
+
+adminSkillsRouter.get('/download', asyncHandler<AuthRequest>(async (_req, res) => {
+  const skills = await listAgentSkills();
+  sendJsonDownload(res, 'agent-skills.json', { version: 2, skills: skills.map(exportableSkill) });
+}));
+
+adminSkillsRouter.get('/:id/download', skillIdParam, handleValidationErrors, asyncHandler<AuthRequest>(async (req, res) => {
+  const skill = await getAgentSkill(req.params.id);
+  if (!skill) throw new HttpError(404, 'Skill 不存在');
+  sendJsonDownload(res, `${skill.id}.json`, exportableSkill(skill));
+}));
+
+adminSkillsRouter.post('/', body().isObject(), handleValidationErrors, asyncHandler<AuthRequest>(async (req, res) => {
+  const skill = normalizeAgentSkillInput(req.body, { source: 'custom' });
+  await createAgentSkill(skill.source === 'builtin' ? { ...skill, source: 'custom' } : skill);
+  res.status(201).json(await adminSkillsView());
+}));
+
+adminSkillsRouter.put(
+  '/order',
+  body('ids').isArray({ min: 1, max: 500 }),
+  body('ids.*').isString().matches(SKILL_ID_PATTERN),
+  handleValidationErrors,
+  asyncHandler<AuthRequest>(async (req, res) => {
+    await reorderAgentSkills(req.body.ids as string[]);
+    res.json(await adminSkillsView());
+  }),
+);
+
+adminSkillsRouter.put('/:id', skillIdParam, body().isObject(), handleValidationErrors, asyncHandler<AuthRequest>(async (req, res) => {
+  const existing = await getAgentSkill(req.params.id);
+  if (!existing) throw new HttpError(404, 'Skill 不存在');
+  const skill = normalizeAgentSkillInput({ ...req.body, id: req.params.id }, existing);
+  await updateAgentSkill(req.params.id, skill);
+  res.json(await adminSkillsView());
+}));
+
+adminSkillsRouter.patch(
+  '/:id',
+  skillIdParam,
+  body('enabled').isBoolean().toBoolean(),
+  handleValidationErrors,
+  asyncHandler<AuthRequest>(async (req, res) => {
+    await setAgentSkillEnabled(req.params.id, req.body.enabled === true);
+    res.json(await adminSkillsView());
+  }),
+);
+
+adminSkillsRouter.delete('/:id', skillIdParam, handleValidationErrors, asyncHandler<AuthRequest>(async (req, res) => {
+  if (isBuiltinSkillId(req.params.id)) throw new HttpError(400, '内置 Skill 不能删除，可以停用或修改');
+  await deleteAgentSkill(req.params.id);
+  res.json(await adminSkillsView());
+}));
+
+adminSkillsRouter.post('/:id/reset', skillIdParam, handleValidationErrors, asyncHandler<AuthRequest>(async (req, res) => {
+  await resetBuiltinSkill(req.params.id);
+  res.json(await adminSkillsView());
+}));
+
+function importedSkills(value: unknown, source: 'json') {
+  const items = parseSkillFile(value);
+  if (!items.length || items.length > 200) throw new HttpError(400, 'Skill 文件需要包含 1 到 200 个 Skill');
+  const skills = items.map((item, index) => {
+    try {
+      return normalizeAgentSkillInput(item, { source });
+    } catch (error) {
+      throw new HttpError(400, `第 ${index + 1} 个 Skill 无效：${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
+  if (new Set(skills.map(skill => skill.id)).size !== skills.length) throw new HttpError(400, 'Skill ID 不能重复');
+  return skills;
+}
+
+adminSkillsRouter.post('/import', body().isObject(), handleValidationErrors, asyncHandler<AuthRequest>(async (req, res) => {
+  const skills = importedSkills(req.body.skills ?? req.body, 'json');
+  const imported = await importAgentSkills(skills);
+  res.json({ imported, ...(await adminSkillsView()) });
+}));
+
+adminSkillsRouter.post(
+  '/import-url',
+  body('url').isURL({ protocols: ['https', 'http'], require_protocol: true }),
+  handleValidationErrors,
+  asyncHandler<AuthRequest>(async (req, res) => {
+    let response: Awaited<ReturnType<typeof undiciFetch>>;
+    try {
+      response = await undiciFetch(req.body.url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
+    } catch {
+      throw new HttpError(502, 'Skill 地址无法访问');
+    }
+    if (!response.ok) throw new HttpError(502, `Skill 地址返回 HTTP ${response.status}`);
+    const text = await response.text();
+    if (text.length > 4_000_000) throw new HttpError(400, 'Skill 文件过大');
+    let parsed: unknown;
+    try { parsed = JSON.parse(text); } catch { throw new HttpError(400, 'Skill 地址返回的不是 JSON'); }
+    // Remote JSON is untrusted input: normalized before it can reach persisted configuration.
+    const imported = await importAgentSkills(importedSkills(parsed, 'json'));
+    res.json({ imported, ...(await adminSkillsView()) });
+  }),
+);
+
+adminSkillsRouter.post(
+  '/github/preview',
+  body('url').isString().trim().isLength({ min: 10, max: 1000 }),
+  body('path').optional().isString().trim().isLength({ min: 1, max: 500 }),
+  body('refine').optional().isBoolean().toBoolean(),
+  handleValidationErrors,
+  asyncHandler<AuthRequest>(async (req, res) => {
+    res.json(await previewGitHubSkill({ url: req.body.url, path: req.body.path, refine: req.body.refine === true }));
+  }),
+);
+
+
+skillsRouter.get(
+  '/',
+  query('workspace').optional().isIn(SKILL_WORKSPACES.filter(workspace => workspace !== 'agent' && workspace !== 'canvas')),
+  handleValidationErrors,
+  asyncHandler<UserAuthRequest>(async (req, res) => {
+    const workspace = (typeof req.query.workspace === 'string' ? req.query.workspace : 'workspace') as SkillWorkspace;
+    const skills = await listAgentSkills({ workspace, enabledOnly: true });
+    res.json({ skills: skills.map(skillSummary) });
+  }),
+);
+

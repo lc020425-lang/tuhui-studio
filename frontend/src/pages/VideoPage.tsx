@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
 import {
   AlertCircle,
   CheckCircle2,
@@ -18,10 +17,13 @@ import {
   Wand2,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { StudioPageHeader } from '../components/layout/StudioPageHeader';
+import { TeamSkillPicker } from '../components/agent/TeamSkillPicker';
+import { PageToolbar } from '../components/layout/PageToolbar';
+import { ParamSelect } from '../components/workspace/ParamSelect';
 import {
   createVideoGeneration,
   getVideoModelProviders,
+  providerModelLabel,
   getVideoGeneration,
   getVideoGenerations,
   uploadVideoImage,
@@ -184,16 +186,16 @@ function VideoImageInput({
   };
 
   return (
-    <div className="space-y-2">
-      <span className="block text-xs" style={{ color: 'var(--theme-text-muted)' }}>{label}</span>
+    <div className="field">
+      <span className="field-label">{label}</span>
       {value ? (
-        <div className="relative overflow-hidden rounded-lg border border-surface-border/70 bg-black/20">
-          <img src={value} alt={label} className="h-40 w-full object-contain" />
-          <div className="absolute inset-x-0 bottom-0 flex justify-end gap-2 bg-gradient-to-t from-black/85 to-transparent p-3">
-            <button type="button" onClick={() => inputRef.current?.click()} disabled={uploading} className="btn-ghost bg-black/55 px-3 py-1.5 text-xs" title="重新选择">
+        <div className="video-image-preview">
+          <img src={value} alt={label} />
+          <div className="video-image-actions">
+            <button type="button" onClick={() => inputRef.current?.click()} disabled={uploading} className="result-action" title="重新选择" aria-label={`重新选择${label}`}>
               {uploading ? <LoaderCircle size={14} className="animate-spin" /> : <UploadCloud size={14} />}
             </button>
-            <button type="button" onClick={() => onChange('')} disabled={uploading} className="btn-ghost bg-black/55 px-3 py-1.5 text-xs text-red-200" title="删除图片">
+            <button type="button" onClick={() => onChange('')} disabled={uploading} className="result-action" title="删除图片" aria-label={`删除${label}`}>
               <Trash2 size={14} />
             </button>
           </div>
@@ -211,15 +213,11 @@ function VideoImageInput({
             if (file) void selectFile(file);
           }}
           disabled={uploading}
-          className="flex h-32 w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed transition-colors disabled:cursor-wait"
-          style={{
-            color: 'var(--theme-text-muted)',
-            borderColor: dragging ? 'var(--theme-primary)' : 'var(--theme-border)',
-            background: dragging ? 'color-mix(in srgb, var(--theme-primary) 10%, transparent)' : 'rgba(0,0,0,0.08)',
-          }}
+          className={'dropzone video-image-drop' + (dragging ? ' is-dragging' : '')}
         >
-          {uploading ? <LoaderCircle size={24} className="animate-spin" style={{ color: 'var(--theme-primary-soft)' }} /> : <UploadCloud size={24} style={{ color: 'var(--theme-primary-soft)' }} />}
-          <span className="text-sm font-medium">{uploading ? '正在上传' : '选择本地图片'}</span>
+          <span className="dropzone-icon">{uploading ? <LoaderCircle size={18} className="animate-spin" /> : <UploadCloud size={18} />}</span>
+          <strong>{uploading ? '正在上传' : '选择本地图片'}</strong>
+          <small>拖入图片，或粘贴下方公开 URL</small>
         </button>
       )}
       <input
@@ -237,7 +235,7 @@ function VideoImageInput({
         type="url"
         value={value}
         onChange={event => onChange(event.target.value)}
-        className="input-field h-9 w-full text-xs"
+        className="input-field text-xs"
         placeholder="或粘贴公开图片 URL"
         disabled={uploading}
         aria-label={`${label} URL`}
@@ -401,324 +399,265 @@ export function VideoPage() {
   };
 
   return (
-    <div className="product-surface video-studio-surface">
-      <StudioPageHeader
-        eyebrow="Video Studio"
-        title="AI 视频生成"
-        description="文生视频、图生视频和关键帧，配置与结果共用一条水平轨道。"
-        action={(
-          <button
-            type="button"
-            onClick={() => void refresh()}
-            disabled={refreshing}
-            className="btn-ghost flex h-9 w-9 items-center justify-center"
-            aria-label="刷新视频任务"
-            title="刷新"
-          >
-            <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
+    <div className="video-studio">
+      <PageToolbar>
+        <div className="toolbar-actions">
+          <button type="button" onClick={() => void refresh()} disabled={refreshing} className="btn-ghost btn-sm" aria-label="刷新视频任务" title="刷新">
+            <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} /><span className="hidden sm:inline">刷新</span>
           </button>
-        )}
-      />
+        </div>
+      </PageToolbar>
 
-      <div className="studio-split-grid">
-        <section className="glass studio-panel min-w-0 overflow-hidden">
-          <div className="studio-panel-head">
-            <div className="grid grid-cols-3 gap-1 rounded-lg border border-surface-border/70 bg-black/10 p-1">
-              {MODES.map(({ id, label, icon: Icon }) => {
-                const active = form.mode === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => updateForm('mode', id)}
-                    className="flex min-h-10 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors sm:text-sm"
-                    style={active ? {
-                      color: 'var(--theme-text)',
-                      background: 'color-mix(in srgb, var(--theme-primary) 20%, transparent)',
-                    } : { color: 'var(--theme-text-muted)' }}
-                  >
-                    <Icon size={15} />{label}
-                  </button>
-                );
-              })}
-            </div>
+      <section className="video-config" aria-label="视频生成设置">
+        <div className="video-config-scroll">
+          <div className="segmented segmented-block" role="group" aria-label="视频生成方式">
+            {MODES.map(({ id, label, icon: Icon }) => (
+              <button key={id} type="button" aria-pressed={form.mode === id} onClick={() => updateForm('mode', id)}>
+                <Icon size={14} />{label}
+              </button>
+            ))}
           </div>
 
-          <div className="space-y-5 p-4 sm:p-5">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="space-y-1.5 text-xs" style={{ color: 'var(--theme-text-muted)' }}>
-                <span>供应商</span>
-                <select
-                  value={form.provider}
-                  onChange={event => {
-                    const provider = availableProviders.find(item => item.provider === event.target.value);
-                    setForm(previous => ({ ...previous, provider: event.target.value, model: provider?.models[0] || '' }));
-                  }}
-                  className="input-field h-10 w-full"
+          <div className="param-grid">
+            <label className="field">
+              <span className="field-label">供应商</span>
+              <ParamSelect block ariaLabel="供应商" value={form.provider} onChange={value => {
+                const provider = availableProviders.find(item => item.provider === value);
+                setForm(previous => ({ ...previous, provider: value, model: provider?.models[0] || '' }));
+              }}>
+                {availableProviders.length === 0 && <option value="">暂无可用供应商</option>}
+                {availableProviders.map(provider => <option key={provider.provider} value={provider.provider}>{provider.label || provider.provider}</option>)}
+              </ParamSelect>
+            </label>
+            <label className="field">
+              <span className="field-label">模型</span>
+              <ParamSelect block ariaLabel="模型" value={form.model} onChange={value => updateForm('model', value)}>
+                {!selectedProvider && <option value="">暂无可用模型</option>}
+                {selectedProvider?.models.map(model => <option key={model} value={model}>{providerModelLabel(selectedProvider, model)}</option>)}
+              </ParamSelect>
+            </label>
+          </div>
+
+          <label className="field">
+            <span className="field-label"><span>视频提示词</span><small className="tabular">{form.prompt.length}/4000</small></span>
+            <textarea
+              value={form.prompt}
+              onChange={event => updateForm('prompt', event.target.value)}
+              maxLength={4000}
+              rows={5}
+              className="input-field leading-6"
+              placeholder="描述主体、动作、镜头运动和画面氛围"
+            />
+          </label>
+
+          <TeamSkillPicker workspace="video" prompt={form.prompt} onChange={value => updateForm('prompt', value)} disabled={submitting}
+            hasReference={form.mode === 'image' ? Boolean(form.sourceImageUrl.trim()) : form.mode === 'keyframes' && form.keyframeUrls.some(url => Boolean(url.trim()))} />
+
+          <label className="field">
+            <span className="field-label">反向提示词</span>
+            <textarea
+              value={form.negativePrompt}
+              onChange={event => updateForm('negativePrompt', event.target.value)}
+              maxLength={2000}
+              rows={2}
+              className="input-field min-h-0 leading-6"
+              placeholder="模糊、抖动、文字、水印"
+            />
+          </label>
+
+          {form.mode === 'image' && (
+            <VideoImageInput
+              value={form.sourceImageUrl}
+              label="起始图片"
+              uploadKey="source"
+              onChange={url => updateForm('sourceImageUrl', url)}
+              onUploadingChange={setImageUploading}
+            />
+          )}
+
+          {form.mode === 'keyframes' && (
+            <div className="form-section">
+              <div className="flex items-center justify-between gap-2">
+                <p className="form-section-title">关键帧图片 <span className="font-normal text-[var(--fg-subtle)]">{form.keyframeUrls.length}/8</span></p>
+                <button
+                  type="button"
+                  onClick={() => setForm(previous => ({ ...previous, keyframeUrls: [...previous.keyframeUrls, ''] }))}
+                  disabled={form.keyframeUrls.length >= 8 || uploadingImages.size > 0}
+                  className="btn-ghost btn-sm"
+                  aria-label="添加关键帧"
+                  title="添加关键帧"
                 >
-                  {availableProviders.length === 0 && <option value="">暂无可用供应商</option>}
-                  {availableProviders.map(provider => <option key={provider.provider} value={provider.provider}>{provider.label || provider.provider}</option>)}
-                </select>
-              </label>
-              <label className="space-y-1.5 text-xs" style={{ color: 'var(--theme-text-muted)' }}>
-                <span>模型</span>
-                <select value={form.model} onChange={event => updateForm('model', event.target.value)} className="input-field h-10 w-full">
-                  {!selectedProvider && <option value="">暂无可用模型</option>}
-                  {selectedProvider?.models.map(model => <option key={model} value={model}>{model}</option>)}
-                </select>
-              </label>
-            </div>
-
-            <label className="block space-y-1.5 text-xs" style={{ color: 'var(--theme-text-muted)' }}>
-              <span>视频提示词</span>
-              <textarea
-                value={form.prompt}
-                onChange={event => updateForm('prompt', event.target.value)}
-                maxLength={4000}
-                rows={5}
-                className="input-field w-full resize-y leading-6"
-                placeholder="描述主体、动作、镜头运动和画面氛围"
-              />
-            </label>
-
-            <label className="block space-y-1.5 text-xs" style={{ color: 'var(--theme-text-muted)' }}>
-              <span>反向提示词</span>
-              <textarea
-                value={form.negativePrompt}
-                onChange={event => updateForm('negativePrompt', event.target.value)}
-                maxLength={2000}
-                rows={2}
-                className="input-field w-full resize-y leading-6"
-                placeholder="模糊、抖动、文字、水印"
-              />
-            </label>
-
-            {form.mode === 'image' && (
-              <VideoImageInput
-                value={form.sourceImageUrl}
-                label="起始图片"
-                uploadKey="source"
-                onChange={url => updateForm('sourceImageUrl', url)}
-                onUploadingChange={setImageUploading}
-              />
-            )}
-
-            {form.mode === 'keyframes' && (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs" style={{ color: 'var(--theme-text-muted)' }}>关键帧图片</span>
-                  <button
-                    type="button"
-                    onClick={() => setForm(previous => ({ ...previous, keyframeUrls: [...previous.keyframeUrls, ''] }))}
-                    disabled={form.keyframeUrls.length >= 8 || uploadingImages.size > 0}
-                    className="btn-ghost flex h-8 w-8 items-center justify-center disabled:opacity-40"
-                    aria-label="添加关键帧"
-                    title="添加关键帧"
-                  >
-                    <Plus size={15} />
-                  </button>
-                </div>
-                {form.keyframeUrls.map((url, index) => (
-                  <div key={index} className="relative rounded-lg border border-surface-border/55 p-3 pt-8">
-                    <span className="absolute left-3 top-3 text-xs font-medium" style={{ color: 'var(--theme-primary-soft)' }}>关键帧 {index + 1}</span>
+                  <Plus size={14} />添加
+                </button>
+              </div>
+              {form.keyframeUrls.map((url, index) => (
+                <div key={index} className="keyframe-item">
+                  <div className="keyframe-item-head">
+                    <span className="badge badge-accent">关键帧 {index + 1}{index === 0 ? ' · 起始' : index === form.keyframeUrls.length - 1 ? ' · 结束' : ''}</span>
                     <button
                       type="button"
                       onClick={() => setForm(previous => ({ ...previous, keyframeUrls: previous.keyframeUrls.filter((_, itemIndex) => itemIndex !== index) }))}
                       disabled={form.keyframeUrls.length <= 2 || uploadingImages.size > 0}
-                      className="btn-ghost absolute right-2 top-2 flex h-7 w-7 items-center justify-center disabled:opacity-35"
+                      className="icon-btn icon-btn-sm icon-btn-danger"
                       aria-label={`删除关键帧 ${index + 1}`}
                       title="删除"
                     >
                       <Trash2 size={14} />
                     </button>
-                    <VideoImageInput
-                      value={url}
-                      label={`关键帧 ${index + 1} 图片`}
-                      uploadKey={`keyframe-${index}`}
-                      onChange={value => updateKeyframe(index, value)}
-                      onUploadingChange={setImageUploading}
-                    />
                   </div>
-                ))}
-              </div>
-            )}
+                  <VideoImageInput
+                    value={url}
+                    label={`关键帧 ${index + 1} 图片`}
+                    uploadKey={`keyframe-${index}`}
+                    onChange={value => updateKeyframe(index, value)}
+                    onUploadingChange={setImageUploading}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
 
-            <div className="space-y-2">
-              <span className="text-xs" style={{ color: 'var(--theme-text-muted)' }}>画面尺寸</span>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          <div className="form-section">
+            <p className="form-section-title">画面与时长</p>
+            <div className="field">
+              <span className="field-label">画面尺寸</span>
+              <div className="size-grid" role="group" aria-label="画面尺寸">
                 {VIDEO_SIZES.map(size => {
                   const active = form.width === size.width && form.height === size.height;
                   return (
                     <button
                       key={`${size.width}x${size.height}`}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => setForm(previous => ({ ...previous, width: size.width, height: size.height }))}
-                      className="min-h-12 rounded-md border px-2 py-1.5 text-left transition-colors"
-                      style={active ? {
-                        color: 'var(--theme-text)',
-                        borderColor: 'color-mix(in srgb, var(--theme-primary) 58%, transparent)',
-                        background: 'color-mix(in srgb, var(--theme-primary) 12%, transparent)',
-                      } : { color: 'var(--theme-text-muted)', borderColor: 'var(--theme-border)' }}
+                      className="option-tile size-tile"
                     >
-                      <span className="block text-xs font-medium">{size.label}</span>
-                      <span className="block text-[10px]" style={{ color: 'var(--theme-text-subtle)' }}>{size.detail}</span>
+                      <span>{size.label}</span>
+                      <small>{size.detail}</small>
                     </button>
                   );
                 })}
               </div>
             </div>
-
-            <div className="space-y-2">
-              <span className="text-xs" style={{ color: 'var(--theme-text-muted)' }}>视频时长</span>
-              <div className="grid grid-cols-4 gap-2">
+            <div className="field">
+              <span className="field-label">视频时长</span>
+              <div className="segmented segmented-block" role="group" aria-label="视频时长">
                 {DURATIONS.map(duration => (
-                  <button
-                    key={duration.frames}
-                    type="button"
-                    onClick={() => updateForm('numFrames', duration.frames)}
-                    className="min-h-10 rounded-md border text-xs font-medium transition-colors"
-                    style={form.numFrames === duration.frames ? {
-                      color: 'var(--theme-text)',
-                      borderColor: 'color-mix(in srgb, var(--theme-primary) 58%, transparent)',
-                      background: 'color-mix(in srgb, var(--theme-primary) 12%, transparent)',
-                    } : { color: 'var(--theme-text-muted)', borderColor: 'var(--theme-border)' }}
-                  >
+                  <button key={duration.frames} type="button" aria-pressed={form.numFrames === duration.frames} onClick={() => updateForm('numFrames', duration.frames)}>
                     {duration.label}
                   </button>
                 ))}
               </div>
             </div>
+          </div>
 
+          <details className="form-section advanced-section">
+            <summary>高级参数</summary>
             <div className="grid grid-cols-3 gap-3">
-              <label className="space-y-1.5 text-xs" style={{ color: 'var(--theme-text-muted)' }}>
-                <span>帧率</span>
-                <input type="number" min={1} max={60} value={form.frameRate} onChange={event => updateForm('frameRate', Number(event.target.value))} className="input-field h-10 w-full" />
+              <label className="field">
+                <span className="field-label">帧率</span>
+                <input type="number" min={1} max={60} value={form.frameRate} onChange={event => updateForm('frameRate', Number(event.target.value))} className="input-field" />
               </label>
-              <label className="space-y-1.5 text-xs" style={{ color: 'var(--theme-text-muted)' }}>
-                <span>推理步数</span>
-                <input type="number" min={1} max={100} value={form.numInferenceSteps} onChange={event => updateForm('numInferenceSteps', Number(event.target.value))} className="input-field h-10 w-full" />
+              <label className="field">
+                <span className="field-label">推理步数</span>
+                <input type="number" min={1} max={100} value={form.numInferenceSteps} onChange={event => updateForm('numInferenceSteps', Number(event.target.value))} className="input-field" />
               </label>
-              <label className="space-y-1.5 text-xs" style={{ color: 'var(--theme-text-muted)' }}>
-                <span>随机种子</span>
-                <input type="number" min={0} max={2147483647} value={form.seed} onChange={event => updateForm('seed', event.target.value)} className="input-field h-10 w-full" placeholder="随机" />
+              <label className="field">
+                <span className="field-label">随机种子</span>
+                <input type="number" min={0} max={2147483647} value={form.seed} onChange={event => updateForm('seed', event.target.value)} className="input-field" placeholder="随机" />
               </label>
             </div>
-          </div>
+          </details>
+        </div>
 
-          <footer className="border-t border-surface-border/70 p-4 sm:p-5">
-            <motion.button
-              type="button"
-              whileHover={{ scale: submitting ? 1 : 1.01 }}
-              whileTap={{ scale: submitting ? 1 : 0.99 }}
-              onClick={() => void submit()}
-              disabled={submitting || loading || uploadingImages.size > 0 || availableProviders.length === 0}
-              className="btn-primary flex min-h-12 w-full items-center justify-center gap-2 rounded-lg disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {submitting ? <><LoaderCircle size={17} className="animate-spin" />正在提交</> : <><Wand2 size={17} />生成视频</>}
-            </motion.button>
-          </footer>
-        </section>
+        <footer className="video-config-footer">
+          <button
+            type="button"
+            onClick={() => void submit()}
+            disabled={submitting || loading || uploadingImages.size > 0 || availableProviders.length === 0}
+            className="btn-primary btn-lg btn-block"
+          >
+            {submitting ? <><LoaderCircle size={16} className="animate-spin" />正在提交</> : <><Wand2 size={16} />生成视频</>}
+          </button>
+        </footer>
+      </section>
 
-        <section className="glass studio-panel flex min-h-[680px] min-w-0 flex-col overflow-hidden xl:min-h-0">
-          <header className="studio-panel-head flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Film size={17} style={{ color: 'var(--theme-primary-soft)' }} />
-              <h2 className="text-sm font-semibold" style={{ color: 'var(--theme-text-soft)' }}>视频结果</h2>
+      <section className="video-preview" aria-label="视频结果">
+        <div className="video-stage">
+          {!selectedVideo ? (
+            <div className="empty-state">
+              <span className="empty-state-icon"><Film size={20} /></span>
+              <p className="empty-state-title">{loading ? '正在加载视频任务…' : '暂无视频任务'}</p>
+              <p className="empty-state-text">在左侧选择生成方式并描述画面，提交后结果会显示在这里。</p>
             </div>
-            {selectedVideo && (
-              <span className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--theme-text-muted)' }}>
-                {statusIcon(selectedVideo)}{STATUS_LABELS[selectedVideo.status]}
-              </span>
-            )}
-          </header>
+          ) : selectedVideo.status === 'completed' && selectedVideo.videoUrl ? (
+            <video key={selectedVideo.videoUrl} src={selectedVideo.videoUrl} controls playsInline className="video-player" />
+          ) : selectedVideo.status === 'failed' ? (
+            <div className="video-stage-message is-failed">
+              <AlertCircle size={28} />
+              <p className="font-medium">视频生成失败</p>
+              <p className="max-w-lg text-xs leading-5 opacity-80">{selectedVideo.error || '供应商未返回错误详情'}</p>
+            </div>
+          ) : (
+            <div className="video-stage-message">
+              <span className="spinner h-8 w-8" />
+              <p className="font-medium">{STATUS_LABELS[selectedVideo.status]}</p>
+              <div className="progress w-full max-w-xs"><span style={{ width: `${Math.max(2, selectedVideo.progress)}%` }} /></div>
+              <p className="tabular text-xs opacity-75">{selectedVideo.progress}%</p>
+            </div>
+          )}
+          {selectedVideo && <span className={'badge video-stage-status ' + (selectedVideo.status === 'completed' ? 'badge-success' : selectedVideo.status === 'failed' ? 'badge-danger' : 'badge-accent')}>{statusIcon(selectedVideo)}{STATUS_LABELS[selectedVideo.status]}</span>}
+        </div>
 
-          <div className="min-h-0 flex-1 p-4 sm:p-5">
-            {!selectedVideo ? (
-              <div className="flex h-full min-h-96 flex-col items-center justify-center text-center">
-                <span className="flex h-16 w-16 items-center justify-center rounded-lg border border-surface-border/70 bg-black/10">
-                  <Film size={28} style={{ color: 'var(--theme-primary-soft)' }} />
-                </span>
-                <h3 className="mt-4 text-base font-semibold" style={{ color: 'var(--theme-text-soft)' }}>暂无视频任务</h3>
+        {selectedVideo && (
+          <div className="video-meta">
+            <div className="min-w-0 flex-1">
+              <p className="video-meta-prompt" title={selectedVideo.prompt}>{selectedVideo.prompt}</p>
+              <div className="video-meta-specs">
+                <span title={selectedVideo.model}>{selectedVideo.model}</span>
+                <span>{selectedVideo.width} × {selectedVideo.height}</span>
+                <span>{selectedVideo.numFrames} 帧</span>
+                <span>{formatDate(selectedVideo.createdAt)}</span>
               </div>
-            ) : (
-              <div className="space-y-4">
-                <div className="overflow-hidden rounded-lg border border-surface-border/70 bg-black/30">
-                  {selectedVideo.status === 'completed' && selectedVideo.videoUrl ? (
-                    <video
-                      key={selectedVideo.videoUrl}
-                      src={selectedVideo.videoUrl}
-                      controls
-                      playsInline
-                      className="aspect-video max-h-[620px] w-full bg-black object-contain"
-                    />
-                  ) : selectedVideo.status === 'failed' ? (
-                    <div className="flex aspect-video min-h-72 items-center justify-center p-8 text-center">
-                      <div>
-                        <AlertCircle size={30} className="mx-auto text-red-300" />
-                        <p className="mt-3 text-sm font-medium text-red-200">视频生成失败</p>
-                        <p className="mt-2 max-w-lg text-xs leading-5 text-red-300/70">{selectedVideo.error || '供应商未返回错误详情'}</p>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex aspect-video min-h-72 items-center justify-center p-8 text-center">
-                      <div className="w-full max-w-sm">
-                        <LoaderCircle size={32} className="mx-auto animate-spin text-cyan-300" />
-                        <p className="mt-3 text-sm font-medium" style={{ color: 'var(--theme-text-soft)' }}>{STATUS_LABELS[selectedVideo.status]}</p>
-                        <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-white/10">
-                          <motion.div className="h-full rounded-full bg-cyan-400" animate={{ width: `${Math.max(2, selectedVideo.progress)}%` }} />
-                        </div>
-                        <p className="mt-2 text-xs" style={{ color: 'var(--theme-text-subtle)' }}>{selectedVideo.progress}%</p>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-start gap-3 border-b border-surface-border/60 pb-4">
-                  <div className="min-w-0 flex-1">
-                    <p className="line-clamp-2 text-sm leading-6" style={{ color: 'var(--theme-text-soft)' }}>{selectedVideo.prompt}</p>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs" style={{ color: 'var(--theme-text-subtle)' }}>
-                      <span>{selectedVideo.model}</span>
-                      <span>{selectedVideo.width} x {selectedVideo.height}</span>
-                      <span>{selectedVideo.numFrames} 帧</span>
-                    </div>
-                  </div>
-                  {selectedVideo.videoUrl && (
-                    <div className="flex items-center gap-2">
-                      <a href={selectedVideo.videoUrl} download className="btn-ghost flex h-9 w-9 items-center justify-center" aria-label="下载视频" title="下载"><Download size={15} /></a>
-                      <a href={selectedVideo.videoUrl} target="_blank" rel="noreferrer" className="btn-ghost flex h-9 w-9 items-center justify-center" aria-label="打开视频" title="打开"><ExternalLink size={15} /></a>
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-semibold" style={{ color: 'var(--theme-text-muted)' }}>任务记录</h3>
-                    <span className="text-[10px]" style={{ color: 'var(--theme-text-faint)' }}>{videos.length}</span>
-                  </div>
-                  <div className="max-h-72 overflow-y-auto rounded-lg border border-surface-border/65">
-                    {videos.map(video => (
-                      <button
-                        key={video.id}
-                        type="button"
-                        onClick={() => setSelectedId(video.id)}
-                        className="flex min-h-14 w-full items-center gap-3 border-b border-surface-border/55 px-3 py-2 text-left transition-colors last:border-b-0 hover:bg-white/5"
-                        style={video.id === selectedVideo.id ? { background: 'color-mix(in srgb, var(--theme-primary) 10%, transparent)' } : undefined}
-                      >
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-surface-border/70 bg-black/10">{statusIcon(video)}</span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-xs font-medium" style={{ color: 'var(--theme-text-soft)' }}>{video.prompt}</span>
-                          <span className="mt-0.5 flex items-center gap-1 text-[10px]" style={{ color: 'var(--theme-text-subtle)' }}><Clock3 size={10} />{formatDate(video.createdAt)}</span>
-                        </span>
-                        <span className="shrink-0 text-[10px]" style={{ color: video.status === 'failed' ? 'var(--status-danger)' : 'var(--theme-text-subtle)' }}>{STATUS_LABELS[video.status]}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
+            </div>
+            {selectedVideo.videoUrl && (
+              <div className="flex flex-none items-center gap-1">
+                <a href={selectedVideo.videoUrl} download className="icon-btn icon-btn-outline" aria-label="下载视频" title="下载"><Download size={15} /></a>
+                <a href={selectedVideo.videoUrl} target="_blank" rel="noreferrer" className="icon-btn icon-btn-outline" aria-label="打开视频" title="新窗口打开"><ExternalLink size={15} /></a>
               </div>
             )}
           </div>
-        </section>
-      </div>
+        )}
+
+        <div className="video-history">
+          <div className="section-heading">
+            <h2 className="page-section-title">任务记录</h2>
+            <span className="badge tabular">{videos.length}</span>
+          </div>
+          {videos.length === 0 ? (
+            <p className="text-xs text-[var(--fg-subtle)]">提交的视频任务会保存在这里。</p>
+          ) : (
+            <div className="video-history-list">
+              {videos.map(video => (
+                <button
+                  key={video.id}
+                  type="button"
+                  onClick={() => setSelectedId(video.id)}
+                  className={'video-history-row' + (video.id === selectedVideo?.id ? ' active' : '')}
+                  aria-current={video.id === selectedVideo?.id ? 'true' : undefined}
+                >
+                  <span className="video-history-icon">{statusIcon(video)}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-medium text-[var(--fg)]">{video.prompt}</span>
+                    <span className="mt-0.5 flex items-center gap-1 text-[11.5px] text-[var(--fg-subtle)]"><Clock3 size={11} />{formatDate(video.createdAt)} · {video.model}</span>
+                  </span>
+                  <span className={'flex-none text-[11.5px] ' + (video.status === 'failed' ? 'text-[var(--status-danger)]' : 'text-[var(--fg-subtle)]')}>{STATUS_LABELS[video.status]}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

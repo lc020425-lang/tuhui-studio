@@ -1,0 +1,19 @@
+classDiagram
+class AgentRoute
+class SessionService
+class TurnService
+class TurnRepository
+class ProviderAdapter
+class ImageTool
+class Runtime
+class EventPublisher
+class GenerationWorker
+AgentRoute --> SessionService
+AgentRoute --> TurnRepository
+AgentRoute --> TurnService
+TurnService --> ProviderAdapter
+TurnService --> ImageTool
+TurnService --> Runtime
+ImageTool --> GenerationWorker : existing queue
+GenerationWorker --> EventPublisher : persisted image state
+EventPublisher --> SessionService : owned snapshot

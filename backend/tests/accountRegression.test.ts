@@ -1,0 +1,651 @@
+import { randomUUID } from 'node:crypto';
+import type { Router } from 'express';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => {
+  const models = ['admin', 'user', 'siteConfig', 'commercePlatform', 'productProject', 'creationScheme', 'generatedImage', 'generatedVideo', 'userDailyGenerationQuota', 'dailyGenerationQuota'];
+  const methods = ['findUnique', 'findFirst', 'findMany', 'count', 'create', 'update', 'updateMany', 'upsert', 'delete', 'deleteMany'];
+  return {
+    db: Object.fromEntries(models.map(model => [model, Object.fromEntries(methods.map(method => [method, vi.fn()]))])) as any,
+    remove: vi.fn(), resolveDirectory: vi.fn(), log: vi.fn(),
+    secret: 'account-regression-fixture-not-a-deployment-secret',
+  };
+});
+
+vi.mock('../src/utils/prisma', () => ({ prisma: mocks.db }));
+vi.mock('../src/utils/logger', () => ({ logger: { info: mocks.log, warn: mocks.log, error: mocks.log } }));
+vi.mock('../src/config/environment', () => ({
+  environment: { isProduction: false },
+  getJwtSecret: () => mocks.secret,
+  isDefaultAdminPasswordConfigured: () => false,
+}));
+vi.mock('../src/middleware/rateLimits', () => ({
+  loginRateLimit: (_req: any, _res: any, next: any) => next(),
+  userLoginRateLimit: (_req: any, _res: any, next: any) => next(),
+}));
+vi.mock('../src/services/videoStorage', () => ({
+  getVideoStorage: () => ({ remove: mocks.remove }),
+  resolveVideoStorageDirectory: mocks.resolveDirectory,
+  getVideoUploadDirectory: vi.fn(), setVideoUploadDirectory: vi.fn(),
+}));
+// The account tests must not initialize unrelated queues, providers, storage, or network clients.
+vi.mock('../src/services/imageStorage', () => ({}));
+vi.mock('../src/services/imageAccess', () => ({}));
+vi.mock('../src/services/videoAccess', () => ({}));
+vi.mock('../src/services/aiProviders', () => ({}));
+vi.mock('../src/services/visionPrompt', () => ({}));
+vi.mock('../src/services/aiConcurrency', () => ({}));
+vi.mock('../src/queue/concurrencyChannel', () => ({}));
+vi.mock('../src/services/imageLifecycle', () => ({}));
+vi.mock('../src/services/outboundProxy', () => ({}));
+vi.mock('../src/services/productSuitePresets', () => ({
+  PRODUCT_SUITE_PLATFORMS: [], isProductSuitePromptItem: () => true,
+}));
+
+import { userAuthRouter } from '../src/routes/userAuth';
+import { authRouter } from '../src/routes/auth';
+import { adminRouter } from '../src/routes/admin';
+import { seedAdmin } from '../src/utils/seed';
+import { errorHandler } from '../src/middleware/errorHandler';
+
+const adminId = '10000000-0000-4000-8000-000000000001';
+const userId = '20000000-0000-4000-8000-000000000001';
+const oldPassword = 'fixture-original-password';
+const newPassword = 'fixture-replacement-password';
+const stalePassword = 'fixture-stale-user-password';
+let hashes: { old: string; next: string; stale: string };
+type Row = Record<string, any>;
+let state: Record<string, Row[]>;
+let events: string[];
+let failWrite: string | undefined;
+let deleteFailure: string | undefined;
+
+function matches(row: Row, where: Row = {}): boolean {
+  return Object.entries(where).every(([key, value]) => {
+    if (key === 'OR') return value.some((entry: Row) => matches(row, entry));
+    if (key === 'AND') return value.every((entry: Row) => matches(row, entry));
+    if (value && typeof value === 'object') {
+      if ('in' in value) return value.in.includes(row[key]);
+      if ('startsWith' in value) return row[key]?.startsWith(value.startsWith);
+      if ('contains' in value) return String(row[key]).toLowerCase().includes(String(value.contains).toLowerCase());
+      if ('not' in value) return !matches(row, { [key]: value.not });
+    }
+    return row[key] === value;
+  });
+}
+
+function projected(row: Row | undefined, select?: Row) {
+  if (!row) return null;
+  return structuredClone(select ? Object.fromEntries(Object.keys(select).filter(key => select[key]).map(key => [key, row[key]])) : row);
+}
+
+function dbError(code: string): Error {
+  return Object.assign(new Error(`Injected database failure (${code})`), { code });
+}
+
+// Lazy operations match PrismaPromise execution: array transactions must not mutate before BEGIN.
+function lazy(action: () => unknown) {
+  let promise: Promise<unknown> | undefined;
+  const execute = () => promise ??= Promise.resolve().then(action);
+  return { then: (ok: any, bad: any) => execute().then(ok, bad), catch: (bad: any) => execute().catch(bad) };
+}
+
+function operation(model: string, method: string, args: Row = {}) {
+  const rows = state[model];
+  const found = rows.find(row => matches(row, args.where));
+  if (['findUnique', 'findFirst'].includes(method)) return projected(found, args.select);
+  if (method === 'findMany') {
+    const matching = rows.filter(row => matches(row, args.where));
+    for (const order of [...(Array.isArray(args.orderBy) ? args.orderBy : args.orderBy ? [args.orderBy] : [])].reverse()) {
+      const [key, direction] = Object.entries(order)[0];
+      matching.sort((a, b) => String(a[key]).localeCompare(String(b[key])) * (direction === 'desc' ? -1 : 1));
+    }
+    return matching.slice(args.skip || 0, args.take === undefined ? undefined : (args.skip || 0) + args.take).map(row => projected(row, args.select));
+  }
+  if (method === 'count') return rows.filter(row => matches(row, args.where)).length;
+  events.push(`${model}.${method}`);
+  if (failWrite === `${model}.${method}`) throw dbError('TEST_WRITE');
+  const apply = (row: Row, data: Row) => {
+    for (const [key, value] of Object.entries(data)) {
+      row[key] = value && typeof value === 'object' && 'increment' in value ? row[key] + value.increment : value;
+    }
+    return projected(row, args.select);
+  };
+  if (method === 'updateMany') {
+    const matching = rows.filter(row => matches(row, args.where));
+    matching.forEach(row => apply(row, args.data));
+    return { count: matching.length };
+  }
+  if (method === 'deleteMany') {
+    const matching = rows.filter(row => matches(row, args.where));
+    state[model] = rows.filter(row => !matching.includes(row));
+    return { count: matching.length };
+  }
+  if (method === 'update') {
+    if (!found) throw dbError('P2025');
+    return apply(found, args.data);
+  }
+  if (method === 'create' || method === 'upsert') {
+    if (method === 'upsert' && found) return apply(found, args.update);
+    const data = method === 'create' ? args.data : args.create;
+    if (rows.some(row => (data.username && row.username === data.username) || (data.key && row.key === data.key))) throw dbError('P2002');
+    const row = { id: randomUUID(), tokenVersion: 0, isActive: true, ...data };
+    rows.push(row);
+    return projected(row, args.select);
+  }
+  if (method === 'delete') {
+    if (!found) throw dbError('P2025');
+    if (model === 'user') {
+      if (deleteFailure) throw dbError(deleteFailure);
+      if (['productProject', 'creationScheme'].some(name => state[name].some(row => row.ownerId === found.id || row.createdById === found.id))) throw dbError('P2003');
+      state.generatedVideo = state.generatedVideo.filter(row => row.userId !== found.id);
+      state.generatedImage.forEach(row => { if (row.userId === found.id) row.userId = null; });
+    }
+    state[model] = rows.filter(row => row !== found);
+    return projected(found, args.select);
+  }
+  throw new Error(`Unimplemented mock operation: ${model}.${method}`);
+}
+
+// Dispatch the real Express router (including validators and JWT middleware) without opening a socket.
+function dispatch(router: Router, method: string, url: string, body: Row = {}, token?: string): Promise<{ status: number; body: any }> {
+  return new Promise((resolve, reject) => {
+    const req: any = { method, url, originalUrl: url, body, query: Object.fromEntries(new URL(url, 'http://fixture.local').searchParams), params: {}, ip: '127.0.0.1', headers: token ? { authorization: `Bearer ${token}` } : {} };
+    const res: any = {
+      statusCode: 200,
+      status(code: number) { this.statusCode = code; return this; },
+      set() { return this; },
+      json(value: any) { resolve({ status: this.statusCode, body: value }); return this; },
+    };
+    (router as any).handle(req, res, (error: any) => {
+      if (error) errorHandler(error, req, res, reject);
+      else reject(new Error(`No route handled ${method} ${url}`));
+    });
+  });
+}
+
+const userToken = (version = state.user[0].tokenVersion) => jwt.sign({ userId, tokenVersion: version, tokenType: 'user' }, mocks.secret);
+const adminToken = (version = state.admin[0].tokenVersion) => jwt.sign({ adminId, tokenVersion: version }, mocks.secret);
+const login = (password: string, username = 'admin') => dispatch(userAuthRouter, 'POST', '/login', { username, password });
+const removeUser = (transferToUserId?: string) => dispatch(adminRouter, 'DELETE', `/users/${userId}${transferToUserId ? `?transferToUserId=${transferToUserId}` : ''}`, {}, adminToken());
+// Never include credential material in assertion diffs, even for synthetic fixtures.
+const snapshotAccounts = () => JSON.stringify({ admin: state.admin, user: state.user });
+const expectAccountsUnchanged = (before: string) => expect(snapshotAccounts() === before).toBe(true);
+
+beforeAll(async () => {
+  hashes = { old: await bcrypt.hash(oldPassword, 4), next: await bcrypt.hash(newPassword, 4), stale: await bcrypt.hash(stalePassword, 4) };
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  events = []; failWrite = undefined; deleteFailure = undefined;
+  state = {
+    admin: [{ id: adminId, username: 'admin', password: hashes.old, tokenVersion: 2, isBootstrap: true }],
+    user: [{
+      id: userId, username: 'admin', password: hashes.old, tokenVersion: 3, isActive: true,
+      displayName: 'Original Name', email: 'original@example.test', dailyGenerationQuota: 50,
+      canUseWorkspace: true, canUseProductTools: true, canUseProductSuite: true,
+      canUseGallery: true, canUseSharedPresets: true,
+    }],
+    siteConfig: [], commercePlatform: [], productProject: [], creationScheme: [], generatedImage: [], generatedVideo: [], userDailyGenerationQuota: [], dailyGenerationQuota: [],
+  };
+  for (const model of Object.keys(state)) {
+    for (const method of Object.keys(mocks.db[model])) mocks.db[model][method].mockImplementation((args: Row) => lazy(() => operation(model, method, args)));
+  }
+  mocks.db.$transaction = vi.fn(async (action: any) => {
+    const before = structuredClone(state);
+    events.push('begin');
+    try {
+      const result = typeof action === 'function' ? await action(mocks.db) : await Promise.all(action);
+      events.push('commit');
+      return result;
+    } catch (error) {
+      state = before; events.push('rollback'); throw error;
+    }
+  });
+  mocks.resolveDirectory.mockResolvedValue('fixture-video-directory');
+  mocks.remove.mockImplementation(async () => { events.push('video.remove'); return true; });
+  vi.stubEnv('ADMIN_USERNAME', 'admin'); vi.stubEnv('ADMIN_PASSWORD', oldPassword);
+});
+afterEach(() => vi.unstubAllEnvs());
+
+describe('bootstrap account rotation through seedAdmin', () => {
+  it.each(['password', 'username', 'both'])('synchronizes %s and rejects both previously issued tokens', async change => {
+    const priorUserToken = userToken(); const priorAdminToken = adminToken();
+    if (change !== 'username') vi.stubEnv('ADMIN_PASSWORD', newPassword);
+    if (change !== 'password') vi.stubEnv('ADMIN_USERNAME', 'renamed-admin');
+    await seedAdmin();
+    expect(state.user[0].username).toBe(state.admin[0].username);
+    expect(state.user[0].password === state.admin[0].password).toBe(true);
+    expect(state.user[0].id).toBe(userId);
+    expect(state.admin[0].tokenVersion).toBe(3);
+    expect(state.user[0].tokenVersion).toBe(4);
+    expect((await dispatch(userAuthRouter, 'GET', '/me', {}, priorUserToken)).status).toBe(401);
+    expect((await dispatch(adminRouter, 'GET', '/site-config', {}, priorAdminToken)).status).toBe(401);
+    expect(await bcrypt.compare(change === 'username' ? oldPassword : newPassword, state.user[0].password)).toBe(true);
+  });
+
+  it('repairs a previously rotated bootstrap User and is idempotent thereafter', async () => {
+    state.admin[0].password = hashes.next;
+    vi.stubEnv('ADMIN_PASSWORD', newPassword);
+    await seedAdmin();
+    expect(state.user[0].password === state.admin[0].password).toBe(true);
+    expect(state.user[0].tokenVersion).toBe(4);
+    const first = snapshotAccounts();
+    await seedAdmin();
+    expectAccountsUnchanged(first);
+    expect((await login(oldPassword)).status).toBe(401);
+  });
+
+  it('renames neither table when the target username belongs to an ordinary User', async () => {
+    state.user.push({ ...state.user[0], id: randomUUID(), username: 'occupied', password: hashes.stale });
+    vi.stubEnv('ADMIN_USERNAME', 'occupied');
+    const before = snapshotAccounts();
+    await expect(seedAdmin()).rejects.toThrow(/username|in use|conflict/i);
+    expectAccountsUnchanged(before);
+  });
+
+  it('does not create a bootstrap Admin over an existing ordinary User', async () => {
+    state.admin = []; state.user[0].username = 'ordinary';
+    vi.stubEnv('ADMIN_USERNAME', 'ordinary');
+    await expect(seedAdmin()).rejects.toThrow(/username|in use|conflict/i);
+    expect(state.admin).toHaveLength(0);
+  });
+
+  it('rolls back the Admin rotation if the associated User update fails', async () => {
+    vi.stubEnv('ADMIN_PASSWORD', newPassword); failWrite = 'user.update';
+    const before = snapshotAccounts();
+    await expect(seedAdmin()).rejects.toThrow();
+    expectAccountsUnchanged(before);
+  });
+
+  it('preserves a disabled linked User while rotating credentials', async () => {
+    state.user[0].isActive = false; vi.stubEnv('ADMIN_PASSWORD', newPassword);
+    await seedAdmin();
+    expect(state.user[0].isActive).toBe(false);
+    expect(state.user[0].password === state.admin[0].password).toBe(true);
+  });
+
+  it('creates both bootstrap records in the same transaction on first start', async () => {
+    state.admin = []; state.user = [];
+    await seedAdmin();
+    expect(state.admin).toHaveLength(1); expect(state.user).toHaveLength(1);
+    expect(state.admin[0].password === state.user[0].password).toBe(true);
+    expect(events.indexOf('user.create')).toBeLessThan(events.indexOf('commit'));
+  });
+
+  it('rolls back the linked User when the Admin write fails', async () => {
+    vi.stubEnv('ADMIN_PASSWORD', newPassword); failWrite = 'admin.update';
+    const before = snapshotAccounts();
+    await expect(seedAdmin()).rejects.toThrow();
+    expectAccountsUnchanged(before);
+  });
+
+  it('preserves legacy default-admin migration while rotating its linked User', async () => {
+    state.admin[0].isBootstrap = false;
+    state.admin[0].password = await bcrypt.hash('admin123456', 4);
+    state.user[0].password = state.admin[0].password;
+    await seedAdmin();
+    expect(state.admin[0].isBootstrap).toBe(true);
+    expect(state.admin[0].password === state.user[0].password).toBe(true);
+    expect(await bcrypt.compare(oldPassword, state.user[0].password)).toBe(true);
+    expect(state.user[0].tokenVersion).toBe(4);
+  });
+
+  it('does not overwrite an administrator who has left bootstrap management', async () => {
+    state.admin[0].isBootstrap = false;
+    vi.stubEnv('ADMIN_PASSWORD', newPassword);
+    const before = snapshotAccounts();
+    await seedAdmin();
+    expectAccountsUnchanged(before);
+  });
+
+  it('keeps sessions valid when bootstrap credentials and linked permissions are unchanged', async () => {
+    const before = snapshotAccounts();
+    await seedAdmin();
+    expectAccountsUnchanged(before);
+    expect((await dispatch(userAuthRouter, 'GET', '/me', {}, userToken(3))).status).toBe(200);
+  });
+});
+
+describe('administrator credential authority and collision policy', () => {
+  it('never authorizes an administrator or rewrites Admin from a stale User password', async () => {
+    state.user[0].password = hashes.stale;
+    const before = snapshotAccounts();
+    const response = await login(stalePassword);
+    expect(response.status).toBe(401);
+    expect(Boolean(response.body.adminToken)).toBe(false);
+    expectAccountsUnchanged(before);
+  });
+
+  it('migrates a stale same-name User only after proving the Admin password, revoking its old token', async () => {
+    state.user[0].password = hashes.stale;
+    const oldToken = userToken();
+    const response = await login(oldPassword);
+    expect(response.status).toBe(200);
+    expect(response.body.isAdmin).toBe(true);
+    expect(state.user[0].password === state.admin[0].password).toBe(true);
+    expect((await dispatch(userAuthRouter, 'GET', '/me', {}, oldToken)).status).toBe(401);
+  });
+
+  it('does not reactivate a disabled same-name User on login', async () => {
+    state.user[0].isActive = false;
+    const response = await login(oldPassword);
+    expect(response.status).toBe(403);
+    expect(state.user[0].isActive).toBe(false);
+  });
+
+  it('rejects stale User credentials on the linked password-change path', async () => {
+    state.user[0].password = hashes.stale;
+    const before = snapshotAccounts();
+    const response = await dispatch(userAuthRouter, 'POST', '/change-password', { currentPassword: stalePassword, newPassword }, userToken());
+    expect(response.status).toBe(400);
+    expectAccountsUnchanged(before);
+  });
+
+  it('reserves administrator usernames when creating ordinary Users', async () => {
+    state.user = [];
+    const response = await dispatch(adminRouter, 'POST', '/users', { username: 'admin', password: newPassword, dailyGenerationQuota: 50 }, adminToken());
+    expect(response.status).toBe(409);
+    expect(state.user).toHaveLength(0);
+  });
+
+  it('retains ordinary user login and rejects inactive ordinary accounts', async () => {
+    state.user[0].username = 'ordinary';
+    const response = await login(oldPassword, 'ordinary');
+    expect(response.status).toBe(200); expect(response.body.isAdmin).toBe(false);
+    state.user[0].isActive = false;
+    expect((await login(oldPassword, 'ordinary')).status).toBe(401);
+  });
+
+  it('still creates a missing linked User on successful administrator login', async () => {
+    state.user = [];
+    expect((await login(oldPassword)).status).toBe(200);
+    expect(state.user).toHaveLength(1);
+    expect(state.user[0].password === state.admin[0].password).toBe(true);
+  });
+});
+
+describe('password changes keep both account records and token versions atomic', () => {
+  const change = (route: string) => route === 'user'
+    ? dispatch(userAuthRouter, 'POST', '/change-password', { currentPassword: oldPassword, newPassword }, userToken())
+    : route === 'admin'
+      ? dispatch(authRouter, 'POST', '/change-password', { oldPassword, newPassword }, adminToken())
+      : dispatch(adminRouter, 'POST', `/users/${userId}/reset-password`, { newPassword }, adminToken());
+
+  it.each(['user', 'admin', 'reset'])('%s password change rotates both records and invalidates both old tokens', async route => {
+    const oldUserToken = userToken(); const oldAdminToken = adminToken();
+    expect((await change(route)).status).toBe(200);
+    expect(state.user[0].password === state.admin[0].password).toBe(true);
+    expect(await bcrypt.compare(newPassword, state.admin[0].password)).toBe(true);
+    expect(state.admin[0].tokenVersion).toBe(3); expect(state.user[0].tokenVersion).toBe(4);
+    expect(state.admin[0].isBootstrap).toBe(false);
+    expect((await dispatch(userAuthRouter, 'GET', '/me', {}, oldUserToken)).status).toBe(401);
+    expect((await dispatch(adminRouter, 'GET', '/site-config', {}, oldAdminToken)).status).toBe(401);
+  });
+
+  it.each(['user', 'admin', 'reset'])('%s change rolls back both records if its second write fails', async route => {
+    failWrite = route === 'admin' ? 'user.updateMany' : 'admin.update';
+    const before = snapshotAccounts();
+    expect((await change(route)).status).toBe(500);
+    expectAccountsUnchanged(before);
+  });
+
+  it('admin password change does not re-enable a disabled linked User', async () => {
+    state.user[0].isActive = false;
+    expect((await change('admin')).status).toBe(200);
+    expect(state.user[0].isActive).toBe(false);
+  });
+
+  it.each(['user', 'admin', 'reset'])('%s change cannot overwrite a concurrent password rotation', async route => {
+    const transaction = mocks.db.$transaction.getMockImplementation();
+    let concurrent = '';
+    mocks.db.$transaction.mockImplementationOnce((action: any) => {
+      state.admin[0].password = hashes.stale; state.admin[0].tokenVersion += 1;
+      state.user[0].password = hashes.stale; state.user[0].tokenVersion += 1;
+      concurrent = snapshotAccounts();
+      return transaction(action);
+    });
+    const response = await change(route);
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expectAccountsUnchanged(concurrent);
+  });
+});
+
+describe('PATCH /profile is a partial update', () => {
+  it.each([
+    [{ displayName: ' New Name ' }, { displayName: 'New Name', email: 'original@example.test' }],
+    [{ email: 'new@example.test' }, { displayName: 'Original Name', email: 'new@example.test' }],
+  ])('preserves omitted fields for %j', async (body, expected) => {
+    const response = await dispatch(userAuthRouter, 'PATCH', '/profile', body, userToken());
+    expect(response.status).toBe(200); expect(response.body).toMatchObject(expected);
+    expect(state.user[0]).toMatchObject(expected);
+  });
+
+  it('rejects an empty body without clearing existing profile data', async () => {
+    const before = snapshotAccounts();
+    expect((await dispatch(userAuthRouter, 'PATCH', '/profile', {}, userToken())).status).toBe(400);
+    expectAccountsUnchanged(before);
+  });
+
+  it.each([null, '', '   '])('allows explicit %j to clear a field without clearing the other', async value => {
+    const response = await dispatch(userAuthRouter, 'PATCH', '/profile', { displayName: value }, userToken());
+    expect(response.status).toBe(200);
+    expect(state.user[0]).toMatchObject({ displayName: null, email: 'original@example.test' });
+  });
+
+  it('clears email explicitly and still rejects invalid submitted fields', async () => {
+    const cleared = await dispatch(userAuthRouter, 'PATCH', '/profile', { email: null }, userToken());
+    expect(cleared.status).toBe(200);
+    expect(state.user[0]).toMatchObject({ displayName: 'Original Name', email: null });
+    expect((await dispatch(userAuthRouter, 'PATCH', '/profile', { email: 'not-an-address' }, userToken())).status).toBe(400);
+  });
+});
+
+describe('DELETE /users/:id protects Restrict references and commits before file cleanup', () => {
+  beforeEach(() => {
+    state.user[0].username = 'ordinary';
+    state.generatedImage = [{ id: randomUUID(), userId }, { id: randomUUID(), userId }];
+    state.generatedVideo = [{ id: randomUUID(), userId, videoUrl: '/videos/fixture.mp4', storageDir: './fixture-videos' }];
+  });
+
+  it.each([
+    ['productProject', 'ownerId'], ['productProject', 'createdById'],
+    ['creationScheme', 'ownerId'], ['creationScheme', 'createdById'],
+  ])('returns 409 before any side effect for %s.%s (including archived records)', async (model, field) => {
+    state[model].push({ id: randomUUID(), [field]: userId, archivedAt: new Date() });
+    const before = snapshotAccounts();
+    const response = await removeUser();
+    expect(response.status).toBe(409);
+    expect(response.body.error).toMatch(/transfer|移交/i);
+    expect(response.body.code).toBe('ACCOUNT_TRANSFER_REQUIRED');
+    expect(response.body.references).toEqual({ projects: Number(model === 'productProject'), schemes: Number(model === 'creationScheme') });
+    expectAccountsUnchanged(before);
+    expect(mocks.db.user.update).not.toHaveBeenCalled();
+    expect(mocks.db.user.delete).not.toHaveBeenCalled();
+    expect(mocks.remove).not.toHaveBeenCalled();
+  });
+
+  it.each([['P2003', 409], ['TEST_DELETE', 500], ['P2025', 404]] as const)('does not remove files or deactivate the user when database deletion fails: %s', async (code, status) => {
+    deleteFailure = code;
+    const before = snapshotAccounts();
+    expect((await removeUser()).status).toBe(status);
+    expectAccountsUnchanged(before);
+    expect(state.siteConfig).toHaveLength(0);
+    expect(mocks.remove).not.toHaveBeenCalled();
+  });
+
+  it('retains images and deletes local video files only after database commit', async () => {
+    const response = await removeUser();
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ success: true, username: 'ordinary', retainedImages: 2 });
+    expect(state.user).toHaveLength(0); expect(state.generatedImage).toHaveLength(2);
+    expect(state.generatedImage.every(row => row.userId === null)).toBe(true);
+    expect(events.indexOf('user.delete')).toBeLessThan(events.indexOf('video.remove'));
+    expect(events.indexOf('commit')).toBeLessThan(events.indexOf('video.remove'));
+  });
+
+  it('transfers all four references, including archived records, in the deletion transaction', async () => {
+    const recipientId = randomUUID();
+    const unrelatedId = randomUUID();
+    state.user.push({ ...state.user[0], id: recipientId, username: 'recipient' });
+    for (const model of ['productProject', 'creationScheme']) {
+      state[model] = [
+        { id: randomUUID(), ownerId: userId, createdById: userId, archivedAt: new Date(), revision: 2 },
+        { id: randomUUID(), ownerId: userId, createdById: unrelatedId, revision: 3 },
+        { id: randomUUID(), ownerId: unrelatedId, createdById: userId, revision: 4 },
+        { id: randomUUID(), ownerId: unrelatedId, createdById: unrelatedId, revision: 5 },
+      ];
+    }
+    const response = await removeUser(recipientId);
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ success: true, retainedImages: 2 });
+    expect(state.user.map(row => row.id)).toEqual([recipientId]);
+    for (const model of ['productProject', 'creationScheme']) {
+      expect(state[model]).toHaveLength(4);
+      expect(state[model].map(row => [row.ownerId, row.createdById])).toEqual([
+        [recipientId, recipientId], [recipientId, unrelatedId], [unrelatedId, recipientId], [unrelatedId, unrelatedId],
+      ]);
+      // A record referenced in both fields is one ownership change, not two revisions.
+      expect(state[model].map(row => row.revision)).toEqual([3, 4, 5, 5]);
+    }
+    expect(events.indexOf('commit')).toBeLessThan(events.indexOf('video.remove'));
+  });
+
+  it.each(['self', 'missing', 'disabled'])('rejects a %s recipient without mutating either account or references', async kind => {
+    const target = kind === 'self' ? userId : randomUUID();
+    if (kind === 'disabled') state.user.push({ ...state.user[0], id: target, username: 'disabled', isActive: false });
+    state.productProject.push({ id: randomUUID(), ownerId: userId, createdById: userId, revision: 1 });
+    const before = JSON.stringify(state);
+    expect((await removeUser(target)).status).toBe(400);
+    expect(JSON.stringify(state) === before).toBe(true);
+    expect(mocks.remove).not.toHaveBeenCalled();
+  });
+
+  it('validates the recipient UUID before invoking deletion', async () => {
+    expect((await removeUser('not-a-uuid')).status).toBe(400);
+    expect(mocks.db.user.delete).not.toHaveBeenCalled();
+  });
+
+  it.each(['productProject.updateMany', 'creationScheme.updateMany', 'siteConfig.upsert', 'user.delete'])('rolls back transfer and deletion when %s fails', async failure => {
+    const target = randomUUID();
+    state.user.push({ ...state.user[0], id: target, username: 'recipient' });
+    for (const model of ['productProject', 'creationScheme']) state[model].push({ id: randomUUID(), ownerId: userId, createdById: userId, revision: 1 });
+    const before = JSON.stringify(state);
+    failWrite = failure;
+    expect((await removeUser(target)).status).toBe(500);
+    expect(JSON.stringify(state) === before).toBe(true);
+    expect(mocks.remove).not.toHaveBeenCalled();
+  });
+
+  it('returns counts and searches eligible recipients without exposing account secrets', async () => {
+    state.user.push(
+      { ...state.user[0], id: randomUUID(), username: 'Recipient', password: 'non-login-fixture' },
+      { ...state.user[0], id: randomUUID(), username: 'recipient-disabled', isActive: false },
+      { ...state.user[0], id: randomUUID(), username: 'other' },
+    );
+    state.productProject.push({ id: randomUUID(), ownerId: userId, createdById: userId, archivedAt: new Date() });
+    const response = await dispatch(adminRouter, 'GET', `/users/${userId}/deletion-options?search=recipient`, {}, adminToken());
+    expect(response.status).toBe(200);
+    expect(response.body.references).toEqual({ projects: 1, schemes: 0 });
+    expect(response.body.candidates).toEqual([{ id: state.user[1].id, username: 'Recipient' }]);
+    expect(response.body.hasMore).toBe(false);
+    expect(events).toEqual([]);
+  });
+
+  it('limits candidate results and protects both deletion endpoints with administrator authentication', async () => {
+    for (let i = 0; i < 52; i++) state.user.push({ ...state.user[0], id: randomUUID(), username: `recipient-${String(i).padStart(2, '0')}` });
+    const response = await dispatch(adminRouter, 'GET', `/users/${userId}/deletion-options`, {}, adminToken());
+    expect(response.status).toBe(200);
+    expect(response.body.candidates).toHaveLength(50);
+    expect(response.body.hasMore).toBe(true);
+    for (const [method, path] of [['GET', `/users/${userId}/deletion-options`], ['DELETE', `/users/${userId}`]]) {
+      expect((await dispatch(adminRouter, method, path, {}, userToken())).status).toBe(401);
+    }
+  });
+
+  it.each(['false', 'throw'])('reports retryable post-commit cleanup %s and retries from a durable manifest after the user is gone', async failure => {
+    if (failure === 'false') mocks.remove.mockResolvedValueOnce(false);
+    else mocks.remove.mockRejectedValueOnce(new Error('fixture file locked'));
+    const failed = await removeUser();
+    expect(failed.status).toBe(503);
+    expect(failed.body).toMatchObject({ userDeleted: true, cleanupPending: true, retryable: true, retainedImages: 2 });
+    expect(state.user).toHaveLength(0);
+    expect(state.siteConfig.some(row => row.value.includes('/videos/fixture.mp4'))).toBe(true);
+    const config = await dispatch(adminRouter, 'GET', '/site-config', {}, adminToken());
+    expect(JSON.stringify(config.body)).not.toContain('/videos/fixture.mp4');
+    const retried = await removeUser();
+    expect(retried.status).toBe(200); expect(retried.body.retainedImages).toBe(2);
+    expect(mocks.remove).toHaveBeenCalledTimes(2);
+    expect(state.siteConfig.some(row => row.value.includes('/videos/fixture.mp4'))).toBe(false);
+  });
+
+  it('does not delete the user or files if the durable cleanup manifest cannot be saved', async () => {
+    failWrite = 'siteConfig.upsert';
+    const before = snapshotAccounts();
+    expect((await removeUser()).status).toBe(500);
+    expectAccountsUnchanged(before);
+    expect(mocks.remove).not.toHaveBeenCalled();
+  });
+
+  it('keeps cleanup retryable when deleting the completed manifest fails', async () => {
+    failWrite = 'siteConfig.deleteMany';
+    const response = await removeUser();
+    expect(response.status).toBe(503);
+    expect(response.body.userDeleted).toBe(true);
+    expect(state.user).toHaveLength(0);
+    failWrite = undefined;
+    expect((await removeUser()).status).toBe(200);
+    expect(state.siteConfig).toHaveLength(0);
+  });
+
+  it('pins the resolved video directory so a settings change cannot make retries forget old files', async () => {
+    state.generatedVideo[0].storageDir = '';
+    mocks.resolveDirectory.mockResolvedValueOnce('original-video-directory');
+    mocks.remove.mockResolvedValueOnce(false);
+    expect((await removeUser()).status).toBe(503);
+    const pending = JSON.parse(state.siteConfig[0].value);
+    expect(pending.localVideos[0].storageDir).toBe('original-video-directory');
+    mocks.resolveDirectory.mockResolvedValue('different-video-directory');
+    expect((await removeUser()).status).toBe(200);
+    expect(mocks.resolveDirectory).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('per-account image execution setting', () => {
+  it('defaults existing accounts to browser-direct and lets the admin move one to server execution', async () => {
+    const moved = await dispatch(adminRouter, 'PATCH', `/users/${userId}`, { imageExecution: 'server' }, adminToken());
+    expect(moved.status).toBe(200);
+    expect(moved.body.imageExecution).toBe('server');
+    expect(state.user[0].imageExecution).toBe('server');
+    // Changing where requests run is not a credential change, so sessions stay valid.
+    expect(state.user[0].tokenVersion).toBe(3);
+    expect((await dispatch(adminRouter, 'PATCH', `/users/${userId}`, { imageExecution: 'relay' }, adminToken())).status).toBe(400);
+    expect((await dispatch(adminRouter, 'PATCH', `/users/${userId}`, { imageExecution: 'browser' }, adminToken())).status).toBe(400);
+  });
+});
+
+describe('current profile site quota', () => {
+  it('returns zero usage and the default site cap when no records exist', async () => {
+    const response = await dispatch(userAuthRouter, 'GET', '/me', {}, userToken());
+    expect(response.status).toBe(200);
+    expect(response.body.quota).toEqual({ used: 0, limit: 50, remaining: 50, site: { used: 0, limit: 50, remaining: 50 } });
+  });
+  it.each([[48, 2], [60, 0]])('returns current site usage %s and clamps remaining slots', async (count, remaining) => {
+    const now = new Date();
+    const date = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
+    state.dailyGenerationQuota.push({ date, count });
+    state.siteConfig.push({ key: 'max_daily_gen', value: '50' });
+    const response = await dispatch(userAuthRouter, 'GET', '/me', {}, userToken());
+    expect(response.status).toBe(200);
+    expect(response.body.quota.site).toEqual({ used: count, limit: 50, remaining });
+    expect(events).toEqual([]);
+  });
+  it('uses the configured site cap without changing the personal quota', async () => {
+    state.siteConfig.push({ key: 'max_daily_gen', value: '200' });
+    const response = await dispatch(userAuthRouter, 'GET', '/me', {}, userToken());
+    expect(response.body.quota).toMatchObject({ limit: 50, site: { used: 0, limit: 200, remaining: 200 } });
+  });
+});

@@ -22,7 +22,7 @@ function releaseNextRequests(): void {
   }
 }
 
-async function configuredConcurrencyLimit(): Promise<number> {
+async function configuredConcurrencyLimit(allowFallback = true): Promise<number> {
   try {
     const config = await prisma.siteConfig.findUnique({
       where: { key: 'max_ai_concurrency' },
@@ -32,7 +32,8 @@ async function configuredConcurrencyLimit(): Promise<number> {
     if (Number.isInteger(configured) && configured >= 1 && configured <= MAX_CONCURRENT_AI_REQUESTS) {
       return configured;
     }
-  } catch {
+  } catch (error) {
+    if (!allowFallback) throw error;
     // Tests and early startup can run without a complete Prisma delegate.
   }
   return DEFAULT_MAX_CONCURRENT_AI_REQUESTS;
@@ -74,6 +75,11 @@ export function setAiConcurrencyLimit(limit: number): void {
 /** Loads the persisted limit before the server begins accepting traffic. */
 export async function initializeAiConcurrencyLimit(): Promise<void> {
   setAiConcurrencyLimit(await configuredConcurrencyLimit());
+}
+
+/** Image workers also enforce this value via BullMQ's Redis-side global limit. */
+export async function loadConfiguredAiConcurrencyLimit(): Promise<number> {
+  return configuredConcurrencyLimit(false);
 }
 
 /** Returns an in-memory snapshot without adding database load to status polling. */

@@ -1,7 +1,10 @@
+import { isThemeMode, type ThemeId, type ThemeMode } from '../theme/palette';
+export { THEME_DEFINITIONS } from '../theme/palette';
+export type { ThemeDefinition, ThemeId, ThemeMode } from '../theme/palette';
 import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
-import type { UserPermissions, AccountRole } from '../api';
-import type { GeneratedImageSize } from '../features/generation/GenerationResultSize';
+import type { ProductCreationMode } from '../services/productCreation';
+import type { CurrentUserProfile, ImageAspectRatio, UserPermissions } from '../api';
 
 export function getUserScopedStorageKey(baseName: string, userId: string | null): string | null {
   const owner = userId?.trim();
@@ -34,14 +37,13 @@ interface UserState {
   username: string | null;
   userId: string | null;
   permissions: UserPermissions | null;
-  roles: AccountRole[];
+  quota: CurrentUserProfile['quota'] | null;
   setAuth: (token: string, username: string) => void;
   applyProfile: (expectedToken: string, profile: {
     id: string;
     username: string;
     permissions: UserPermissions;
-    roles?: AccountRole[];
-    isAdmin?: boolean;
+    quota?: CurrentUserProfile['quota'];
   }) => boolean;
   logout: () => void;
   isAuthenticated: () => boolean;
@@ -56,11 +58,10 @@ export const useUserStore = create<UserState>()(
       username: null,
       userId: null,
       permissions: null,
-      roles: [],
+      quota: null,
       setAuth: (token, username) => {
         deactivateGenerateWorkflowUser();
-        useAdminStore.getState().logout();
-        set({ token, username, userId: null, permissions: null, roles: [] });
+        set({ token, username, userId: null, permissions: null, quota: null });
       },
       applyProfile: (expectedToken, profile) => {
         if (!expectedToken || get().token !== expectedToken) return false;
@@ -68,10 +69,8 @@ export const useUserStore = create<UserState>()(
           username: profile.username,
           userId: profile.id,
           permissions: profile.permissions,
-          roles: profile.roles || [],
+          quota: profile.quota ?? get().quota,
         });
-        if (profile.isAdmin === true && profile.roles?.includes('admin')) useAdminStore.getState().setAuth(expectedToken, profile.username);
-        else useAdminStore.getState().logout();
         if (activeGenerateWorkflowUser !== profile.id) {
           activateGenerateWorkflowUser(profile.id);
         }
@@ -79,7 +78,7 @@ export const useUserStore = create<UserState>()(
       },
       logout: () => {
         deactivateGenerateWorkflowUser();
-        set({ token: null, username: null, userId: null, permissions: null, roles: [] });
+        set({ token: null, username: null, userId: null, permissions: null, quota: null });
       },
       isAuthenticated: () => Boolean(get().token),
     }),
@@ -103,89 +102,39 @@ export const useUserStore = create<UserState>()(
   ),
 );
 
-export type ThemeId = 'amber' | 'teal' | 'rose' | 'indigo';
-export type ThemeMode = 'light' | 'dark';
-
-export interface ThemeDefinition {
-  id: ThemeId;
-  label: string;
-  surface: string;
-  panel: string;
-  panelStrong: string;
-  border: string;
-  text: string;
-  textSoft: string;
-  textMuted: string;
-  textSubtle: string;
-  textFaint: string;
-  primary: string;
-  primarySoft: string;
-  accent: string;
-  dark: string;
-  glow: string;
-}
-
-export const THEME_DEFINITIONS: ThemeDefinition[] = [
-  {
-    id: 'amber', label: '青柚石墨', surface: '#111512', panel: '#181d1a', panelStrong: '#202722', border: '#344139',
-    text: '#eef2ec', textSoft: '#d4ddd5', textMuted: '#a8b5aa', textSubtle: '#768279', textFaint: '#59635c',
-    primary: '#67a983', primarySoft: '#91c6a4', accent: '#e0b96d', dark: '#427458', glow: 'rgba(103,169,131,0.28)',
-  },
-  {
-    id: 'teal', label: '雾蓝暖灰', surface: '#11161b', panel: '#181f25', panelStrong: '#202830', border: '#34414c',
-    text: '#eef2f4', textSoft: '#d5dde2', textMuted: '#a7b2ba', textSubtle: '#74808a', textFaint: '#56616a',
-    primary: '#6e9fc2', primarySoft: '#9bc0d8', accent: '#ddb777', dark: '#486d89', glow: 'rgba(110,159,194,0.28)',
-  },
-  {
-    id: 'rose', label: '莓茶炭灰', surface: '#171315', panel: '#201a1d', panelStrong: '#292125', border: '#43343a',
-    text: '#f2edef', textSoft: '#dfd4d8', textMuted: '#b8a8ae', textSubtle: '#827078', textFaint: '#625159',
-    primary: '#b97687', primarySoft: '#d6a0ad', accent: '#d7b978', dark: '#854e60', glow: 'rgba(185,118,135,0.27)',
-  },
-  {
-    id: 'indigo', label: '紫藤暮青', surface: '#14151a', panel: '#1c1d24', panelStrong: '#242630', border: '#3b3d4b',
-    text: '#f0eff4', textSoft: '#d9d7e1', textMuted: '#aba9b7', textSubtle: '#777583', textFaint: '#595866',
-    primary: '#8583b8', primarySoft: '#aaa8d1', accent: '#d0b878', dark: '#5b5988', glow: 'rgba(133,131,184,0.27)',
-  },
-];
-
 interface ThemeState {
   theme: ThemeId;
   mode: ThemeMode;
-  setTheme: (theme: ThemeId) => void;
   setMode: (mode: ThemeMode) => void;
 }
 
 type PersistedThemeState = Pick<ThemeState, 'theme' | 'mode'>;
 
-const THEME_IDS: ThemeId[] = ['amber', 'teal', 'rose', 'indigo'];
-const isThemeId = (value: unknown): value is ThemeId => THEME_IDS.includes(value as ThemeId);
-const isThemeMode = (value: unknown): value is ThemeMode => value === 'light' || value === 'dark';
 
 export const useThemeStore = create<ThemeState>()(
   persist<ThemeState, [], [], PersistedThemeState>(
     set => ({
-      theme: 'teal',
+      theme: 'mono',
       mode: 'light',
-      setTheme: theme => set({ theme }),
       setMode: mode => set({ mode }),
     }),
     {
       name: 'ai-draw-theme',
-      version: 1,
+      version: 2,
       partialize: state => ({ theme: state.theme, mode: state.mode }),
       migrate: persistedState => {
-        const stored = persistedState as Partial<PersistedThemeState>;
+        const stored = persistedState as Partial<PersistedThemeState> | undefined;
         return {
-          theme: isThemeId(stored.theme) ? stored.theme : 'teal',
-          mode: isThemeMode(stored.mode) ? stored.mode : 'light',
+          theme: 'mono',
+          mode: isThemeMode(stored?.mode) ? stored.mode : 'light',
         };
       },
       merge: (persistedState, currentState) => {
-        const stored = persistedState as Partial<PersistedThemeState>;
+        const stored = persistedState as Partial<PersistedThemeState> | undefined;
         return {
           ...currentState,
-          theme: isThemeId(stored.theme) ? stored.theme : currentState.theme,
-          mode: isThemeMode(stored.mode) ? stored.mode : currentState.mode,
+          theme: 'mono',
+          mode: isThemeMode(stored?.mode) ? stored.mode : currentState.mode,
         };
       },
     },
@@ -194,6 +143,10 @@ export const useThemeStore = create<ThemeState>()(
 
 // ─── Generate state ───────────────────────────────────────────────────────────
 export interface GenerateParams {
+  outputResolution?: import('../api').ImageOutputResolution;
+  outputQuality?: import('../api').ImageOutputQuality;
+  productName?: string;
+  creationMode?: ProductCreationMode;
   prompt: string;
   negPrompt: string;
   provider: string;
@@ -202,6 +155,9 @@ export interface GenerateParams {
   width: number;
   height: number;
   quality: string;
+  aspectRatio?: ImageAspectRatio;
+  customAspectRatio?: string;
+  limitFileSize?: boolean;
   /** img2img mode: base64 data URI of the source image */
   sourceImage?: string;
   /** Up to 10 reference images; multiple images are composited before generation. */
@@ -217,14 +173,24 @@ export type GenerateMode = 'txt2img' | 'img2img';
 export interface GenerateResult {
   id: string;
   imageUrl: string;
+  /** Small server preview shown while the full-size original loads. */
+  thumbnailUrl?: string;
+  idempotencyKey?: string;
+  /** Local submit time (ms), for the expected-time progress and view timing. */
+  submittedAt?: number;
+  /** Typical submit-to-visible time of similar recent tasks. */
+  expectedMs?: number | null;
   status: 'pending' | 'completed' | 'failed';
+  phase?: 'request' | 'generate' | 'download' | null;
+  attempt?: number | null;
+  timings?: Partial<Record<'request' | 'generate' | 'download', number>> | null;
+  phaseStartedAt?: number | null;
   error?: string;
   kept?: boolean;
   style?: string;
   scene?: string;
   sceneGoal?: string;
   scenePrompt?: string;
-  imageSize?: GeneratedImageSize | null;
 }
 
 export type GenerateTaskStatus = 'draft' | 'generating' | 'completed' | 'partial' | 'failed';
@@ -258,6 +224,7 @@ interface GenerateState {
   createTask: (name?: string) => string;
   switchTask: (id: string) => void;
   deleteTask: (id: string) => void;
+  clearTasks: () => void;
   setParams: (p: Partial<GenerateParams>) => void;
   setMode: (mode: GenerateMode) => void;
   setGenerating: (v: boolean) => void;
@@ -270,6 +237,7 @@ interface GenerateState {
 }
 
 const defaultGenerateParams: GenerateParams = {
+  creationMode: 'hero',
   prompt: '',
   negPrompt: '',
   provider: '',
@@ -278,6 +246,7 @@ const defaultGenerateParams: GenerateParams = {
   width: 1024,
   height: 1024,
   quality: 'medium',
+  limitFileSize: false,
   strength: 0.75,
   count: 1,
 };
@@ -298,7 +267,7 @@ const createTaskRecord = (
     id: createTaskId(),
     name,
     mode: 'txt2img',
-    params: { ...params, prompt: '', sourceImage: undefined, sourceImages: undefined },
+    params: { ...params, productName: undefined, prompt: '', sourceImage: undefined, sourceImages: undefined },
     results: [],
     status: 'draft',
     createdAt: now,
@@ -326,7 +295,10 @@ type PersistedGenerateState = Pick<GenerateState, 'tasks' | 'activeTaskId'>;
 const stripTaskForPersistence = (task: GenerateTask): GenerateTask => ({
   ...task,
   params: { ...task.params, sourceImage: undefined, sourceImages: undefined },
-  results: task.results.filter(result => !result.imageUrl.startsWith('data:')),
+  results: task.results.filter(result => !result.imageUrl.startsWith('data:')).map(result => {
+    const { previewImageUrl: _legacyPreview, ...stored } = result as GenerateResult & { previewImageUrl?: string };
+    return stored;
+  }),
 });
 
 const recoverInterruptedTask = (task: GenerateTask): GenerateTask => {
@@ -339,7 +311,7 @@ const recoverInterruptedTask = (task: GenerateTask): GenerateTask => {
     ? {
       ...result,
       error: result.id.startsWith('pending-')
-        ? '提交结果待确认，请先检查作品记录，避免重复生成'
+        ? result.idempotencyKey ? '正在使用原幂等键确认提交结果…' : '提交结果待确认，请先检查作品记录，避免重复生成'
         : '正在恢复任务查询…',
     }
     : result);
@@ -426,6 +398,21 @@ export const useGenerateStore = create<GenerateState>()(
         };
       }),
 
+      clearTasks: () => set(state => {
+        const tasks = state.tasks.filter(task => task.status === 'generating'
+          || task.results.some(result => result.status === 'pending'));
+        const active = tasks.find(task => task.id === state.activeTaskId) || tasks[0]
+          || createTaskRecord('任务组 1', state.params);
+        return {
+          tasks: tasks.length ? tasks : [active],
+          activeTaskId: active.id,
+          params: active.params,
+          mode: active.mode,
+          isGenerating: active.status === 'generating' || active.results.some(result => result.status === 'pending'),
+          results: active.results,
+        };
+      }),
+
       deleteTask: (id) => set(state => {
         const deleteIndex = state.tasks.findIndex(task => task.id === id);
         if (deleteIndex === -1) return state;
@@ -461,7 +448,7 @@ export const useGenerateStore = create<GenerateState>()(
         return {
           params,
           tasks: state.tasks.map(task => task.id === state.activeTaskId
-            ? { ...task, params, updatedAt: now }
+            ? { ...task, params, ...(patch.productName !== undefined ? { name: patch.productName.trim() || '未命名商品' } : {}), updatedAt: now }
             : task),
         };
       }),

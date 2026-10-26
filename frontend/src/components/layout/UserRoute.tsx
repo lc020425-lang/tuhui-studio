@@ -49,14 +49,14 @@ export function UserRoute() {
   }
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-surface">
+      <div className="flex min-h-[100dvh] items-center justify-center bg-surface">
         <div className="h-10 w-10 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
       </div>
     );
   }
   if (!permissions || validatedToken !== token) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-surface px-4">
+      <div className="flex min-h-[100dvh] items-center justify-center bg-surface px-4">
         <section className="glass w-full max-w-md rounded-lg p-6 text-center" role="alert">
           <h1 className="text-base font-semibold" style={{ color: 'var(--theme-text)' }}>账号权限加载失败</h1>
           <p className="mt-2 text-sm leading-6" style={{ color: 'var(--theme-text-muted)' }}>

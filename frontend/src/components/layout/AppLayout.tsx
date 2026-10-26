@@ -1,74 +1,238 @@
-﻿import { useEffect, useRef, useState } from 'react';
-import { Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { Clock3, Palette, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  ArrowUpRight,
+  BookOpen,
+  Bot,
+  Brush,
+  Film,
+  Images,
+  LayoutGrid,
+  Menu,
+  Minimize2,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { lazy, Suspense } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { getPublicSiteConfig } from '../../api';
-import { useAdminStore, useGenerateStore, useThemeStore, useUserStore } from '../../store';
-import { Button, Dialog, Popover } from '../studio-ui';
-import { StudioShell } from '../studio-shell/StudioShell';
-import { RuntimeStatusSummary } from '../studio-shell/RuntimeStatusSummary';
+import { platformName } from '../../branding';
+import { BrandLogo } from '../common/BrandLogo';
+import { AnnouncementSheet } from './AnnouncementSheet';
+import { QueueBarTools } from './QueueBarTools';
+import { announcementSeen, markAnnouncementSeen, readAnnouncement } from './announcement';
+import type { UserPermissions } from '../../api';
+import {
+  useAdminStore,
+  useGenerateStore,
+  useThemeStore,
+  useUserStore,
+} from '../../store';
 import { ThemeModeControl } from './ThemeModeControl';
 import { UserAccountPanel } from './UserAccountPanel';
-import styles from './app-layout.module.css';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
+import { GlobalImageGenerationStatus } from './GlobalImageGenerationStatus';
+import { useRuntimeStatus } from '../../hooks/useRuntimeStatus';
+import { PageToolbarSlotProvider } from './PageToolbar';
+import { FloatingCompanion } from './FloatingCompanion';
 
-const titles: Record<string,string> = {
-  '/skills':'我的 Skill', '/create':'创作 Agent', '/projects':'产品项目', '/asset-library':'资产库', '/workspace':'快速生图',
-  '/canvas':'精修画布', '/video':'AI 视频', '/product-tools':'产品工具', '/product-suite':'电商视觉工坊',
-  '/gallery':'历史画廊', '/platform-admin':'平台管理', '/admin-embedded':'管理后台', '/no-access':'无访问权限',
+const PromptLibraryDialog = lazy(() => import('../workspace/PromptLibraryDialog').then(module => ({ default: module.PromptLibraryDialog })));
+const navItems = [
+  { to: '/agent', icon: Bot, label: 'AI 助手', group: 'core', permission: 'canUseWorkspace' },
+  { to: '/workspace', icon: LayoutGrid, label: '商品出图', group: 'core', permission: 'canUseWorkspace' },
+  { to: '/mask-edit', icon: Brush, label: '蒙版改图', group: 'core', permission: 'canUseWorkspace' },
+  { to: '/video', icon: Film, label: 'AI 视频', group: 'core', permission: 'canUseWorkspace' },
+  { to: '/gallery', icon: Images, label: '浏览画廊', group: 'utility', permission: 'canUseGallery' },
+  { to: '/image-compress', icon: Minimize2, label: '图片压缩', group: 'utility', permission: null },
+] satisfies Array<{
+  to: string;
+  icon: React.ElementType;
+  label: string;
+  group: 'core' | 'utility';
+  permission: keyof UserPermissions | null;
+}>;
+const mobilePrimaryPaths = ['/agent', '/workspace', '/mask-edit', '/video', '/gallery'] as const;
+
+const pageTitles: Record<string, string> = {
+  '/platform-admin': '平台管理',
+  '/workspace': '商品出图',
+  '/agent': 'AI 助手',
+  '/mask-edit': '蒙版改图',
+  '/video': 'AI 视频',
+  '/image-compress': '图片压缩',
+  '/gallery': '浏览画廊',
 };
-const newSurfaces = new Set(['/create','/projects','/asset-library','/platform-admin','/skills']);
-const taskLabels = { draft:'待配置', generating:'生成中', completed:'已完成', partial:'部分完成', failed:'失败' } as const;
 
 export function AppLayout() {
-  const location=useLocation(); const navigate=useNavigate();
-  const permissions=useUserStore(state=>state.permissions);
-  const userId=useUserStore(state=>state.userId);
-  const username=useUserStore(state=>state.username)||'当前账户';
-  const isAdmin=useAdminStore(state=>Boolean(state.token));
-  const tasks=useGenerateStore(state=>state.tasks);
-  const switchTask=useGenerateStore(state=>state.switchTask);
-  const createTask=useGenerateStore(state=>state.createTask);
-  const deleteTask=useGenerateStore(state=>state.deleteTask);
-  const [site,setSite]=useState<Record<string,string>>({});
-  const [announcementOpen,setAnnouncementOpen]=useState(false);
-  const [historyOpen,setHistoryOpen]=useState(false);
-  const historyReturnFocus=useRef<HTMLElement|null>(null);
-  const mainContentRef=useRef<HTMLElement|null>(null);
-  const [deleteTarget,setDeleteTarget]=useState<{id:string;name:string}|null>(null);
-  const mode=useThemeStore(state=>state.mode);
-  useEffect(()=>{let disposed=false; getPublicSiteConfig().then(value=>{if(!disposed)setSite(value);}).catch(()=>{});return()=>{disposed=true;};},[]);
-  useEffect(()=>{
-    setAnnouncementOpen(false); setHistoryOpen(false); setDeleteTarget(null);
-    if(!userId||site.announcement_enabled!=='true'||!site.announcement_title?.trim()||!site.announcement_content?.trim()||!site.announcement_revision?.trim())return;
-    try {
-      const record: unknown=JSON.parse(localStorage.getItem(`ai-draw:announcement:snooze:${userId}`)||'{}');
-      if(record&&typeof record==='object'&&'revision'in record&&'until'in record&&record.revision===site.announcement_revision&&typeof record.until==='number'&&record.until>Date.now())return;
-    } catch { /* An invalid local preference must not delete other user data. */ }
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [siteConfig, setSiteConfig] = useState<Record<string, string>>({});
+  const [announcementOpen, setAnnouncementOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [promptLibraryOpen, setPromptLibraryOpen] = useState(false);
+  const [toolbarSlot, setToolbarSlot] = useState<HTMLDivElement | null>(null);
+  const toolbarSlotValue = useMemo(() => ({ element: toolbarSlot }), [toolbarSlot]);
+  const mode = useThemeStore(state => state.mode);
+  const isAdmin = useAdminStore(state => Boolean(state.token));
+  const permissions = useUserStore(state => state.permissions);
+  const siteName = platformName(siteConfig.site_name);
+  const currentNav = navItems.find(item => item.to === location.pathname);
+  const currentTitle = currentNav?.label || pageTitles[location.pathname] || siteName;
+  const coreNavItems = navItems.filter(item => item.group === 'core' && (!item.permission || permissions?.[item.permission]));
+  const utilityNavItems = navItems.filter(item => item.group === 'utility' && (!item.permission || permissions?.[item.permission]));
+  const mobileNavRef = useDialogFocus<HTMLElement>(mobileNavOpen, () => setMobileNavOpen(false));
+  const runtimeStatus = useRuntimeStatus();
+  const quota = useUserStore(state => state.quota);
+  const remaining = quota ? Math.min(quota.remaining, quota.site?.remaining ?? quota.remaining) : null;
+  const quotaLabel = remaining === null ? '' : quota?.site?.remaining === 0 ? '全站今日额度已用完' : '今日剩余 ' + remaining + ' 次';
+
+  useEffect(() => {
+    let disposed = false;
+    getPublicSiteConfig()
+      .then(config => {
+        if (!disposed) setSiteConfig(config);
+      })
+      .catch(() => {});
+    return () => { disposed = true; };
+  }, []);
+
+  const announcement = readAnnouncement(siteConfig);
+  const replayAnnouncement = readAnnouncement(siteConfig, false);
+
+  const announcementRevision = announcement?.revision || '';
+  useEffect(() => {
+    if (!announcementRevision || announcementSeen(announcementRevision)) return;
     setAnnouncementOpen(true);
-  },[site,userId]);
-  const snooze=()=>{
-    if(userId&&site.announcement_revision){try{localStorage.setItem(`ai-draw:announcement:snooze:${userId}`,JSON.stringify({revision:site.announcement_revision,until:Date.now()+7*86400000}));}catch{/* closing remains possible when browser storage is unavailable */}}
+  }, [announcementRevision]);
+
+  const closeAnnouncement = () => {
+    if (announcement) markAnnouncementSeen(announcement.revision);
     setAnnouncementOpen(false);
   };
-  const selectTask=(id:string)=>{switchTask(id);setHistoryOpen(false);navigate('/workspace');};
-  return <StudioShell siteName={site.site_name||'产品视觉工作台'} title={titles[location.pathname]||'工作台'} username={username}
-    permissions={permissions} isAdmin={isAdmin} contentRef={mainContentRef} legacySurface={!newSurfaces.has(location.pathname) && !(location.pathname==='/admin-embedded' && new URLSearchParams(location.search).get('tab')==='members')}
-    status={<RuntimeStatusSummary/>}
-    accountControls={<div className={styles.account}><UserAccountPanel compact/></div>}
-    secondaryControls={<>
-      {permissions?.canUseWorkspace&&<Button variant="ghost" size="icon" aria-label="快速生图草稿" onClick={event=>{historyReturnFocus.current=event.currentTarget;setHistoryOpen(true);}}><Clock3 size={18}/></Button>}
-      <Popover label="兼容页面显示" align="end" trigger={<Button variant="ghost" size="icon" aria-label="兼容页面显示设置"><Palette size={18}/></Button>}
-        content={<div className={styles.displayOptions}><p>新的创作界面使用统一浅色规范；以下设置保留给原有画布、图库和管理页面。</p><ThemeModeControl/><small>当前：{mode==='dark'?'夜间':'浅色'}</small></div>}/>
-    </>}>
-    <Outlet/>
-    <Dialog open={announcementOpen} returnFocusRef={mainContentRef} onOpenChange={setAnnouncementOpen} title={site.announcement_title||'平台公告'}
-      description="站点公告更新后会重新提醒。" footer={<><Button variant="secondary" onClick={snooze}>7 天内不再提示</Button><Button onClick={()=>setAnnouncementOpen(false)}>关闭</Button></>}>
-      <div className={styles.announcement}>{site.announcement_content}</div>
-    </Dialog>
-    <Dialog open={historyOpen} returnFocusRef={historyReturnFocus} onOpenChange={setHistoryOpen} title="快速生图草稿" description="这些是当前账户在本机保存的快速生图任务，不是创作 Agent 方案。"
-      footer={<Button onClick={()=>{createTask();setHistoryOpen(false);navigate('/workspace');}}><Plus size={16}/>新建快速生图草稿</Button>}>
-      <ul className={styles.taskList}>{tasks.map(task=><li key={task.id}><button className={styles.taskChoice} onClick={()=>selectTask(task.id)}><strong>{task.name}</strong><span>{task.results.length?taskLabels[task.status]:'待配置'} · {task.results.length} 张记录</span></button><Button variant="ghost" size="icon" aria-label={`删除草稿 ${task.name}`} onClick={()=>setDeleteTarget({id:task.id,name:task.name})}><Trash2 size={16}/></Button></li>)}</ul>
-    </Dialog>
-    <Dialog open={Boolean(deleteTarget)} onOpenChange={open=>{if(!open)setDeleteTarget(null);}} title="删除本机草稿？" description="不会删除服务端生成图片；此操作只移除当前账户的浏览器草稿。"
-      footer={<><Button variant="secondary" onClick={()=>setDeleteTarget(null)}>取消</Button><Button variant="danger" onClick={()=>{if(deleteTarget)deleteTask(deleteTarget.id);setDeleteTarget(null);}}>删除草稿</Button></>}><p>{deleteTarget?.name}</p></Dialog>
-  </StudioShell>;
+
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [location.pathname]);
+
+  const navLink = ({ to, icon: Icon, label }: typeof navItems[number]) => (
+    <NavLink key={to} to={to} className={({ isActive }) => 'nav-item' + (isActive ? ' active' : '')}>
+      <Icon size={16} aria-hidden="true" />
+      <span>{label}</span>
+    </NavLink>
+  );
+
+  return (
+    <div className="app-shell" data-accent="mono" data-mode={mode}>
+      <a href="#main-content" className="skip-link">跳到主要内容</a>
+
+      <AnimatePresence>
+        {mobileNavOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setMobileNavOpen(false)}
+            className="drawer-backdrop"
+            aria-hidden="true"
+          />
+        )}
+      </AnimatePresence>
+
+      <aside
+        ref={mobileNavRef}
+        tabIndex={-1}
+        role={mobileNavOpen ? 'dialog' : undefined}
+        aria-modal={mobileNavOpen ? 'true' : undefined}
+        aria-label={mobileNavOpen ? '移动导航' : undefined}
+        className={'app-sidebar' + (mobileNavOpen ? ' is-open' : '')}
+      >
+        <div className="sidebar-brand">
+          <BrandLogo size={28} />
+          <span className="sidebar-brand-name">{siteName}</span>
+          <button type="button" onClick={() => setMobileNavOpen(false)} className="icon-btn md:hidden" aria-label="关闭导航">
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="sidebar-scroll">
+          <nav className="sidebar-nav" aria-label="创作工具">
+            {coreNavItems.length > 0 && (
+              <div className="nav-group">
+                <p className="nav-group-label">创作</p>
+                {coreNavItems.map(navLink)}
+              </div>
+            )}
+            <div className="nav-group">
+              <p className="nav-group-label">工具</p>
+              {utilityNavItems.map(navLink)}
+              <button type="button" className="nav-item" onClick={() => setPromptLibraryOpen(true)}>
+                <BookOpen size={16} aria-hidden="true" />
+                <span>提示词</span>
+              </button>
+              <FloatingCompanion onOpen={() => setMobileNavOpen(false)} />
+            </div>
+          </nav>
+        </div>
+
+        <div className="sidebar-footer">
+          {isAdmin && (
+            <NavLink to="/admin/dashboard" className="nav-item">
+              <ShieldCheck size={16} aria-hidden="true" />
+              <span>管理员后台</span>
+              <ArrowUpRight size={14} className="nav-item-trailing" aria-hidden="true" />
+            </NavLink>
+          )}
+          <div className="sidebar-appearance">
+            <ThemeModeControl />
+          </div>
+        </div>
+      </aside>
+
+      <main id="main-content" className="app-main">
+        <header className="app-topbar">
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            className="icon-btn topbar-menu"
+            aria-label="打开导航"
+            title="打开导航"
+          >
+            <Menu size={19} />
+          </button>
+          <h1 className="topbar-title">{currentTitle}</h1>
+          <div ref={setToolbarSlot} className="topbar-slot" />
+          <div className="topbar-actions">
+            {quotaLabel && <span className="topbar-chip">{quotaLabel}</span>}
+            <span className="md:hidden"><GlobalImageGenerationStatus status={runtimeStatus} compact /></span>
+            <span className="hidden md:inline-flex"><GlobalImageGenerationStatus status={runtimeStatus} /></span>
+            <QueueBarTools announcement={replayAnnouncement} onOpenAnnouncement={() => setAnnouncementOpen(true)} />
+            <span className="divider-v hidden md:block" aria-hidden="true" />
+            <UserAccountPanel compact />
+          </div>
+        </header>
+
+        <div className="app-content" data-assistant-context>
+          <PageToolbarSlotProvider value={toolbarSlotValue}>
+            <Outlet />
+          </PageToolbarSlotProvider>
+        </div>
+
+        <nav className="mobile-tabbar" aria-label="移动端主导航">
+          {mobilePrimaryPaths.flatMap(to => navItems.filter(item => item.to === to)).filter(item => !item.permission || permissions?.[item.permission]).map(({ to, icon: Icon, label }) => (
+            <NavLink key={to} to={to} className={({ isActive }) => (isActive ? 'active' : '')}><Icon size={19} /><span>{label}</span></NavLink>
+          ))}
+        </nav>
+      </main>
+      {announcementOpen && replayAnnouncement && (
+        <AnnouncementSheet title={replayAnnouncement.title} content={replayAnnouncement.content} onClose={closeAnnouncement} />
+      )}
+      {promptLibraryOpen && <Suspense fallback={null}><PromptLibraryDialog open={true} onClose={() => setPromptLibraryOpen(false)} onSelect={prompt => {
+        const store = useGenerateStore.getState();
+        if (store.results.length || store.isGenerating) store.createTask();
+        store.setParams({ prompt });
+        setPromptLibraryOpen(false);
+        navigate('/workspace');
+      }} /></Suspense>}
+    </div>
+  );
 }

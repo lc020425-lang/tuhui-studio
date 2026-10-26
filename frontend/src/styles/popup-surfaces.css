@@ -1,0 +1,141 @@
+/* Shared popup finish: native pickers and antd menus/popovers use the same surface as .menu. */
+:root {
+  --popup-panel: var(--bg-panel);
+  --popup-ink: var(--fg);
+  --popup-muted: var(--fg-subtle);
+  --popup-line: var(--line);
+  --popup-accent: var(--accent);
+  --popup-hover: var(--bg-hover);
+  --popup-selected: var(--accent-soft);
+  --popup-shadow: var(--shadow-md);
+}
+
+/* Keep native form semantics and keyboard behavior, while styling the actual picker where supported. */
+@supports (appearance: base-select) {
+  select:not([multiple]), select:not([multiple])::picker(select) { appearance: base-select !important; }
+  select:not([multiple]) { align-items: center; gap: 8px; cursor: pointer; }
+  select:not([multiple]):disabled { cursor: not-allowed; }
+  select:not([multiple])::picker-icon {
+    width: 12px;
+    height: 12px;
+    flex: none;
+    margin-inline-start: auto;
+    background-color: var(--popup-muted);
+    content: '';
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
+    transition: rotate 160ms ease;
+  }
+  select:not([multiple]):open::picker-icon { rotate: 180deg; }
+  select:not([multiple]):open { border-color: var(--accent-line) !important; }
+  :has(> select:not([multiple])) > .lucide-chevron-down { display: none; }
+  :is(.select-wrap, .workspace-composer-select) > select:not([multiple]) { padding-right: 9px; }
+  select:not([multiple])::picker(select) {
+    box-sizing: border-box;
+    min-inline-size: max(160px, anchor-size(width));
+    max-inline-size: min(480px, calc(100vw - 24px));
+    max-block-size: min(360px, 65vh);
+    margin-block: 6px;
+    padding: 6px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--popup-line);
+    border-radius: 12px;
+    background: var(--popup-panel);
+    color: var(--popup-ink);
+    box-shadow: var(--popup-shadow);
+    font-family: var(--font-sans, sans-serif);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  select:not([multiple]) option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    min-block-size: 34px;
+    padding: 7px 10px;
+    margin: 1px 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--popup-ink);
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1.5;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    outline: none;
+  }
+  select:not([multiple]) option:not(:disabled):hover,
+  select:not([multiple]) option:not(:disabled):focus-visible { background: var(--popup-hover); }
+  select:not([multiple]) option:checked { background: var(--popup-selected); color: var(--popup-ink); font-weight: 550; }
+  select:not([multiple]) option::checkmark { order: 1; margin-inline-start: auto; color: var(--popup-accent); font-size: 13px; }
+  select:not([multiple]) option:disabled { color: var(--popup-muted); opacity: .55; cursor: not-allowed; }
+  select:not([multiple]) optgroup { padding: 6px 2px 2px; color: var(--popup-muted); font-size: 11px; font-weight: 600; }
+  select:not([multiple]) optgroup + optgroup { margin-top: 6px; border-top: 1px solid var(--popup-line); }
+}
+
+/* Existing antd and Radix popups share the same surface without changing their behavior. */
+[role='menu'][aria-label='创作 Skill'],
+[data-slot='select-content'],
+.ant-select-dropdown,
+.ant-dropdown > .ant-dropdown-menu,
+.ant-popover .ant-popover-inner,
+.ant-picker-dropdown .ant-picker-panel-container {
+  border: 1px solid var(--popup-line) !important;
+  border-radius: 12px !important;
+  background: var(--popup-panel) !important;
+  color: var(--popup-ink) !important;
+  box-shadow: var(--popup-shadow) !important;
+  background-clip: padding-box;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+[role='menu'][aria-label='创作 Skill'],
+[data-slot='select-content'],
+.ant-select-dropdown,
+.ant-dropdown > .ant-dropdown-menu { padding: 6px !important; }
+.ant-popover .ant-popover-inner { padding: 12px !important; }
+[data-slot='select-content'] { max-height: min(360px, var(--radix-select-content-available-height, calc(100dvh - 32px))); }
+[data-slot='select-item'],
+.ant-select-dropdown .ant-select-item-option,
+.ant-dropdown .ant-dropdown-menu-item,
+.ant-dropdown .ant-dropdown-menu-submenu-title,
+[role='menu'][aria-label='创作 Skill'] [role='menuitemcheckbox'] {
+  min-height: 34px;
+  margin-block: 1px;
+  border-radius: 8px !important;
+  padding: 7px 10px;
+  color: var(--popup-ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+[data-slot='select-item'][data-highlighted],
+.ant-select-dropdown .ant-select-item-option-active:not(.ant-select-item-option-disabled),
+.ant-dropdown .ant-dropdown-menu-item:not(.ant-dropdown-menu-item-disabled):hover,
+[role='menu'][aria-label='创作 Skill'] [role='menuitemcheckbox']:not(:disabled):hover { background: var(--popup-hover) !important; }
+[data-slot='select-item'][data-state='checked'],
+.ant-select-dropdown .ant-select-item-option-selected:not(.ant-select-item-option-disabled),
+.ant-dropdown .ant-dropdown-menu-item-selected,
+[role='menu'][aria-label='创作 Skill'] [role='menuitemcheckbox'][aria-checked='true'] { background: var(--popup-selected) !important; color: var(--popup-ink) !important; font-weight: 550; }
+.ant-select-dropdown .ant-select-item-option-state { color: var(--popup-accent); }
+.ant-select-dropdown .ant-select-item-group { color: var(--popup-muted); padding: 8px 11px 5px; font-size: 11px; }
+.ant-dropdown .ant-dropdown-menu-item-divider { margin: 6px 4px; background: var(--popup-line); }
+
+@media (prefers-reduced-motion: reduce) {
+  select:not([multiple])::picker-icon { transition: none; }
+}
+
+[data-slot='select-item'] { padding-inline-end: 32px; }
+[data-slot='select-label'] { padding: 8px 11px 5px; color: var(--popup-muted); font-size: 11px; }
+[data-slot='select-scroll-up-button'], [data-slot='select-scroll-down-button'] { border-radius: 8px; background: var(--popup-panel); color: var(--popup-muted); }
+.ant-tooltip .ant-tooltip-inner { border-radius: 8px; padding: 6px 10px; font-size: 12px; line-height: 1.5; }
+
+/* Keep both date-range calendars reachable without extending beyond a phone screen. */
+@media (max-width: 600px) {
+  .ant-picker-dropdown-range { max-width: calc(100vw - 24px); }
+  .ant-picker-dropdown-range .ant-picker-panel-container { max-width: calc(100vw - 24px); max-height: min(45dvh, 360px); overflow: auto; }
+  .ant-picker-dropdown-range .ant-picker-panels { flex-direction: column; }
+}

@@ -5,7 +5,9 @@ const path = require('node:path');
 const http = require('node:http');
 const root = path.resolve(__dirname, '..');
 const marker = path.join(root, '.aiproject', 'maintenance.lock');
+const pidFile = path.join(root, '.aiproject', 'ai_drawing_platform.pid');
 const command = process.argv[2];
+const offline = process.argv.includes('--offline');
 const port = Number(process.env.BACKEND_PORT || 3001);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid BACKEND_PORT');
 function status() {
@@ -30,6 +32,28 @@ function checkDirectory() {
   const dir = path.dirname(marker);
   if (fs.realpathSync(dir) !== dir || !fs.statSync(dir).isDirectory()) throw new Error('Unsafe maintenance directory');
 }
+function managedProcessRunning() {
+  if (!fs.existsSync(pidFile)) return false;
+  const stat = fs.lstatSync(pidFile);
+  if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Unsafe managed PID file');
+  const pid = fs.readFileSync(pidFile, 'utf8').trim();
+  if (!/^[1-9][0-9]*$/.test(pid)) throw new Error('Invalid managed PID');
+  try {
+    process.kill(Number(pid), 0);
+    return true;
+  } catch (error) {
+    if (error.code === 'ESRCH') return false;
+    throw error;
+  }
+}
+function removeMarker() {
+  checkDirectory();
+  if (!fs.existsSync(marker)) return false;
+  const stat = fs.lstatSync(marker);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== 0) throw new Error('Unsafe marker');
+  fs.unlinkSync(marker);
+  return true;
+}
 async function main() {
   if (command === 'status') { console.log(JSON.stringify(await status())); return; }
   if (command === 'on') {
@@ -43,12 +67,13 @@ async function main() {
     return;
   }
   if (command === 'off') {
-    checkDirectory();
-    if (fs.existsSync(marker)) {
-      const stat = fs.lstatSync(marker);
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== 0) throw new Error('Unsafe marker');
-      fs.unlinkSync(marker);
+    if (offline) {
+      if (managedProcessRunning()) throw new Error('Managed backend is still running; stop it before clearing maintenance offline');
+      const removed = removeMarker();
+      console.log(JSON.stringify({ enabled: false, offline: true, removed }));
+      return;
     }
+    removeMarker();
     const current = await status();
     if (current.enabled) throw new Error('Process is draining after a signal; maintenance cannot be cleared by removing the marker');
     console.log(JSON.stringify(current));
