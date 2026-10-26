@@ -60,7 +60,7 @@ describe('CI workflow contract', () => {
     }
   });
 
-  it.each(['quality.yml', 'docker-image.yml'])('provides only the PR metadata permissions needed by Gitleaks in %s', file => {
+  it.each(['quality.yml', 'docker-image.yml'])('grants scanner metadata reads without PR comment writes in %s', file => {
     const document = parseDocument(workflow(file)).toJS();
     const job = document.jobs.security;
     const scan = job.steps.find((step: any) => step.name === 'Scan committed secrets');
@@ -68,6 +68,8 @@ describe('CI workflow contract', () => {
     // before scanning, even when comments are disabled.
     expect(document.permissions).toEqual({ contents: 'read' });
     expect(job.permissions.contents).toBe('read');
+    // CodeQL needs workflow-run metadata when preparing analysis uploads.
+    expect(job.permissions.actions).toBe('read');
     expect(job.permissions['security-events']).toBe('write');
     if (Object.hasOwn(document.on, 'pull_request')) {
       expect(job.permissions['pull-requests']).toBe('read');

@@ -3,6 +3,7 @@
 ## 未发布 · CI 安全检查权限
 
 - 为 PR 质量检查中的安全任务补充 `pull-requests: read`，使 Gitleaks 能读取提交列表，修复 `Resource not accessible by integration` 403。
+- 为两份工作流的 CodeQL 任务补充 `actions: read`，修复分析上传阶段读取工作流运行信息的 403。
 - 显式关闭 Gitleaks 的自动 PR 评论，避免为扫描授予评论写权限；保留密钥扫描、CodeQL 和失败阻断。
 - 增加工作流权限契约回归测试；只在有 PR 触发器的质量工作流中授予 PR 读取权限。
 
