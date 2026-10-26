@@ -1195,6 +1195,50 @@
           "sha256": "e3fd8f3e0924ab9efe4b4f4d14f4b076b23e15b22a6c77bba2fbe5fd73a5954c"
         }
       ]
+    },
+    {
+      "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
+      "path": "updater/smoke_docker.py",
+      "start_line": 67,
+      "end_line": 67,
+      "source_sha256": "a2abc814baca20677ad66d3d9b3d0108f938677c7d74717abc239bde85cbdea0",
+      "reason": "仅限一次性隔离 CI 验收的 Docker 编排。可执行文件只允许 /usr/bin/docker 或 /usr/local/bin/docker；subprocess 使用独立 argv、无 shell，调用参数来自固定源码、已校验的40位提交、随机测试项目与本次生成的路径，不接收 HTTP 命令/镜像/路径输入。环境显式隔离 Docker 配置且无 push/login；清理前验证项目、/srv 同名根目录、两个本机标签与专用卷，失败保留证据。",
+      "guards": [
+        {
+          "path": ".github/workflows/quality.yml",
+          "sha256": "68dfce25241d454086b3dba1c283088e54f49c2298cd49d636acb941ea89ab6e"
+        },
+        {
+          "path": "updater/test_smoke_docker.py",
+          "sha256": "f3f8dbdb12f12a1d2e54cf1eed991ae0b5f06a5f99afb66cbbcb014a853339f2"
+        },
+        {
+          "path": "updater/daemon.py",
+          "sha256": "b4b01c9134a04e2da3c9764fb38ae7fea46e43a97c008bb80c6eda56d47815f4"
+        }
+      ]
+    },
+    {
+      "rule_id": "python.lang.security.audit.insecure-file-permissions",
+      "path": "updater/smoke_docker.py",
+      "start_line": 187,
+      "end_line": 187,
+      "source_sha256": "a2abc814baca20677ad66d3d9b3d0108f938677c7d74717abc239bde85cbdea0",
+      "reason": "这是私有临时 Unix socket 的连接权限，不是普通配置文件。socket root:1000、0660，run 目录 root:1000 0750，应用只读绑定；复用生产机器令牌鉴权并在实际 Docker 任务断言错误令牌返回401，再执行合法回退。没有宿主 TCP 端口或其他用户权限。此记录不代表真实 Docker 任务已通过。",
+      "guards": [
+        {
+          "path": ".github/workflows/quality.yml",
+          "sha256": "68dfce25241d454086b3dba1c283088e54f49c2298cd49d636acb941ea89ab6e"
+        },
+        {
+          "path": "updater/test_smoke_docker.py",
+          "sha256": "f3f8dbdb12f12a1d2e54cf1eed991ae0b5f06a5f99afb66cbbcb014a853339f2"
+        },
+        {
+          "path": "updater/daemon.py",
+          "sha256": "b4b01c9134a04e2da3c9764fb38ae7fea46e43a97c008bb80c6eda56d47815f4"
+        }
+      ]
     }
   ]
 }

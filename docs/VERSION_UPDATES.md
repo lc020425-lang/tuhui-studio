@@ -166,3 +166,9 @@ sudo python3 /opt/tuhui-updater/ctl.py rollback --version 1.1.0 --expected-curre
 元数据生成器测试覆盖迁移字节变化、版本标签、提交、日期、镜像摘要及发布门禁；宿主更新器测试使用受控 Docker/HTTP 替身覆盖状态机和故障边界。项目 API 与界面另有对应回归测试。
 
 当前开发环境没有 Docker Engine 或生产 SSH 连接，真实 Linux 宿主的首次安装、Compose 服务替换、GHCR 登录、备份恢复和健康探针仍需在目标环境验收。
+
+## 隔离容器验证
+
+质量工作流的 `updater-smoke` 在临时 GitHub runner 上构建真实应用镜像，以相同代码、不同版本元数据建立本机历史版本，通过应用挂载的真实 Unix socket 发起回退。它校验 API/Worker 同步替换、原用户/图片记录、媒体字节、加密配置及密钥、持久化卷身份，并将操作产生的 PostgreSQL 备份恢复到独立临时库。测试使用独立项目、内部网络、专用卷且不发布宿主端口，结束后只清理自身资源。
+
+这个任务不上传镜像、不连接生产服务器或模型，不测试实际 GitHub 下载和签名传输；这些边界有独立测试和发布门禁。它不能替代原服务器上的首次验收。结果保存在仅含安全断言和错误代码的 `updater-smoke-report.json` artifact，保留 7 天。
