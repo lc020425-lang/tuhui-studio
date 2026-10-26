@@ -1199,10 +1199,10 @@
     {
       "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
       "path": "updater/smoke_docker.py",
-      "start_line": 68,
-      "end_line": 68,
-      "source_sha256": "af181913c39e2a8e7585d75777448895e130b1b6916a9784ed3a20d23edb52b1",
-      "reason": "仅限一次性隔离 CI 验收的 Docker 编排。可执行文件只允许 /usr/bin/docker 或 /usr/local/bin/docker；subprocess 使用独立 argv、无 shell，调用参数来自固定源码、已校验的40位提交、随机测试项目与本次生成的路径，不接收 HTTP 命令/镜像/路径输入。环境显式隔离 Docker 配置且无 push/login；清理前验证项目、/srv 同名根目录、两个本机标签与专用卷，失败保留证据。",
+      "start_line": 80,
+      "end_line": 80,
+      "source_sha256": "bf28001f3d555e959f9ccb24a1288a096b158e3a38eaa5223452bf2635773a61",
+      "reason": "仅限一次性隔离 CI 验收的 Docker 编排。可执行文件只允许 /usr/bin/docker 或 /usr/local/bin/docker；subprocess 使用独立 argv、无 shell，调用参数来自固定源码、已校验的40位提交、随机测试项目与本次生成的路径，不接收 HTTP 命令/镜像/路径输入。环境显式隔离 Docker 配置且无 push/login；清理前验证项目、/srv 同名根目录、两个本机标签与专用卷，失败保留证据。 诊断适配器仍执行原始 argv/超时/环境，仅捕获已允许的 Node 错误名称和代码及固定步骤、命令类别；测试验证原始 stderr/stdout、参数和环境不进入日志。",
       "guards": [
         {
           "path": ".github/workflows/quality.yml",
@@ -1210,7 +1210,7 @@
         },
         {
           "path": "updater/test_smoke_docker.py",
-          "sha256": "7b5854ec18cb8e79d6de4dd28519323315f658cdf482d5f12d1fff8522dab259"
+          "sha256": "34e8239f097952a8131318055774df7cff020ed5ee154e8d0c525f9ad1a590d8"
         },
         {
           "path": "updater/daemon.py",
@@ -1221,9 +1221,9 @@
     {
       "rule_id": "python.lang.security.audit.insecure-file-permissions",
       "path": "updater/smoke_docker.py",
-      "start_line": 188,
-      "end_line": 188,
-      "source_sha256": "af181913c39e2a8e7585d75777448895e130b1b6916a9784ed3a20d23edb52b1",
+      "start_line": 248,
+      "end_line": 248,
+      "source_sha256": "bf28001f3d555e959f9ccb24a1288a096b158e3a38eaa5223452bf2635773a61",
       "reason": "这是私有临时 Unix socket 的连接权限，不是普通配置文件。socket root:1000、0660，run 目录 root:1000 0750，应用只读绑定；复用生产机器令牌鉴权并在实际 Docker 任务断言错误令牌返回401，再执行合法回退。没有宿主 TCP 端口或其他用户权限。此记录不代表真实 Docker 任务已通过。",
       "guards": [
         {
@@ -1232,7 +1232,29 @@
         },
         {
           "path": "updater/test_smoke_docker.py",
-          "sha256": "7b5854ec18cb8e79d6de4dd28519323315f658cdf482d5f12d1fff8522dab259"
+          "sha256": "34e8239f097952a8131318055774df7cff020ed5ee154e8d0c525f9ad1a590d8"
+        },
+        {
+          "path": "updater/daemon.py",
+          "sha256": "b4b01c9134a04e2da3c9764fb38ae7fea46e43a97c008bb80c6eda56d47815f4"
+        }
+      ]
+    },
+    {
+      "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
+      "path": "updater/smoke_docker.py",
+      "start_line": 114,
+      "end_line": 114,
+      "source_sha256": "bf28001f3d555e959f9ccb24a1288a096b158e3a38eaa5223452bf2635773a61",
+      "reason": "这是同一隔离 CI 的固定 Docker 命令封装，传入已校验 Docker 可执行文件与独立 argv 到真实诊断执行器；不调用 shell、不接收业务 HTTP 命令输入。诊断保持原始超时/环境/输出目标，仅记录固定步骤、命令类别及受限错误名称和代码；生成的测试项目、卷、目录和标签均在执行/清理前校验。专用测试证明原始参数、stdout/stderr 与环境不进入日志。",
+      "guards": [
+        {
+          "path": ".github/workflows/quality.yml",
+          "sha256": "68dfce25241d454086b3dba1c283088e54f49c2298cd49d636acb941ea89ab6e"
+        },
+        {
+          "path": "updater/test_smoke_docker.py",
+          "sha256": "34e8239f097952a8131318055774df7cff020ed5ee154e8d0c525f9ad1a590d8"
         },
         {
           "path": "updater/daemon.py",

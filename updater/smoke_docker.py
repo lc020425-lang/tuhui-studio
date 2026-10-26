@@ -19,7 +19,8 @@ import subprocess
 import sys
 import threading
 
-from daemon import (BUILD_SCRIPT, Controller, Docker, Journal, UnixServer,
+from daemon import (BUILD_SCRIPT, INVENTORY_SCRIPT, STATUS_SCRIPT, MIGRATIONS_SQL,
+                    Controller, Docker, Journal, UnixServer,
                     UpdateError, atomic_json, configuration, encoded, handler,
                     require)
 from security import SecurityError
@@ -30,8 +31,9 @@ USER_ID = "10000000-0000-4000-8000-000000000001"
 IMAGE_ID = "10000000-0000-4000-8000-000000000002"
 PROVIDER = "custom-10000000-0000-4000-8000-000000000003"
 MEDIA_TEXT = "TUHUI disposable updater media preservation sentinel\n"
-SETUP_SCRIPT = """const fs=require('fs');const {PrismaClient}=require('@prisma/client');const {encryptApiKey}=require('./dist/utils/apiKeyCrypto');const p=new PrismaClient();(async()=>{fs.mkdirSync('/data/uploads',{recursive:true});fs.writeFileSync('/data/uploads/updater-smoke.bin',%s);await p.user.create({data:{id:%s,username:'updater-smoke-sentinel',password:'fixture-not-used-for-login'}});await p.generatedImage.create({data:{id:%s,userId:%s,prompt:'disposable rollback sentinel',provider:'fixture',model:'none',imageUrl:'/uploads/updater-smoke.bin',storageDir:'/data/uploads',status:'completed',isPublic:false,lifecycle:'kept',keptAt:new Date()}});await p.apiConfig.create({data:{provider:%s,apiKey:encryptApiKey('fixture-value-no-upstream-access',%s),models:'[]',isActive:false}});})().then(()=>p.$disconnect()).catch(()=>{process.exitCode=1;return p.$disconnect()});""" % tuple(json.dumps(item) for item in (MEDIA_TEXT, USER_ID, IMAGE_ID, USER_ID, PROVIDER, PROVIDER))
-VERIFY_SCRIPT = """const fs=require('fs'),crypto=require('crypto');const {PrismaClient}=require('@prisma/client');const {decryptApiKey}=require('./dist/utils/apiKeyCrypto');const p=new PrismaClient();(async()=>{const u=await p.user.findUnique({where:{id:%s}}),i=await p.generatedImage.findUnique({where:{id:%s}}),c=await p.apiConfig.findUnique({where:{provider:%s}});if(!u||u.username!=='updater-smoke-sentinel'||!i||i.userId!==u.id||i.status!=='completed'||!c||decryptApiKey(c.apiKey,c.provider)!=='fixture-value-no-upstream-access')throw Error('sentinel');const media=fs.readFileSync('/data/uploads/updater-smoke.bin');if(media.toString()!==%s)throw Error('media');process.stdout.write(JSON.stringify({userId:u.id,imageId:i.id,cipherHash:crypto.createHash('sha256').update(c.apiKey).digest('hex'),mediaHash:crypto.createHash('sha256').update(media).digest('hex')}));})().then(()=>p.$disconnect()).catch(()=>{process.exitCode=1;return p.$disconnect()});""" % tuple(json.dumps(item) for item in (USER_ID, IMAGE_ID, PROVIDER, MEDIA_TEXT))
+NODE_ERROR = """const safeName=['Error','TypeError','RangeError','ReferenceError','SyntaxError','PrismaClientKnownRequestError','PrismaClientValidationError','PrismaClientInitializationError'].includes(error.name)?error.name:'UnknownError';const safeCode=typeof error.code==='string'&&/^(P[0-9]{4}|E[A-Z0-9_]{1,30})$/.test(error.code)?error.code:'UNKNOWN';process.stderr.write('SMOKE_NODE_'+LABEL+' '+JSON.stringify({name:safeName,code:safeCode})+'\\n');process.exitCode=1;return p.$disconnect();"""
+SETUP_SCRIPT = """const fs=require('fs');const {PrismaClient}=require('@prisma/client');const {encryptApiKey}=require('./dist/utils/apiKeyCrypto');const p=new PrismaClient();(async()=>{fs.mkdirSync('/data/uploads',{recursive:true});fs.writeFileSync('/data/uploads/updater-smoke.bin',%s);await p.user.create({data:{id:%s,username:'updater-smoke-sentinel',password:'fixture-not-used-for-login'}});await p.generatedImage.create({data:{id:%s,userId:%s,prompt:'disposable rollback sentinel',provider:'fixture',model:'none',imageUrl:'/uploads/updater-smoke.bin',storageDir:'/data/uploads',status:'completed',isPublic:false,lifecycle:'kept',keptAt:new Date()}});await p.apiConfig.create({data:{provider:%s,apiKey:encryptApiKey('fixture-value-no-upstream-access',%s),models:'[]',isActive:false}});})().then(()=>p.$disconnect()).catch(error=>{const LABEL='SETUP';%s});""" % (*tuple(json.dumps(item) for item in (MEDIA_TEXT, USER_ID, IMAGE_ID, USER_ID, PROVIDER, PROVIDER)), NODE_ERROR)
+VERIFY_SCRIPT = """const fs=require('fs'),crypto=require('crypto');const {PrismaClient}=require('@prisma/client');const {decryptApiKey}=require('./dist/utils/apiKeyCrypto');const p=new PrismaClient();(async()=>{const u=await p.user.findUnique({where:{id:%s}}),i=await p.generatedImage.findUnique({where:{id:%s}}),c=await p.apiConfig.findUnique({where:{provider:%s}});if(!u||u.username!=='updater-smoke-sentinel'||!i||i.userId!==u.id||i.status!=='completed'||!c||decryptApiKey(c.apiKey,c.provider)!=='fixture-value-no-upstream-access')throw Error('sentinel');const media=fs.readFileSync('/data/uploads/updater-smoke.bin');if(media.toString()!==%s)throw Error('media');process.stdout.write(JSON.stringify({userId:u.id,imageId:i.id,cipherHash:crypto.createHash('sha256').update(c.apiKey).digest('hex'),mediaHash:crypto.createHash('sha256').update(media).digest('hex')}));})().then(()=>p.$disconnect()).catch(error=>{const LABEL='VERIFY';%s});""" % (*tuple(json.dumps(item) for item in (USER_ID, IMAGE_ID, PROVIDER, MEDIA_TEXT)), NODE_ERROR)
 UNIX_REQUEST_SCRIPT = """const http=require('http'),fs=require('fs');const input=JSON.parse(process.argv[1]);const token=fs.readFileSync(process.env.UPDATE_TOKEN_FILE,'utf8').trim();const body=input.body?JSON.stringify(input.body):'';const headers={Authorization:'Bearer '+(input.authorized?token:'wrong-token')};if(body){headers['Content-Type']='application/json';headers['Content-Length']=Buffer.byteLength(body)}const req=http.request({socketPath:process.env.UPDATE_SOCKET_PATH,path:input.path,method:input.method,headers,timeout:15000},res=>{let bytes=0,text='';res.on('data',part=>{bytes+=part.length;if(bytes>262144){req.destroy();process.exitCode=1}else{text+=part}});res.on('end',()=>{try{process.stdout.write(JSON.stringify({status:res.statusCode,body:JSON.parse(text)}))}catch{process.exitCode=1}})});req.on('timeout',()=>req.destroy());req.on('error',()=>{process.exitCode=1});req.end(body);"""
 
 
@@ -50,6 +52,7 @@ class Fixture:
         self.images = ["tuhui-updater-smoke:" + self.project.removeprefix("tuhui-updater-smoke-") + suffix for suffix in ("-base", "-next")]
         self.started, self.server, self.server_thread = False, None, None
         self.controller = None
+        self.phase, self.last_failure = "initialize", None
         for directory in ("state", "run", "registry", "context", "next-context"):
             (self.root / directory).mkdir(mode=0o750 if directory == "run" else 0o700)
         os.chown(self.root / "run", 0, 1000)
@@ -61,6 +64,49 @@ class Fixture:
         os.chown(self.root / "run" / "github-token", 0, 1000)
         os.chmod(self.root / "run" / "github-token", 0o640)
         self.environment = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "DOCKER_HOST": "unix:///var/run/docker.sock", "DOCKER_CONFIG": str(self.root / "registry")}
+
+    def step(self, phase):
+        require(re.fullmatch(r"[a-z][a-z0-9-]{0,63}", phase), "INVALID_SMOKE_STEP")
+        self.phase = phase
+        print("SMOKE_STEP " + phase, flush=True)
+
+    def diagnostic_runner(self, args, **kwargs):
+        """Real subprocess execution; expose only fixed command class/exit/code.
+
+        Production Docker.run still suppresses raw output. This fixture-only
+        wrapper never prints arguments, stderr lines, environment or messages.
+        """
+        kwargs["stderr"] = subprocess.PIPE
+        result = subprocess.run(args, **kwargs)
+        if result.returncode:
+            verb = args[1] if len(args) > 1 and args[1] in ("exec", "run", "compose", "inspect", "image", "ps", "pull") else "other"
+            kind = verb
+            if verb == "compose":
+                kind += "-" + next((part for part in args[2:] if part in ("config", "up", "stop")), "other")
+            if verb in ("exec", "run") and "-e" in args:
+                program = args[args.index("-e") + 1]
+                programs = {SETUP_SCRIPT: "setup", VERIFY_SCRIPT: "verify", UNIX_REQUEST_SCRIPT: "unix", BUILD_SCRIPT: "build-info", INVENTORY_SCRIPT: "migration-inventory", STATUS_SCRIPT: "readiness"}
+                kind += "-" + programs.get(program, "node")
+            elif verb == "exec" and MIGRATIONS_SQL in args:
+                kind += "-migration-query"
+            diagnostic = {"step": self.phase, "command": kind, "exitCode": result.returncode}
+            stderr = result.stderr or b""
+            for label in ("SETUP", "VERIFY"):
+                prefix = ("SMOKE_NODE_" + label + " ").encode("ascii")
+                for line in stderr.splitlines():
+                    if line.startswith(prefix) and len(line) <= 256:
+                        try:
+                            value = json.loads(line[len(prefix):])
+                        except ValueError:
+                            continue
+                        if not isinstance(value, dict):
+                            continue
+                        name, code = value.get("name"), value.get("code")
+                        if name in ("Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "PrismaClientKnownRequestError", "PrismaClientValidationError", "PrismaClientInitializationError", "UnknownError") and isinstance(code, str) and re.fullmatch(r"P[0-9]{4}|E[A-Z0-9_]{1,30}|UNKNOWN", code):
+                            diagnostic.update(nodeName=name, nodeCode=code)
+            self.last_failure = diagnostic
+            print("SMOKE_COMMAND_FAILURE " + json.dumps(diagnostic, separators=(",", ":")), flush=True)
+        return result
 
     def command(self, args, *, timeout=600, allow_failure=False, input_file=None):
         # Commands/outputs stay private: docker compose config contains fixture
@@ -133,7 +179,7 @@ class Fixture:
         atomic_json(self.root / "config.json", config)
         self.config = configuration(self.root / "config.json")
         self.journal = Journal(config["stateDirectory"], config["runDirectory"])
-        self.docker = Docker(self.config, self.journal)
+        self.docker = Docker(self.config, self.journal, runner=self.diagnostic_runner)
 
     def app_json(self, script, *args):
         return self.docker.json(["exec", self.docker.container("app"), "node", "-e", script, *args])
@@ -158,54 +204,75 @@ class Fixture:
             def version(self, _version):
                 raise UpdateError("SMOKE_UNEXPECTED_RELEASE_NETWORK")
         self.controller = Controller(self.journal, self.docker, NoReleaseNetwork(), self.config["repository"])
+        self.step("adopt-baseline")
         self.controller.adopt()
         first = copy_json(self.controller.state["current"])
         require(first["version"] == "1.1.0", "SMOKE_WRONG_BASELINE")
+        self.step("seed-sentinels")
         self.docker.run(["exec", self.docker.container("app"), "node", "-e", SETUP_SCRIPT])
+        self.step("verify-base-sentinels")
         before = self.app_json(VERIFY_SCRIPT)
+        self.step("capture-base-storage")
         storage, environment = self.storage(), self.critical_environment()
         first_containers = {name: self.docker.container(name) for name in ("app", "worker")}
         next_release = {**self.next_metadata, "image": self.image_ids[1]}
         # This controlled fixture bootstrap creates a real previous local image.
         # The acceptance operation below is an ordinary history-only rollback.
         bootstrap_id = "a" * 32
+        self.step("prepare-bootstrap-image")
         self.docker.prepare(next_release, first)
+        self.step("hold-bootstrap")
         self.journal.hold(bootstrap_id)
+        self.step("drain-bootstrap")
         self.docker.drain(first)
+        self.step("checkpoint-bootstrap")
         self.docker.checkpoint(first, next_release)
+        self.step("stop-bootstrap")
         self.docker.stop()
+        self.step("replace-bootstrap")
         self.docker.replace(next_release)
+        self.step("health-bootstrap")
         self.docker.healthy(next_release)
+        self.step("release-bootstrap")
         self.journal.release(bootstrap_id)
         self.controller.state.update(current=next_release, previous=first)
         self.controller.save()
         second_containers = {name: self.docker.container(name) for name in ("app", "worker")}
         require(all(second_containers[name] != first_containers[name] for name in first_containers), "SMOKE_BOOTSTRAP_DID_NOT_REPLACE_BOTH")
+        self.step("verify-bootstrap-sentinels")
         require(self.app_json(VERIFY_SCRIPT) == before, "SMOKE_BOOTSTRAP_DATA_CHANGED")
+        self.step("open-unix-server")
         socket_path = self.root / "run" / "updater.sock"
         self.server = UnixServer(str(socket_path), handler(self.controller, self.token))
         os.chown(socket_path, 0, 1000)
         os.chmod(socket_path, 0o660)
         self.server_thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.server_thread.start()
+        self.step("unix-reject-unauthorized")
         unauthorized = self.socket_request("GET", "/status", authorized=False)
         require(unauthorized["status"] == 401, "SMOKE_UNIX_AUTH_NOT_ENFORCED")
+        self.step("unix-read-status")
         status = self.socket_request("GET", "/status")
         require(status["status"] == 200 and status["body"]["current"]["version"] == "1.1.1", "SMOKE_UNIX_STATUS_FAILED")
         print("Running real history rollback through the application-mounted Unix socket", flush=True)
+        self.step("unix-start-history-rollback")
         accepted = self.socket_request("POST", "/operations", {"kind": "rollback", "version": "1.1.0", "expectedCurrentVersion": "1.1.1"})
         require(accepted["status"] == 202 and accepted["body"]["operation"]["active"] is True, "SMOKE_OPERATION_NOT_ACCEPTED")
+        self.step("wait-history-rollback")
         self.controller.task.join(300)
         require(not self.controller.task.is_alive(), "SMOKE_ROLLBACK_TIMEOUT")
         status = self.controller.status()
         require(status["operation"]["phase"] == "completed" and not status["recoveryRequired"] and status["current"]["version"] == "1.1.0", "SMOKE_ROLLBACK_FAILED")
+        self.step("health-rollback")
         self.docker.healthy(first)
+        self.step("verify-rollback-sentinels")
         require(self.app_json(VERIFY_SCRIPT) == before, "SMOKE_ROLLBACK_DATA_CHANGED")
         require(self.storage() == storage and self.critical_environment() == environment, "SMOKE_ROLLBACK_CONFIGURATION_CHANGED")
         require(not self.journal.hold_file.exists(), "SMOKE_MAINTENANCE_NOT_RELEASED")
         require(all(self.docker.container(name) != second_containers[name] for name in second_containers), "SMOKE_ROLLBACK_DID_NOT_REPLACE_BOTH")
         backup = self.root / "state" / "backups" / status["operation"]["id"] / "postgres.dump"
         require(backup.is_file() and backup.stat().st_size > 32, "SMOKE_NO_DATABASE_BACKUP")
+        self.step("restore-postgres-backup")
         self.verify_restore(backup)
         return {"rollback": "passed", "versions": ["1.1.0", "1.1.1", "1.1.0"], "realUnixSocket": True, "machineAuthorization": True, "apiAndWorkerReplaced": True, "postgresBackupAndRestore": True, "userAndImageRowsPreserved": True, "mediaBytesPreserved": True, "encryptedProviderStillDecrypts": True, "storageAndSecretsPreserved": True, "maintenanceReleased": True, "githubAndSignatureTransport": "not part of this isolated test"}
 
@@ -280,6 +347,10 @@ def main():
             if operation.get("phase"):
                 result["phase"] = operation["phase"]
             result["operationErrorCode"] = operation.get("errorCode")
+        if fixture:
+            result["smokeStep"] = fixture.phase
+            if fixture.last_failure:
+                result["commandFailure"] = fixture.last_failure
     finally:
         if fixture:
             try:

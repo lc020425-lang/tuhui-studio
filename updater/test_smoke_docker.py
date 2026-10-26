@@ -2,6 +2,10 @@
 from pathlib import Path
 import stat
 import tempfile
+import io
+import subprocess
+from types import SimpleNamespace
+from contextlib import redirect_stdout
 import unittest
 from unittest.mock import patch
 
@@ -83,6 +87,51 @@ class SmokeBoundaryTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(report.stat().st_mode), 0o644)
             self.assertEqual(stat.S_IMODE(private.stat().st_mode), 0o600)
             self.assertNotIn("private fixture", report.read_text())
+
+    def test_real_runner_preserves_execution_and_prints_only_safe_node_error_fields(self):
+        fixture = self.fixture()
+        fixture.phase = "seed-sentinels"
+        args = ["/usr/bin/docker", "exec", "private-container-id", "node", "-e", smoke.SETUP_SCRIPT]
+        result = SimpleNamespace(returncode=1, stdout=b"PRIVATE_STDOUT", stderr=b'PRIVATE_STDERR\nSMOKE_NODE_SETUP {"name":"PrismaClientKnownRequestError","code":"P2002"}\n')
+        output = io.StringIO()
+        with patch.object(smoke.subprocess, "run", return_value=result) as runner, redirect_stdout(output):
+            actual = fixture.diagnostic_runner(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, env={"PRIVATE_ENV": "secret"})
+        self.assertIs(actual, result)
+        self.assertEqual(runner.call_args.args[0], args)
+        self.assertEqual(runner.call_args.kwargs["stderr"], subprocess.PIPE)
+        self.assertEqual(fixture.last_failure, {"step": "seed-sentinels", "command": "exec-setup", "exitCode": 1, "nodeName": "PrismaClientKnownRequestError", "nodeCode": "P2002"})
+        self.assertNotIn("PRIVATE", output.getvalue())
+        self.assertNotIn("secret", output.getvalue())
+        self.assertNotIn("private-container-id", output.getvalue())
+
+    def test_diagnostic_does_not_forward_malformed_or_secret_error_fields(self):
+        fixture = self.fixture()
+        fixture.phase = "verify-base-sentinels"
+        result = SimpleNamespace(returncode=1, stdout=b"", stderr=b'SMOKE_NODE_VERIFY {"name":"PRIVATE_NAME","code":"PRIVATE_TOKEN"}\nSMOKE_NODE_VERIFY []\n')
+        output = io.StringIO()
+        with patch.object(smoke.subprocess, "run", return_value=result), redirect_stdout(output):
+            fixture.diagnostic_runner(["/usr/bin/docker", "exec", "id", "node", "-e", smoke.VERIFY_SCRIPT])
+        self.assertEqual(fixture.last_failure["command"], "exec-verify")
+        self.assertNotIn("nodeName", fixture.last_failure)
+        self.assertNotIn("PRIVATE", output.getvalue())
+
+    def test_successful_real_runner_is_silent(self):
+        fixture = self.fixture()
+        fixture.phase = "verify-base-sentinels"
+        result = SimpleNamespace(returncode=0, stdout=b"private data", stderr=b"private data")
+        output = io.StringIO()
+        with patch.object(smoke.subprocess, "run", return_value=result), redirect_stdout(output):
+            fixture.diagnostic_runner(["/usr/bin/docker", "inspect", "id"])
+        self.assertEqual(output.getvalue(), "")
+
+    def test_diagnostic_distinguishes_fixed_readiness_and_migration_programs(self):
+        fixture = self.fixture()
+        fixture.phase = "adopt-baseline"
+        result = SimpleNamespace(returncode=1, stdout=b"", stderr=b"suppressed")
+        for script, label in ((smoke.BUILD_SCRIPT, "build-info"), (smoke.INVENTORY_SCRIPT, "migration-inventory"), (smoke.STATUS_SCRIPT, "readiness")):
+            with patch.object(smoke.subprocess, "run", return_value=result), redirect_stdout(io.StringIO()):
+                fixture.diagnostic_runner(["/usr/bin/docker", "exec", "id", "node", "-e", script])
+            self.assertEqual(fixture.last_failure["command"], "exec-" + label)
 
 
 if __name__ == "__main__":
