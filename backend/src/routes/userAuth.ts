@@ -21,10 +21,12 @@ export const userAuthRouter = Router();
 
 const usernameValidation = body('username')
   .isString().withMessage('username must be a string')
+  .bail()
+  .custom(value => !/[\u0000-\u001f\u007f]/u.test(value)).withMessage('username must not contain control characters')
   .trim()
-  .isLength({ min: 3, max: 32 }).withMessage('username must contain 3 to 32 characters')
-  .matches(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/)
-  .withMessage('username may contain letters, numbers, dot, underscore, and hyphen');
+  .isLength({ min: 1, max: 64 }).withMessage('username must contain 1 to 64 characters');
+
+const ordinaryUsernamePattern = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,31}$/;
 
 const tokenExpiry = () => (process.env.JWT_EXPIRES_IN || '7d') as jwt.SignOptions['expiresIn'];
 
@@ -110,6 +112,12 @@ userAuthRouter.post(
       return;
     }
 
+    // Administrator names predate the ordinary-user policy and may be set via
+    // ADMIN_USERNAME (including short or Chinese names). Only a matching Admin
+    // credential may use that compatibility path; ordinary accounts stay strict.
+    if (!ordinaryUsernamePattern.test(username)) {
+      throw new HttpError(400, 'username must contain 3 to 32 letters, numbers, dot, underscore, or hyphen, starting with a letter or number');
+    }
     const user = existingUser;
     if (!user || !user.isActive || !(await bcrypt.compare(password, user.password))) {
       res.status(401).json({ error: 'Invalid username or password' });

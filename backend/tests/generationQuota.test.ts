@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { reserveGenerationSlot } from '../src/services/generationQuota';
+import { releaseGenerationSlot, reserveGenerationSlot } from '../src/services/generationQuota';
 
 const tx = {
   siteConfig: { findMany: vi.fn() }, user: { findUnique: vi.fn() },
@@ -46,5 +46,25 @@ describe('generation admission checks account permissions', () => {
   it.each([{ canUseWorkspace: true, canUseProductSuite: false }, { canUseWorkspace: false, canUseProductSuite: true }])('accepts either image generation module: %j', async permissions => {
     tx.user.findUnique.mockResolvedValue({ dailyGenerationQuota: 20, isActive: true, ...permissions });
     await expect(reserve()).resolves.toEqual({ allowPublic: true });
+  });
+});
+
+describe('generation quota release after account deletion', () => {
+  it('releases the original day global reservation without touching another user or going negative', async () => {
+    let siteUsed = 1;
+    tx.dailyGenerationQuota.updateMany.mockImplementation(async ({ where }: any) => {
+      expect(where.date).toBe('2026-10-25');
+      if (siteUsed > 0) { siteUsed -= 1; return { count: 1 }; }
+      return { count: 0 };
+    });
+    tx.userDailyGenerationQuota.updateMany.mockImplementation(async () => {
+      throw new Error('A deleted account must not target personal quota rows');
+    });
+    const reservationDate = new Date(2026, 9, 25, 23, 59);
+    await releaseGenerationSlot(tx as unknown as Prisma.TransactionClient, null, reservationDate);
+    expect(siteUsed).toBe(0);
+    await releaseGenerationSlot(tx as unknown as Prisma.TransactionClient, null, reservationDate);
+    expect(siteUsed).toBe(0);
+    expect(tx.userDailyGenerationQuota.updateMany).not.toHaveBeenCalled();
   });
 });

@@ -311,6 +311,59 @@ describe('bootstrap account rotation through seedAdmin', () => {
 });
 
 describe('administrator credential authority and collision policy', () => {
+  it.each(['超', 'it', 'a', 'legacy-admin-'.padEnd(64, 'x')])('accepts the existing administrator name %s through unified login', async username => {
+    state.admin[0].username = username;
+    state.user[0].username = username;
+    const response = await login(oldPassword, username);
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ username, isAdmin: true });
+    expect(Boolean(response.body.adminToken)).toBe(true);
+    expect(Boolean(response.body.token)).toBe(true);
+  });
+
+  it.each(['超', 'it'])('keeps an ADMIN_USERNAME bootstrap rotation to %s accessible', async username => {
+    vi.stubEnv('ADMIN_USERNAME', username);
+    await seedAdmin();
+    expect(state.admin[0].username).toBe(username);
+    expect(state.user[0].username).toBe(username);
+    expect((await login(oldPassword, username)).status).toBe(200);
+  });
+
+  it.each(['超', 'it'])('does not authorize an ordinary same-name account through the administrator compatibility path (%s)', async username => {
+    state.user[0].username = username;
+    const before = snapshotAccounts();
+    const response = await login(oldPassword, username);
+    expect(response.status).toBe(400);
+    expect(Boolean(response.body.adminToken)).toBe(false);
+    expect(Boolean(response.body.token)).toBe(false);
+    expectAccountsUnchanged(before);
+  });
+
+  it.each(['超', 'it'])('keeps ordinary-user creation strict for %s', async username => {
+    const response = await dispatch(adminRouter, 'POST', '/users', {
+      username, password: newPassword, dailyGenerationQuota: 50,
+    }, adminToken());
+    expect(response.status).toBe(400);
+    expect(state.user).toHaveLength(1);
+  });
+
+  it.each(['bad\u0000name', 'bad\nname', '\radmin', 'admin\n', 'admin\u007f', 'x'.repeat(65)])('rejects control characters or oversized administrator input (%j)', async username => {
+    state.admin[0].username = username;
+    state.user[0].username = username;
+    const before = snapshotAccounts();
+    expect((await login(oldPassword, username)).status).toBe(400);
+    expectAccountsUnchanged(before);
+  });
+
+  it('does not trust a legacy same-name User password for a Chinese administrator', async () => {
+    state.admin[0].username = '管理员';
+    state.user[0].username = '管理员';
+    state.user[0].password = hashes.stale;
+    const before = snapshotAccounts();
+    expect((await login(stalePassword, '管理员')).status).toBe(401);
+    expectAccountsUnchanged(before);
+  });
+
   it('never authorizes an administrator or rewrites Admin from a stale User password', async () => {
     state.user[0].password = hashes.stale;
     const before = snapshotAccounts();

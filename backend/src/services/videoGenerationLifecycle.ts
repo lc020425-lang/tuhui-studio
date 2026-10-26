@@ -10,6 +10,7 @@ import { releaseGenerationSlot } from './generationQuota';
 export async function failVideoGeneration(
   id: string,
   message: string,
+  remote: { remoteTaskId?: string; remoteVideoId?: string; progress?: number } = {},
 ): Promise<GeneratedVideo | null> {
   return withDatabaseRetry('Compensate failed video generation', () => prisma.$transaction(async tx => {
     const video = await tx.generatedVideo.findUnique({
@@ -20,7 +21,7 @@ export async function failVideoGeneration(
 
     const changed = await tx.generatedVideo.updateMany({
       where: { id, status: video.status },
-      data: { status: 'failed', error: message },
+      data: { ...remote, status: 'failed', error: message },
     });
     if (!changed.count) return null;
 

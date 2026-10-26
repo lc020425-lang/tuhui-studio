@@ -43,6 +43,16 @@ describe('maintenance admission and conservative drain', () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(m.maintenanceStatus().drained).toBe(true);
   });
+  it('allows existing video completion but counts its authenticated handler until work ends', async () => {
+    vi.useFakeTimers(); const m = await fresh(); m.beginMaintenance();
+    const res = response(); const next = vi.fn();
+    m.maintenanceGate({ method: 'GET', path: '/api/videos/11111111-2222-4333-8444-555555555555' } as any, res, next);
+    expect(next).toHaveBeenCalled(); expect(m.maintenanceStatus().requests).toBe(1);
+    await vi.advanceTimersByTimeAsync(6000); expect(m.maintenanceStatus().drained).toBe(false);
+    res.end(); await vi.advanceTimersByTimeAsync(5000); expect(m.maintenanceStatus().drained).toBe(true);
+    const blocked = response(); m.maintenanceGate({ method: 'POST', path: '/api/videos' } as any, blocked, vi.fn());
+    expect(blocked.status).toHaveBeenCalledWith(503);
+  });
   it('never reports drain after an unconfirmed disconnected handler', async () => {
     vi.useFakeTimers();
     const m = await fresh(); const res = response();

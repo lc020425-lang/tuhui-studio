@@ -49,6 +49,18 @@ describe('image failure compensation', () => {
     expect(await failGeneration('test-task', 'test failure')).toBe(true);
     expect(mocks.release).toHaveBeenCalledWith(expect.anything(), 'test-user', createdAt);
   });
+  it('refunds the global slot of a retained task after its owner account was deleted, exactly once', async () => {
+    const retained = { status: 'running', userId: null, provider: 'test-provider', createdAt };
+    mocks.findUnique.mockImplementation(async () => retained);
+    mocks.updateMany.mockImplementation(async ({ data }: any) => {
+      Object.assign(retained, data);
+      return { count: 1 };
+    });
+    expect(await failGeneration('retained-task', 'provider failed after account deletion')).toBe(true);
+    expect(await failGeneration('retained-task', 'duplicate failure')).toBe(false);
+    expect(mocks.release).toHaveBeenCalledExactlyOnceWith(expect.anything(), null, createdAt);
+    expect(mocks.failure).toHaveBeenCalledTimes(1);
+  });
   it('does not compensate an already terminal task', async () => {
     mocks.findUnique.mockResolvedValue({ status: 'failed' });
     expect(await failGeneration('test-task', 'again')).toBe(false);

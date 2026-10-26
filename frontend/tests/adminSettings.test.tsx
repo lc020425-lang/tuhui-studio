@@ -1,5 +1,5 @@
 import type * as ActualApi from '../src/api';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -94,6 +94,39 @@ describe('extracted settings retain storage, proxy, limits and account security 
     expect(screen.getByRole('button', { name: '保存所有设置' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: '重试存储信息' }));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it('keeps feedback load errors scoped and retries without claiming there are no submissions', async () => {
+    api.feedback.mockRejectedValueOnce(backendError('Feedback service unavailable'));
+    mount();
+    await screen.findByDisplayValue('Keep site');
+    fireEvent.change(screen.getByRole('textbox', { name: '站点名称' }), { target: { value: 'Unsaved draft' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存所有设置' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: '用户反馈', exact: true }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Feedback service unavailable');
+    expect(screen.queryByText('暂无反馈')).not.toBeInTheDocument();
+    api.feedback.mockResolvedValueOnce({ items: [{ id: 'feedback-one', username: 'alice', content: 'Please keep this submission', createdAt: '2026-01-01T00:00:00Z' }] });
+    fireEvent.click(screen.getByRole('button', { name: '重试用户反馈' }));
+    expect(await screen.findByText('Please keep this submission')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(api.feedback).toHaveBeenCalledTimes(2);
+    expect(api.site).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '基础与公告', exact: true }));
+    expect(screen.getByRole('textbox', { name: '站点名称' })).toHaveValue('Unsaved draft');
+  });
+
+  it('shows an empty feedback state only after a successful empty response', async () => {
+    let resolveFeedback!: (value: { items: [] }) => void;
+    api.feedback.mockReturnValueOnce(new Promise(resolve => { resolveFeedback = resolve; }));
+    mount();
+    await screen.findByDisplayValue('Keep site');
+    fireEvent.click(screen.getByRole('button', { name: '用户反馈', exact: true }));
+    expect(screen.getByRole('status')).toHaveTextContent('用户反馈加载中');
+    expect(screen.queryByText('暂无反馈')).not.toBeInTheDocument();
+    await act(async () => { resolveFeedback({ items: [] }); });
+    expect(screen.getByText('暂无反馈')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('proxy failure does not hide storage or site settings; retry, test, save and clear remain available', async () => {

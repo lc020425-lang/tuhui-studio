@@ -38,7 +38,7 @@ function safeLoginRedirect(requested: string | null, isAdmin: boolean, permissio
     }
     if (path === '/image-compress' || path === '/product-suite') return '/image-compress' + url.search + url.hash;
     if (path === '/' || path === '/no-access') return url.pathname + url.search + url.hash;
-    const permission: keyof UserPermissions | undefined = /^\/(?:workspace|mask-edit|video)$/.test(path)
+    const permission: keyof UserPermissions | undefined = /^\/(?:workspace|agent|mask-edit|video)$/.test(path)
       ? 'canUseWorkspace'
       : REDIRECT_PERMISSIONS[path];
     if (!permission || (permissions && !permissions[permission])) return fallback;
@@ -187,9 +187,8 @@ export function UserLoginPage() {
                 onChange={event => setUsername(event.target.value)}
                 className="input-field pl-10"
                 autoFocus
-                minLength={3}
-                maxLength={32}
-                pattern="[A-Za-z0-9][A-Za-z0-9_.-]*"
+                minLength={1}
+                maxLength={64}
                 autoComplete="username"
                 required
               />

@@ -106,6 +106,9 @@ jobs:
       - name: Test security runner boundaries
         if: ${{ !cancelled() && steps.security-python.outcome == 'success' }}
         run: python -m unittest discover -s security -p 'test_*.py'
+      - name: Test independent updater boundaries
+        if: ${{ !cancelled() && steps.security-python.outcome == 'success' }}
+        run: python -m unittest discover -s updater -p 'test_*.py'
       - name: Verify security gate
         if: ${{ !cancelled() && steps.security-install.outcome == 'success' }}
         run: python security/run_semgrep.py --self-test

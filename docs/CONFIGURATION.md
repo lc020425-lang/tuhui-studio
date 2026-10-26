@@ -85,6 +85,8 @@
 
 ## 初次配置核对顺序
 
+管理员 GitHub 版本检测另使用 `UPDATE_GITHUB_REPOSITORY`、`UPDATE_GITHUB_TOKEN_FILE`（或 `UPDATE_GITHUB_TOKEN`）。启用宿主更新器时，API 与 Worker 还需挂载共用运行目录，配置 `UPDATE_SOCKET_PATH`、`UPDATE_TOKEN_FILE` 和 `UPDATE_MAINTENANCE_FILE`。这些变量由可选 Compose 覆盖显式传入，详细权限、路径与首次安装步骤见[版本管理](VERSION_UPDATES.md)。
+
 1. 先准备 PostgreSQL、Redis 和独立密钥，应用全部已提交迁移。
 2. 启动 API、Worker 和前端，使用配置的管理员账号登录。
 3. 在后台启用图片通道并填写协议、base URL、Key、模型及能力；按需要配置 Agent 文本/多模态模型。

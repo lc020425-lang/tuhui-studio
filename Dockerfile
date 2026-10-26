@@ -26,6 +26,10 @@ RUN npm run build
 
 FROM backend-base AS backend-build
 ARG NPM_REGISTRY=
+ARG APP_VERSION=
+ARG APP_REVISION=unknown
+ARG APP_BUILD_TIME=
+ARG APP_BUILD_TYPE=source
 # Optional Prisma engine mirror; empty keeps the official binaries.prisma.sh download.
 ARG PRISMA_ENGINES_MIRROR=
 WORKDIR /src/backend
@@ -35,7 +39,10 @@ RUN if [ -n "${NPM_REGISTRY}" ]; then npm config set registry "${NPM_REGISTRY}";
     && npm ci && npx prisma generate
 COPY backend/tsconfig.json ./
 COPY backend/src ./src
-RUN npm run build \
+COPY VERSION /src/VERSION
+COPY scripts/release-metadata.cjs /src/scripts/release-metadata.cjs
+RUN node /src/scripts/release-metadata.cjs --output /src/release.json \
+    && npm run build \
     && npm prune --omit=dev \
     && npm cache clean --force
 
@@ -61,6 +68,7 @@ WORKDIR /app/backend
 
 COPY --from=backend-build /src/backend/node_modules ./node_modules
 COPY --from=backend-build /src/backend/dist ./dist
+COPY --from=backend-build /src/release.json /app/release.json
 COPY backend/package.json ./package.json
 COPY backend/prisma ./prisma
 COPY backend/python ./python

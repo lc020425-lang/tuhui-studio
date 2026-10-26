@@ -133,6 +133,13 @@ export async function fetchVideoGenerationUpdates(
   return results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
 }
 
+function retainVideoProgress(previous: VideoGeneration, next: VideoGeneration): VideoGeneration {
+  // A completed/failed task is immutable. Slow upstream reads must not reopen it.
+  if ((previous.status === 'completed' || previous.status === 'failed') && previous.status !== next.status) return previous;
+  if (previous.status === 'in_progress' && next.status === 'queued') return previous;
+  return { ...next, progress: Math.max(previous.progress, next.progress) };
+}
+
 function readImageFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
@@ -253,6 +260,12 @@ export function VideoPage() {
   const [submitting, setSubmitting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [uploadingImages, setUploadingImages] = useState<Set<string>>(new Set());
+  const requests = useRef({ mounted: true, list: 0, change: 0, polling: false });
+  useEffect(() => {
+    const state = requests.current;
+    state.mounted = true;
+    return () => { state.mounted = false; state.list += 1; state.change += 1; };
+  }, []);
 
   const availableProviders = useMemo(
     () => videoModels(providers, form.mode),
@@ -262,8 +275,15 @@ export function VideoPage() {
   const selectedVideo = videos.find(video => video.id === selectedId) || videos[0] || null;
 
   const loadVideos = useCallback(async () => {
+    const state = requests.current;
+    const request = ++state.list;
+    const change = ++state.change;
     const result = await getVideoGenerations(30);
-    setVideos(result.items);
+    if (!state.mounted || state.list !== request || state.change !== change) return;
+    setVideos(current => result.items.map(next => {
+      const previous = current.find(video => video.id === next.id);
+      return previous ? retainVideoProgress(previous, next) : next;
+    }));
     setSelectedId(current => current && result.items.some(item => item.id === current)
       ? current
       : result.items[0]?.id || '');
@@ -271,12 +291,17 @@ export function VideoPage() {
 
   useEffect(() => {
     let disposed = false;
+    const state = requests.current;
+    const request = ++state.list;
+    const change = ++state.change;
     Promise.all([getVideoModelProviders(), getVideoGenerations(30)])
       .then(([providerList, videoList]) => {
         if (disposed) return;
         setProviders(providerList);
-        setVideos(videoList.items);
-        setSelectedId(videoList.items[0]?.id || '');
+        if (state.list === request && state.change === change) {
+          setVideos(videoList.items);
+          setSelectedId(videoList.items[0]?.id || '');
+        }
       })
       .catch(error => {
         if (!disposed) toast.error(error instanceof Error ? error.message : '视频模块加载失败');
@@ -302,19 +327,33 @@ export function VideoPage() {
     }));
   }, [availableProviders, form.model, form.provider]);
 
+  const activeVideoIds = JSON.stringify(videos.filter(video => ['queued', 'in_progress'].includes(video.status)).map(video => video.id));
   useEffect(() => {
-    const active = videos.filter(video => ['queued', 'in_progress'].includes(video.status));
-    if (active.length === 0) return undefined;
-
-    const timer = window.setInterval(() => {
-      void fetchVideoGenerationUpdates(active.map(video => video.id))
-        .then(updates => {
-          const byId = new Map(updates.map(video => [video.id, video]));
-          setVideos(current => current.map(video => byId.get(video.id) || video));
-        });
-    }, 5_000);
-    return () => window.clearInterval(timer);
-  }, [videos]);
+    const ids = JSON.parse(activeVideoIds) as string[];
+    if (ids.length === 0) return;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      const state = requests.current;
+      if (!state.polling) {
+        state.polling = true;
+        const change = state.change;
+        try {
+          const updates = await fetchVideoGenerationUpdates(ids);
+          if (!disposed && state.mounted && state.change === change) {
+            const byId = new Map(updates.map(video => [video.id, video]));
+            setVideos(current => current.map(video => {
+              const next = byId.get(video.id);
+              return next ? retainVideoProgress(video, next) : video;
+            }));
+          }
+        } finally { state.polling = false; }
+      }
+      if (!disposed && requests.current.mounted) timer = setTimeout(() => void poll(), 5_000);
+    };
+    timer = setTimeout(() => void poll(), 5_000);
+    return () => { disposed = true; clearTimeout(timer); };
+  }, [activeVideoIds]);
 
   const updateForm = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm(previous => ({ ...previous, [key]: value }));
@@ -360,6 +399,7 @@ export function VideoPage() {
     }
 
     setSubmitting(true);
+    requests.current.change += 1;
     try {
       const video = await createVideoGeneration({
         provider: form.provider,
@@ -376,14 +416,18 @@ export function VideoPage() {
         numInferenceSteps: form.numInferenceSteps,
         seed: form.seed === '' ? undefined : Number(form.seed),
       });
+      if (!requests.current.mounted) return;
+      // A list requested before the submission completed cannot hide this new task.
+      requests.current.change += 1;
       setVideos(current => [video, ...current.filter(item => item.id !== video.id)]);
       setSelectedId(video.id);
       toast.success('视频任务已提交');
     } catch (error) {
+      if (!requests.current.mounted) return;
       toast.error(error instanceof Error ? error.message : '视频任务提交失败');
       await loadVideos().catch(() => {});
     } finally {
-      setSubmitting(false);
+      if (requests.current.mounted) setSubmitting(false);
     }
   };
 

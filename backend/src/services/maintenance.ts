@@ -3,7 +3,8 @@ import { resolve } from 'path';
 import type { RequestHandler } from 'express';
 
 // The same project-relative path is used from src/services and dist/services.
-const marker = resolve(__dirname, '../../../.aiproject/maintenance.lock');
+const marker = process.env.UPDATE_MAINTENANCE_FILE?.trim()
+  || resolve(__dirname, '../../../.aiproject/maintenance.lock');
 let stopping = false;
 let requests = 0;
 let jobs = 0;
@@ -38,7 +39,11 @@ export function isMaintenanceRead(method: string, path: string): boolean {
 export const maintenanceGate: RequestHandler = (req, res, next) => {
   if (!req.path.startsWith('/api/')) { next(); return; }
   if (isMaintenanceRead(req.method, req.path)) { next(); return; }
-  if (isMaintenanceActive()) {
+  // Remote video completion is materialized by polling, not by a video worker.
+  // Permit this authenticated owner route to finish existing work, and TRACK it
+  // below so an in-flight download/refund cannot be mistaken for a drained API.
+  const completesExistingVideo = req.method === 'GET' && /^\/api\/videos\/[a-f0-9-]{36}$/i.test(req.path);
+  if (isMaintenanceActive() && !completesExistingVideo) {
     res.setHeader('Retry-After', '30');
     res.status(503).json({ error: '平台正在维护，请稍后重试；已提交任务不会自动重新生成', code: 'MAINTENANCE' });
     return;

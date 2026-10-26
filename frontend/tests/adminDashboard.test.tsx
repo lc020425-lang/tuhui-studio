@@ -26,6 +26,12 @@ vi.mock('../src/api', async original => ({
 }));
 vi.mock('react-hot-toast', () => ({ default: { error: api.error, success: api.success } }));
 vi.mock('../src/hooks/useRuntimeStatus', () => ({ useRuntimeStatus: () => null }));
+vi.mock('../src/api/updates', () => ({ getUpdatesStatus: async () => ({
+  current: { version: '1.1.0', revision: null, builtAt: null, schemaFingerprint: null, dataEpoch: 'postgres-v1' },
+  repository: { name: 'lc020425-lang/ai-drawing-platform', url: 'https://github.com/lc020425-lang/ai-drawing-platform' },
+  catalog: { state: 'unchecked', checkedAt: null, cached: false, stale: false, latest: null, releases: [] },
+  updater: { available: false, reason: '未连接更新服务', rollback: { available: false }, recoveryRequired: false },
+}) }));
 vi.mock('../src/components/layout/ThemeModeControl', () => ({ ThemeModeControl: () => null }));
 import { AdminDashboard } from '../src/pages/AdminDashboard';
 
