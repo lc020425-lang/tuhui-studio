@@ -1199,9 +1199,9 @@
     {
       "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
       "path": "updater/smoke_docker.py",
-      "start_line": 80,
-      "end_line": 80,
-      "source_sha256": "bf28001f3d555e959f9ccb24a1288a096b158e3a38eaa5223452bf2635773a61",
+      "start_line": 89,
+      "end_line": 89,
+      "source_sha256": "70836f05299725d717629dcefb5284f1d2796a837c7b7749b4995a57c6baeb8f",
       "reason": "仅限一次性隔离 CI 验收的 Docker 编排。可执行文件只允许 /usr/bin/docker 或 /usr/local/bin/docker；subprocess 使用独立 argv、无 shell，调用参数来自固定源码、已校验的40位提交、随机测试项目与本次生成的路径，不接收 HTTP 命令/镜像/路径输入。环境显式隔离 Docker 配置且无 push/login；清理前验证项目、/srv 同名根目录、两个本机标签与专用卷，失败保留证据。 诊断适配器仍执行原始 argv/超时/环境，仅捕获已允许的 Node 错误名称和代码及固定步骤、命令类别；测试验证原始 stderr/stdout、参数和环境不进入日志。",
       "guards": [
         {
@@ -1210,7 +1210,7 @@
         },
         {
           "path": "updater/test_smoke_docker.py",
-          "sha256": "34e8239f097952a8131318055774df7cff020ed5ee154e8d0c525f9ad1a590d8"
+          "sha256": "475a32d1f0160e339138553fdab97351a5187bd1f5267323d11cc3a779206910"
         },
         {
           "path": "updater/daemon.py",
@@ -1221,9 +1221,9 @@
     {
       "rule_id": "python.lang.security.audit.insecure-file-permissions",
       "path": "updater/smoke_docker.py",
-      "start_line": 248,
-      "end_line": 248,
-      "source_sha256": "bf28001f3d555e959f9ccb24a1288a096b158e3a38eaa5223452bf2635773a61",
+      "start_line": 257,
+      "end_line": 257,
+      "source_sha256": "70836f05299725d717629dcefb5284f1d2796a837c7b7749b4995a57c6baeb8f",
       "reason": "这是私有临时 Unix socket 的连接权限，不是普通配置文件。socket root:1000、0660，run 目录 root:1000 0750，应用只读绑定；复用生产机器令牌鉴权并在实际 Docker 任务断言错误令牌返回401，再执行合法回退。没有宿主 TCP 端口或其他用户权限。此记录不代表真实 Docker 任务已通过。",
       "guards": [
         {
@@ -1232,7 +1232,7 @@
         },
         {
           "path": "updater/test_smoke_docker.py",
-          "sha256": "34e8239f097952a8131318055774df7cff020ed5ee154e8d0c525f9ad1a590d8"
+          "sha256": "475a32d1f0160e339138553fdab97351a5187bd1f5267323d11cc3a779206910"
         },
         {
           "path": "updater/daemon.py",
@@ -1243,10 +1243,10 @@
     {
       "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
       "path": "updater/smoke_docker.py",
-      "start_line": 114,
-      "end_line": 114,
-      "source_sha256": "bf28001f3d555e959f9ccb24a1288a096b158e3a38eaa5223452bf2635773a61",
-      "reason": "这是同一隔离 CI 的固定 Docker 命令封装，传入已校验 Docker 可执行文件与独立 argv 到真实诊断执行器；不调用 shell、不接收业务 HTTP 命令输入。诊断保持原始超时/环境/输出目标，仅记录固定步骤、命令类别及受限错误名称和代码；生成的测试项目、卷、目录和标签均在执行/清理前校验。专用测试证明原始参数、stdout/stderr 与环境不进入日志。",
+      "start_line": 123,
+      "end_line": 123,
+      "source_sha256": "70836f05299725d717629dcefb5284f1d2796a837c7b7749b4995a57c6baeb8f",
+      "reason": "这是隔离 CI 的固定 Docker 命令封装：允许列表中的 Docker 可执行文件与独立 argv 直接交给 subprocess.run，不调用 shell，不接收业务 HTTP 命令、镜像或路径输入。参数来自固定源码、已校验提交和本次生成的项目、卷、目录及标签；环境显式隔离 registry 配置。stdout/stderr 被捕获而不直接打印，清理仅作用于验证后的本次实例。实际回退调用使用另有测试的诊断执行器，测试确保敏感参数和输出不进入日志。",
       "guards": [
         {
           "path": ".github/workflows/quality.yml",
@@ -1254,7 +1254,7 @@
         },
         {
           "path": "updater/test_smoke_docker.py",
-          "sha256": "34e8239f097952a8131318055774df7cff020ed5ee154e8d0c525f9ad1a590d8"
+          "sha256": "475a32d1f0160e339138553fdab97351a5187bd1f5267323d11cc3a779206910"
         },
         {
           "path": "updater/daemon.py",

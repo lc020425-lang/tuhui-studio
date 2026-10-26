@@ -3,6 +3,7 @@ from pathlib import Path
 import stat
 import tempfile
 import io
+import os
 import subprocess
 from types import SimpleNamespace
 from contextlib import redirect_stdout
@@ -14,6 +15,23 @@ from daemon import UpdateError
 
 
 class SmokeBoundaryTests(unittest.TestCase):
+    def test_control_directory_restores_group_access_after_private_umask(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = Path(directory) / "run"
+            state = Path(directory) / "state"
+            previous = os.umask(0o077)
+            try:
+                run.mkdir(mode=0o750)
+                state.mkdir(mode=0o700)
+            finally:
+                os.umask(previous)
+            self.assertEqual(stat.S_IMODE(run.stat().st_mode), 0o700)
+            with patch.object(smoke.os, "chown") as chown:
+                smoke.configure_control_directory(run)
+            chown.assert_called_once_with(run, 0, 1000)
+            self.assertEqual(stat.S_IMODE(run.stat().st_mode), 0o750)
+            self.assertEqual(stat.S_IMODE(state.stat().st_mode), 0o700)
+
     def fixture(self):
         fixture = object.__new__(smoke.Fixture)
         fixture.project = "tuhui-updater-smoke-abcdef123456"
