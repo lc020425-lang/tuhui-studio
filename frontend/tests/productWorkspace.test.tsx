@@ -2,8 +2,9 @@ import type * as ActualApi from '../src/api';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGenerateStore, useUserStore } from '../src/store';
-const api = vi.hoisted(() => ({ providers: vi.fn(), config: vi.fn(), skills: vi.fn(), generate: vi.fn(), status: vi.fn(), profile: vi.fn(), lookup: vi.fn() }));
-vi.mock('../src/api', async original => ({ ...await original<typeof ActualApi>(), getImageModelProviders: api.providers, getPublicSiteConfig: api.config, getAgentSkills: api.skills, generate: api.generate, getGenerateStatus: api.status, getCurrentUser: api.profile, getGenerationByIdempotencyKey: api.lookup }));
+import toast from 'react-hot-toast';
+const api = vi.hoisted(() => ({ providers: vi.fn(), config: vi.fn(), skills: vi.fn(), generate: vi.fn(), status: vi.fn(), profile: vi.fn(), lookup: vi.fn(), promptOptions: vi.fn() }));
+vi.mock('../src/api', async original => ({ ...await original<typeof ActualApi>(), getImageModelProviders: api.providers, getPublicSiteConfig: api.config, getAgentSkills: api.skills, generate: api.generate, getGenerateStatus: api.status, getCurrentUser: api.profile, getGenerationByIdempotencyKey: api.lookup, getPromptOptions: api.promptOptions }));
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }));
 import { ProductImagePage as WorkspacePage } from '../src/pages/ProductImagePage';
 import { productCreationPrompt } from '../src/services/productCreation';
@@ -18,6 +19,7 @@ beforeEach(() => {
   api.lookup.mockResolvedValue({ id: 'recovered-image' });
   api.providers.mockResolvedValue([{ provider: 'mock', label: '测试模型', models: ['test-model'], aspectRatios: { 'test-model': ['1:1', '16:9'] } }]);
   api.config.mockResolvedValue({}); api.skills.mockResolvedValue([]);
+  api.promptOptions.mockResolvedValue({ scenes: {}, categories: {}, styles: {}, productUnderstanding: { enabled: false, available: false } });
   api.generate.mockResolvedValue({ id: 'new-image', pending: true });
   api.status.mockResolvedValue({ id: 'new-image', status: 'completed', imageUrl: '/uploads/new.png' });
   api.profile.mockResolvedValue({ id: 'product-user', username: 'product-user', permissions, quota: { used: 5, limit: 50, remaining: 45 } });
@@ -30,6 +32,26 @@ describe('product creation workspace', () => {
     useUserStore.setState({ quota: { used: 4, limit: 50, remaining: 46, site: { used: Number(used), limit: 50, remaining: Number(remaining) } } });
     await ready();
     expect(screen.getByText(label)).toBeInTheDocument();
+  });
+
+  it('hides the AI requirement toggle when the admin has not enabled it', async () => {
+    await ready();
+    expect(screen.queryByLabelText('开启 AI 需求识别')).not.toBeInTheDocument();
+  });
+
+  it('shows the AI requirement toggle once the admin enables it and the multimodal channel is ready', async () => {
+    api.promptOptions.mockResolvedValue({ scenes: {}, categories: {}, styles: {}, productUnderstanding: { enabled: true, available: true } });
+    await ready();
+    await waitFor(() => expect(screen.getByLabelText('开启 AI 需求识别')).toBeInTheDocument());
+  });
+
+  it('asks for a product image before running requirement recognition', async () => {
+    api.promptOptions.mockResolvedValue({ scenes: {}, categories: {}, styles: {}, productUnderstanding: { enabled: true, available: true } });
+    await ready();
+    fireEvent.click(await screen.findByLabelText('开启 AI 需求识别'));
+    fireEvent.click(screen.getByRole('button', { name: '生成图片' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('AI 需求识别需要先上传商品图'));
+    expect(api.generate).not.toHaveBeenCalled();
   });
 
   it('removes purpose and SKU controls and ignores their saved values when generating', async () => {

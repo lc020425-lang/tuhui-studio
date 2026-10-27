@@ -90,6 +90,7 @@ const SITE_CONFIG_KEYS = new Set([
   'upload_dir', 'video_upload_dir',
   'login_rate_limit', 'generate_rate_limit', 'max_ai_concurrency',
   'announcement_enabled', 'announcement_title', 'announcement_content', 'announcement_revision',
+  'product_understanding_enabled',
 ]);
 
 const DEFAULT_IMAGE_MODEL_KEYS = ['default_provider', 'default_model'] as const;
@@ -1167,6 +1168,9 @@ adminRouter.put(
     }
     if ('announcement_enabled' in value && !['true', 'false'].includes(String(value.announcement_enabled))) {
       throw new Error('announcement_enabled must be true or false');
+    }
+    if ('product_understanding_enabled' in value && !['true', 'false'].includes(String(value.product_understanding_enabled))) {
+      throw new Error('product_understanding_enabled must be true or false');
     }
     if (value.announcement_enabled === 'true') {
       const title = String(value.announcement_title || '').trim();

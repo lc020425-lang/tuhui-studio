@@ -1699,3 +1699,104 @@ header .bg-primary {
     max-width: calc(100vw - 32px);
   }
 }
+
+/* AI 需求识别：开关与只读结果面板 */
+.understanding-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--product-border, #d7e0ef);
+  border-radius: 12px;
+  background: var(--bg-subtle, #f4f7fd);
+  cursor: pointer;
+}
+
+.understanding-toggle input {
+  margin-top: 2px;
+  flex: none;
+  accent-color: var(--product-accent, #3f6ae0);
+}
+
+.understanding-toggle span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.understanding-toggle strong {
+  font-size: 13px;
+  color: var(--product-fg, #26344e);
+}
+
+.understanding-toggle small {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--product-muted, #6b7c96);
+}
+
+.understanding-panel {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--product-border, #d7e0ef);
+  border-radius: 12px;
+  background: var(--bg-subtle, #f7f9fd);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.understanding-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.understanding-head strong {
+  font-size: 13px;
+  color: var(--product-fg, #26344e);
+}
+
+.understanding-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px 12px;
+  margin: 0;
+}
+
+.understanding-grid div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.understanding-grid dt {
+  font-size: 11px;
+  color: var(--product-muted, #6b7c96);
+}
+
+.understanding-grid dd {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--product-fg, #26344e);
+  word-break: break-word;
+}
+
+.understanding-line {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--product-fg, #26344e);
+  word-break: break-word;
+}
+
+.understanding-line span {
+  display: inline-block;
+  min-width: 66px;
+  margin-right: 6px;
+  color: var(--product-muted, #6b7c96);
+  font-size: 11.5px;
+}

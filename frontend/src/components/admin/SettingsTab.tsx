@@ -17,7 +17,8 @@ function announcementRevision(enabled: string, title: string, content: string) {
 const ALLOWED = ['site_name', 'site_desc', 'allow_public', 'max_daily_gen', 'upload_dir', 'video_upload_dir',
   'login_rate_limit', 'generate_rate_limit', 'max_ai_concurrency', 'imgbb_api_key', 'clear_imgbb_api_key',
   'web_search_provider', 'web_search_api_key', 'clear_web_search_api_key', 'web_search_base_url',
-  'announcement_enabled', 'announcement_title', 'announcement_content', 'announcement_revision'];
+  'announcement_enabled', 'announcement_title', 'announcement_content', 'announcement_revision',
+  'product_understanding_enabled'];
 
 const SETTINGS_SECTIONS = [
   { id: 'general', label: '基础与公告', icon: Settings2 },
@@ -117,6 +118,10 @@ export function SettingsTab() {
         {field('login_rate_limit', '登录限流 (15 分钟内最多尝试)', { type: 'number', min: 1, max: 1000, placeholder: '当前生效：' + (config.effective_login_rate_limit || '—'), help: '防暴力破解，推荐 3-10' })}
         {field('generate_rate_limit', '生成限流 (每小时最多生成)', { type: 'number', min: 1, max: 1000, placeholder: '当前生效：' + (config.effective_generate_rate_limit || '—'), help: '限制单个访问来源的提交频率，推荐 20-50' })}
       </div></section>
+            <section className="settings-section"><h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--theme-primary)]">商品 AI 需求识别</h3>
+              <p className="mt-1 text-xs">开启后，商品出图页会出现「AI 需求识别」勾选项：先用多模态模型看图并理解需求，再按优化后的提示词生图。需要先在模型配置中配好多模态通道，否则该勾选项不会显示。</p>
+              <label className="mt-3 flex cursor-pointer items-center justify-between gap-4 rounded-lg border border-surface-border p-3 text-sm"><span>允许用户在商品出图时使用 AI 需求识别</span><input type="checkbox" checked={config.product_understanding_enabled === 'true'} onChange={event => update({ product_understanding_enabled: String(event.target.checked) })} /></label>
+            </section>
           </div>
           <div hidden={section !== 'network'} className="settings-panel">
             <section className="settings-section"><div className="flex items-center justify-between gap-3"><h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--theme-primary)]">视频参考图图床</h3><span className="flex items-center gap-1.5 text-xs">{config.imgbb_api_key_configured === 'true' ? <CheckCircle size={13} /> : <XCircle size={13} />}{config.imgbb_api_key_configured === 'true' ? '已配置' : '未配置'}</span></div>

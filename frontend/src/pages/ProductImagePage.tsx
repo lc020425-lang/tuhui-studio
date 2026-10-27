@@ -40,9 +40,12 @@ import {
   getCurrentUser,
   IMAGE_ASPECT_RATIOS,
   isCustomImageAspectRatio,
+  getPromptOptions,
+  understandProductRequest,
   type AgentSkillSummary,
   type ImageAspectRatio,
   type GeneratePayload,
+  type ProductUnderstandingResult,
   type PublicProvider,
 } from '../api';
 import { createIdempotencyKey, isAmbiguousGenerationError, submitGenerationWithIdempotency } from '../services/generationSubmission';
@@ -162,11 +165,28 @@ export function ProductImagePage() {
   const [skillId, setSkillId] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  // AI 需求识别：管理员全局开启且多模态通道可用时才展示
+  const [understandingAvailable, setUnderstandingAvailable] = useState(false);
+  const [understandingOn, setUnderstandingOn] = useState(false);
+  const [understandingLoading, setUnderstandingLoading] = useState(false);
+  const [understanding, setUnderstanding] = useState<ProductUnderstandingResult | null>(null);
   const quota = useUserStore(state => state.quota);
   const references = params.sourceImages?.length ? params.sourceImages : params.sourceImage ? [params.sourceImage] : [];
   const fileInputRef = useRef<HTMLInputElement>(null);
   const promptTextareaRef = useRef<HTMLTextAreaElement>(null);
   const dragCounterRef = useRef(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getPromptOptions()
+      .then(options => {
+        if (cancelled) return;
+        const state = options.productUnderstanding;
+        setUnderstandingAvailable(Boolean(state?.enabled && state?.available));
+      })
+      .catch(() => { if (!cancelled) setUnderstandingAvailable(false); });
+    return () => { cancelled = true; };
+  }, []);
 
   const resizePromptField = useCallback(() => {
     const field = promptTextareaRef.current;
@@ -405,29 +425,67 @@ export function ProductImagePage() {
   }, [userId, updateTaskResult, pushHistory]);
 
   const submittingRef = useRef(false);
+  const runUnderstanding = async (): Promise<ProductUnderstandingResult | null> => {
+    const productImage = references[0];
+    const requirement = params.prompt.trim();
+    setUnderstandingLoading(true);
+    try {
+      return await understandProductRequest({ productImage, requirement });
+    } catch {
+      // 自动降级：识别不可用时不阻断生图，按原提示词继续
+      toast('AI 需求识别暂不可用，已按原提示词生成');
+      return null;
+    } finally {
+      setUnderstandingLoading(false);
+    }
+  };
+
   const handleGenerate = async () => {
     if (submittingRef.current || useGenerateStore.getState().isGenerating) return;
     submittingRef.current = true;
     // Still inside the click, so browsers allow the one-time notification prompt.
     requestCompletionNotices();
-    try { await submitGeneration(); } finally { submittingRef.current = false; }
+    try {
+      if (understanding) {
+        // 已识别：用只读结果里的提示词，并把商品图作为图生图输入
+        await submitGeneration({ prompt: understanding.prompt, negativePrompt: understanding.negativePrompt, sourceImage: references[0] });
+        setUnderstanding(null);
+        return;
+      }
+      if (understandingOn && understandingAvailable) {
+        // 前置条件不满足时直接提示，不进入降级路径
+        if (!references[0]) { toast.error('AI 需求识别需要先上传商品图'); return; }
+        if (!params.prompt.trim()) { toast.error('请先填写商品卖点与画面要求'); return; }
+        const recognized = await runUnderstanding();
+        if (recognized) { setUnderstanding(recognized); return; }
+      }
+      await submitGeneration();
+    } finally { submittingRef.current = false; }
   };
 
-  const submitGeneration = async () => {
-    if (!params.prompt.trim()) { toast.error('请输入提示词'); return; }
+  const submitGeneration = async (override?: { prompt: string; negativePrompt?: string; sourceImage?: string }) => {
+    const effectivePrompt = (override?.prompt ?? params.prompt).trim();
+    if (!effectivePrompt) { toast.error('请输入提示词'); return; }
     if (!modelAvailable) { toast.error('请先选择可用模型，或联系管理员配置'); return; }
     if (customRatioError) { toast.error(customRatioError); return; }
-    if (mode === 'img2img' && !(params.sourceImages?.length || params.sourceImage)) { toast.error('图生图请先上传参考图'); return; }
+    const overrideImage = override?.sourceImage;
+    if (mode === 'img2img' && !overrideImage && !(params.sourceImages?.length || params.sourceImage)) { toast.error('图生图请先上传参考图'); return; }
 
-    const taskParams = { ...params, creationMode: 'free' as const, productName: '' };
+    const taskParams = {
+      ...params,
+      creationMode: 'free' as const,
+      productName: '',
+      prompt: effectivePrompt,
+      negPrompt: override?.negativePrompt ?? params.negPrompt,
+    };
     const productPrompt = taskParams.prompt.trim();
     if (productPrompt.length > 4000) { toast.error('商品信息与画面要求超过 4000 字，请精简后再生成'); return; }
-    const taskMode = mode;
+    const taskMode = overrideImage ? 'img2img' : mode;
     const skill = workspaceSkills.find(item => item.id === skillId);
     if (skill?.requiresReference && taskMode !== 'img2img') { toast.error(`Skill「${skill.name}」需要先上传参考图`); return; }
     const refs = taskParams.sourceImages?.length ? taskParams.sourceImages : (taskParams.sourceImage ? [taskParams.sourceImage] : []);
-    let composed = refs[0];
-    if (taskMode === 'img2img' && refs.length > 1) {
+    let composed = overrideImage ?? refs[0];
+    if (!overrideImage && taskMode === 'img2img' && refs.length > 1) {
       try { composed = await composeReferenceImages(refs); } catch (e: any) { toast.error(e?.message || '参考图合成失败'); return; }
     }
     const payload: GeneratePayload = {
@@ -616,6 +674,22 @@ export function ProductImagePage() {
             </div>
           </div>
 
+          {understandingAvailable && <div className="field">
+            <label className="understanding-toggle">
+              <input
+                type="checkbox"
+                checked={understandingOn}
+                disabled={isGenerating || understandingLoading}
+                onChange={event => { setUnderstandingOn(event.target.checked); setUnderstanding(null); }}
+                aria-label="开启 AI 需求识别"
+              />
+              <span>
+                <strong>AI 需求识别</strong>
+                <small>先用多模态模型看图并理解需求，再按优化后的提示词生图；商品图会作为图生图输入保留原貌。</small>
+              </span>
+            </label>
+          </div>}
+
           <div className="form-section">
             <p className="form-section-title">输出设置</p>
             <div className="param-grid">
@@ -652,10 +726,38 @@ export function ProductImagePage() {
           </div>
         </div>
 
+        {understanding && <div className="understanding-panel" role="status" aria-label="AI 需求识别结果">
+          <div className="understanding-head">
+            <strong>AI 已理解需求</strong>
+            <button type="button" className="text-link" onClick={() => { setUnderstanding(null); void handleGenerate(); }} disabled={understandingLoading || isGenerating}>
+              <RefreshCw size={13} />重新识别
+            </button>
+          </div>
+          <dl className="understanding-grid">
+            <div><dt>商品</dt><dd>{understanding.understanding.productName}</dd></div>
+            <div><dt>类目</dt><dd>{understanding.understanding.category}</dd></div>
+            <div><dt>材质</dt><dd>{understanding.understanding.materials.join('、')}</dd></div>
+            <div><dt>颜色</dt><dd>{understanding.understanding.colors.join('、')}</dd></div>
+            <div><dt>人群</dt><dd>{understanding.understanding.targetAudience}</dd></div>
+            <div><dt>场景</dt><dd>{understanding.understanding.scene}</dd></div>
+          </dl>
+          <p className="understanding-line"><span>卖点</span>{understanding.understanding.sellingPoints.join('、')}</p>
+          <p className="understanding-line"><span>必须保留</span>{understanding.understanding.mustKeep.join('、')}</p>
+          <p className="understanding-line"><span>优化提示词</span>{understanding.prompt}</p>
+          <p className="understanding-line"><span>负向提示词</span>{understanding.negativePrompt}</p>
+          <p className="field-hint">结果只读；点下方「按识别结果生成」直接出图，或先「重新识别」。</p>
+        </div>}
+
         <footer className="product-form-footer">
           <span className="product-quota">{remainingLabel}</span>
-          <button type="button" onClick={() => void handleGenerate()} disabled={isGenerating || !modelAvailable || !!customRatioError || !params.prompt.trim()} aria-label={isGenerating ? '任务处理中' : '生成图片'} className="btn-primary btn-lg product-generate">
-            {isGenerating ? <><LoaderCircle size={16} className="animate-spin" />处理中</> : <><Wand2 size={16} />{'生成 ' + params.count + ' 张图片'}</>}
+          <button type="button" onClick={() => void handleGenerate()} disabled={isGenerating || understandingLoading || !modelAvailable || !!customRatioError || !params.prompt.trim()} aria-label={understandingLoading ? '正在识别需求' : isGenerating ? '任务处理中' : '生成图片'} className="btn-primary btn-lg product-generate">
+            {understandingLoading
+              ? <><LoaderCircle size={16} className="animate-spin" />正在识别需求</>
+              : isGenerating
+                ? <><LoaderCircle size={16} className="animate-spin" />处理中</>
+                : understanding
+                  ? <><Wand2 size={16} />{'按识别结果生成 ' + params.count + ' 张'}</>
+                  : <><Wand2 size={16} />{'生成 ' + params.count + ' 张图片'}</>}
           </button>
         </footer>
         <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden" onChange={event => { const files = Array.from(event.target.files || []).filter(isAcceptedImageFile); if (files.length) void addImageFiles(files); event.target.value = ''; }} />

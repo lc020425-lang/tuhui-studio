@@ -783,6 +783,136 @@ export async function analyzeProductImage(
   return result;
 }
 
+export interface ProductUnderstandingRequest {
+  productImage: string;
+  requirement: string;
+  scene?: string;
+  category?: string;
+  style?: string;
+}
+
+export interface ProductUnderstanding {
+  productName: string;
+  category: string;
+  materials: string[];
+  colors: string[];
+  sellingPoints: string[];
+  targetAudience: string;
+  scene: string;
+  mustKeep: string[];
+}
+
+export interface ProductUnderstandingResult {
+  understanding: ProductUnderstanding;
+  prompt: string;
+  negativePrompt: string;
+}
+
+function productUnderstandingSystemPrompt(): string {
+  return `你是电商商品图的资深策划。用户会上传一张商品图，并给出文字需求。你要先看清图中的商品，再理解用户想要什么，最后输出一条可以直接用于图生图的提示词。
+
+只依据图片中可见的信息和用户文字。不要编造品牌、认证、功效、规格、材质、销量或优惠信息；无法从图中确认的字段写“未确认”。用户文字与图片冲突时，以图片中的商品外观为准。
+
+Return one JSON object only, without markdown or commentary, with exactly this shape:
+{
+  "understanding": {
+    "productName": "string",
+    "category": "string",
+    "materials": ["string"],
+    "colors": ["string"],
+    "sellingPoints": ["string"],
+    "targetAudience": "string",
+    "scene": "string",
+    "mustKeep": ["string"]
+  },
+  "prompt": "string",
+  "negativePrompt": "string"
+}
+
+Rules:
+- materials, colors, sellingPoints and mustKeep each contain 1 to 5 short items; every item stays under 40 characters.
+- mustKeep lists the product details the generation has to preserve: shape, structure, colour blocking, texture and logo position.
+- prompt is written in Chinese, covers subject, scene, lighting, composition and material feel, and stays under 600 characters. Do not add marketing slogans unless the user supplied the exact wording.
+- negativePrompt is written in Chinese and names what to avoid: distorted product, extra text, watermark, wrong colour, deformed structure, low quality.
+`;
+}
+
+function buildProductUnderstandingMessage(request: ProductUnderstandingRequest): string {
+  return [
+    `用户需求: ${request.requirement}`,
+    request.category ? `商品类目: ${request.category}` : '',
+    request.scene ? `目标场景: ${request.scene}` : '',
+    request.style ? `期望风格: ${request.style}` : '',
+    '图一是商品图，商品外观以它为准。',
+  ].filter(Boolean).join('\n');
+}
+
+export function parseProductUnderstandingResponse(content: string): ProductUnderstandingResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    throw new HttpError(502, 'The product understanding model returned invalid structured data');
+  }
+
+  try {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('response must be an object');
+    const response = parsed as Record<string, unknown>;
+    if (!hasExactKeys(response, ['understanding', 'prompt', 'negativePrompt'])) throw new Error('response has an unexpected shape');
+    if (!response.understanding || typeof response.understanding !== 'object' || Array.isArray(response.understanding)) {
+      throw new Error('understanding must be an object');
+    }
+    const understanding = response.understanding as Record<string, unknown>;
+    if (!hasExactKeys(understanding, [
+      'productName', 'category', 'materials', 'colors', 'sellingPoints', 'targetAudience', 'scene', 'mustKeep',
+    ])) throw new Error('understanding has an unexpected shape');
+
+    return {
+      understanding: {
+        productName: readString(understanding.productName, 'productName', 1, 60),
+        category: readString(understanding.category, 'category', 1, 60),
+        materials: readStringListWithin(understanding.materials, 'materials', 1, 5, 40),
+        colors: readStringListWithin(understanding.colors, 'colors', 1, 5, 40),
+        sellingPoints: readStringListWithin(understanding.sellingPoints, 'sellingPoints', 1, 5, 40),
+        targetAudience: readString(understanding.targetAudience, 'targetAudience', 1, 80),
+        scene: readString(understanding.scene, 'scene', 1, 80),
+        mustKeep: readStringListWithin(understanding.mustKeep, 'mustKeep', 1, 5, 40),
+      },
+      prompt: readString(response.prompt, 'prompt', 1, 600),
+      negativePrompt: readString(response.negativePrompt, 'negativePrompt', 1, 400),
+    };
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(502, 'The product understanding model returned invalid structured data');
+  }
+}
+
+export async function understandProductRequest(request: ProductUnderstandingRequest): Promise<ProductUnderstandingResult> {
+  const config = await loadVisionModelConfig();
+  const productImage = await normalizeVisionImage(request.productImage, 'productImage');
+  const startedAt = Date.now();
+  const content = await requestProductVisionContent(
+    config,
+    productUnderstandingSystemPrompt(),
+    buildProductUnderstandingMessage(request),
+    productImage,
+    1_400,
+  );
+  const result = parseProductUnderstandingResponse(content);
+  logger.info(`Product requirement understood in ${Date.now() - startedAt}ms`);
+  return result;
+}
+
+/** Reports whether the multimodal channel is usable, without throwing at the caller. */
+export async function isProductUnderstandingConfigured(): Promise<boolean> {
+  try {
+    const config = await loadVisionModelConfig();
+    return Boolean(config.model && config.apiKey);
+  } catch {
+    return false;
+  }
+}
+
 export async function generateProductCopy(request: ProductCopyRequest): Promise<ProductCopyResult> {
   const config = await loadVisionModelConfig(request.model);
   const productImage = await normalizeVisionImage(request.productImage, 'productImage');

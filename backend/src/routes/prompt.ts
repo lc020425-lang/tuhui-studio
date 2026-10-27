@@ -20,10 +20,13 @@ import {
 } from '../services/productSuitePresets';
 import {
   generateProductSuitePrompts,
+  isProductUnderstandingConfigured,
   loadConfiguredEcommerceSkills,
   generateVisionPrompt,
   isSupportedVisionImageDataUri,
   ProductSuitePromptRequest,
+  ProductUnderstandingRequest,
+  understandProductRequest,
   VisionPromptRequest,
 } from '../services/visionPrompt';
 import {
@@ -91,10 +94,31 @@ const STYLES: Record<string, string> = {
   tech:       '科技感/未来感',
 };
 
+// 商品需求识别是可选能力：管理员全局开启，且多模态通道必须可用。
+const PRODUCT_UNDERSTANDING_CONFIG_KEY = 'product_understanding_enabled';
+
+async function productUnderstandingEnabled(): Promise<boolean> {
+  try {
+    const config = await prisma.siteConfig.findUnique({
+      where: { key: PRODUCT_UNDERSTANDING_CONFIG_KEY },
+      select: { value: true },
+    });
+    return config?.value === 'true';
+  } catch {
+    return false;
+  }
+}
+
 // 公开接口：返回可用的下拉选项，供前端渲染
-promptRouter.get('/options', requireUserPermission('canUseWorkspace'), (_req: Request, res: Response) => {
-  res.json({ scenes: SCENES, categories: CATEGORIES, styles: STYLES });
-});
+promptRouter.get('/options', requireUserPermission('canUseWorkspace'), asyncHandler(async (_req: Request, res: Response) => {
+  const [enabled, available] = await Promise.all([productUnderstandingEnabled(), isProductUnderstandingConfigured()]);
+  res.json({
+    scenes: SCENES,
+    categories: CATEGORIES,
+    styles: STYLES,
+    productUnderstanding: { enabled, available },
+  });
+}));
 
 promptRouter.get('/ecommerce-skills', requireUserPermission('canUseProductSuite'), asyncHandler(async (_req: Request, res: Response) => {
   res.json({ skills: await loadConfiguredEcommerceSkills() });
@@ -163,6 +187,26 @@ promptRouter.post(
 );
 
 promptRouter.all('/multi-scene', (_req, res) => { res.status(404).json({ error: '多场景提示词功能已移除' }); });
+
+// 商品需求识别：只上传商品图，先理解需求再给出可直接生图的提示词。
+promptRouter.post(
+  '/product-understanding',
+  requireUserPermission('canUseWorkspace'),
+  visionPromptRateLimit,
+  body('requirement').isString().trim().isLength({ min: 1, max: 600 }).withMessage('requirement must contain 1 to 600 characters'),
+  body('scene').optional().isIn(Object.keys(SCENES)).withMessage('scene is not supported'),
+  body('category').optional().isIn(Object.keys(CATEGORIES)).withMessage('category is not supported'),
+  body('style').optional().isIn(Object.keys(STYLES)).withMessage('style is not supported'),
+  body('productImage')
+    .isString().withMessage('productImage must be a string')
+    .bail()
+    .custom(isSupportedVisionImageDataUri).withMessage('productImage must be a PNG, JPEG, or WebP data URI within the size limit'),
+  handleValidationErrors,
+  asyncHandler(async (req: Request, res: Response) => {
+    if (!(await productUnderstandingEnabled())) throw new HttpError(403, '商品需求识别未开启');
+    res.json(await understandProductRequest(req.body as ProductUnderstandingRequest));
+  }),
+);
 
 promptRouter.post(
   '/product-suite',

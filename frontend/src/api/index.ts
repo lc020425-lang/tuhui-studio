@@ -1159,9 +1159,35 @@ export interface PromptDropdownOptions {
   scenes: Record<string, string>;
   categories: Record<string, string>;
   styles: Record<string, string>;
+  productUnderstanding?: { enabled: boolean; available: boolean };
 }
 export const getPromptOptions = () =>
   api.get<PromptDropdownOptions>('/prompt/options', { timeout: 5_000 }).then(r => r.data);
+
+// 商品需求识别：一张商品图 + 文字需求 → 结构化理解 + 可直接生图的提示词
+export interface ProductUnderstandingOptions {
+  productImage: string;
+  requirement: string;
+  scene?: string;
+  category?: string;
+  style?: string;
+}
+export interface ProductUnderstandingResult {
+  understanding: {
+    productName: string;
+    category: string;
+    materials: string[];
+    colors: string[];
+    sellingPoints: string[];
+    targetAudience: string;
+    scene: string;
+    mustKeep: string[];
+  };
+  prompt: string;
+  negativePrompt: string;
+}
+export const understandProductRequest = (data: ProductUnderstandingOptions) =>
+  api.post<ProductUnderstandingResult>('/prompt/product-understanding', data, { timeout: 70_000 }).then(r => r.data);
 
 export interface TextPromptModelOptions {
   defaultModel: string;
