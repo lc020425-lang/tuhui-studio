@@ -2,6 +2,9 @@ import { config as loadEnvironment } from 'dotenv';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 loadEnvironment({ path: new URL('../.env', import.meta.url), quiet: true });
+// CI has no repo-local .env, so give the credential-redaction assertion a
+// deterministic key instead of depending on the developer machine's file.
+process.env.API_CONFIG_ENCRYPTION_KEY ||= '0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0';
 import {
   composeProxyUrl,
   isLoopbackUrl,
