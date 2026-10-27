@@ -22,11 +22,11 @@
   --ambient-gradients: none;
 
   /* Typography */
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --font-sans: "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  --text-xs: 12px;
-  --text-sm: 13px;
-  --text-md: 14px;
+  --text-xs: 13px;
+  --text-sm: 14px;
+  --text-md: 15px;
   --text-lg: 16px;
   --text-xl: 20px;
   --text-2xl: 24px;
@@ -83,9 +83,9 @@
 
   /* Text */
   --fg: var(--theme-text);
-  --fg-muted: var(--theme-text-muted);
-  --fg-subtle: color-mix(in srgb, var(--theme-text-subtle) 80%, var(--theme-text));
-  --fg-faint: var(--theme-text-faint);
+  --fg-muted: color-mix(in srgb, var(--theme-text) 78%, var(--theme-surface));
+  --fg-subtle: color-mix(in srgb, var(--theme-text) 64%, var(--theme-surface));
+  --fg-faint: color-mix(in srgb, var(--theme-text) 50%, var(--theme-surface));
 
   /* Accent: themed color only for primary actions, selection and focus */
   --accent: var(--theme-primary);
@@ -128,9 +128,9 @@
   --line-strong: color-mix(in srgb, var(--theme-text) 22%, var(--theme-border));
 
   /* Dark palettes carry strongly tinted muted text; derive calmer neutrals from the theme text instead. */
-  --fg-muted: color-mix(in srgb, var(--theme-text) 72%, var(--theme-surface));
-  --fg-subtle: color-mix(in srgb, var(--theme-text) 54%, var(--theme-surface));
-  --fg-faint: color-mix(in srgb, var(--theme-text) 36%, var(--theme-surface));
+  --fg-muted: color-mix(in srgb, var(--theme-text) 84%, var(--theme-surface));
+  --fg-subtle: color-mix(in srgb, var(--theme-text) 70%, var(--theme-surface));
+  --fg-faint: color-mix(in srgb, var(--theme-text) 56%, var(--theme-surface));
 
   --accent-text: var(--theme-primary-soft);
   --accent-soft: color-mix(in srgb, var(--theme-primary) 18%, var(--theme-panel));
@@ -159,18 +159,19 @@
 /* Browser defaults share the base layer; responsive shell tokens can override it. */
   *, *::before, *::after { box-sizing: border-box; }
   html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  html, body { overflow-x: clip; }
   body {
     margin: 0;
     background-color: var(--bg);
     color: var(--fg);
     font-family: var(--font-sans);
     font-size: var(--text-md);
-    line-height: 1.5;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
+    font-weight: 450;
+    line-height: 1.6;
+    font-synthesis: none;
     text-rendering: optimizeLegibility;
   }
-  :is(h1, h2, h3, h4) { color: var(--fg); text-wrap: balance; }
+  :is(h1, h2, h3, h4) { color: var(--fg); font-style: normal; text-wrap: balance; overflow-wrap: anywhere; }
   :is(p, li) { text-wrap: pretty; }
   ::selection { background: color-mix(in srgb, var(--accent) 24%, transparent); }
   input, textarea, select, button { font: inherit; color: inherit; }

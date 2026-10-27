@@ -490,7 +490,7 @@
 }
 
 .workspace-module { position: relative; }
-.workspace-toolbar { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.workspace-toolbar { display: flex; min-width: 0; align-items: center; gap: 8px; white-space: nowrap; }
 .workspace-toolbar > .segmented { min-width: 0; }
 .module-list-note { margin: 0; padding: 14px 20px 8px; color: var(--fg-subtle); font-size: var(--text-xs); }
 .workspace-task-list { display: grid; align-content: start; gap: 4px; padding: 4px 10px 16px; }

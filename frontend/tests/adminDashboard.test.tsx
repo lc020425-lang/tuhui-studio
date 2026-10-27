@@ -280,7 +280,7 @@ describe('real admin tab request lifecycle', () => {
     await waitFor(() => expect(api.models).toHaveBeenCalledTimes(2));
     await act(async () => { slow.resolve(accounts('search-result')); });
     expect(screen.getByText('search-result')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '应用时间' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /至/ })).toBeEnabled();
   });
 
   it('leaving and returning to a tab cannot revive old model data or a stuck spinner', async () => {
@@ -316,7 +316,7 @@ describe('real admin tab request lifecycle', () => {
     await waitFor(() => expect(api.accounts).toHaveBeenCalledTimes(2));
     await act(async () => { slow.resolve(models(57)); });
     expect(screen.getByRole('cell', { name: '57' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '应用时间' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /至/ })).toBeEnabled();
   });
 
   it('the latest same-section search wins even when a cancelled server request completes last', async () => {
@@ -331,14 +331,16 @@ describe('real admin tab request lifecycle', () => {
     await act(async () => { slow.resolve(accounts('outdated-search')); });
     expect(screen.queryByText('outdated-search')).toBeNull();
     expect(screen.getByText('latest-search')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '应用时间' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /至/ })).toBeEnabled();
   });
 
   it('range application updates both lanes and keeps unsaved quota edits across views', async () => {
     mount('accounts', 'today');
     await screen.findByText('alpha');
-    fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-01-01' } });
-    fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-01-31' } });
+    fireEvent.click(screen.getByRole('button', { name: /至/ }));
+    fireEvent.click(screen.getByRole('button', { name: '开始日期' }));
+    fireEvent.click(screen.getByRole('button', { name: '2026-01-01' }));
+    fireEvent.click(screen.getByRole('button', { name: '2026-01-31' }));
     fireEvent.click(screen.getByRole('button', { name: '应用时间' }));
     await waitFor(() => expect(api.accounts).toHaveBeenCalledWith(expect.objectContaining({ start: '2026-01-01', end: '2026-01-31' })));
     await waitFor(() => expect(api.models).toHaveBeenCalledWith(expect.objectContaining({ start: '2026-01-01', end: '2026-01-31' })));

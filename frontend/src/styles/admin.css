@@ -94,14 +94,14 @@
 .admin-redesign .admin-tab-view { min-width: 0; }
 .admin-redesign .admin-tab-view[hidden] { display: none; }
 .admin-redesign .admin-page-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 26px; }
-.admin-redesign .admin-content h2 { margin: 0; line-height: 1.4; letter-spacing: -.02em; color: var(--fg) !important; font-size: var(--text-2xl); font-weight: 600; }
-.admin-redesign .admin-page-heading p { margin-top: 8px; max-width: 72ch; font-size: 13px; line-height: 1.7; color: var(--fg-muted); }
+.admin-redesign .admin-content h2 { margin: 0; line-height: 1.4; letter-spacing: 0; color: var(--fg) !important; font-size: var(--text-2xl); font-weight: 600; }
+.admin-redesign .admin-page-heading p { margin-top: 8px; max-width: 72ch; font-size: var(--text-sm); line-height: 1.7; color: var(--fg-muted); }
 .admin-redesign .admin-content h3 { font-weight: 600; letter-spacing: 0; color: var(--fg) !important; }
 .admin-redesign .card { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg-panel); box-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 .admin-redesign textarea.input-field { line-height: 1.7; }
 .admin-redesign input[type='checkbox'] { width: 15px; height: 15px; flex: none; }
 .admin-redesign .admin-segmented { border-color: var(--line); background: var(--bg-subtle); border-radius: 10px; display: inline-flex; gap: 4px; padding: 3px; }
-.admin-redesign .admin-segment { border: 0; border-radius: 7px; min-height: 34px; color: var(--fg-muted); background: transparent; padding: 7px 14px; font-size: 12px; }
+.admin-redesign .admin-segment { border: 0; border-radius: 7px; min-height: 34px; color: var(--fg-muted); background: transparent; padding: 7px 14px; font-size: var(--text-sm); }
 .admin-redesign .admin-segment.active { color: var(--accent-text); background: var(--bg-panel) !important; box-shadow: none !important; font-weight: 600; }
 .admin-redesign .admin-provider-heading { align-items: flex-start; gap: 20px; }
 .admin-redesign .admin-provider-heading > div:first-child { width: 100%; }
@@ -111,7 +111,7 @@
 .admin-redesign .model-import-list { background: var(--bg-subtle); border-radius: 10px; }
 .admin-redesign table { border-collapse: collapse; font-size: 13px; }
 .admin-redesign table thead { background: var(--bg-subtle); }
-.admin-redesign table th { padding-top: 15px; padding-bottom: 15px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.admin-redesign table th { padding-top: 15px; padding-bottom: 15px; font-size: var(--text-xs); font-weight: 600; white-space: nowrap; }
 .admin-redesign table td { padding-top: 16px; padding-bottom: 16px; border-color: var(--line); }
 .admin-redesign table td .btn-ghost { min-height: 34px; padding: 7px; }
 .admin-redesign table td input.input-field { min-height: 36px; padding: 6px 9px; }
@@ -212,9 +212,104 @@
   flex-shrink: 0;
 }
 .admin-redesign .operations-date-picker-wrap {
+  position: relative;
   display: inline-flex;
   align-items: center;
 }
+.admin-redesign .operations-date-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  color: var(--fg);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.2px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.admin-redesign .operations-date-trigger:hover { border-color: color-mix(in srgb, var(--accent-text) 50%, var(--line)); }
+.admin-redesign .operations-date-trigger[aria-expanded='true'] {
+  border-color: var(--accent-text);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-text) 15%, transparent);
+}
+.admin-redesign .operations-date-trigger svg,
+.admin-redesign .operations-date-separator { color: var(--fg-muted); }
+.admin-redesign .operations-date-panel {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 312px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-md);
+}
+.admin-redesign .operations-date-panel-head,
+.admin-redesign .operations-date-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.admin-redesign .operations-date-panel-head strong { font-size: 13px; font-weight: 600; }
+.admin-redesign .operations-date-nav {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.admin-redesign .operations-date-nav:hover { background: var(--bg-hover); color: var(--fg); }
+.admin-redesign .operations-date-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 10px 0;
+}
+.admin-redesign .operations-date-fields button {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  text-align: left;
+  cursor: pointer;
+}
+.admin-redesign .operations-date-fields button.active { border-color: var(--accent-text); background: var(--bg-panel); }
+.admin-redesign .operations-date-fields span { color: var(--fg-subtle); font-size: var(--text-xs); }
+.admin-redesign .operations-date-fields strong { color: var(--fg); font-size: var(--text-sm); font-weight: 600; }
+.admin-redesign .operations-date-weekdays,
+.admin-redesign .operations-date-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.admin-redesign .operations-date-weekdays { margin-bottom: 4px; color: var(--fg-subtle); font-size: var(--text-xs); text-align: center; }
+.admin-redesign .operations-date-grid button {
+  height: 32px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.admin-redesign .operations-date-grid button:hover:not(:disabled) { background: var(--bg-hover); }
+.admin-redesign .operations-date-grid button.outside { color: var(--fg-subtle); }
+.admin-redesign .operations-date-grid button.in-range { background: color-mix(in srgb, var(--accent-text) 12%, transparent); }
+.admin-redesign .operations-date-grid button.selected { background: var(--accent-text); color: white; font-weight: 600; }
+.admin-redesign .operations-date-grid button:disabled { color: var(--fg-subtle); cursor: not-allowed; opacity: 0.45; }
+.admin-redesign .operations-date-actions { justify-content: flex-end; margin-top: 10px; }
 .admin-redesign .operations-range-picker.ant-picker {
   height: 32px;
   padding: 4px 11px;
@@ -232,7 +327,7 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-text) 15%, transparent) !important;
 }
 .admin-redesign .operations-range-picker .ant-picker-input > input {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--fg);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.2px;
@@ -255,7 +350,7 @@
 .admin-redesign .operations-metrics-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg-panel); overflow: hidden; }
 .admin-redesign .operations-metric { min-width: 0; min-height: 128px; padding: 19px 22px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .admin-redesign .operations-metric + .operations-metric { border-left: 1px solid var(--line); }
-.admin-redesign .operations-metric-top { color: var(--fg-muted); font-size: 12px; }
+.admin-redesign .operations-metric-top { color: var(--fg-muted); font-size: var(--text-sm); }
 .admin-redesign .operations-metric-icon { display: grid; place-items: center; width: 24px; height: 24px; }
 .admin-redesign .operations-metric-top svg { color: var(--fg-subtle); }
 .admin-redesign .operations-metric strong { display: block; margin-top: 8px; line-height: 1.3; font-weight: 600; color: var(--fg); letter-spacing: -.025em; font-variant-numeric: tabular-nums; font-size: 28px; }
@@ -413,7 +508,9 @@
   .admin-redesign .operations-filter-presets { width: 100%; display: flex; }
   .admin-redesign .operations-filter-presets .admin-segment { flex: 1; }
   .admin-redesign .operations-filter-divider { display: none; }
-  .admin-redesign .operations-date-picker-wrap { width: 100%; }
+  .admin-redesign .operations-date-picker-wrap,
+  .admin-redesign .operations-date-trigger { width: 100%; }
+  .admin-redesign .operations-date-panel { left: 0; right: auto; width: min(312px, calc(100vw - 36px)); }
   .admin-redesign .operations-range-picker.ant-picker { width: 100%; }
   .admin-redesign .operations-metric { min-height: 121px; padding: 17px 16px; }
   .admin-redesign .operations-metric strong { font-size: 28px; }

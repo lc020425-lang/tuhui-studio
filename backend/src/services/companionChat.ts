@@ -5,6 +5,7 @@ import { streamLanguageChat } from './agent/provider-stream';
 import type { LanguageChatMessage } from './languageClient';
 import { COMPANION_SYSTEM_PROMPT } from './companionPrompt';
 import { researchWebForAgent } from './agent/web-research';
+import { companionWeatherQuery, fetchCompanionWeather, formatCompanionWeather } from './companionWeather';
 
 export interface CompanionMessage { role: 'user' | 'assistant'; content: string; attachmentIds?: string[]; }
 export interface CompanionInput { messages: CompanionMessage[]; context?: { title: string; url: string; content: string }; }
@@ -74,7 +75,12 @@ export async function answerCompanion(input: CompanionInput, signal: AbortSignal
   const messages = companionMessages(input);
   if (input.messages.some(message => message.attachmentIds?.length) && !userId) throw new HttpError(401, '请先登录');
   const hydrated = userId ? await hydrateAttachmentMessages(userId, messages, resolved.multimodal === true && resolved.apiProtocol !== 'openai-completions') : messages;
-  const webQuery = companionWebQuery(input.messages.at(-1)?.content || '');
+  const weatherPlace = companionWeatherQuery(input.messages.at(-1)?.content || '');
+  if (weatherPlace) {
+    const weather = await fetchCompanionWeather(weatherPlace, undefined, signal).catch(() => null);
+    if (weather) hydrated.push({ role: 'user', content: formatCompanionWeather(weather) });
+  }
+  const webQuery = weatherPlace ? '' : companionWebQuery(input.messages.at(-1)?.content || '');
   if (webQuery) {
     const research = await researchWebForAgent(webQuery).catch(() => null);
     if (research) {

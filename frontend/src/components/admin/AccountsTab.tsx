@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Image, Key, Pencil, Plus, RefreshCw, Save, S
 import toast from 'react-hot-toast';
 import { AccountUsagePage, AdminUserGroup, ManagedUserDeletionOptions, ModelUsageResponse, UserPermissions, createAdminUserGroup, createManagedUser, deleteAdminUserGroup, deleteManagedUser, getAccountUsage, getAdminUserGroups, getManagedUserDeletionOptions, getModelUsageRankings, resetManagedUserPassword, updateManagedUser, updateManagedUserNote, updateManagedUserPermissions } from '../../api';
 import { OverlayPortal } from '../common/OverlayPortal';
+import { DateRangePicker } from './DateRangePicker';
 import { providerName } from './providerName';
 import { adminError, RequestFeedback, useAdminRequest } from './adminRequests';
 import { useAdminStore } from '../../store';
@@ -113,12 +114,6 @@ export function AccountsTab({ active }: { active: boolean }) {
   useEffect(() => {
     if (active) { void loadAccountUsage(); void loadModelUsage(); void getAdminUserGroups().then(setGroups).catch(() => setGroups([])); }
   }, [active]);
-  const applyDateRange = () => {
-    if (!dateRange.start || !dateRange.end || dateRange.start > dateRange.end) return;
-    setAppliedDateRange(dateRange);
-    void loadAccountUsage(1, accountSearch, dateRange);
-    void loadModelUsage(selectedModelKey, dateRange);
-  };
   const updateAccountEdit = (item: Account, patch: Partial<AccountEdit>) => {
     dirtyAccountIds.current.add(item.id);
     setAccountEdits(current => ({
@@ -382,27 +377,16 @@ export function AccountsTab({ active }: { active: boolean }) {
           })}
         </div>
         <div className="operations-filter-divider" aria-hidden="true" />
-        <div className="operations-date-picker-wrap flex items-center gap-2">
-          <input
-            type="date"
-            className="input-field"
-            aria-label="开始日期"
-            value={dateRange.start}
-            max={dateRange.end}
-            onChange={event => setDateRange(current => ({ ...current, start: event.target.value }))}
-          />
-          <span className="text-xs opacity-60" aria-hidden="true">至</span>
-          <input
-            type="date"
-            className="input-field"
-            aria-label="结束日期"
-            value={dateRange.end}
-            min={dateRange.start}
-            max={dateInputValue(new Date())}
-            onChange={event => setDateRange(current => ({ ...current, end: event.target.value }))}
-          />
-          <button type="button" className="btn btn-secondary btn-sm" onClick={applyDateRange}>应用时间</button>
-        </div>
+        <DateRangePicker
+          value={dateRange}
+          max={dateInputValue(new Date())}
+          onChange={setDateRange}
+          onApply={range => {
+            setAppliedDateRange(range);
+            void loadAccountUsage(1, accountSearch, range);
+            void loadModelUsage(selectedModelKey, range);
+          }}
+        />
       </div>
     </div>
     </>}

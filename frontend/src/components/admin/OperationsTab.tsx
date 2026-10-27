@@ -5,6 +5,7 @@ import { useRuntimeStatus } from '../../hooks/useRuntimeStatus';
 import { UsageTrendChart } from './UsageTrendChart';
 import { providerName } from './providerName';
 import { RequestFeedback, useAdminRequest } from './adminRequests';
+import { DateRangePicker } from './DateRangePicker';
 
 type DateRange = { start: string; end: string };
 
@@ -142,26 +143,7 @@ export function OperationsTab({ active }: { active: boolean }) {
           })}
         </div>
         <div className="operations-filter-divider" aria-hidden="true" />
-        <div className="operations-date-picker-wrap flex items-center gap-2">
-          <input
-            type="date"
-            className="input-field"
-            aria-label="开始日期"
-            value={draftRange.start}
-            max={draftRange.end}
-            onChange={event => setDraftRange(current => ({ ...current, start: event.target.value }))}
-          />
-          <span className="text-xs opacity-60" aria-hidden="true">至</span>
-          <input
-            type="date"
-            className="input-field"
-            aria-label="结束日期"
-            value={draftRange.end}
-            min={draftRange.start}
-            onChange={event => setDraftRange(current => ({ ...current, end: event.target.value }))}
-          />
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => applyRange()}>应用时间</button>
-        </div>
+        <DateRangePicker value={draftRange} onChange={setDraftRange} onApply={applyRange} />
       </div>
     </section>
 

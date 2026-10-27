@@ -158,8 +158,8 @@
   height: var(--topbar-height);
   flex: none;
   align-items: center;
-  gap: 16px;
-  padding: 0 16px 0 24px;
+  gap: 12px;
+  padding: 0 18px 0 24px;
   border-bottom: 1px solid var(--line);
   background: var(--bg-panel);
 }
@@ -176,7 +176,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.topbar-slot { display: flex; min-width: 0; flex: 1 1 auto; align-items: center; gap: 8px; }
+.topbar-slot { display: flex; min-width: 0; flex: 1 1 auto; align-items: center; gap: 8px; overflow: hidden; }
 .topbar-slot:empty { display: none; }
 .topbar-actions { display: flex; flex: none; align-items: center; gap: 6px; margin-left: auto; }
 .topbar-chip {
@@ -285,6 +285,27 @@
   :root { --sidebar-width: 212px; --page-gutter: 20px; }
   .app-topbar { gap: 12px; padding: 0 12px 0 20px; }
   .topbar-chip { display: none; }
+}
+
+@media (min-width: 768px) and (max-width: 1023px) {
+  .app-topbar:has(.workspace-toolbar) {
+    display: grid;
+    height: auto;
+    min-height: var(--topbar-height);
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'title actions' 'slot slot';
+    gap: 0 12px;
+  }
+  .app-topbar:has(.workspace-toolbar) > .topbar-title { grid-area: title; }
+  .app-topbar:has(.workspace-toolbar) > .topbar-actions { grid-area: actions; min-height: 44px; }
+  .app-topbar:has(.workspace-toolbar) > .topbar-slot {
+    grid-area: slot;
+    min-height: 44px;
+    margin: 0 -12px 0 -20px;
+    padding: 6px 12px;
+    border-top: 1px solid var(--line-subtle);
+    overflow-x: auto;
+  }
 }
 
 @media (max-width: 767px) {

@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+.deploy-credentials.local.txt
 *.pem
 *.key
 *.p12
