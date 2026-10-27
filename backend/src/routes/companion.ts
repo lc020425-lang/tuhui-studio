@@ -5,11 +5,15 @@ import { asyncHandler } from '../utils/asyncHandler';
 import { HttpError } from '../utils/httpError';
 import { logger } from '../utils/logger';
 import { answerCompanion, getCompanionConfig, parseCompanionInput } from '../services/companionChat';
+import { getCompanionCareBrief } from '../services/companionCare';
 
 export const companionRouter = Router();
 companionRouter.use(userAuthMiddleware, requireUserPermission('canUseWorkspace'));
 companionRouter.get('/config', asyncHandler(async (_req, res) => {
   res.set('Cache-Control', 'no-store').json(await getCompanionConfig());
+}));
+companionRouter.get('/care', asyncHandler(async (_req, res) => {
+  res.set('Cache-Control', 'no-store').json(await getCompanionCareBrief());
 }));
 const activeUsers = new Set<string>();
 companionRouter.post('/chat', agentChatRateLimit, asyncHandler<UserAuthRequest>(async (req, res) => {

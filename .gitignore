@@ -62,3 +62,6 @@ __pycache__/
 
 # Isolated CI updater verification
 /updater-smoke-report.json
+
+# Local database export snapshots
+/exports/

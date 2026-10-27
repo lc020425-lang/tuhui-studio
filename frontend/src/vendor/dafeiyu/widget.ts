@@ -41,6 +41,7 @@ export class DafeiyuAssistant extends HTMLElement {
   private busy = false;
   private suppressClick = false;
   private bubbleTimer?: ReturnType<typeof setTimeout>;
+  private nudgeTimer?: ReturnType<typeof setTimeout>;
   private retryText = '';
   private built = false;
   private hostGenerating = false;
@@ -83,6 +84,7 @@ export class DafeiyuAssistant extends HTMLElement {
     this.renderMessages();
     this.place();
     this.detectMode();
+    this.scheduleNudge(1200);
   }
   disconnectedCallback() {
     this.events.abort();
@@ -92,6 +94,7 @@ export class DafeiyuAssistant extends HTMLElement {
     this.player?.pause();
     this.opened = false;
     clearTimeout(this.bubbleTimer);
+    clearTimeout(this.nudgeTimer);
   }
   private $<T extends HTMLElement = HTMLElement>(selector: string) {
     return this.shadow.querySelector<T>(selector)!;
@@ -155,7 +158,7 @@ export class DafeiyuAssistant extends HTMLElement {
       '<style>' +
       styles +
       '</style>' +
-      '<div class="pet-area"><div class="pet-bubble" role="status">我在这里，有事叫我呀。</div><button class="pet-button" aria-label="打开大肥鱼聊天，可拖动" title="点击聊天 · 拖动换个位置"><img class="pet-poster" alt=""/><video class="pet-video" muted playsinline preload="metadata" aria-hidden="true"></video></button><button class="pet-label" data-do="open">' +
+      '<div class="pet-area"><div class="pet-bubble" role="status"><p class="pet-bubble-text">我在这里，有事叫我呀。</p><div class="pet-bubble-actions" hidden></div></div><button class="pet-button" aria-label="打开大肥鱼聊天，可拖动" title="点击聊天 · 拖动换个位置"><img class="pet-poster" alt=""/><video class="pet-video" muted playsinline preload="metadata" aria-hidden="true"></video></button><button class="pet-label" data-do="open">' +
       icon('chat', 14) +
       '<span>找我聊聊</span><i></i></button></div>' +
       '<section class="panel" role="dialog" aria-label="大肥鱼聊天助手" hidden><header class="panel-header"><span class="avatar">' +
@@ -191,6 +194,8 @@ export class DafeiyuAssistant extends HTMLElement {
       (event) => {
         const target = (event.target as Element).closest<HTMLButtonElement>('button');
         if (!target) return;
+        const bubbleChoice = target.dataset.bubbleChoice;
+        if (bubbleChoice) { this.chooseBubble(bubbleChoice, target.dataset.bubblePrompt); return; }
         const action = target.dataset.petAction;
         if (action && ['happy', 'eat', 'sleep', 'whale'].includes(action)) { this.play(action as Action); return; }
         if (target.dataset.prompt) {
@@ -301,7 +306,7 @@ export class DafeiyuAssistant extends HTMLElement {
           drag.moved = true;
           this.player?.play('drag');
           pet.classList.add('dragging');
-          this.$('.pet-bubble').classList.remove('visible');
+          this.hideBubble();
         }
         if (drag.moved) {
           this.position = { x: drag.left + dx, y: drag.top + dy };
@@ -385,7 +390,7 @@ export class DafeiyuAssistant extends HTMLElement {
         Math.max(12, (window.visualViewport?.offsetTop || 0) + height - panelHeight - panelInset - 12) + 'px';
     }
     const bubble = this.$('.pet-bubble');
-    const bubbleWidth = Math.min(190, width - 16);
+    const bubbleWidth = Math.min(220, width - 16);
     bubble.style.width = bubbleWidth + 'px';
     bubble.style.right = 'auto';
     bubble.style.left = Math.max(8 - this.position.x, size - bubbleWidth) + 'px';
@@ -397,7 +402,7 @@ export class DafeiyuAssistant extends HTMLElement {
   open() {
     this.opened = true;
     this.$('.panel').hidden = false;
-    this.$('.pet-bubble').classList.remove('visible');
+    this.hideBubble();
     this.showChat();
     this.place();
     this.$<HTMLTextAreaElement>('textarea').focus({ preventScroll: true });
@@ -424,7 +429,7 @@ export class DafeiyuAssistant extends HTMLElement {
     this.hostGenerating = active;
     if (this.busy || this.style.display === 'none') return;
     if (active) this.player?.play('thinking');
-    else if (completed) { this.player?.play('happy'); this.say('图片结果更新啦，可以回工作区看看。'); }
+    else if (completed) { this.player?.play('happy'); this.say('图片结果更新啦，可以回工作区看看。', [{ label: '看看结果', choice: 'done' }, { label: '再来一张', choice: 'again' }]); }
     else this.player?.play('idle');
   }
   get preferences() {
@@ -442,12 +447,104 @@ export class DafeiyuAssistant extends HTMLElement {
     if (lines[action]) this.say(lines[action]!);
     this.emit('action', { action });
   }
-  say(text: string) {
+  say(text: string, choices: Array<{ label: string; choice: string; prompt?: string }> = []) {
     const bubble = this.$('.pet-bubble');
-    bubble.textContent = text;
+    this.$('.pet-bubble-text').textContent = text;
+    const actions = this.$('.pet-bubble-actions');
+    actions.replaceChildren(...choices.slice(0, 2).map(item => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.bubbleChoice = item.choice;
+      if ('prompt' in item && item.prompt) button.dataset.bubblePrompt = item.prompt;
+      button.textContent = item.label;
+      return button;
+    }));
+    actions.hidden = choices.length === 0;
     bubble.classList.add('visible');
     clearTimeout(this.bubbleTimer);
-    this.bubbleTimer = setTimeout(() => bubble.classList.remove('visible'), 3800);
+    this.bubbleTimer = setTimeout(() => this.hideBubble(), 15000);
+    this.place();
+  }
+  private hideBubble() {
+    clearTimeout(this.bubbleTimer);
+    this.$('.pet-bubble').classList.remove('visible');
+  }
+  private scheduleNudge(delay = 45 * 60 * 1000) {
+    clearTimeout(this.nudgeTimer);
+    this.nudgeTimer = setTimeout(() => void this.maybeNudge(), delay);
+  }
+  private careKey(kind: 'weather' | 'checkin') {
+    const day = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
+    return this.options.storageKey + ':care:' + kind + ':' + day;
+  }
+  private careSeen(kind: 'weather' | 'checkin') {
+    try { return localStorage.getItem(this.careKey(kind)) === '1'; } catch { return false; }
+  }
+  private markCare(kind: 'weather' | 'checkin') {
+    try { localStorage.setItem(this.careKey(kind), '1'); } catch { /* Storage can be blocked. */ }
+  }
+  private async careNudges() {
+    const response = await (this.options.fetcher || fetch)('/api/companion/care');
+    if (!response.ok) return [];
+    const body = await response.json() as { nudges?: Array<{ kind?: string; text?: string; choices?: Array<{ label?: string; choice?: string; prompt?: string }> }> };
+    return (body.nudges || []).flatMap(item => {
+      if (!item.text || !item.kind) return [];
+      const choices = (item.choices || []).flatMap(choice => choice.label && choice.choice ? [{ label: choice.label, choice: choice.choice, prompt: choice.prompt }] : []).slice(0, 2);
+      return [{ kind: item.kind, text: item.text, choices }];
+    });
+  }
+  private localThoughts() {
+    return this.hostGenerating
+      ? [{ text: '我在旁边看着，不打扰你。', choices: [] as Array<{ label: string; choice: string; prompt?: string }> }, { text: '这一张会出来的，我等你。', choices: [{ label: '陪我等等', choice: 'wait' }, { label: '聊聊进度', choice: 'idea', prompt: '我正在等图片生成，陪我说说现在可以做什么。' }] }]
+      : [{ text: '做图做到这里，也算把今天照顾好了一点。', choices: [] }, { text: '要是累了，我就在这儿。', choices: [{ label: '歇一会儿', choice: 'rest' }, { label: '再聊一句', choice: 'chat', prompt: '陪我轻松聊一句，问问我现在在忙什么。' }] }];
+  }
+  private async maybeNudge() {
+    const idle = !this.opened && !this.busy && this.style.display !== 'none' && !document.hidden && !this.$('.pet-bubble').classList.contains('visible');
+    if (idle) {
+      const care = await this.careNudges().catch(() => []);
+      const weather = care.find(item => item.kind === 'weather');
+      const notes = care.filter(item => item.kind === 'note');
+      const firstToday = !this.careSeen('weather');
+      const roll = Math.random();
+      const candidate = firstToday && weather
+        ? weather
+        : !firstToday && notes.length && roll < 0.55
+          ? notes[Math.floor(roll * notes.length / 0.55)]
+          : { ...this.localThoughts()[Math.floor(Math.random() * this.localThoughts().length)], kind: 'thought' };
+      const choices = candidate.kind === 'weather' || roll < 0.5 ? candidate.choices.slice(0, 2) : [];
+      if (!this.opened && !this.busy && this.style.display !== 'none') {
+        this.player?.play(roll < 0.35 ? 'wave' : 'idle');
+        this.say(candidate.text, choices);
+        if (firstToday) this.markCare('weather');
+        else this.markCare('checkin');
+      }
+    }
+    this.scheduleNudge();
+  }
+  private chooseBubble(choice: string, prompt?: string) {
+    const replies: Record<string, { text: string; action?: Action; prompt?: string }> = {
+      pat: { text: '嘿嘿，摸到啦。', action: 'happy' },
+      later: { text: '好呀，我先在这儿。', action: 'idle' },
+      feed: { text: '白米饭！谢谢你。', action: 'eat' },
+      rest: { text: '那我眯一会儿。', action: 'sleep' },
+      wait: { text: '我不走，一起等。', action: 'thinking' },
+      done: { text: '去工作区看看吧。', action: 'happy' },
+      again: { text: '想再来一张的话，回工作区点生成。', action: 'wave' },
+      chat: { text: '好，我们接着聊。', action: 'wave', prompt: prompt || '陪我轻松聊一句。' },
+      idea: { text: '来，我帮你理一理。', action: 'thinking', prompt: prompt || '给我几个优化商品出图提示词的小建议' },
+      'care-weather': { text: '我按两江这边的天接着说。', action: 'wave', prompt },
+      'care-note': { text: '好，我们就聊这一条。', action: 'happy', prompt },
+    };
+    const reply = replies[choice] || { text: '我在这里。', action: 'idle' as Action };
+    const continueChat = Boolean(reply.prompt);
+    if (reply.action) this.player?.play(reply.action);
+    this.emit('choice', { choice, mode: continueChat ? 'chat' : 'action' });
+    if (continueChat) {
+      this.open();
+      void this.send(reply.prompt!);
+      return;
+    }
+    this.say(reply.text);
   }
   setSize(size: AssistantOptions['size']) {
     this.options.size = size;

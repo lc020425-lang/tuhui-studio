@@ -6,6 +6,7 @@ import type { LanguageChatMessage } from './languageClient';
 import { COMPANION_SYSTEM_PROMPT } from './companionPrompt';
 import { researchWebForAgent } from './agent/web-research';
 import { companionWeatherQuery, fetchCompanionWeather, formatCompanionWeather } from './companionWeather';
+import { getCompanionCareBrief } from './companionCare';
 
 export interface CompanionMessage { role: 'user' | 'assistant'; content: string; attachmentIds?: string[]; }
 export interface CompanionInput { messages: CompanionMessage[]; context?: { title: string; url: string; content: string }; }
@@ -75,7 +76,13 @@ export async function answerCompanion(input: CompanionInput, signal: AbortSignal
   const messages = companionMessages(input);
   if (input.messages.some(message => message.attachmentIds?.length) && !userId) throw new HttpError(401, '请先登录');
   const hydrated = userId ? await hydrateAttachmentMessages(userId, messages, resolved.multimodal === true && resolved.apiProtocol !== 'openai-completions') : messages;
-  const weatherPlace = companionWeatherQuery(input.messages.at(-1)?.content || '');
+  const latest = input.messages.at(-1)?.content || '';
+  if (latest.includes('两江新区') && /天气|资讯|新鲜事/.test(latest)) {
+    const care = await getCompanionCareBrief(undefined, signal).catch(() => null);
+    if (care?.weather) hydrated.push({ role: 'user', content: '以下是重庆两江新区的 Open-Meteo 天气，只能引用这些字段：\n' + formatCompanionWeather(care.weather) });
+    if (care?.notes.length) hydrated.push({ role: 'user', content: '以下是两江新区公开页面标题，只能当作话题，不要编造正文：\n' + care.notes.map((note, index) => `${index + 1}. ${note.title}`).join('\n') });
+  }
+  const weatherPlace = companionWeatherQuery(latest);
   if (weatherPlace) {
     const weather = await fetchCompanionWeather(weatherPlace, undefined, signal).catch(() => null);
     if (weather) hydrated.push({ role: 'user', content: formatCompanionWeather(weather) });

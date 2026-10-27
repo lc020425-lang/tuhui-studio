@@ -149,23 +149,42 @@ svg {
   position: absolute;
   bottom: calc(100% - 12px);
   right: 0;
-  width: 190px;
-  padding: 12px 15px;
+  width: 220px;
+  padding: 12px 14px;
   background: #fff;
   border-radius: 15px 15px 4px 15px;
   box-shadow: 0 6px 24px #2a41701a;
   font-size: 13px;
+  line-height: 1.55;
   opacity: 0;
   transform: translateY(5px);
   transition:
     opacity 0.2s,
     transform 0.2s;
   visibility: hidden;
+  pointer-events: none;
 }
+.pet-bubble-text { margin: 0; }
+.pet-bubble-actions { display: flex; gap: 6px; margin-top: 10px; }
+.pet-bubble-actions button {
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 1px solid var(--line, #d7e0ef);
+  border-radius: 999px;
+  background: var(--bg-subtle, #f4f7fd);
+  color: var(--fg, #26344e);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.pet-bubble-actions button:hover { border-color: var(--accent, #4c6ef5); color: var(--accent, #4c6ef5); }
 .pet-bubble.visible {
   opacity: 1;
   transform: translateY(0);
   visibility: visible;
+  pointer-events: auto;
 }
 .pet-area.covered {
   visibility: hidden;
@@ -509,7 +528,7 @@ svg {
     border-radius: 18px;
   }
   .pet-bubble {
-    width: 170px;
+    width: 196px;
   }
   .panel-header {
     padding: 14px 16px;

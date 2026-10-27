@@ -44,15 +44,20 @@ function conditionOf(code: unknown): string {
   return CONDITIONS[Number(code)] || '未知天气';
 }
 
-export async function fetchCompanionWeather(place: string, fetcher: WeatherFetch = (input, init) => outboundFetch(input, init), signal?: AbortSignal): Promise<CompanionWeather> {
+export async function fetchCompanionWeather(place: string, fetcher: WeatherFetch = (input, init) => outboundFetch(input, init), signal?: AbortSignal, fixed?: { latitude: number; longitude: number }): Promise<CompanionWeather> {
   const query = place.trim();
   if (!/^[\u4e00-\u9fa5]{2,12}$/.test(query)) throw new Error('invalid weather place');
-  const geoUrl = 'https://geocoding-api.open-meteo.com/v1/search?count=1&language=zh&format=json&name=' + encodeURIComponent(query);
-  const geoResponse = await fetcher(geoUrl, { signal, headers: { accept: 'application/json' } });
-  if (!geoResponse.ok) throw new Error('weather geocoding failed');
-  const geo = await geoResponse.json() as { results?: Array<{ name?: string; latitude?: number; longitude?: number; country?: string; admin1?: string }> };
-  const hit = geo.results?.[0];
-  if (!hit || typeof hit.latitude !== 'number' || typeof hit.longitude !== 'number') throw new Error('weather place not found');
+  let hit: { name: string; latitude: number; longitude: number; country?: string; admin1?: string };
+  if (fixed) hit = { name: query, latitude: fixed.latitude, longitude: fixed.longitude, admin1: '重庆', country: '中国' };
+  else {
+    const geoUrl = 'https://geocoding-api.open-meteo.com/v1/search?count=1&language=zh&format=json&name=' + encodeURIComponent(query);
+    const geoResponse = await fetcher(geoUrl, { signal, headers: { accept: 'application/json' } });
+    if (!geoResponse.ok) throw new Error('weather geocoding failed');
+    const geo = await geoResponse.json() as { results?: Array<{ name?: string; latitude?: number; longitude?: number; country?: string; admin1?: string }> };
+    const found = geo.results?.[0];
+    if (!found || typeof found.latitude !== 'number' || typeof found.longitude !== 'number' || !found.name) throw new Error('weather place not found');
+    hit = { name: found.name, latitude: found.latitude, longitude: found.longitude, country: found.country, admin1: found.admin1 };
+  }
   const forecastUrl = new URL('https://api.open-meteo.com/v1/forecast');
   forecastUrl.searchParams.set('latitude', String(hit.latitude));
   forecastUrl.searchParams.set('longitude', String(hit.longitude));
