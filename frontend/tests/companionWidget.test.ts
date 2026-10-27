@@ -50,7 +50,9 @@ describe('Dafeiyu host integration', () => {
       return new Response(JSON.stringify(init?.method === 'POST' ? { reply: '收到你的问题', mode: 'ai' } : { mode: 'ai', message: '使用推荐模型' }), { headers: { 'Content-Type': 'application/json' } });
     });
     vi.spyOn(Math, 'random').mockReturnValue(0.8);
-    vi.useFakeTimers();
+    // The care bookkeeping buckets by Beijing date, so pin the clock mid-morning;
+    // inheriting the wall clock made this test fail when run near midnight.
+    vi.useFakeTimers({ now: new Date('2026-10-27T02:00:00.000Z') });
     const widget = mount();
     await vi.advanceTimersByTimeAsync(1200);
     expect(widget.shadowRoot!.querySelector('.pet-bubble-text')!.textContent).toContain('带伞');
