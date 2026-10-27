@@ -67,11 +67,6 @@ export default defineConfig(({ mode }) => {
 
   return {
   plugins: [themeDocumentPlugin(), react()],
-  define: {
-    // Required by the vendored infinite-canvas runtime (see src/infinite-canvas).
-    __APP_VERSION__: JSON.stringify(process.env.npm_package_version || '1.0.0'),
-    __APP_RELEASES__: JSON.stringify([]),
-  },
   resolve: {
     alias: {
       '@': resolve(frontendRoot, 'src'),

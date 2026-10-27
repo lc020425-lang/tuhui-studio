@@ -9,7 +9,7 @@ const api = vi.hoisted(() => ({
   dashboard: vi.fn(), trends: vi.fn(),
   site: vi.fn(), publicSite: vi.fn(), storage: vi.fn(), proxy: vi.fn(), removeUser: vi.fn(), deletionOptions: vi.fn(), createUser: vi.fn(), saveUser: vi.fn(), savePermissions: vi.fn(), resetPassword: vi.fn(), note: vi.fn(),
   providers: vi.fn(), language: vi.fn(), catalog: vi.fn(), sub2api: vi.fn(), prompts: vi.fn(),
-  experience: vi.fn(), feedback: vi.fn(),
+  experience: vi.fn(), feedback: vi.fn(), groups: vi.fn(), createGroup: vi.fn(), deleteGroup: vi.fn(),
   error: vi.fn(), success: vi.fn(),
 }));
 vi.mock('../src/api', async original => ({
@@ -23,6 +23,7 @@ vi.mock('../src/api', async original => ({
   getAdminProviders: api.providers, getAdminLanguageModel: api.language,
   getAdminLanguageProviders: api.catalog, getSub2ApiSyncConfig: api.sub2api,
    getAdminPromptLibrarySources: api.prompts, getAdminFeedback: api.feedback,
+  getAdminUserGroups: api.groups, createAdminUserGroup: api.createGroup, deleteAdminUserGroup: api.deleteGroup,
    getDashboard: api.dashboard, getModelTrends: api.trends,
 }));
 vi.mock('react-hot-toast', () => ({ default: { error: api.error, success: api.success } }));
@@ -65,12 +66,16 @@ const transferRequired = () => backendError('请先选择接收用户，移交�
 const deletionOptions = (username = 'beta', id = 'user-2', hasMore = false) => ({
   references: { projects: 2, schemes: 3 }, candidates: [{ id, username }], hasMore,
 });
-function mount(tab = 'accounts') {
+async function openAccountManagement() {
+  fireEvent.click(await screen.findByRole('tab', { name: '用户数据与权限' }));
+}
+function mount(tab = 'accounts', view: 'manage' | 'today' = 'manage') {
   const router = createMemoryRouter([{ path: '/admin', element: <AdminDashboard /> }], {
     initialEntries: [`/admin?tab=${tab}`],
   });
-  const view = render(<RouterProvider router={router} />);
-  return { ...view, router };
+  const rendered = render(<RouterProvider router={router} />);
+  if (tab === 'accounts' && view === 'manage') fireEvent.click(screen.getByRole('tab', { name: '用户数据与权限' }));
+  return { ...rendered, router };
 }
 
 describe('real admin tab request lifecycle', () => {
@@ -110,13 +115,18 @@ describe('real admin tab request lifecycle', () => {
     api.catalog.mockReset().mockResolvedValue({ providers: [], models: [], labels: {}, defaultModel: '' });
     api.sub2api.mockReset().mockResolvedValue({ baseUrl: '', adminKey: '', adminKeyConfigured: false, userId: 1, models: [], catalog: [] });
     api.prompts.mockReset().mockResolvedValue({ sources: [] });
+    api.groups.mockReset().mockResolvedValue([]);
+    api.createGroup.mockReset().mockResolvedValue({ id: 'group-1', name: '测试组' });
+    api.deleteGroup.mockReset().mockResolvedValue({ success: true, releasedUsers: 0, deletedUsers: 0 });
     vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
   afterEach(() => { cleanup(); useAdminStore.setState({ username: null }); });
 
   it('shows the team identity and keeps member creation and version management available', async () => {
     mount();
-    expect(await screen.findByText('测试团队')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '账户管理' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '今日消耗' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: '用户数据与权限' }));
     expect(screen.getByRole('button', { name: '新增用户' })).toBeEnabled();
     expect(screen.getByRole('button', { name: '版本管理', exact: true })).toBeInTheDocument();
     expect(screen.getByText('一个实例对应一个团队。')).toBeInTheDocument();
@@ -125,7 +135,9 @@ describe('real admin tab request lifecycle', () => {
   it('blocks personal edition member creation while preserving existing accounts and cleanup', async () => {
     api.publicSite.mockResolvedValue({ app_edition: 'personal', team_name: '' });
     mount();
-    expect(await screen.findByText('个人版')).toBeInTheDocument();
+    await openAccountManagement();
+    await openAccountManagement();
+    expect(await screen.findByRole('tab', { name: '用户数据与权限' })).toBeInTheDocument();
     await screen.findByText('alpha');
     expect(screen.getByRole('button', { name: '新增用户' })).toBeDisabled();
     expect(screen.getByRole('textbox', { name: '新增用户名' })).toBeDisabled();
@@ -139,11 +151,40 @@ describe('real admin tab request lifecycle', () => {
   it('does not send a status reactivation while editing a historical account quota in personal edition', async () => {
     api.publicSite.mockResolvedValue({ app_edition: 'personal' });
     mount();
-    await screen.findByText('个人版');
     await screen.findByText('alpha');
     fireEvent.change(screen.getByRole('spinbutton', { name: 'alpha 每日额度' }), { target: { value: '42' } });
     fireEvent.click(screen.getByRole('button', { name: '保存 alpha 的配置' }));
     await waitFor(() => expect(api.saveUser).toHaveBeenCalledWith('user-1', { dailyGenerationQuota: 42 }));
+  });
+
+  it('asks before deleting a populated group and sends the selected mode', async () => {
+    const openConflict = async () => {
+      cleanup();
+      api.groups.mockResolvedValue([{ id: 'group-1', name: '设计组' }]);
+      api.deleteGroup.mockReset().mockRejectedValueOnce(backendError('分组内仍有用户，请选择解放分组或连同用户删除', {}, 409));
+      mount();
+      await openAccountManagement();
+      fireEvent.click(await screen.findByRole('button', { name: '删除分组 设计组' }));
+      expect(await screen.findByRole('alertdialog')).toHaveTextContent('解放分组只移除分组关系');
+    };
+
+    await openConflict();
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(api.deleteGroup).toHaveBeenCalledTimes(1);
+    expect(api.deleteGroup).toHaveBeenCalledWith('group-1');
+
+    await openConflict();
+    api.deleteGroup.mockResolvedValueOnce({ success: true, releasedUsers: 2, deletedUsers: 0 });
+    fireEvent.click(screen.getByRole('button', { name: '解放分组' }));
+    await waitFor(() => expect(api.deleteGroup).toHaveBeenLastCalledWith('group-1', 'release'));
+    expect(api.success).toHaveBeenCalledWith('分组已删除，用户已保留');
+
+    await openConflict();
+    api.deleteGroup.mockResolvedValueOnce({ success: true, releasedUsers: 0, deletedUsers: 2 });
+    fireEvent.click(screen.getByRole('button', { name: '删除分组' }));
+    await waitFor(() => expect(api.deleteGroup).toHaveBeenLastCalledWith('group-1', 'delete-users'));
+    expect(api.success).toHaveBeenCalledWith('分组及组内用户已删除');
   });
 
   it('blocks owner deactivation and another account activation in personal edition', async () => {
@@ -153,22 +194,20 @@ describe('real admin tab request lifecycle', () => {
     data.total = 2;
     api.accounts.mockResolvedValue(data);
     mount();
-    await screen.findByText('个人版');
     expect(await screen.findByRole('checkbox', { name: 'owner 账户启用状态' })).toBeDisabled();
     expect(screen.getByRole('checkbox', { name: 'inactive-member 账户启用状态' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '删除用户 owner' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '删除用户 inactive-member' })).toBeEnabled();
   });
 
-  it('makes an unknown mode visible on configuration failure and retries without inventing personal restrictions', async () => {
+  it('makes an unknown mode visible without inventing personal restrictions', async () => {
     api.publicSite.mockRejectedValueOnce(new Error('network unavailable')).mockResolvedValueOnce({ app_edition: 'personal' });
     mount();
-    expect(await screen.findByText('运行模式暂时无法读取')).toBeInTheDocument();
-    expect(screen.getByText('模式未确认')).toBeInTheDocument();
+    expect(await screen.findByText('运行模式尚未确认。')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '新增用户' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: '重试运行模式' }));
-    expect(await screen.findByText('个人版')).toBeInTheDocument();
-    expect(screen.queryByText('运行模式暂时无法读取')).not.toBeInTheDocument();
+    cleanup();
+    mount();
+    expect(await screen.findByText('当前为个人版。')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '新增用户' })).toBeDisabled();
   });
 
@@ -186,7 +225,7 @@ describe('real admin tab request lifecycle', () => {
     const data = accounts();
     data.items[0].usage.models = [1, 2, 3, 4].map(index => ({ provider: 'custom-test', providerLabel: '团队渠道', model: 'model-' + index, count: index }));
     api.accounts.mockResolvedValue(data);
-    mount();
+    mount('accounts', 'today');
     expect(await screen.findByText('+1')).toBeInTheDocument();
     expect(screen.getByText('团队渠道/model-1×1')).toBeInTheDocument();
     expect(screen.getByText('团队渠道/model-3×3')).toBeInTheDocument();
@@ -219,7 +258,7 @@ describe('real admin tab request lifecycle', () => {
   });
 
   it('account search does not invalidate a slow model refresh or strand its loading state', async () => {
-    mount();
+    mount('accounts', 'today');
     await screen.findByText('alpha');
     const slow = deferred<ModelUsageResponse>();
     api.models.mockReturnValueOnce(slow.promise);
@@ -232,7 +271,7 @@ describe('real admin tab request lifecycle', () => {
   });
 
   it('model refresh does not invalidate a slow account search or strand account loading', async () => {
-    mount();
+    mount('accounts', 'today');
     await screen.findByText('alpha');
     const slow = deferred<AccountUsagePage>();
     api.accounts.mockReturnValueOnce(slow.promise);
@@ -245,7 +284,7 @@ describe('real admin tab request lifecycle', () => {
   });
 
   it('leaving and returning to a tab cannot revive old model data or a stuck spinner', async () => {
-    const { router } = mount();
+    const { router } = mount('accounts', 'today');
     await screen.findByText('alpha');
     const slow = deferred<ModelUsageResponse>();
     api.models.mockReturnValueOnce(slow.promise);
@@ -271,7 +310,7 @@ describe('real admin tab request lifecycle', () => {
   it('an account search during the initial tab load cannot discard the initial model response', async () => {
     const slow = deferred<ModelUsageResponse>();
     api.models.mockReturnValueOnce(slow.promise);
-    mount();
+    mount('accounts', 'today');
     await screen.findByText('alpha');
     fireEvent.click(screen.getByRole('button', { name: '查询', exact: true }));
     await waitFor(() => expect(api.accounts).toHaveBeenCalledTimes(2));
@@ -281,7 +320,7 @@ describe('real admin tab request lifecycle', () => {
   });
 
   it('the latest same-section search wins even when a cancelled server request completes last', async () => {
-    mount();
+    mount('accounts', 'today');
     await screen.findByText('alpha');
     const slow = deferred<AccountUsagePage>();
     api.accounts.mockReturnValueOnce(slow.promise).mockResolvedValueOnce(accounts('latest-search'));
@@ -295,25 +334,28 @@ describe('real admin tab request lifecycle', () => {
     expect(screen.getByRole('button', { name: '应用时间' })).toBeEnabled();
   });
 
-  it('range application updates both lanes and keeps unsaved per-account quota edits', async () => {
-    mount();
+  it('range application updates both lanes and keeps unsaved quota edits across views', async () => {
+    mount('accounts', 'today');
     await screen.findByText('alpha');
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'alpha 每日额度' }), { target: { value: '123' } });
     fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-01-01' } });
     fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-01-31' } });
     fireEvent.click(screen.getByRole('button', { name: '应用时间' }));
     await waitFor(() => expect(api.accounts).toHaveBeenCalledWith(expect.objectContaining({ start: '2026-01-01', end: '2026-01-31' })));
     await waitFor(() => expect(api.models).toHaveBeenCalledWith(expect.objectContaining({ start: '2026-01-01', end: '2026-01-31' })));
+    fireEvent.click(screen.getByRole('tab', { name: '用户数据与权限' }));
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'alpha 每日额度' }), { target: { value: '123' } });
+    fireEvent.click(screen.getByRole('tab', { name: '今日消耗' }));
+    fireEvent.click(screen.getByRole('tab', { name: '用户数据与权限' }));
     expect(screen.getByRole('spinbutton', { name: 'alpha 每日额度' })).toHaveValue(123);
   });
 
   it('a failed section shows the backend reason while a healthy section finishes and can be retried', async () => {
     api.accounts.mockRejectedValueOnce(backendError('Usage database unavailable'));
-    mount();
+    mount('accounts', 'today');
     expect(await screen.findByRole('alert')).toHaveTextContent('Usage database unavailable');
     expect(screen.getByRole('cell', { name: 'p', exact: true })).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: 'm', exact: true })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '重试账户消耗' }));
+    fireEvent.click(screen.getByRole('button', { name: '重试账户管理' }));
     await screen.findByText('alpha');
     expect(screen.queryByRole('alert')).toBeNull();
   });

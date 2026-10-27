@@ -27,7 +27,6 @@
 | Agent 方案 | [AGENT_RUNTIME.md](AGENT_RUNTIME.md)、[AGENT_ARCHITECTURE.md](AGENT_ARCHITECTURE.md)、[AGENT_MODULE_DESIGN.md](AGENT_MODULE_DESIGN.md) | 区分设计方案、早期实现与当前入口 |
 | 队列迁移 | [QUEUE_MIGRATION.md](QUEUE_MIGRATION.md) | 历史演进，不替代当前迁移目录 |
 | 输出参数 | [MODEL_OUTPUT_OPTIONS.md](MODEL_OUTPUT_OPTIONS.md) | 能力受具体上游通道限制 |
-| 旧连续改图 | [IMAGE_CHAT.md](IMAGE_CHAT.md) | 历史记录，当前接口返回 404 |
 | 二次开发规划 | [SECONDARY_DEVELOPMENT_PLAN.md](SECONDARY_DEVELOPMENT_PLAN.md) | 规划不等于已上线 |
 | 界面调整 | [UI_REFACTOR_20261025.md](UI_REFACTOR_20261025.md) | 历史变更背景 |
 | 手工测试 | [TEST_PLAN.md](TEST_PLAN.md) | 在自己的测试环境填写账号与地址 |

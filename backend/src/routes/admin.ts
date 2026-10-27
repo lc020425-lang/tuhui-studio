@@ -134,6 +134,7 @@ const MANAGED_USER_SELECT = {
   imageExecution: true,
   createdAt: true,
   adminNote: { select: { note: true } },
+  group: { select: { id: true, name: true } },
   ...USER_PERMISSION_SELECT,
 } as const;
 
@@ -144,6 +145,7 @@ type ManagedUserRecord = {
   dailyGenerationQuota: number;
   imageExecution?: string | null;
   adminNote?: { note: string } | null;
+  group?: { id: string; name: string } | null;
   createdAt: Date;
 } & UserPermissions;
 
@@ -155,6 +157,7 @@ function serializeManagedUser(user: ManagedUserRecord) {
     dailyGenerationQuota: user.dailyGenerationQuota,
     imageExecution: 'server',
     adminNote: user.adminNote?.note || '',
+    group: user.group || null,
     createdAt: user.createdAt,
     permissions: userPermissionsFromRecord(user),
   };
@@ -803,6 +806,41 @@ adminRouter.put(
   }),
 );
 
+adminRouter.get('/user-groups', asyncHandler<AuthRequest>(async (_req, res: Response) => {
+  res.set('Cache-Control', 'no-store').json(await prisma.adminUserGroup.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true } }));
+}));
+adminRouter.post('/user-groups', body('name').isString().trim().isLength({ min: 1, max: 40 }), handleValidationErrors, asyncHandler<AuthRequest>(async (req, res: Response) => {
+  const name = String(req.body.name).trim();
+  const group = await prisma.adminUserGroup.create({ data: { name }, select: { id: true, name: true } }).catch(error => {
+    if (error?.code === 'P2002') throw new HttpError(409, '分组名称已存在');
+    throw error;
+  });
+  res.status(201).json(group);
+}));
+adminRouter.delete('/user-groups/:id', param('id').isUUID(), query('mode').optional().isIn(['release', 'delete-users']), handleValidationErrors, asyncHandler<AuthRequest>(async (req, res: Response) => {
+  const mode = typeof req.query.mode === 'string' ? req.query.mode : '';
+  const group = await prisma.adminUserGroup.findUnique({ where: { id: req.params.id }, include: { users: { select: { id: true, username: true } } } });
+  if (!group) throw new HttpError(404, '分组不存在');
+  if (group.users.length && !mode) throw new HttpError(409, '分组内仍有用户，请选择解放分组或连同用户删除');
+  let deletedUsers = 0;
+  if (mode === 'delete-users') {
+    if (isPersonalEdition() && group.users.some(user => editionAllowsUsername(user.username))) throw new HttpError(400, '个人版不能删除拥有者账号');
+    // Account deletion owns its transaction and storage cleanup. Keep it outside
+    // this route's transaction so a later failure cannot commit a partial user delete.
+    for (const user of group.users) {
+      await deleteAccount(user.id);
+      deletedUsers += 1;
+    }
+  }
+  await prisma.adminUserGroup.delete({ where: { id: group.id } }).catch(error => {
+    if (error?.code === 'P2025') throw new HttpError(404, '分组不存在');
+    if (error?.code === 'P2003' && mode !== 'delete-users') throw new HttpError(409, '分组内仍有用户，请选择解放分组或连同用户删除');
+    throw error;
+  });
+  const result = { releasedUsers: mode === 'delete-users' ? 0 : group.users.length, deletedUsers };
+  res.json({ success: true, ...result });
+}));
+
 adminRouter.route('/users/:id/image-api-keys')
   .get((_req, res: Response) => {
     res.set('Cache-Control', 'no-store').status(410).json({ error: '个人生图 Key 功能已退役，请在模型通道中统一配置平台 Key' });
@@ -819,9 +857,9 @@ adminRouter.patch(
       throw new Error('request body must be an object');
     }
     const entries = Object.entries(value as Record<string, unknown>);
-    const fields = ['dailyGenerationQuota', 'isActive', 'imageExecution'];
+    const fields = ['dailyGenerationQuota', 'isActive', 'imageExecution', 'groupId'];
     if (entries.length < 1 || entries.length > fields.length || entries.some(([key]) => !fields.includes(key))) {
-      throw new Error('update dailyGenerationQuota, isActive and/or imageExecution only');
+      throw new Error('update dailyGenerationQuota, isActive, imageExecution and/or groupId only');
     }
     return true;
   }),
@@ -832,17 +870,23 @@ adminRouter.patch(
     .toInt(),
   body('isActive').optional().isBoolean().withMessage('isActive must be a boolean').toBoolean(),
   body('imageExecution').optional().equals('server').withMessage('图片统一由服务器生成'),
+  body('groupId').optional({ nullable: true }).custom(value => value === null || (typeof value === 'string' && /^[0-9a-f-]{36}$/i.test(value))).withMessage('groupId must be a UUID or null'),
   handleValidationErrors,
   asyncHandler<AuthRequest>(async (req, res: Response) => {
     const data: {
       dailyGenerationQuota?: number;
       isActive?: boolean;
       imageExecution?: string;
+      groupId?: string | null;
       tokenVersion?: { increment: number };
     } = {};
     if (typeof req.body.dailyGenerationQuota === 'number') data.dailyGenerationQuota = req.body.dailyGenerationQuota;
     // Applies to new submissions only; tasks already accepted keep the mode they were created with.
     data.imageExecution = 'server';
+    if ('groupId' in req.body) {
+      if (req.body.groupId !== null && !await prisma.adminUserGroup.findUnique({ where: { id: req.body.groupId }, select: { id: true } })) throw new HttpError(400, '用户分组不存在');
+      data.groupId = req.body.groupId;
+    }
     const user = await prisma.$transaction(async tx => {
       const target = await tx.user.findUnique({ where: { id: req.params.id }, select: { username: true, isActive: true, tokenVersion: true } });
       if (!target) throw new HttpError(404, 'User not found');

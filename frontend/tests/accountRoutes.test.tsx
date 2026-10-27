@@ -35,7 +35,7 @@ function routerAt(entry: string, login = true) {
 }
 
 describe('real-router account redirects', () => {
-  it.each(['/canvas', '/canvas/old-project', '/asset-library', '/inspiration', '/image-chat', '/image-chat?session=existing'])('uses a permitted fallback for the retired login redirect %s', async target => {
+  it.each(['/canvas', '/canvas/old-project', '/asset-library', '/inspiration', '/image-chat', '/image-chat?session=existing'])('rejects the removed module login redirect %s', async target => {
     user(); const router = routerAt('/login?redirect=' + encodeURIComponent(target));
     await waitFor(() => expect(router.state.location.pathname).toBe('/workspace'));
   });

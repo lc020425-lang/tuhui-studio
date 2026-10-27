@@ -56,10 +56,6 @@ export default function App() {
           <Route element={<UserRoute />}>
             <Route element={<AppLayout />}>
               <Route index element={<DefaultUserPage />} />
-              <Route path="/image-chat/*" element={<DefaultUserPage />} />
-              <Route path="/canvas/*" element={<DefaultUserPage />} />
-              <Route path="/asset-library/*" element={<DefaultUserPage />} />
-              <Route path="/inspiration/*" element={<DefaultUserPage />} />
               <Route element={<PermissionRoute permission="canUseWorkspace" />}>
               <Route path="/workspace" element={<WorkspacePage />} />
               <Route path="/agent" element={<AgentPage />} />

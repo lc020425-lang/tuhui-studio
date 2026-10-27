@@ -52,9 +52,20 @@ model User {
   agentChatSessions     AgentChatSession[]
   chatAttachments      ChatAttachment[]
   adminNote             AdminUserNote?
+  groupId               String?
+  group                 AdminUserGroup?            @relation(fields: [groupId], references: [id], onDelete: SetNull)
 
   @@index([createdAt])
   @@index([isActive])
+  @@index([groupId])
+}
+
+model AdminUserGroup {
+  id        String   @id @default(uuid())
+  name      String   @unique @db.VarChar(40)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  users     User[]
 }
 
 // Private account metadata: only administrator routes select this relation.
@@ -581,7 +592,7 @@ model Feedback {
 }
 
 // 连续改图：Gemini 原生多轮改图会话。轮次通过 parentTurnId 组成一棵树，可从任意一轮分叉继续。
-// See docs/IMAGE_CHAT.md.
+// Historical continuous image-chat tables. The public route is no longer mounted.
 model ImageChatSession {
   id          String          @id @default(uuid())
   userId      String

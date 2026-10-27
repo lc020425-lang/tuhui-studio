@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Search, Heart, X, Download, Grid3X3, LayoutGrid, Check,
+  Search, Heart, X, Download, Grid3X3, LayoutGrid, Check, Copy, BookOpen,
   FolderPlus, Folder, FolderOpen, ArrowLeft, ChevronRight, Pencil, Images, Trash2, Film, Play, LoaderCircle,
 } from 'lucide-react';
 import {
@@ -10,10 +10,12 @@ import {
   GalleryGroup,
   GalleryFolder,
   GalleryImage,
+  GalleryStudy,
   GalleryVideo,
   getGalleryVideos,
   getGalleryFolders,
   getGallery,
+  getGalleryStudy,
   getGalleryGroups,
   toggleFavorite,
   updateGalleryGroup,
@@ -85,6 +87,11 @@ export function GalleryPage() {
   const [favOnly, setFavOnly] = useState(false);
   const [loading, setLoading] = useState(false);
   const [lightbox, setLightbox] = useState<GalleryImage | null>(null);
+  const [referencePreview, setReferencePreview] = useState('');
+  const [studyOpen, setStudyOpen] = useState(false);
+  const [study, setStudy] = useState<GalleryStudy | null>(null);
+  const [studyError, setStudyError] = useState('');
+  const [studyLoading, setStudyLoading] = useState(false);
   const [expandedGroup, setExpandedGroup] = useState<GalleryGroup | null>(null);
   const [groupEditor, setGroupEditor] = useState<GroupEditor | null>(null);
   const [groupName, setGroupName] = useState('');
@@ -93,6 +100,30 @@ export function GalleryPage() {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [cols, setCols] = useState<4 | 8>(4);
+  const openLightbox = useCallback((image: GalleryImage) => {
+    setReferencePreview('');
+    setStudyOpen(false);
+    setStudy(null);
+    setStudyError('');
+    setLightbox(image);
+  }, []);
+
+  const loadStudy = useCallback(async () => {
+    if (!lightbox) return;
+    setStudyOpen(true);
+    setStudyLoading(true);
+    setStudyError('');
+    try { setStudy(await getGalleryStudy(lightbox.id)); }
+    catch { setStudy(null); setStudyError('学习资料暂时无法读取'); }
+    finally { setStudyLoading(false); }
+  }, [lightbox]);
+
+  const copyStudyPrompt = useCallback(async () => {
+    if (!study?.prompt) return;
+    try { await navigator.clipboard.writeText(study.prompt); toast.success('提示词已复制'); }
+    catch { toast.error('复制失败，请手动选择提示词'); }
+  }, [study]);
+
   const viewVersion = useRef(0);
   const requestVersion = useRef(0);
   const groupRequestVersion = useRef(0);
@@ -416,12 +447,12 @@ export function GalleryPage() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: ENTER_DURATION_SECONDS, ease: EASE_OUT_STRONG, delay: Math.min(index * 0.02, 0.16) }}
         className={'gallery-card' + (selected ? ' is-selected' : '') + (selectionMode ? ' is-selecting' : '')}
-        onClick={event => selectionMode ? toggleSelection(item.id, event) : setLightbox(item)}
+        onClick={event => selectionMode ? toggleSelection(item.id, event) : openLightbox(item)}
         onKeyDown={event => {
           if (event.currentTarget !== event.target) return;
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
-            if (selectionMode) toggleSelection(item.id); else setLightbox(item);
+            if (selectionMode) toggleSelection(item.id); else openLightbox(item);
           }
         }}
         role="button"
@@ -680,13 +711,27 @@ export function GalleryPage() {
         alt={lightbox?.prompt}
         title={lightbox?.prompt}
         actions={lightbox && <button type="button" className="lightbox-btn" aria-label="下载图片" title="下载原图" disabled={downloading} onClick={() => void handleDownload([{ id: lightbox.id, url: lightbox.imageUrl, kind: 'image' }])}><Download size={17} /></button>}
-        onClose={() => setLightbox(null)}
+        onClose={() => { setLightbox(null); setStudyOpen(false); setReferencePreview(''); }}
       >
         {lightbox && (
           <div className="image-details">
             <section>
               <h3 className="section-title">提示词</h3>
               <p className="image-details-prompt">{lightbox.prompt}</p>
+            </section>
+            <section className="study-panel">
+              <button type="button" className="btn-ghost study-toggle" aria-expanded={studyOpen} onClick={() => studyOpen ? setStudyOpen(false) : void loadStudy()}>
+                <span><BookOpen size={15} />参考与提示词</span><ChevronRight size={15} />
+              </button>
+              {studyOpen && (studyLoading ? <p className="study-note">正在读取学习资料…</p> : studyError ? <p className="study-note">{studyError}</p> : study && (
+                <>
+                  <div className="study-prompt"><p className="image-details-prompt">{study.prompt}</p><button type="button" className="icon-btn" aria-label="复制提示词" onClick={() => void copyStudyPrompt()}><Copy size={15} /></button></div>
+                  {study.negPrompt && <p className="study-note">负向词：{study.negPrompt}</p>}
+                  {study.referenceUrl ? <button type="button" className="study-reference" aria-label="查看参考图" onClick={() => setReferencePreview(study.referenceUrl)}><img src={study.referenceUrl} alt="参考图" /></button> : <p className="study-note">{study.referenceShared ? (study.mode === 'img2img' ? '参考图未保留' : '纯文字生成') : '参考图仅作者可见'}</p>}
+                  <p className="study-note">{study.provider}{study.model ? ` · ${study.model}` : ''} · {study.width} × {study.height}{study.quality ? ` · ${study.quality}` : ''}</p>
+                  {!study.retained && <p className="study-note">这是较早的生成记录，只保留了当时的提示词。</p>}
+                </>
+              ))}
             </section>
             <dl className="account-facts">
               <div><dt>作者</dt><dd>{lightbox.ownerName || '未知用户'}{lightbox.isMine ? '（我）' : ''}</dd></div>
@@ -703,6 +748,7 @@ export function GalleryPage() {
           </div>
         )}
       </ImageLightbox>
+      <ImageLightbox src={referencePreview} alt="参考图" label="参考图" onClose={() => setReferencePreview('')} />
     </div>
   );
 }

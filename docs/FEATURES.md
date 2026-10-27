@@ -31,11 +31,9 @@
 
 | 路径或模块 | 当前状态 |
 | --- | --- |
-| `/image-chat/*` | 前端跳转用户默认页；后端 `/api/image-chat` 明确返回 404 |
-| `/canvas/*`、`/asset-library/*`、`/inspiration/*` | 跳转用户默认页，不是启用中的独立模块 |
+| `/image-chat/*`、`/canvas/*`、`/asset-library/*`、`/inspiration/*` | 前后端都不再保留这些入口 |
 | `/product-suite` | 跳转图片压缩页，不能据此宣称旧套图流程闭环 |
 | `/api/config/admin/routing` | 返回 404 |
-| `frontend/src/infinite-canvas/` | 保留的第三方衍生模块，不代表已启用无限画布入口 |
 | Prisma 中旧项目、逻辑路由、Agent 镜头等模型 | 保留结构不等于当前页面使用这些模型 |
 | `backend/prisma/migrations-sqlite-legacy/` | SQLite 历史迁移，生产使用 `backend/prisma/migrations/` |
 | `maintenance/` | 独立清理工具，根 Compose 默认不启用 |

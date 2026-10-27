@@ -44,7 +44,7 @@ flowchart TD
 | `/admin/dashboard`、`/platform-admin` | 管理后台及平台配置，需要管理员身份 |
 | 大肥鱼悬浮组件 | 前端桌宠交互与独立的 `/api/companion` 聊天服务 |
 
-`/image-chat/*`、`/canvas/*`、`/asset-library/*`、`/inspiration/*` 会重定向到当前用户可用页面；`/product-suite` 重定向到图片压缩页。部分电商提示词、套图预设和套图包 API 仍被挂载，但不应据此宣称上述独立页面仍存在。
+`/image-chat/*`、`/canvas/*`、`/asset-library/*`、`/inspiration/*` 不再保留前端路由；`/product-suite` 重定向到图片压缩页。部分电商提示词、套图预设和套图包 API 仍被挂载，但不应据此宣称上述独立页面仍存在。
 
 ## 图片生成链路
 
@@ -90,7 +90,7 @@ flowchart TD
 | `AgentSkill`、`ProductSuitePreset`、`ProductCategoryPreset`、`CommercePlatform` | 技能规则、套图预设与电商平台配置 |
 | `Feedback` | 用户反馈 |
 
-Schema 还保留 `Creative*`、`ProductProject`、`CreationScheme`、`AgentRun / AgentShot`、`ImageChat*`、`LogicalModel*` 等表，以及部分相关服务或迁移。它们不是判断当前对外入口的依据；例如 `productProjects.ts`、`creationSchemes.ts` 路由文件存在，但未在 `app.ts` 挂载。
+Schema 还保留 `Creative*`、`ProductProject`、`CreationScheme`、`AgentRun / AgentShot`、`ImageChat*`、`LogicalModel*` 等表，以及部分相关服务或迁移。它们不是判断当前对外入口的依据；项目和方案路由已删除，删除账号时仍会移交这些历史记录。
 
 ## 鉴权与媒体访问
 
@@ -114,7 +114,7 @@ API 多实例需要共享数据库和 Redis。Agent 通知不是持久事件日�
 
 ## 历史能力说明
 
-- 连续改图 `/api/image-chat` 统一返回 404，保留表用于历史兼容。
+- 连续改图 `/api/image-chat` 已从应用入口移除，保留表只用于历史数据。
 - 模型路由管理 `/api/config/admin/routing` 返回 404；新图片提交拒绝 `provider: logical`，应直接选择已配置供应商模型。相关历史代码和表仍存在，不应当作当前图片入口。
 - 源码包保留旧设计稿、历史变更记录及本地路径；其中的验收描述不等于本次环境已完成相同测试。
 - 第三方桌宠动画、字体等素材保留其原始许可；素材存在不意味着整个项目已经采用相同许可证。

@@ -17,7 +17,6 @@ import { lazy, Suspense } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { usePublicSiteConfig } from '../../hooks/usePublicSiteConfig';
 import { ApplicationProfileContext } from '../../contexts/ApplicationProfile';
-import { ApplicationEditionBadge } from '../common/ApplicationEditionBadge';
 import { platformName } from '../../branding';
 import { BrandLogo } from '../common/BrandLogo';
 import { AnnouncementSheet } from './AnnouncementSheet';
@@ -74,6 +73,7 @@ export function AppLayout() {
   const labelFor = (item: typeof navItems[number]) => personal && item.to === '/gallery' ? '个人画廊' : item.label;
   const [announcementOpen, setAnnouncementOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [releaseVersion, setReleaseVersion] = useState('');
   const [promptLibraryOpen, setPromptLibraryOpen] = useState(false);
   const [toolbarSlot, setToolbarSlot] = useState<HTMLDivElement | null>(null);
   const toolbarSlotValue = useMemo(() => ({ element: toolbarSlot }), [toolbarSlot]);
@@ -108,6 +108,16 @@ export function AppLayout() {
   useEffect(() => {
     setMobileNavOpen(false);
   }, [location.pathname]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch('/api/health', { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then((health: { version?: unknown } | null) => {
+        if (typeof health?.version === 'string' && /^\d+\.\d+\.\d+$/.test(health.version)) setReleaseVersion(health.version);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
 
   const navLink = (item: typeof navItems[number]) => {
     const { to, icon: Icon } = item;
@@ -147,11 +157,14 @@ export function AppLayout() {
         <div className="sidebar-brand">
           <BrandLogo size={28} />
           <span className="sidebar-brand-name">{siteName}</span>
+          {site.profile
+            ? <span className="sidebar-edition-tag" data-edition={site.profile.edition} title={site.profile.teamName || undefined}>{site.profile.label}</span>
+            : <button type="button" className="sidebar-edition-tag" data-edition="unknown" onClick={() => void site.reload()} disabled={site.loading} aria-label="重试运行模式">{site.loading ? '读取中' : '未确认'}</button>}
+          {releaseVersion && <a className="sidebar-version-tag" href="https://github.com/lc020425-lang/ai-drawing-platform/releases" target="_blank" rel="noreferrer" title="查看 GitHub 版本">v{releaseVersion}</a>}
           <button type="button" onClick={() => setMobileNavOpen(false)} className="icon-btn md:hidden" aria-label="关闭导航">
             <X size={18} />
           </button>
         </div>
-        <ApplicationEditionBadge profile={site.profile} loading={site.loading} error={site.error} onRetry={() => void site.reload()} />
         <div className="sidebar-scroll">
           <nav className="sidebar-nav" aria-label="创作工具">
             {coreNavItems.length > 0 && (

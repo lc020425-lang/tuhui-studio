@@ -38,9 +38,8 @@
 | --- | --- | --- |
 | P2 | 删除用户时 `ChatAttachment` 数据库行级联删除，但账户清理清单只覆盖视频，私有附件的 `.bin` 和预览 `.jpg` 可能成为孤儿文件；附件还没有单独删除入口 | 将附件加入持久化清理清单，先记录待清理路径再删除账号，提供权限校验、失败重试及配额重算。参见[账户清理](../backend/src/services/accountDeletion.ts)、[附件服务](../backend/src/services/chatAttachments.ts) |
 | P2，手动启用时生效 | 历史 `maintenance/image-retention.cjs` 按时间选候选，未遵守当前图片保留/分组语义；默认 Compose 没有运行它 | 迁移到当前生命周期服务，或补齐保留/分组条件和并发领取协议后再启用。参见[历史脚本](../maintenance/image-retention.cjs) |
-| P3，历史模块 | 旧画布的版本检查指向 `basketikun/infinite-canvas`，不代表图绘版本；当前主路径已停用该旧画布 | 后续删除旧模块或在重新启用前接入图绘版本接口。参见[旧版本检查](../frontend/src/infinite-canvas/hooks/use-version-check.ts) |
 
-P2 表示应安排处理的功能或数据生命周期问题，P3 表示当前主流程之外的维护事项。新管理员版本面板使用本项目仓库和带校验信息的正式发布，不使用旧画布检查结果。
+P2 表示应安排处理的功能或数据生命周期问题。新管理员版本面板使用本项目仓库和带校验信息的正式发布。
 
 ## 版本管理检查结论
 

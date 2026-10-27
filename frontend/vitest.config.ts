@@ -7,14 +7,9 @@ const frontendRoot = fileURLToPath(new URL('.', import.meta.url));
 
 export default defineConfig({
   plugins: [react()],
-  define: {
-    __APP_VERSION__: JSON.stringify('test'),
-    __APP_RELEASES__: JSON.stringify([]),
-  },
   resolve: {
     alias: {
       '@': resolve(frontendRoot, 'src'),
-      '@ic': resolve(frontendRoot, 'src', 'infinite-canvas'),
     },
   },
   test: {

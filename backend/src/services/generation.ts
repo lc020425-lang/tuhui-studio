@@ -152,7 +152,7 @@ async function createQueuedGeneration(input: QueuedGenerationInput): Promise<voi
           imageUrl: '',
           isPublic: allowPublic,
           storageDir: storageDirectoryForRecord(input.storageDir),
-          accessToken: allowPublic ? '' : uuidv4(),
+          accessToken: uuidv4(),
           idempotencyKey,
           schemaVersion: input.schemaVersion,
           execution: input.execution,

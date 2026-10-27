@@ -3,7 +3,7 @@ import { Eye, EyeOff, Plus, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { ImportSub2ApiModelPayload, Sub2ApiCatalogItem, Sub2ApiSyncConfig, getSub2ApiSyncConfig, importSub2ApiModel, syncSub2ApiModels } from '../../api';
 import { RequestFeedback, useAdminRequest } from './adminRequests';
-import { LANGUAGE_API_PROTOCOL_OPTIONS, ProviderGroup, suggestedVideoApiProtocol } from './providerModels';
+import { capabilitiesForProtocol, protocolCapabilityLabels, LANGUAGE_API_PROTOCOL_OPTIONS, ProviderGroup, suggestedVideoApiProtocol } from './providerModels';
 
 export function Sub2ApiSection({ onImported }: { onImported: (group: ProviderGroup) => void }) {
   const [config, setConfig] = useState<Sub2ApiSyncConfig>({ baseUrl: '', adminKey: '', adminKeyConfigured: false, userId: 1, models: [], catalog: [] });
@@ -12,7 +12,6 @@ export function Sub2ApiSection({ onImported }: { onImported: (group: ProviderGro
   const [selectedId, setSelectedId] = useState('');
   const [group, setGroup] = useState<ProviderGroup>('language');
   const [protocol, setProtocol] = useState<ImportSub2ApiModelPayload['apiProtocol']>('openai-messages');
-  const [capabilities, setCapabilities] = useState({ textToImage: true, imageToImage: false, strength: false, maskEditing: false, textToVideo: true, imageToVideo: false, keyframes: false });
   const [warnings, setWarnings] = useState<string[]>([]);
   const request = useAdminRequest('Sub2API 配置加载失败');
   const syncing = useAdminRequest('Sub2API 模型同步失败');
@@ -21,7 +20,7 @@ export function Sub2ApiSection({ onImported }: { onImported: (group: ProviderGro
   useEffect(() => { void load(); }, []);
   const selected = config.catalog.find(item => item.id === selectedId);
   const labels = { language: '语言模型', text: '语言模型', multimodal: '语言模型', image: '绘图模型', video: '视频模型' };
-  const changeGroup = (next: ProviderGroup, model = selected?.model || '') => { setGroup(next); setCapabilities(current => ({ ...current, imageToImage: false, strength: false, maskEditing: false })); setProtocol(next === 'language' ? 'openai-messages' : next === 'image' ? 'openai-images' : suggestedVideoApiProtocol(model)); };
+  const changeGroup = (next: ProviderGroup, model = selected?.model || '') => { setGroup(next); setProtocol(next === 'language' ? 'openai-messages' : next === 'image' ? 'openai-images' : suggestedVideoApiProtocol(model)); };
   const select = (item: Sub2ApiCatalogItem) => { setSelectedId(item.id); changeGroup(item.suggestedGroup === 'text' || item.suggestedGroup === 'multimodal' ? 'language' : item.suggestedGroup, item.model); };
   const sync = () => syncing.run(async () => {
     if (!config.baseUrl.trim()) throw new Error('请填写 Sub2API Base URL');
@@ -34,7 +33,13 @@ export function Sub2ApiSection({ onImported }: { onImported: (group: ProviderGro
   });
   const importSelected = () => importing.run(async () => {
     if (!selected) throw new Error('请先选择一个模型候选');
-    return importSub2ApiModel({ bindingId: selected.id, group, apiProtocol: protocol, ...capabilities });
+    const derived = capabilitiesForProtocol(protocol, group);
+    return importSub2ApiModel({
+      bindingId: selected.id, group, apiProtocol: protocol,
+      textToImage: derived.textToImage, imageToImage: derived.imageToImage, strength: derived.strength,
+      ...(derived.maskEditing === undefined ? {} : { maskEditing: derived.maskEditing }),
+      textToVideo: derived.textToVideo === true, imageToVideo: derived.imageToVideo === true, keyframes: derived.keyframes === true,
+    });
   }, result => {
     toast.success(`${result.model} 已添加到${labels[result.group]}`);
     onImported(result.group === 'text' || result.group === 'multimodal' ? 'language' : result.group);
@@ -49,14 +54,8 @@ export function Sub2ApiSection({ onImported }: { onImported: (group: ProviderGro
       {!!warnings.length && <div role="alert" className="text-xs text-amber-500">部分 Key 同步失败，可重试同步：{warnings.join('；')}</div>}
     </section>
     {!!config.catalog.length && <section className="card grid gap-5 p-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(320px,.8fr)] sm:p-6"><div className="min-w-0"><div className="mb-3 flex justify-between"><h3 className="font-semibold text-[var(--theme-text)]">模型候选</h3><span className="text-xs">{filtered.length}/{config.catalog.length}</span></div><input className="input-field mb-3 text-sm" value={search} onChange={event => setSearch(event.target.value)} placeholder="搜索模型或 Key 名称" /><div className="max-h-[430px] space-y-1.5 overflow-y-auto pr-1">{filtered.map(item => <button key={item.id} type="button" disabled={busy} onClick={() => select(item)} className={`w-full rounded-md border px-3 py-2 text-left transition-colors ${selectedId === item.id ? 'border-[var(--theme-primary)] bg-[var(--theme-panel-strong)]' : 'border-surface-border/55'}`}><span className="block break-all font-mono text-xs text-[var(--theme-text)]">{item.model}</span><span className="mt-1 block text-[10px]">{item.keyName} · 建议：{labels[item.suggestedGroup]}</span></button>)}</div></div>
-      <div className="min-w-0 border-t border-surface-border/60 pt-5 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0"><h3 className="font-semibold text-[var(--theme-text)]">导入设置</h3>{!selected ? <p className="mt-4 text-sm">请从左侧选择模型候选。相同模型可能由多个运行 Key 提供，可按 Key 名称分别选择。</p> : <fieldset disabled={busy} className="mt-4 space-y-4"><div className="rounded-md border border-surface-border/55 p-3"><span className="block break-all font-mono text-xs">{selected.model}</span><span className="mt-1 block text-[11px]">{selected.keyName}</span></div><label className="block"><span className="mb-1.5 block text-xs">目标板块</span><select className="input-field w-full text-sm" value={group} onChange={event => changeGroup(event.target.value as ProviderGroup)}>{(['language', 'image', 'video'] as const).map(value => <option key={value} value={value}>{labels[value]}</option>)}</select></label><label className="block"><span className="mb-1.5 block text-xs">调用协议</span><select className="input-field w-full text-sm" value={protocol} onChange={event => { const next = event.target.value as ImportSub2ApiModelPayload['apiProtocol']; setProtocol(next); if (next !== 'openai-images') setCapabilities(current => ({ ...current, maskEditing: false })); }}>{(group === 'language' ? LANGUAGE_API_PROTOCOL_OPTIONS : group === 'image' ? [{ value: 'openai-images', label: 'OpenAI Images' }, { value: 'openai-chat', label: 'OpenAI Chat 图像' }] : [{ value: 'agnes-video', label: 'Agnes Video' }, { value: 'grok-video', label: 'Grok Video' }]).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
-        {group === 'image' && <div className="space-y-2 text-xs">
-          <label className="flex gap-2"><input type="checkbox" checked={capabilities.imageToImage} onChange={event => setCapabilities(current => ({ ...current, imageToImage: event.target.checked, ...(!event.target.checked ? { strength: false, maskEditing: false } : {}) }))} />图生图</label>
-          <label className="flex gap-2"><input type="checkbox" checked={capabilities.strength} disabled={!capabilities.imageToImage} onChange={event => setCapabilities(current => ({ ...current, strength: event.target.checked }))} />强度（需图生图）</label>
-          <label className="flex gap-2"><input type="checkbox" checked={capabilities.maskEditing} disabled={!capabilities.imageToImage || protocol !== 'openai-images'} onChange={event => setCapabilities(current => ({ ...current, maskEditing: event.target.checked }))} />蒙版（需图生图 + OpenAI Images 协议）</label>
-          {(capabilities.imageToImage || capabilities.maskEditing) && <p className="text-amber-500">仅在确认上游支持 /v1/images/edits 时开启；开启后工作台参考图、蒙版改图会使用该模型</p>}
-        </div>}
-        {group === 'video' && <div className="space-y-2 text-xs"><label className="flex gap-2"><input type="checkbox" checked={capabilities.textToVideo} onChange={event => setCapabilities(current => ({ ...current, textToVideo: event.target.checked }))} />文生视频</label><label className="flex gap-2"><input type="checkbox" checked={capabilities.imageToVideo} onChange={event => setCapabilities(current => ({ ...current, imageToVideo: event.target.checked, keyframes: event.target.checked ? current.keyframes : false }))} />图生视频</label><label className="flex gap-2"><input type="checkbox" disabled={!capabilities.imageToVideo} checked={capabilities.keyframes} onChange={event => setCapabilities(current => ({ ...current, keyframes: event.target.checked }))} />关键帧</label></div>}
+      <div className="min-w-0 border-t border-surface-border/60 pt-5 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0"><h3 className="font-semibold text-[var(--theme-text)]">导入设置</h3>{!selected ? <p className="mt-4 text-sm">请从左侧选择模型候选。相同模型可能由多个运行 Key 提供，可按 Key 名称分别选择。</p> : <fieldset disabled={busy} className="mt-4 space-y-4"><div className="rounded-md border border-surface-border/55 p-3"><span className="block break-all font-mono text-xs">{selected.model}</span><span className="mt-1 block text-[11px]">{selected.keyName}</span></div><label className="block"><span className="mb-1.5 block text-xs">目标板块</span><select className="input-field w-full text-sm" value={group} onChange={event => changeGroup(event.target.value as ProviderGroup)}>{(['language', 'image', 'video'] as const).map(value => <option key={value} value={value}>{labels[value]}</option>)}</select></label><label className="block"><span className="mb-1.5 block text-xs">调用协议</span><select className="input-field w-full text-sm" value={protocol} onChange={event => setProtocol(event.target.value as ImportSub2ApiModelPayload['apiProtocol'])}>{(group === 'language' ? LANGUAGE_API_PROTOCOL_OPTIONS : group === 'image' ? [{ value: 'openai-images', label: 'OpenAI Images' }, { value: 'openai-chat', label: 'OpenAI Chat 图像' }] : [{ value: 'agnes-video', label: 'Agnes Video' }, { value: 'grok-video', label: 'Grok Video' }]).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+        <p className="text-[11px] text-[var(--theme-text-muted)]">能力按协议自动启用：{protocolCapabilityLabels(protocol, group).join(' · ') || '无'}</p>
         <button type="button" onClick={() => void importSelected()} className="btn-primary flex min-h-10 w-full items-center justify-center gap-2 text-sm">{importing.loading ? <RefreshCw size={14} className="animate-spin" /> : <Plus size={14} />}添加到{labels[group]}</button>
       </fieldset>}<RequestFeedback request={importing} label="Sub2API 导入" onRetry={() => void importSelected()} /></div>
     </section>}

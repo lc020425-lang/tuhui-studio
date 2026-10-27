@@ -5,7 +5,7 @@ const api = axios.create({ baseURL: '/api', timeout: 120_000, withCredentials: t
 
 function isAdminApiRequest(url: string): boolean {
   const path = url.split(/[?#]/, 1)[0];
-  return ['/admin', '/config/admin', '/prompt-library/admin', '/platforms/admin', '/projects/admin', '/schemes/admin']
+  return ['/admin', '/config/admin', '/prompt-library/admin', '/platforms/admin']
     .some(prefix => path === prefix || path.startsWith(`${prefix}/`))
     || path === '/auth/change-password';
 }
@@ -155,24 +155,6 @@ export const getCommercePlatforms = () => api.get<{ items: CommercePlatform[] }>
 export const getAdminCommercePlatforms = () => api.get<{ items: CommercePlatform[] }>('/platforms/admin').then(r => r.data.items);
 export const createCommercePlatform = (data: { name: string; description?: string; rules?: Record<string, unknown>; sortOrder?: number; isActive?: boolean }) => api.post<CommercePlatform>('/platforms/admin', data).then(r => r.data);
 export const updateCommercePlatform = (id: string, data: { name: string; description?: string; rules?: Record<string, unknown>; sortOrder?: number; isActive?: boolean; rulesVersion: number }) => api.put<CommercePlatform>(`/platforms/admin/${encodeURIComponent(id)}`, data).then(r => r.data);
-
-export interface ProductProject {
-  id: string; sku: string; name: string; description: string; productRules: Record<string, unknown>;
-  visibility: 'internal' | 'private'; ownerId: string; createdById: string; revision: number; createdAt: string; updatedAt: string;
-}
-export const getProductProjects = (page = 1, pageSize = 100) => api.get<{ items: ProductProject[]; hasMore: boolean }>('/projects', { params: { page, pageSize } }).then(r => r.data);
-export const createProductProject = (data: { sku: string; name: string; description?: string; productRules?: Record<string, unknown>; visibility?: 'internal' | 'private' }) => api.post<ProductProject>('/projects', data).then(r => r.data);
-export const updateProductProject = (id: string, data: { sku: string; name: string; description?: string; productRules?: Record<string, unknown>; visibility?: 'internal' | 'private'; revision: number }) => api.put<ProductProject>(`/projects/${encodeURIComponent(id)}`, data).then(r => r.data);
-
-export type CreationStage = 'requirements' | 'directions' | 'samples' | 'configuration' | 'results';
-export interface CreationScheme {
-  id: string; projectId: string; platformId: string; name: string; ownerId: string; createdById: string;
-  visibility: 'inherit' | 'internal' | 'private'; stage: CreationStage; revision: number;
-  requirements: string; draft: Record<string, any>; createdAt: string; updatedAt: string;
-}
-export const getCreationSchemes = (projectId: string) => api.get<{ items: CreationScheme[] }>('/schemes', { params: { projectId } }).then(r => r.data.items);
-export const createCreationScheme = (data: { projectId: string; platformId: string; name: string; visibility?: CreationScheme['visibility']; stage?: CreationStage; requirements?: string; draft?: Record<string, any> }) => api.post<CreationScheme>('/schemes', data).then(r => r.data);
-export const updateCreationScheme = (id: string, data: { name: string; visibility: CreationScheme['visibility']; stage: CreationStage; requirements: string; draft: Record<string, any>; revision: number }) => api.put<CreationScheme>(`/schemes/${encodeURIComponent(id)}`, data).then(r => r.data);
 
 export type SuiteExpandStage = 'samples' | 'results';
 export interface SuiteShotTask {
@@ -348,6 +330,24 @@ export const keepGeneratedImages = (ids: string[], keep = true) =>
   api.post<{ items: KeepImageResult[] }>('/generate/keep', { ids, keep }).then(r => r.data);
 
 // ─── Gallery ──────────────────────────────────────────────────────────────────
+export interface GalleryStudy {
+  prompt: string;
+  negPrompt: string;
+  provider: string;
+  model: string;
+  mode: string;
+  quality: string;
+  style: string;
+  width: number;
+  height: number;
+  referenceUrl: string;
+  referenceAvailable: boolean;
+  referenceShared: boolean;
+  retained: boolean;
+}
+
+export const getGalleryStudy = (id: string) => api.get<GalleryStudy>(`/gallery/${encodeURIComponent(id)}/study`).then(r => r.data);
+
 export interface GalleryImage {
   id: string;
   prompt: string;
@@ -859,6 +859,7 @@ interface AccountUsageItem {
   imageExecution: ImageExecution;
   /** Administrator-only metadata. Never included in the current-user profile. */
   adminNote?: string;
+  group?: { id: string; name: string } | null;
   createdAt: string;
   permissions: UserPermissions;
   usage: {
@@ -906,6 +907,7 @@ export const updateManagedUser = (id: string, data: {
   dailyGenerationQuota?: number;
   isActive?: boolean;
   imageExecution?: 'server';
+  groupId?: string | null;
 }) => api.patch<ManagedUser>(`/admin/users/${id}`, data).then(r => r.data);
 
 export interface GenerationExperienceItem {
@@ -934,6 +936,10 @@ export const getGenerationExperience = (params?: { start?: string; end?: string 
 export const updateManagedUserPermissions = (id: string, permissions: Partial<UserPermissions>) =>
   api.patch<ManagedUser>(`/admin/users/${id}/permissions`, permissions).then(r => r.data);
 
+export interface AdminUserGroup { id: string; name: string }
+export const getAdminUserGroups = () => api.get<AdminUserGroup[]>('/admin/user-groups').then(r => r.data);
+export const createAdminUserGroup = (name: string) => api.post<AdminUserGroup>('/admin/user-groups', { name }).then(r => r.data);
+export const deleteAdminUserGroup = (id: string, mode?: 'release' | 'delete-users') => api.delete<{ success: true; releasedUsers: number; deletedUsers: number }>(`/admin/user-groups/${encodeURIComponent(id)}`, { params: mode ? { mode } : undefined }).then(r => r.data);
 export const updateManagedUserNote = (id: string, note: string) =>
   api.put<{ userId: string; adminNote: string; updatedAt: string }>(`/admin/users/${encodeURIComponent(id)}/note`, { note }).then(r => r.data);
 

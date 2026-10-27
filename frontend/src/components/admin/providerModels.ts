@@ -168,6 +168,99 @@ export const defaultCapabilities = (group: ProviderGroup): ModelCapabilities => 
     ? { textToImage: true, imageToImage: false, strength: false, maskEditing: false, textToVideo: false, imageToVideo: false, keyframes: false }
     : { textToImage: false, imageToImage: false, strength: false, textToVideo: true, imageToVideo: true, keyframes: false };
 
+/**
+ * Capabilities are a property of the wire protocol, not a per-model choice.
+ * Admins pick the protocol once; every model on that channel inherits these flags.
+ */
+export function capabilitiesForProtocol(protocol: string | undefined, group: ProviderGroup): ModelCapabilities {
+  if (group === 'language') {
+    return { textToImage: false, imageToImage: false, strength: false, text: true, multimodal: true };
+  }
+  if (group === 'video') {
+    return protocol === 'grok-video'
+      ? { textToImage: false, imageToImage: false, strength: false, textToVideo: true, imageToVideo: true, keyframes: false }
+      : { textToImage: false, imageToImage: false, strength: false, textToVideo: true, imageToVideo: true, keyframes: true };
+  }
+  if (protocol === 'openai-images') {
+    return { textToImage: true, imageToImage: true, strength: true, maskEditing: true };
+  }
+  if (protocol === 'gemini') {
+    return { textToImage: true, imageToImage: true, strength: false, maskEditing: false };
+  }
+  return { textToImage: true, imageToImage: false, strength: false, maskEditing: false };
+}
+
+/** Short labels for the protocol note shown above the model list. */
+export function protocolCapabilityLabels(protocol: string | undefined, group: ProviderGroup): string[] {
+  const capabilities = capabilitiesForProtocol(protocol, group);
+  const labels: Array<[keyof ModelCapabilities, string]> = group === 'language'
+    ? [['text', '文本'], ['multimodal', '看图']]
+    : group === 'video'
+      ? [['textToVideo', '文生视频'], ['imageToVideo', '图生视频'], ['keyframes', '关键帧']]
+      : [['textToImage', '文生图'], ['imageToImage', '图生图'], ['strength', '强度'], ['maskEditing', '蒙版改图']];
+  return labels.filter(([key]) => capabilities[key] === true).map(([, label]) => label);
+}
+
+export const PROVIDER_GROUP_LABELS: Record<ProviderGroup, string> = { language: '语言', image: '绘图', video: '视频' };
+export const PROVIDER_FILTER_LABELS: Record<ProviderGroup, string> = { language: '语言模型', image: '绘图模型', video: '视频模型' };
+
+export interface ProviderIssue {
+  code: 'missing-key' | 'missing-base-url' | 'no-models';
+  label: string;
+}
+
+/** Problems that block a user from actually generating, surfaced in the list row. */
+export function providerIssues(provider: ProviderRow): ProviderIssue[] {
+  if (!provider.isActive) return [];
+  const issues: ProviderIssue[] = [];
+  const hasKey = Boolean(provider.apiKey.trim() || provider.apiKeyConfigured);
+  if (!hasKey) issues.push({ code: 'missing-key', label: '缺 Key' });
+  if (provider.kind === 'custom' && !provider.baseUrl?.trim()) issues.push({ code: 'missing-base-url', label: '缺 Base URL' });
+  if (!provider.models.length) issues.push({ code: 'no-models', label: '未选模型' });
+  return issues;
+}
+
+/** Keep the read view free of full URLs; the editor shows the complete value. */
+export function providerHost(provider: ProviderRow): string {
+  const url = provider.baseUrl?.trim();
+  if (!url) return '官方地址';
+  try {
+    return new URL(url).host || url;
+  } catch {
+    return url.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split('/')[0] || url;
+  }
+}
+
+export function providerModelSummary(provider: ProviderRow): string {
+  const models = provider.models;
+  if (!models.length) return '尚未选择模型';
+  const preview = models.slice(0, 2).join('、');
+  return models.length > 2 ? `${models.length} 个模型 · ${preview} +${models.length - 2}` : `${models.length} 个模型 · ${preview}`;
+}
+
+export function providerConnectionSummary(provider: ProviderRow): string {
+  const parts = [providerHost(provider)];
+  parts.push(provider.apiKey.trim() || provider.apiKeyConfigured ? 'Key 已配置' : 'Key 未配置');
+  if (provider.proxyUrl?.trim() || provider.proxyConfigured) parts.push('代理 已配置');
+  return parts.join(' · ');
+}
+
+/** One collapsed line per model in the editor; expanded rows show the real controls. */
+export function imagePresetSummary(provider: ProviderRow, model: string): string {
+  const preset = provider.imagePresets?.[model] ?? defaultImagePreset(provider, model);
+  const ratios = Object.keys(preset.sizes);
+  const ratioText = ratios.length > 3 ? `${ratios.slice(0, 3).join(' · ')} +${ratios.length - 3}` : ratios.join(' · ');
+  const scale = preset.resolution ?? imageScaleFromSizes(preset.sizes);
+  return [ratioText, scale ? scale.toUpperCase() : '自定义尺寸', preset.quality].filter(Boolean).join(' · ');
+}
+
+/** Every capability the merged row can serve; a provider is listed once, not once per group. */
+export function providerGroupTags(provider: ProviderRow, groups: Iterable<ProviderGroup>): ProviderGroup[] {
+  const tags = new Set(groups);
+  if (!tags.size && provider.kind !== 'custom') tags.add('image');
+  return (['language', 'image', 'video'] as const).filter(group => tags.has(group));
+}
+
 /** Remove only this group's capabilities; a multi-group model must survive in its other group. */
 export function toggleProviderModel(provider: ProviderRow, model: string, group: ProviderGroup): ProviderRow {
   const custom = provider.kind === 'custom';
@@ -183,9 +276,7 @@ export function toggleProviderModel(provider: ProviderRow, model: string, group:
     else { models = models.filter(item => item !== model); delete capabilities[model]; }
   } else {
     if (!models.includes(model)) models.push(model);
-    if (custom) capabilities[model] = { ...(capabilities[model] || defaultCapabilities(group)), ...(group === 'image'
-      ? { textToImage: true, imageToImage: false, strength: false, maskEditing: false }
-      : group === 'video' ? { textToVideo: true, imageToVideo: true, keyframes: false } : { text: true, multimodal: true }) };
+    if (custom) capabilities[model] = { ...(capabilities[model] || {}), ...capabilitiesForProtocol(provider.apiProtocol, group) };
   }
   return {
     ...provider, models, ...(custom ? { capabilities } : {}),

@@ -524,6 +524,71 @@ galleryRouter.delete(
   }),
 );
 
+interface StudyRecord {
+  prompt?: unknown;
+  negPrompt?: unknown;
+  provider?: unknown;
+  model?: unknown;
+  mode?: unknown;
+  referenceUrl?: unknown;
+  referenceRetained?: unknown;
+}
+
+function studyFromPayload(value: string | null | undefined): StudyRecord {
+  try {
+    const parsed = JSON.parse(value || '{}') as { study?: StudyRecord };
+    return parsed.study && typeof parsed.study === 'object' ? parsed.study : {};
+  } catch {
+    return {};
+  }
+}
+
+galleryRouter.get(
+  '/:id/study',
+  param('id').isUUID().withMessage('id must be a UUID'),
+  handleValidationErrors,
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const userId = req.userId!;
+    const image = await prisma.generatedImage.findFirst({
+      where: {
+        id: req.params.id,
+        status: 'completed',
+        ...(isPersonalEdition() ? { userId } : { isPublic: true }),
+        lifecycle: { not: IMAGE_LIFECYCLE.discarded },
+      },
+      select: { id: true, userId: true, prompt: true, negPrompt: true, provider: true, model: true, mode: true, quality: true, style: true, width: true, height: true, accessToken: true, jobPayload: true },
+    });
+    if (!image) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    const study = studyFromPayload(image.jobPayload);
+    const owner = image.userId === userId;
+    const referenceUrl = owner && typeof study.referenceUrl === 'string' && study.referenceUrl.startsWith('/uploads/study-references/')
+      ? study.referenceUrl
+      : '';
+    const readableReference = referenceUrl
+      ? imageUrlForAccess({ imageUrl: referenceUrl, isPublic: false, accessToken: image.accessToken })
+      : '';
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({
+      prompt: typeof study.prompt === 'string' && study.prompt ? study.prompt : image.prompt,
+      negPrompt: typeof study.negPrompt === 'string' ? study.negPrompt : image.negPrompt,
+      provider: typeof study.provider === 'string' && study.provider ? study.provider : image.provider,
+      model: typeof study.model === 'string' && study.model ? study.model : image.model,
+      mode: typeof study.mode === 'string' ? study.mode : image.mode,
+      quality: image.quality,
+      style: image.style,
+      width: image.width,
+      height: image.height,
+      referenceUrl: readableReference,
+      referenceAvailable: owner && (Boolean(readableReference) || study.referenceRetained === true),
+      referenceShared: owner,
+      retained: Boolean(study.prompt) || Boolean(readableReference),
+    });
+  }),
+);
+
 galleryRouter.get(
   '/:id',
   param('id').isUUID().withMessage('id must be a UUID'),

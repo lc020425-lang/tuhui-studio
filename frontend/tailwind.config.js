@@ -28,18 +28,6 @@ export default {
           taupe:  'rgb(var(--theme-text-muted-rgb) / <alpha-value>)',
           sand:   'rgb(var(--theme-text-soft-rgb) / <alpha-value>)',
         },
-        // ── 画布运行时（infinite-canvas）shadcn 兼容令牌 ──
-        background: 'var(--canvas-bg)',
-        foreground: 'var(--canvas-fg)',
-        border: 'var(--canvas-border)',
-        input: 'var(--canvas-input)',
-        ring: 'var(--canvas-ring)',
-        card: { DEFAULT: 'var(--canvas-card)', foreground: 'var(--canvas-card-fg)' },
-        popover: { DEFAULT: 'var(--canvas-popover)', foreground: 'var(--canvas-popover-fg)' },
-        muted: { DEFAULT: 'var(--canvas-muted)', foreground: 'var(--canvas-muted-fg)' },
-        accent: { DEFAULT: 'var(--canvas-accent)', foreground: 'var(--canvas-accent-fg)' },
-        secondary: { DEFAULT: 'var(--canvas-secondary)', foreground: 'var(--canvas-secondary-fg)' },
-        destructive: { DEFAULT: 'var(--canvas-destructive)', foreground: 'var(--canvas-destructive-fg)' },
       },
       borderRadius: {
         'apple-sm': '6px',

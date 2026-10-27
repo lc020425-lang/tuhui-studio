@@ -25,7 +25,7 @@ export type { ProviderRow, MediaModelGroup } from '../components/admin/providerM
 type Tab = 'operations' | 'accounts' | 'providers' | 'skills' | 'prompt-library' | 'logs' | 'settings' | 'updates';
 const navItems: { id: Tab; label: string; icon: React.ElementType }[] = [
   { id: 'operations', label: '运维看板', icon: Activity },
-  { id: 'accounts', label: '账户消耗', icon: Users },
+  { id: 'accounts', label: '账户管理', icon: Users },
   { id: 'providers', label: 'API 配置', icon: Key },
   { id: 'skills', label: '团队 Skill', icon: Bot },
   { id: 'prompt-library', label: '提示词库', icon: BookOpen },
@@ -85,7 +85,6 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
         <BrandLogo size={36} />
         <div><strong>{platformName(site.config.site_name)}</strong><span>{personal ? '个人管理后台' : '管理后台'}</span></div>
       </div>
-      <ApplicationEditionBadge profile={site.profile} loading={site.loading} error={site.error} onRetry={() => void site.reload()} />
       <nav ref={navRef} className="admin-nav" aria-label="后台导航">
         {navGroups.map(group => <div className="admin-nav-group" key={group.label}>
           <p className="admin-nav-label">{group.label}</p>

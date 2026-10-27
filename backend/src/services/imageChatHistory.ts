@@ -13,7 +13,7 @@ import type { GeminiContent, GeminiContentPart } from './aiProviders/types';
  * parts 原样回传，包括挂在 part 上的 thoughtSignature 和 thought 块，不能删改。
  * 所以模型返回的 parts 除了图片字节外全部原样存进 ImageChatTurn.modelParts；
  * 图片字节写入存储，用 storedImage 引用，回放时再还原成 inlineData。
- * See docs/IMAGE_CHAT.md.
+ * Historical image-chat helpers still used by stored generation payloads.
  */
 
 /** Completed turns replayed per request; older turns are dropped first. */

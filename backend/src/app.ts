@@ -18,7 +18,6 @@ import { createCommercePlatformsRouter } from './routes/commercePlatforms';
 import { createPlatformRepository } from './services/platformRepository';
 import { suitePackRouter } from './routes/suitePacks';
 import { feedbackRouter } from './routes/feedback';
-import { imageChatRouter } from './routes/imageChat';
 import { agentRouter } from './routes/agent';
 import { companionRouter } from './routes/companion';
 import { chatAttachmentsRouter } from './routes/chatAttachments';
@@ -72,24 +71,27 @@ function createUploadStaticMiddleware(): express.RequestHandler {
     const relativePath = req.path.replace(/^\/+/, '');
     const publicUrl = `/uploads/${relativePath}`;
     try {
+      const studyReference = publicUrl.startsWith('/uploads/study-references/');
       const image = await prisma.generatedImage.findFirst({
-        where: {
-          lifecycle: { not: 'discarded' },
-          OR: [
-            { imageUrl: publicUrl },
-            { thumbnailUrl: publicUrl },
-          ],
-        },
+        where: studyReference
+          ? { lifecycle: { not: 'discarded' }, jobPayload: { contains: publicUrl } }
+          : {
+            lifecycle: { not: 'discarded' },
+            OR: [
+              { imageUrl: publicUrl },
+              { thumbnailUrl: publicUrl },
+            ],
+          },
         select: { storageDir: true, isPublic: true, accessToken: true },
       });
       if (image) {
         const accessToken = typeof req.query.access_token === 'string' ? req.query.access_token : '';
-        if (!canReadGeneratedImage(image, accessToken)) {
+        if (!canReadGeneratedImage(studyReference ? { ...image, isPublic: false } : image, accessToken)) {
           res.sendStatus(404);
           return;
         }
         const root = await resolveImageStorageDirectory(image.storageDir, [publicUrl]);
-        const privateAccess = isPersonalEdition() || !image.isPublic;
+        const privateAccess = studyReference || isPersonalEdition() || !image.isPublic;
         if (privateAccess) res.setHeader('Cache-Control', 'private, no-store');
         express.static(root, { ...staticOptions, ...(privateAccess ? { cacheControl: false, maxAge: 0 } : {}) })(req, res, error => {
           if (error) next(error);
@@ -217,8 +219,6 @@ export function createApp(): express.Express {
   // Keep its larger body limit route-specific so other API routes remain small.
   app.use('/api/prompt/img2img', userAuthMiddleware, express.json({ limit: '16mb', strict: true }));
   app.use('/api/prompt/product-suite', userAuthMiddleware, express.json({ limit: '40mb', strict: true }));
-  // Retire before body parsing/authentication so no new image-chat requests are accepted.
-  app.use('/api/image-chat', imageChatRouter);
   // 作图 Agent 只传文本（消息体 ≤8000 字符），但 SSE 请求会带长 system 提示，留 1mb 余量。
   // Four 5MB images become roughly 27MB once encoded as data URIs.
   app.use('/api/admin/product-suite-presets', authMiddleware, express.json({ limit: '32mb', strict: true }));
@@ -276,23 +276,6 @@ export function createApp(): express.Express {
     const resolvedFrontendDirectory = path.resolve(frontendDirectory);
     const indexFile = path.join(resolvedFrontendDirectory, 'index.html');
     if (existsSync(indexFile)) {
-      const canvasRuntimeDirectory = path.join(resolvedFrontendDirectory, 'canvas-runtime-v016');
-      const canvasRuntimeIndex = path.join(canvasRuntimeDirectory, 'index.html');
-      if (existsSync(canvasRuntimeIndex)) {
-        app.use('/canvas-runtime-v016', express.static(canvasRuntimeDirectory, {
-          index: 'index.html',
-          maxAge: environment.isProduction ? '1d' : 0,
-          setHeaders: (res, filePath) => {
-            if (filePath.endsWith('.html') || filePath.endsWith('platform-model-bootstrap.js')) {
-              res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-            }
-          },
-        }));
-        app.get('/canvas-runtime-v016/*', (_req, res) => {
-          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-          res.sendFile(canvasRuntimeIndex);
-        });
-      }
       app.use(express.static(resolvedFrontendDirectory, {
         index: 'index.html',
         maxAge: environment.isProduction ? '1d' : 0,

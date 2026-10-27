@@ -219,10 +219,10 @@ curl http://127.0.0.1:3001/api/chat-attachments \
 
 常见错误返回 `{"error":"描述"}`；参数校验可能附加 `details: [{"field":"字段","message":"原因"}]`。常见状态：400 参数/能力不支持，401 会话无效，403 权限不足，404 资源不可见或入口不存在，409 幂等/运行冲突，413 请求或附件过大，429 限流，503 队列、Worker 或上游暂不可用。SSE 建立后通过 `error` 事件传递错误，不能仅检查初始 HTTP 状态。
 
-- `/api/image-chat/*`：返回 404，连续改图已移除。
+- `/api/image-chat/*`：入口已删除，不再挂载。
 - `/api/prompt/multi-scene`：返回 404，多场景提示词入口已移除。
 - `/api/config/admin/routing/*`：返回 404，模型路由管理已移除；新图片任务拒绝 `provider: logical`。
-- `productProjects.ts`、`creationSchemes.ts` 虽在源码包中，但未挂载到当前应用，不应按旧文档直接调用。
+- `/api/projects`、`/api/schemes` 不再提供；历史项目和方案只保留删除账号时的数据移交。
 - 浏览器直连图片执行不是新任务入口；新图片请求统一由服务端队列执行。
 
 更多运行语义见 [系统架构](ARCHITECTURE.md) 和 [Agent 运行框架](AGENT_RUNTIME.md)。

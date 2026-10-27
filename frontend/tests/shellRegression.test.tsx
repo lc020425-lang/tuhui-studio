@@ -15,6 +15,7 @@ beforeEach(() => {
   api.getPublicSiteConfig.mockResolvedValue({});
   useUserStore.setState({ permissions: { canUseWorkspace: true, canUseProductTools: true, canUseProductSuite: true, canUseGallery: true, canUseSharedPresets: true } });
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ version: '1.1.0' }) })));
 });
 afterEach(() => { cleanup(); useUserStore.setState({ token: null, permissions: null, quota: null }); useAdminStore.setState({ token: null }); vi.unstubAllGlobals(); });
 
@@ -31,19 +32,20 @@ describe('shared shell regression', () => {
   it('shows a configured team name independently of the site brand', async () => {
     api.getPublicSiteConfig.mockResolvedValue({ app_edition: 'team', team_name: '产品设计组', site_name: '图绘工作室' });
     render(<MemoryRouter><AppLayout /></MemoryRouter>);
-    expect(await screen.findByText('团队版')).toBeInTheDocument();
-    expect(screen.getByText('产品设计组')).toBeInTheDocument();
+    expect(await screen.findByText('团队版')).toHaveAttribute('title', '产品设计组');
+    expect(screen.queryByText('产品设计组')).not.toBeInTheDocument();
     expect(screen.getAllByText('图绘工作室').length).toBeGreaterThan(0);
+    expect(await screen.findByRole('link', { name: 'v1.1.0' })).toHaveAttribute('href', 'https://github.com/lc020425-lang/ai-drawing-platform/releases');
   });
 
   it('retries public configuration failures without claiming a personal workspace', async () => {
     api.getPublicSiteConfig.mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce({ app_edition: 'personal' });
     render(<MemoryRouter><AppLayout /></MemoryRouter>);
-    expect(await screen.findByText('模式未确认')).toBeInTheDocument();
+    expect(await screen.findByText('未确认')).toBeInTheDocument();
     expect(screen.queryByText('个人版')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '重试运行模式' }));
     expect(await screen.findByText('个人版')).toBeInTheDocument();
-    expect(screen.queryByText('运行模式暂时无法读取')).not.toBeInTheDocument();
+    expect(screen.queryByText('未确认')).not.toBeInTheDocument();
   });
   it('offers whiteboard and night mode without any palette controls', () => {
     useThemeStore.setState({ theme: 'mono', mode: 'light' });

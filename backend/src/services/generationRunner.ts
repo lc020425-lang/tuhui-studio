@@ -564,6 +564,10 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
       }));
     }
     assertOwned();
+    const studyReferenceUrl = request.sourceImage
+      ? await storage.saveStudyReference(record.id, request.sourceImage)
+      : null;
+    assertOwned();
     const progress = await clock.finish();
 
     await withDatabaseRetry('Persist completed generation', () => (
@@ -579,8 +583,18 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
             ...(guidedEdit ? { width: guidedEdit.width, height: guidedEdit.height } : {}),
             diagnostics: JSON.stringify({ ...(result.diagnostics || {}), ...progress }),
             completedAt: new Date(),
-            // The payload's source image is only needed while the task can still run.
-            jobPayload: '{}',
+            // Drop the original payload, but keep a small learning record. The source image itself is no longer replayable.
+            jobPayload: JSON.stringify({
+              study: {
+                prompt: request.prompt,
+                negPrompt: request.negPrompt || '',
+                provider: resolved.providerName,
+                model: resolved.model,
+                mode: request.sourceImage ? 'img2img' : 'txt2img',
+                referenceUrl: studyReferenceUrl || '',
+                referenceRetained: Boolean(studyReferenceUrl),
+              },
+            }),
             ...(request.chatTurnId || request.agentTurnId ? { lifecycle: 'kept', keptAt: new Date() } : {}),
           },
         });

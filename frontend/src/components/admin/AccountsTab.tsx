@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { ChevronLeft, ChevronRight, Image, Key, Pencil, Plus, RefreshCw, Save, Search, Server, Trash2, TrendingUp, Users, XCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { AccountUsagePage, ManagedUserDeletionOptions, ModelUsageResponse, UserPermissions, createManagedUser, deleteManagedUser, getAccountUsage, getManagedUserDeletionOptions, getModelUsageRankings, resetManagedUserPassword, updateManagedUser, updateManagedUserNote, updateManagedUserPermissions } from '../../api';
+import { AccountUsagePage, AdminUserGroup, ManagedUserDeletionOptions, ModelUsageResponse, UserPermissions, createAdminUserGroup, createManagedUser, deleteAdminUserGroup, deleteManagedUser, getAccountUsage, getAdminUserGroups, getManagedUserDeletionOptions, getModelUsageRankings, resetManagedUserPassword, updateManagedUser, updateManagedUserNote, updateManagedUserPermissions } from '../../api';
 import { OverlayPortal } from '../common/OverlayPortal';
 import { providerName } from './providerName';
 import { adminError, RequestFeedback, useAdminRequest } from './adminRequests';
@@ -47,6 +47,12 @@ export function AccountsTab({ active }: { active: boolean }) {
   const [appliedDateRange, setAppliedDateRange] = useState(dateRange);
   const [accountUsage, setAccountUsage] = useState<AccountUsagePage>({ items: [], total: 0, page: 1, totalPages: 1 });
   const [accountSearch, setAccountSearch] = useState('');
+  const [groups, setGroups] = useState<AdminUserGroup[]>([]);
+  const [accountView, setAccountView] = useState<'today' | 'manage'>('today');
+  const [groupFilter, setGroupFilter] = useState('');
+  const [newGroupName, setNewGroupName] = useState('');
+  const [groupDeletion, setGroupDeletion] = useState<AdminUserGroup | null>(null);
+  const [groupDeletionPending, setGroupDeletionPending] = useState(false);
   const [modelUsage, setModelUsage] = useState<ModelUsageResponse | null>(null);
   const [selectedModelKey, setSelectedModelKey] = useState('');
   const [accountEdits, setAccountEdits] = useState<Record<string, AccountEdit>>({});
@@ -105,7 +111,7 @@ export function AccountsTab({ active }: { active: boolean }) {
     () => getModelUsageRankings({ model: modelKey || undefined, limit: 100, ...range }), setModelUsage,
   );
   useEffect(() => {
-    if (active) { void loadAccountUsage(); void loadModelUsage(); }
+    if (active) { void loadAccountUsage(); void loadModelUsage(); void getAdminUserGroups().then(setGroups).catch(() => setGroups([])); }
   }, [active]);
   const applyDateRange = () => {
     if (!dateRange.start || !dateRange.end || dateRange.start > dateRange.end) return;
@@ -124,6 +130,53 @@ export function AccountsTab({ active }: { active: boolean }) {
     }));
   };
   const validQuota = (value: string) => /^\d+$/.test(value.trim()) && Number.isInteger(Number(value)) && Number(value) >= 0 && Number(value) <= 100_000;
+  const createGroup = async () => {
+    const name = newGroupName.trim();
+    if (!name) return;
+    await mutation.run(() => createAdminUserGroup(name), group => {
+      setGroups(current => [...current, group].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN')));
+      setNewGroupName('');
+      toast.success('分组已创建');
+    });
+  };
+  const requestRemoveGroup = async (group: AdminUserGroup) => {
+    if (groupDeletionPending) return;
+    setGroupDeletionPending(true);
+    try {
+      await deleteAdminUserGroup(group.id);
+      setGroups(current => current.filter(item => item.id !== group.id));
+      if (groupFilter === group.id) setGroupFilter('');
+      setGroupDeletion(null);
+      refreshAccounts();
+      toast.success('分组已删除');
+    } catch (error) {
+      const status = (error as { response?: { status?: number } }).response?.status;
+      if (status === 409) setGroupDeletion(group);
+      else toast.error(adminError(error));
+    } finally {
+      setGroupDeletionPending(false);
+    }
+  };
+  const confirmRemoveGroup = async (mode: 'release' | 'delete-users') => {
+    const group = groupDeletion;
+    if (!group || groupDeletionPending) return;
+    setGroupDeletionPending(true);
+    try {
+      await deleteAdminUserGroup(group.id, mode);
+      setGroups(current => current.filter(item => item.id !== group.id));
+      if (groupFilter === group.id) setGroupFilter('');
+      setGroupDeletion(null);
+      refreshAccounts();
+      toast.success(mode === 'delete-users' ? '分组及组内用户已删除' : '分组已删除，用户已保留');
+    } catch (error) {
+      toast.error(adminError(error));
+    } finally {
+      setGroupDeletionPending(false);
+    }
+  };
+  const assignGroup = async (id: string, groupId: string) => {
+    await mutation.run(() => updateManagedUser(id, { groupId: groupId || null }), () => refreshAccounts());
+  };
   const createUser = async () => {
     if (personal) { toast.error('个人版不开放新增成员，请在部署时切换为团队版'); return; }
     if (!validQuota(newUserQuota)) { toast.error('每日额度必须是 0 到 100000 之间的整数'); return; }
@@ -290,17 +343,22 @@ export function AccountsTab({ active }: { active: boolean }) {
 
   return <motion.div initial={false} className="space-y-5">
     <div className="admin-page-heading">
-      <div><h2>账户消耗</h2><p>{personal ? '查看个人用量与历史账户记录，今日额度按自然日计算。' : '查看团队用量与模型排行，今日额度按自然日计算。'}</p></div>
+      <div><h2>账户管理</h2><p>分别查看今日消耗，以及用户资料、分组和权限。</p></div>
       <form className="flex w-full max-w-sm items-center gap-2 sm:w-auto" onSubmit={event => { event.preventDefault(); void loadAccountUsage(); }}>
         <label className="relative min-w-0 flex-1"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2" /><input value={accountSearch} onChange={event => setAccountSearch(event.target.value)} className="input-field h-10 pl-9 text-sm" maxLength={64} placeholder="搜索用户名" aria-label="搜索用户名" /></label>
         <button type="submit" className="btn-primary h-10 px-4 text-sm">查询</button>
       </form>
+    </div>
+    <div className="inline-flex gap-1 rounded-lg border border-surface-border bg-[var(--bg-subtle)] p-1" role="tablist" aria-label="账户管理分页">
+      <button type="button" role="tab" aria-selected={accountView === 'today'} className={'rounded-md border px-4 py-2 text-sm' + (accountView === 'today' ? ' border-[var(--accent-text)] bg-white font-semibold' : ' border-transparent')} onClick={() => { const today = recentDateRange(1); setAccountView('today'); setDateRange(today); setAppliedDateRange(today); void loadAccountUsage(1, accountSearch, today); void loadModelUsage(selectedModelKey, today); }}>今日消耗</button>
+      <button type="button" role="tab" aria-selected={accountView === 'manage'} className={'rounded-md border px-4 py-2 text-sm' + (accountView === 'manage' ? ' border-[var(--accent-text)] bg-white font-semibold' : ' border-transparent')} onClick={() => setAccountView('manage')}>用户数据与权限</button>
     </div>
     <div className="application-edition-note">
       {!profile ? <><strong>运行模式尚未确认。</strong> 暂时保留现有账户管理视图，具体操作以服务器权限校验为准。</>
         : personal ? <><strong>当前为个人版。</strong> 仅站点拥有者可以使用；历史账户和作品继续保留，可查看记录、调整额度或清理账户。新增成员和启用其他账户需要先切换为团队版。</>
         : <><strong>一个实例对应一个团队。</strong> 管理员配置模型并管理成员、功能权限与个人额度；共享素材和创作规则面向本实例。</>}
     </div>
+    {accountView === 'today' && <>
     <div className="operations-filter" style={{ marginBottom: 4 }}>
       <div className="operations-filter-unified">
         <div className="operations-filter-presets">
@@ -347,12 +405,14 @@ export function AccountsTab({ active }: { active: boolean }) {
         </div>
       </div>
     </div>
-    <RequestFeedback request={accountsRequest} label="账户消耗" onRetry={retryAccounts} />
+    </>}
+    <RequestFeedback request={accountsRequest} label="账户管理" onRetry={retryAccounts} />
     {!transferDialog && !deleteConfirmation && <RequestFeedback request={mutation} label="账户操作" onRetry={mutationRetry} />}
     {Object.values(pendingCleanup).map(item => <div role="alert" key={item.id} className="card flex flex-wrap items-center gap-3 border border-amber-500/40 p-4 text-sm text-amber-500">
       <span>{item.username}：账号已删除，遗留资源清理待完成。{item.message}</span>
       {item.retryable ? <button type="button" disabled={mutation.loading} onClick={() => void deleteUser(item, true)} className="btn-ghost px-3 py-2" aria-label={`重试清理 ${item.username}`}>重试清理</button> : <span>请联系运维完成清理</span>}
     </div>)}
+    {accountView === 'today' && <>
     <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
       <StatCard label="账户总数" value={accountUsage.total} icon={Users} color="bg-blue-600" />
       <StatCard label="本页今日额度占用" value={accountUsage.items.reduce((sum, item) => sum + item.usage.today, 0)} icon={TrendingUp} color="bg-violet-600" />
@@ -382,6 +442,20 @@ export function AccountsTab({ active }: { active: boolean }) {
         {!modelUsage.rankings.length && <tbody><tr><td colSpan={4} className="text-center">暂无模型使用记录</td></tr></tbody>}
       </table></div>}
     </section>
+    <div className="card overflow-hidden"><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr>{['账户', '今日额度', '区间消耗', '区间成功', '区间失败', '区间模型使用'].map(text => <th key={text} className="px-4 py-3 text-left">{text}</th>)}</tr></thead><tbody>
+      {accountUsage.items.map(item => <tr key={item.id}><td className="px-4 py-3">{item.username}</td><td className="px-4 py-3">{item.usage.today}</td><td className="px-4 py-3">{item.usage.total}</td><td className="px-4 py-3 text-emerald-600">{item.usage.completed}</td><td className="px-4 py-3 text-red-500">{item.usage.failed}</td><td className="px-4 py-3 text-xs" title={item.usage.models?.map(model => (model.providerLabel || model.provider) + '/' + model.model + '×' + model.count).join('、')}>{item.usage.models?.length ? <>{item.usage.models.slice(0, 3).map((model, index) => <span key={index} className="mr-2 inline-block">{model.providerLabel || model.provider}/{model.model}×{model.count}</span>)}{item.usage.models.length > 3 && <span>+{item.usage.models.length - 3}</span>}</> : '—'}</td></tr>)}
+    </tbody></table></div></div>
+    </>}
+    {accountView === 'manage' && <>
+    <section className="card flex flex-wrap items-center gap-2 p-3" aria-label="用户分组">
+      <strong className="text-sm">用户分组</strong>
+      <button type="button" className={'admin-segment' + (!groupFilter ? ' active' : '')} onClick={() => setGroupFilter('')}>全部</button>
+      {groups.map(group => <span key={group.id} className="inline-flex items-center gap-1"><button type="button" className={'admin-segment' + (groupFilter === group.id ? ' active' : '')} onClick={() => setGroupFilter(group.id)}>{group.name}</button><button type="button" className="btn-ghost p-1 text-red-500" aria-label={`删除分组 ${group.name}`} disabled={groupDeletionPending} onClick={() => void requestRemoveGroup(group)}><Trash2 size={13} /></button></span>)}
+      <form className="ml-auto flex gap-2" onSubmit={event => { event.preventDefault(); void createGroup(); }}>
+        <input className="input-field h-9 text-sm" value={newGroupName} maxLength={40} placeholder="新分组名称" aria-label="新分组名称" onChange={event => setNewGroupName(event.target.value)} />
+        <button className="btn-primary h-9 px-3 text-sm" type="submit">创建分组</button>
+      </form>
+    </section>
     <p className="admin-execution-note"><Server size={16} aria-hidden="true" />全部账号统一使用管理员配置的模型通道，由服务器生成并保存结果，无需个人生图 Key。</p>
     <form onSubmit={event => { event.preventDefault(); void createUser(); }} className="card grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_130px_auto] sm:items-end" aria-label="新增成员">
       <label><span className="mb-1.5 block text-xs">新增用户名</span><input disabled={personal} value={newUserUsername} onChange={event => setNewUserUsername(event.target.value)} className="input-field h-10 text-sm" minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9_.-]*" autoComplete="off" required /></label>
@@ -389,9 +463,9 @@ export function AccountsTab({ active }: { active: boolean }) {
       <label><span className="mb-1.5 block text-xs">每日额度</span><input disabled={personal} type="number" value={newUserQuota} onChange={event => setNewUserQuota(event.target.value)} className="input-field h-10 text-sm" min={0} max={100000} required /></label>
       <button type="submit" disabled={mutation.loading || personal} className="btn-primary flex h-10 items-center justify-center gap-1.5 px-4 text-sm"><Plus size={14} />新增用户</button>
     </form>
-      <div className="card overflow-hidden"><div className="overflow-x-auto"><table className="w-full min-w-[1440px] text-sm"><thead><tr className="border-b border-surface-border">{['账户', '状态', '每日额度', '功能权限', '今日额度', '区间消耗', '区间成功', '区间失败', '区间进行中', '区间模型使用', '区间最后使用', '操作'].map(text => <th key={text} className="px-4 py-3 text-left">{text}</th>)}</tr></thead><tbody>
-      {accountUsage.items.map(item => <tr key={item.id} className="border-b border-surface-border/30">
-        <td className="px-4 py-3"><div className="flex items-center gap-2"><span>{item.username}</span><button type="button" disabled={mutation.loading} onClick={() => { setPasswordUser(item); setResetPassword(''); setResetPasswordConfirm(''); }} className="btn-ghost p-1.5" aria-label={`重置 ${item.username} 的密码`}><Key size={14} /></button></div><p className="text-[11px]">注册于 {new Date(item.createdAt).toLocaleDateString()}</p><p className="mt-2 max-w-56 whitespace-pre-wrap break-words text-xs text-[var(--theme-text-muted)]">{item.adminNote || '未添加管理员备注'}</p><button type="button" className="btn-ghost mt-1 inline-flex items-center gap-1 px-0 py-1 text-xs" disabled={mutation.loading} aria-label={`编辑 ${item.username} 的管理员备注`} onClick={() => { mutation.invalidate(); setMutationRetry(undefined); setNoteUser(item); setNoteDraft(item.adminNote || ''); }}><Pencil size={12} />{item.adminNote ? '编辑备注' : '添加备注'}<span className="opacity-60">· 仅管理员可见</span></button></td>
+      <div className="card overflow-hidden"><div className="overflow-x-auto"><table className="w-full min-w-[980px] text-sm"><thead><tr className="border-b border-surface-border">{['账户', '状态', '每日额度', '功能权限', '操作'].map(text => <th key={text} className="px-4 py-3 text-left">{text}</th>)}</tr></thead><tbody>
+      {accountUsage.items.filter(item => !groupFilter || item.group?.id === groupFilter).map(item => <tr key={item.id} className="border-b border-surface-border/30">
+        <td className="px-4 py-3"><div className="flex items-center gap-2"><span>{item.username}</span><select className="input-field h-8 w-28 text-xs" aria-label={`${item.username} 的用户分组`} value={item.group?.id || ''} onChange={event => void assignGroup(item.id, event.target.value)}><option value="">未分组</option>{groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select><button type="button" disabled={mutation.loading} onClick={() => { setPasswordUser(item); setResetPassword(''); setResetPasswordConfirm(''); }} className="btn-ghost p-1.5" aria-label={`重置 ${item.username} 的密码`}><Key size={14} /></button></div><p className="text-[11px]">注册于 {new Date(item.createdAt).toLocaleDateString()}</p><p className="mt-2 max-w-56 whitespace-pre-wrap break-words text-xs text-[var(--theme-text-muted)]">{item.adminNote || '未添加管理员备注'}</p><button type="button" className="btn-ghost mt-1 inline-flex items-center gap-1 px-0 py-1 text-xs" disabled={mutation.loading} aria-label={`编辑 ${item.username} 的管理员备注`} onClick={() => { mutation.invalidate(); setMutationRetry(undefined); setNoteUser(item); setNoteDraft(item.adminNote || ''); }}><Pencil size={12} />{item.adminNote ? '编辑备注' : '添加备注'}<span className="opacity-60">· 仅管理员可见</span></button></td>
         <td className="px-4 py-3"><label className="inline-flex items-center gap-2 text-xs"><input type="checkbox" disabled={mutation.loading || (personal && (!adminUsername || item.username === adminUsername || !item.isActive))} checked={accountEdits[item.id]?.isActive ?? item.isActive} onChange={event => updateAccountEdit(item, { isActive: event.target.checked })} aria-label={`${item.username} 账户启用状态`} />{personal && item.username !== adminUsername ? '个人版不可登录' : (accountEdits[item.id]?.isActive ?? item.isActive) ? '正常' : '停用'}</label></td>
         <td className="px-4 py-3"><input type="number" min={0} max={100000} disabled={mutation.loading} value={accountEdits[item.id]?.dailyGenerationQuota ?? String(item.dailyGenerationQuota)} onChange={event => updateAccountEdit(item, { dailyGenerationQuota: event.target.value })} className="input-field h-8 w-24 px-2 py-1 text-sm" aria-label={`${item.username} 每日额度`} /></td>
         <td className="px-4 py-3">
@@ -413,15 +487,14 @@ export function AccountsTab({ active }: { active: boolean }) {
             <button type="button" className="btn-ghost mt-2 px-2 py-1 text-xs" onClick={() => void saveUserPermissions(item.id)} disabled={mutation.loading}>保存权限</button>
           )}
         </td>
-        {[item.usage.today, item.usage.total, item.usage.completed, item.usage.failed, item.usage.pending].map((value, index) => <td key={index} className={`px-4 py-3 ${['', '', 'text-emerald-600', 'text-red-500', 'text-amber-600'][index]}`}>{value}</td>)}
-        <td className="px-4 py-3 text-xs" title={item.usage.models?.map(model => (model.providerLabel || model.provider) + '/' + model.model + '×' + model.count).join('、')}>{item.usage.models?.length ? <>{item.usage.models.slice(0, 3).map((model, index) => <span key={index} className="mr-2 inline-block">{model.providerLabel || model.provider}/{model.model}×{model.count}</span>)}{item.usage.models.length > 3 && <span>+{item.usage.models.length - 3}</span>}</> : '—'}</td>
-        <td className="whitespace-nowrap px-4 py-3 text-xs">{item.usage.lastGeneratedAt ? new Date(item.usage.lastGeneratedAt).toLocaleString() : '尚未使用'}</td>
         <td className="px-4 py-3"><div className="flex items-center gap-1.5"><button type="button" disabled={mutation.loading} onClick={() => void saveUser(item.id)} className="btn-ghost p-1.5" aria-label={`保存 ${item.username} 的配置`}><Save size={15} /></button><button type="button" disabled={mutation.loading || (personal && item.username === adminUsername)} onClick={() => requestDeleteUser(item)} className="p-1.5 text-red-400" aria-label={`删除用户 ${item.username}`} title={personal && item.username === adminUsername ? '个人版不能删除拥有者账号' : undefined}><Trash2 size={15} /></button></div></td>
       </tr>)}
-      {!accountUsage.items.length && <tr><td colSpan={12} className="px-4 py-14 text-center">{accountsRequest.loading ? '账户加载中...' : '暂无匹配账户'}</td></tr>}
+      {!accountUsage.items.length && <tr><td colSpan={5} className="px-4 py-14 text-center">{accountsRequest.loading ? '账户加载中...' : '暂无匹配账户'}</td></tr>}
     </tbody></table></div>
       <div className="flex items-center justify-between border-t border-surface-border px-4 py-3 text-xs"><span>共 {accountUsage.total} 个账户，第 {accountUsage.page} / {accountUsage.totalPages} 页</span><div className="flex items-center gap-2"><button type="button" onClick={() => void loadAccountUsage(accountUsage.page - 1)} disabled={accountsRequest.loading || accountUsage.page <= 1} className="btn-ghost p-1.5" aria-label="上一页"><ChevronLeft size={16} /></button><button type="button" onClick={() => void loadAccountUsage(accountUsage.page + 1)} disabled={accountsRequest.loading || accountUsage.page >= accountUsage.totalPages} className="btn-ghost p-1.5" aria-label="下一页"><ChevronRight size={16} /></button></div></div>
     </div>
+    </>}
+    {groupDeletion && <OverlayPortal><div className="admin-modal-backdrop fixed inset-0 z-[90] flex items-center justify-center p-4" role="presentation"><div role="alertdialog" aria-modal="true" aria-labelledby="delete-group-title" className="admin-modal w-full max-w-lg space-y-4 rounded-lg border p-5 shadow-2xl"><h3 id="delete-group-title" className="text-lg font-semibold">删除分组 {groupDeletion.name}</h3><p className="text-sm">该分组内仍有用户。取消不会做任何修改；解放分组只移除分组关系；删除分组会同时删除组内用户。</p><footer className="flex flex-wrap justify-end gap-2"><button type="button" className="btn-ghost px-4 py-2" disabled={groupDeletionPending} onClick={() => setGroupDeletion(null)}>取消</button><button type="button" className="btn-secondary px-4 py-2" disabled={groupDeletionPending} onClick={() => void confirmRemoveGroup('release')}>解放分组</button><button type="button" className="btn-danger px-4 py-2" disabled={groupDeletionPending} onClick={() => void confirmRemoveGroup('delete-users')}>删除分组</button></footer></div></div></OverlayPortal>}
     {active && deleteConfirmation && <OverlayPortal><div className="admin-modal-backdrop fixed inset-0 z-[90] flex items-center justify-center p-4" onMouseDown={event => { if (event.target === event.currentTarget) closeDeleteConfirmation(); }}>
       <div ref={deleteDialogRef} tabIndex={-1} role="alertdialog" aria-modal="true" aria-labelledby="delete-user-title" aria-describedby="delete-user-consequences" className="admin-modal w-full max-w-lg space-y-4 rounded-lg border p-5 shadow-2xl">
         <header className="flex items-center justify-between"><h3 id="delete-user-title" className="text-lg font-semibold">删除用户 {deleteConfirmation.username}</h3><button type="button" disabled={mutation.loading} onClick={closeDeleteConfirmation} aria-label="关闭删除确认"><XCircle size={17} /></button></header>

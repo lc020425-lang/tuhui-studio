@@ -26,7 +26,7 @@ export interface GenerateOptions {
    * Gemini-native providers only (built-in `gemini`, custom `gemini` protocol): the complete
    * multi-turn `contents`, ending with the current user turn. When set, the provider sends them
    * as-is instead of building a single-turn prompt from prompt/style/sourceImage.
-   * Built by services/imageChatHistory for 连续改图; see docs/IMAGE_CHAT.md.
+   * Built by services/imageChatHistory for historical continuous image-chat payloads.
    */
   geminiContents?: GeminiContent[];
   /** Gemini-native providers only: output resolution of Gemini 3 image models. */

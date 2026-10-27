@@ -5,7 +5,7 @@
 > 版本：v1 · 2026-10-25
 > 范围：在现有「图绘 TUHUI」平台上**增量**接入 Agent 模块（侧栏新入口）。
 > 前置条件：`AgentChatSession` / `AgentChatMessage` / `AgentChatImage` 三张表已迁移完成，**本设计不修改 Prisma schema**。
-> 已核实代码基线：`backend/src`（app.ts / routes/imageChat.ts / services/imageChat.ts / services/generation.ts / services/generationRunner.ts / services/languageClient.ts / services/languageModelConfig.ts / services/languageFailover.ts / services/imageAccess.ts / services/imageModelCatalog.ts / services/imageLifecycle.ts / middleware/*）、`frontend/src`（api/index.ts / store/index.ts / App.tsx / components/layout/AppLayout.tsx / pages/ImageChatPage.tsx）。
+> 已核实代码基线：`backend/src`（app.ts / services/generation.ts / services/generationRunner.ts / services/languageClient.ts / services/languageModelConfig.ts / services/languageFailover.ts / services/imageAccess.ts / services/imageModelCatalog.ts / services/imageLifecycle.ts / middleware/*）、`frontend/src`（api/index.ts / store/index.ts / App.tsx / components/layout/AppLayout.tsx）。
 
 ---
 
@@ -130,7 +130,7 @@
 | `backend/src/services/agentChatRun.ts` | 新增 | 编排核心 `runAgentTurn()`：加载历史→调语言模型→解析计划→建消息行→提交 `generateImage()`→轮询→事件发射→保活→终态写库。**唯一允许调用 `generateImage()` 的地方** |
 | `backend/src/routes/agentChat.ts` | 新增 | 8 个 REST/SSE 端点 + express-validator 校验 + `handleValidationErrors` |
 | `backend/src/middleware/rateLimits.ts` | 修改 | 追加 `agentChatRateLimit`（IP 维度，60 次/小时，站点配置 `agent_chat_rate_limit` 可覆盖） |
-| `backend/src/app.ts` | 修改 | 在 `app.use('/api', 404)` **之前**（紧跟第 237 行 `/api/image-chat`）注册 `app.use('/api/agent', agentChatRouter)` |
+| `backend/src/app.ts` | 修改 | 在 `app.use('/api', 404)` **之前**注册 `app.use('/api/agent', agentChatRouter)` |
 | `backend/tests/agentChat.test.ts` | 新增 | 纯函数单测：`parseAgentPlan` 各分支、`buildAgentMessages` 裁剪、`agentImageView` 状态派生 |
 | `backend/tests/agentChatSubmission.test.ts` | 新增 | mock `generateImage` / `requestLanguageChatWithFailover` 的行为测试：正常出图、0 张图、额度 429 截断、解析失败降级、取消 |
 
@@ -893,7 +893,7 @@ sequenceDiagram
   5. 提交循环里**必须**区分错误类型：`HttpError.statusCode === 429` → 剩余全标 failed 并 `break`；`503` → 同 429；其他 → 该张标 failed 后 `continue`。`HttpError` 从 `../utils/httpError` 引入，用 `instanceof` 判断。
   6. 轮询：一次 `findMany({where:{id:{in:ids}}})` 批量查；只在状态**变化**时写库 + emit；退出条件=全部 `completed|failed` 或 8min 超时（超时把剩余标 `failed`，`error='生成超时'`）。
   7. `POST /messages` 的 handler **不要**用 `asyncHandler` 包裹整个流程（避免 headers 已发后 `next(err)`）；改为 `try/catch` 内部处理并 `emit('error')`。顶部校验与 `prepareTurn` 可以抛（此时 headers 未发，走 `errorHandler` 返回 JSON，前端在 `streamAgentMessage` 里按非 2xx 处理）。
-  8. `app.ts` 在第 237 行 `app.use('/api/image-chat', imageChatRouter);` 之后、第 241 行 `app.use('/api', 404)` **之前**插入 `app.use('/api/agent', agentChatRouter);`，并补 `import { agentChatRouter } from './routes/agentChat';`。
+  8. `app.ts` 在现有 API 路由区、`app.use('/api', 404)` **之前**挂载 `app.use('/api/agent', agentChatRouter);`。不要按已删除的连续改图行号插入。
   9. `agentChatRateLimit`：`windowMs: 60*60*1000`，`max` 从 `getSiteConfigValue('agent_chat_rate_limit')` 读取、默认 60，`message: { error: 'Agent 对话太频繁，请稍后再试' }`。
   10. 测试：mock `generateImage` 与 `requestLanguageChatWithFailover`，覆盖 §4.1/4.2/4.3 五个分支；断言"额度 429 后不再提交剩余图片"和"取消后不写 completed"。
 - **验收**：`npx vitest run tests/agentChatSubmission.test.ts` 全绿；`curl -N` 手工验证 SSE 帧格式与心跳。
@@ -927,7 +927,7 @@ sequenceDiagram
 - **要点**：
   1. 布局对照 `ImageChatPage`：左侧会话列表（桌面 sticky 侧栏 / 移动端抽屉）、右侧消息流 + 底部 composer；`min-h-0 flex flex-col` 保证输入区固定、消息区滚动。
   2. 所有颜色只用 `var(--theme-*)` 或语义类（`bg-surface-card`、`border-surface-border`、`text-warm-taupe`、`bg-primary`）；组件类复用 `.card` / `.btn-primary` / `.btn-ghost` / `.input-field` / `.section-title`。**禁止任何 hex/rgb 字面量**，禁止再引入一套主题。
-  3. Markdown 渲染复用已装依赖 `streamdown`（参考 `infinite-canvas/components/agent/agent-chat-message.tsx`），**不新增依赖**；流式进行中传 `isAnimating`。
+  3. Markdown 渲染复用已装依赖 `streamdown`，**不新增依赖**；流式进行中传 `isAnimating`。
   4. `AgentImageGrid`：1 张=单列大图；2 张=两列；3~4 张=两列网格；占位态用 `animate-pulse` + `.card`；失败态显示 `error` + "重试"（重试=重新发一条只含该 prompt 的消息，不做后端重试接口）；点击用现有 `Dialog` 组件做大图预览。
   5. `AgentComposer`：`textarea` 支持 `Enter` 发送 / `Shift+Enter` 换行、`onPaste` 忽略文件（本模块不收参考图，P0 明确不支持）；流式中发送按钮变"停止"（`Square` 图标）。
   6. 空态引导：4 个示例 prompt 卡片（如"给这款保温杯做一张白底主图""换成秋季露营场景的图"）。

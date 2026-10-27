@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Eye, EyeOff, Plus, RefreshCw, Save, Trash2, Wifi } from 'lucide-react';
+import { ChevronRight, Eye, EyeOff, Plus, RefreshCw, Save, Trash2, Wifi } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { CustomApiProtocol, IMAGE_ASPECT_RATIOS, ImageAspectRatio, ImageModelPreset, ImageOutputQuality, ImageOutputResolution, ModelCapabilities, testCustomProviderConnection, testNewCustomProviderConnection, testProviderConnection } from '../../api';
+import { CustomApiProtocol, IMAGE_ASPECT_RATIOS, ImageAspectRatio, ImageModelPreset, ImageOutputQuality, ImageOutputResolution, testCustomProviderConnection, testNewCustomProviderConnection, testProviderConnection } from '../../api';
 import { RequestFeedback, useAdminRequest } from './adminRequests';
-import { IMAGE_PRESET_QUALITIES, IMAGE_SCALE_OPTIONS, MAX_PROVIDER_MODELS, ProviderGroup, ProviderRow, allowedImageAspectRatios, apiProtocolOptions, defaultApiProtocol, defaultCapabilities, defaultImagePreset, imagePresetsForSave, imageScaleFromSizes, imageSizesForScale, inferImageScale, modelNameMatchesGroup, modelSupportsGroup, toggleProviderModel, uniqueModels } from './providerModels';
+import { IMAGE_PRESET_QUALITIES, IMAGE_SCALE_OPTIONS, MAX_PROVIDER_MODELS, PROVIDER_GROUP_LABELS, ProviderGroup, ProviderRow, allowedImageAspectRatios, apiProtocolOptions, capabilitiesForProtocol, defaultApiProtocol, defaultImagePreset, imagePresetSummary, imagePresetsForSave, imageScaleFromSizes, imageSizesForScale, inferImageScale, modelNameMatchesGroup, modelSupportsGroup, protocolCapabilityLabels, toggleProviderModel, uniqueModels } from './providerModels';
 
 function ImagePresetFields({ provider, model, onChange }: {
   provider: ProviderRow; model: string;
@@ -63,12 +63,15 @@ function providerKeyDraft(initial: ProviderRow): ProviderRow {
   return { ...initial, apiKey: initial.apiKeyConfigured === undefined ? '' : initial.apiKey, apiKeyConfigured: initial.apiKeyConfigured ?? Boolean(initial.apiKey), apiKeyHint: initial.apiKeyHint ?? initial.apiKey };
 }
 
-export function ProviderEditor({ initial, group, onSave, onDelete, onSaved }: {
+export function ProviderEditor({ initial, group, onSave, onDelete, onSaved, onClose, onDirtyChange }: {
   initial: ProviderRow; group: ProviderGroup;
   onSave: (provider: ProviderRow) => Promise<void>;
   onDelete: (provider: ProviderRow) => Promise<void>;
   onSaved: () => void;
+  onClose?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
+  const headingId = useId();
   const [provider, setProvider] = useState(() => providerKeyDraft(initial));
   const [showKey, setShowKey] = useState(false);
   const [showProxy, setShowProxy] = useState(false);
@@ -76,6 +79,8 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved }: {
   const [knownModels, setKnownModels] = useState(() => uniqueModels(initial.models));
   const [discovered, setDiscovered] = useState<string[] | null>(null);
   const [selection, setSelection] = useState<string[]>([]);
+  const [expandedModels, setExpandedModels] = useState<Set<string>>(() => new Set());
+  const [dirtyFlag, setDirtyFlag] = useState(false);
   const dirty = useRef(false);
   const discovery = useAdminRequest('连接测试失败');
   const saving = useAdminRequest('保存供应商失败');
@@ -86,22 +91,34 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved }: {
   const selectedModels = provider.models.filter(model => !custom || group === 'language' || modelSupportsGroup(provider.capabilities?.[model], group));
   const selectable = knownModels.filter(model => !selectedModels.includes(model));
   const busy = saving.loading || removal.loading;
+  const protocolLabel = apiProtocolOptions(group).find(option => option.value === protocol)?.label || protocol;
+  const displayName = provider.displayName || provider.provider || '自定义供应商';
   const resetDiscovery = () => { discovery.invalidate(); setDiscovered(null); setSelection([]); };
   useEffect(() => {
     if (dirty.current) return;
     setProvider(providerKeyDraft(initial)); setKnownModels(current => uniqueModels([...current, ...initial.models])); setManualModel(''); resetDiscovery();
   }, [initial, group]);
-  const updateDraft = (patch: Partial<ProviderRow>) => { dirty.current = true; setProvider(current => ({ ...current, ...patch })); };
+  const markDirty = () => {
+    dirty.current = true;
+    setDirtyFlag(true);
+    onDirtyChange?.(true);
+  };
+  const clearDirty = () => {
+    dirty.current = false;
+    setDirtyFlag(false);
+    onDirtyChange?.(false);
+  };
+  const updateDraft = (patch: Partial<ProviderRow>) => { markDirty(); setProvider(current => ({ ...current, ...patch })); };
   const updateConnection = (patch: Partial<ProviderRow>) => { updateDraft(patch); resetDiscovery(); };
   const updateImagePreset = (model: string, update: (preset: ImageModelPreset) => ImageModelPreset) => {
-    dirty.current = true;
+    markDirty();
     setProvider(current => ({ ...current, imagePresets: {
       ...current.imagePresets, [model]: update(current.imagePresets?.[model] ?? defaultImagePreset(current, model)),
     } }));
   };
   const toggle = (model: string) => {
     if (!provider.models.includes(model) && provider.models.length >= MAX_PROVIDER_MODELS) { toast.error(`每个提供商最多选择 ${MAX_PROVIDER_MODELS} 个模型`); return; }
-    dirty.current = true;
+    markDirty();
     setProvider(current => toggleProviderModel(current, model, group));
   };
   const addManual = () => {
@@ -112,27 +129,19 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved }: {
     setManualModel('');
   };
   const clearModels = () => {
-    if (!selectedModels.length || !window.confirm(`清空「${provider.displayName || provider.provider || '当前供应商'}」已选择的 ${selectedModels.length} 个模型？API Key 和连接配置会保留。`)) return;
-    dirty.current = true;
+    if (!selectedModels.length || !window.confirm(`清空「${displayName}」已选择的 ${selectedModels.length} 个模型？API Key 和连接配置会保留。`)) return;
+    markDirty();
     setProvider(current => {
       const next = selectedModels.reduce((result, model) => toggleProviderModel(result, model, group), current);
       return { ...next, isActive: next.models.length ? next.isActive : false };
     });
     setSelection([]); toast.success('已清空当前供应商模型，保存后生效');
   };
-  const capability = (model: string, field: keyof ModelCapabilities, value: boolean) => {
-    dirty.current = true;
-    setProvider(current => {
-      const previous = current.capabilities?.[model] || defaultCapabilities(group);
-      return { ...current, capabilities: { ...current.capabilities, [model]: {
-        ...previous,
-        ...(group === 'image' ? { maskEditing: previous.maskEditing ?? (previous.imageToImage && protocol === 'openai-images') } : {}),
-        [field]: value,
-        ...(field === 'imageToImage' && !value ? { strength: false, maskEditing: false } : {}),
-        ...(field === 'imageToVideo' && !value ? { keyframes: false } : {}),
-      } } };
-    });
-  };
+  const toggleExpanded = (model: string) => setExpandedModels(current => {
+    const next = new Set(current);
+    if (next.has(model)) next.delete(model); else next.add(model);
+    return next;
+  });
   const test = () => discovery.run(async () => {
     if (custom && !provider.baseUrl?.trim()) throw new Error('请填写 Base URL');
     if (custom && !provider.apiKey.trim() && !provider.provider) throw new Error('请填写 API Key');
@@ -153,57 +162,126 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved }: {
       if (provider.isActive && !provider.apiKey.trim() && !provider.provider) throw new Error('启用供应商前请填写 API Key');
       if (provider.isActive && !provider.models.length) throw new Error('启用供应商前请至少选择一个模型，或先将供应商设为禁用');
     }
-    const capabilities = group === 'language'
-      ? Object.fromEntries(provider.models.map(model => [model, {
-        ...defaultCapabilities('language'),
-        ...provider.capabilities?.[model],
-        text: provider.capabilities?.[model]?.text !== false,
-        multimodal: provider.capabilities?.[model]?.multimodal !== false,
-      }]))
-      : provider.capabilities;
+    // Capabilities follow the channel protocol; the editor never asks per model.
+    const capabilities = Object.fromEntries(provider.models.map(model => [model, capabilitiesForProtocol(protocol, group)]));
     const imagePresets = imagePresetsForSave(provider, group);
     // Keep a legacy API's masked value until the API is deployed with blank-field preservation.
     const apiKey = !provider.apiKey && !provider.clearApiKey && initial.apiKeyConfigured === undefined ? initial.apiKey : provider.apiKey;
     const draft = { ...provider, apiKey, ...(imagePresets === undefined ? {} : { imagePresets }) };
     await onSave(custom ? { ...draft, capabilities, apiProtocol: protocol } : draft);
-  }, () => { dirty.current = false; toast.success(group === 'language' ? '语言供应商已保存' : '已保存'); onSaved(); });
+  }, () => { clearDirty(); toast.success(group === 'language' ? '语言供应商已保存' : '已保存'); onSaved(); });
   const remove = () => {
-    if (provider.provider && !window.confirm(`确定删除 ${provider.displayName || provider.provider}？`)) return;
+    if (provider.provider && !window.confirm(`确定删除 ${displayName}？`)) return;
     void removal.run(() => onDelete(provider), () => { toast.success('已删除'); onSaved(); });
   };
-  const fields: Array<{ key: keyof ModelCapabilities; label: string; requires?: keyof ModelCapabilities }> = group === 'language'
-    ? [{ key: 'text', label: '文本' }, { key: 'multimodal', label: '看图' }]
-    : group === 'video' ? [{ key: 'textToVideo', label: '文生视频' }, { key: 'imageToVideo', label: '图生视频' }, { key: 'keyframes', label: '关键帧', requires: 'imageToVideo' }]
-      : [{ key: 'imageToImage', label: '图生图' }, { key: 'strength', label: '强度（需图生图）', requires: 'imageToImage' }, { key: 'maskEditing', label: '蒙版（需图生图 + OpenAI Images 协议）', requires: 'imageToImage' }];
+  const protocolCapabilities = protocolCapabilityLabels(protocol, group);
 
-  return <section className="card space-y-4 p-5">
-    <header className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><h3 className="truncate font-semibold text-[var(--theme-text)]">{provider.displayName || provider.provider || '自定义供应商'}</h3>{custom && provider.provider && <span className="font-mono text-[10px]">{provider.provider}</span>}</div><div className="flex items-center gap-2"><button type="button" disabled={busy} onClick={() => updateDraft({ isActive: !provider.isActive })} className={`rounded-lg border px-3 py-1 text-xs ${provider.isActive ? 'border-emerald-500/30 text-emerald-500' : 'border-red-500/30 text-red-500'}`}>{provider.isActive ? '已启用' : '已禁用'}</button><button type="button" disabled={busy} onClick={remove} className="p-1.5 text-red-400" aria-label={`删除 ${provider.displayName || provider.provider} 配置`}><Trash2 size={14} /></button></div></header>
-    <fieldset disabled={busy} className="space-y-4">
-      {custom && <div className="grid gap-3 md:grid-cols-2"><label className="block"><span className="mb-1 block text-xs">供应商名称</span><input className="input-field text-sm" value={provider.displayName || ''} onChange={event => updateDraft({ displayName: event.target.value })} maxLength={80} placeholder="例如：公司模型网关" /></label><label className="block"><span className="mb-1 block text-xs">API 协议</span><select className="input-field w-full text-sm" value={protocol} onChange={event => {
-          const apiProtocol = event.target.value as CustomApiProtocol;
-          updateConnection({ apiProtocol, ...(group === 'image' && apiProtocol !== 'openai-images' ? { capabilities: Object.fromEntries(Object.entries(provider.capabilities || {}).map(([model, caps]) => [model, { ...caps, maskEditing: false }])) } : {}) });
-        }}>{apiProtocolOptions(group).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label></div>}
-      <label className="block"><span className="mb-1 block text-xs">API Key</span><div className="relative"><input type={showKey ? 'text' : 'password'} className="input-field pr-10 font-mono text-sm" aria-label="API Key" name={`provider-api-key-${provider.provider || 'new'}`} autoComplete="new-password" data-lpignore="true" data-1p-ignore="true" value={provider.apiKey} onChange={event => updateConnection({ apiKey: event.target.value, clearApiKey: false })} placeholder={provider.apiKeyConfigured ? '已配置（' + provider.apiKeyHint + '），留空保持不变' : 'sk-...'} /><button type="button" onClick={() => setShowKey(value => !value)} className="absolute right-3 top-1/2 -translate-y-1/2" aria-label={showKey ? '隐藏 API Key' : '显示 API Key'}>{showKey ? <EyeOff size={14} /> : <Eye size={14} />}</button></div></label>
-      {provider.apiKeyConfigured && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={provider.clearApiKey === true} onChange={event => updateConnection({ clearApiKey: event.target.checked, apiKey: '' })} />清除已保存的 API Key</label>}
-      <label className="block"><span className="mb-1 block text-xs">Base URL {custom ? '(必填)' : '(可选)'}</span><input className="input-field text-sm" name={`provider-base-url-${provider.provider || 'new'}`} autoComplete="url" value={provider.baseUrl || ''} onChange={event => updateConnection({ baseUrl: event.target.value })} placeholder="https://api.example.com/v1" /></label>
-      {(gemini || custom && group !== 'language') && <div><div className="mb-1 flex items-center justify-between text-xs"><span>{gemini ? 'HTTP 代理（必填）' : '下载代理（可选，Grok 外链需要）'}</span><span>{provider.proxyConfigured && !provider.clearProxyUrl ? '已配置' : '待配置'}</span></div><div className="relative"><input type={showProxy ? 'text' : 'password'} className="input-field pr-10 font-mono text-sm" autoComplete="new-password" data-lpignore="true" data-1p-ignore="true" value={provider.proxyUrl || ''} onChange={event => updateConnection({ proxyUrl: event.target.value, clearProxyUrl: false })} placeholder={provider.proxyConfigured ? '留空保持现有代理' : 'http://user:password@host:port 或 socks5://host:port'} /><button type="button" onClick={() => setShowProxy(value => !value)} className="absolute right-3 top-1/2 -translate-y-1/2" aria-label={showProxy ? '隐藏代理' : '显示代理'}>{showProxy ? <EyeOff size={14} /> : <Eye size={14} />}</button></div>{provider.proxyConfigured && <label className="mt-2 flex items-center gap-2 text-xs"><input type="checkbox" checked={provider.clearProxyUrl === true} onChange={event => updateConnection({ clearProxyUrl: event.target.checked, proxyUrl: '' })} />清除已保存的代理</label>}</div>}
-      <div className="space-y-3 border-t border-surface-border/60 pt-3"><div className="flex flex-wrap items-center justify-between gap-2 text-xs"><span>本组 {selectedModels.length} 个 · 总计 {provider.models.length}/{MAX_PROVIDER_MODELS}{discovered && ` · 本次发现 ${discovered.length} 个`}</span><button type="button" disabled={!selectedModels.length} onClick={clearModels} className="text-red-400">一键清空模型</button></div>
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs"><span>连接测试后可勾选多个模型批量导入</span><div className="flex gap-3"><button type="button" disabled={!selectable.length} onClick={() => setSelection(selectable.slice(0, Math.max(0, MAX_PROVIDER_MODELS - provider.models.length)))}>全选可导入</button><button type="button" onClick={() => setSelection([])}>取消全选</button></div></div>
-        <div className="model-import-list max-h-56 overflow-y-auto rounded-md border border-surface-border/60 p-2">{selectable.map(model => <label key={model} className="flex items-center gap-2 px-2 py-2 text-xs"><input type="checkbox" checked={selection.includes(model)} onChange={event => setSelection(current => event.target.checked ? [...current, model] : current.filter(item => item !== model))} disabled={provider.models.length + selection.length >= MAX_PROVIDER_MODELS && !selection.includes(model) && !provider.models.includes(model)} /><span className="min-w-0 flex-1 break-all font-mono">{model}</span>{discovered && !discovered.includes(model) && <span>已配置</span>}</label>)}{!selectable.length && <p className="px-2 py-3 text-xs">{knownModels.length ? '可导入模型已全部添加或达到上限' : '请先测试连接获取模型'}</p>}</div>
-        <button type="button" disabled={!selection.length} onClick={() => { dirty.current = true; setProvider(current => selection.reduce((result, model) => toggleProviderModel(result, model, group), current)); setSelection([]); }} className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 text-xs"><Plus size={13} />导入已勾选模型 ({selection.length})</button>
-        <div className="flex gap-2"><input className="input-field min-w-0 flex-1 py-1.5 font-mono text-xs" value={manualModel} onChange={event => setManualModel(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); addManual(); } }} placeholder="手动添加模型 ID（保留完整前缀）" maxLength={128} /><button type="button" onClick={addManual} className="btn-ghost px-3" aria-label="添加模型"><Plus size={14} /></button></div>
-        {!!selectedModels.length && <div className="space-y-2 border-t border-surface-border/60 pt-3"><span className="text-xs">已选模型{custom && fields.length > 0 ? '与能力（仅在上游真实支持图片输入时勾选）' : ''}</span>{selectedModels.map(model => {
-          const saved = provider.capabilities?.[model];
-          const caps = { ...defaultCapabilities(group), ...saved, ...(group === 'image' ? { maskEditing: saved?.maskEditing ?? (saved?.imageToImage === true && protocol === 'openai-images') } : {}) };
-          return <div key={model} className="space-y-1 rounded-md border border-surface-border/55 px-3 py-2 text-xs">
-            <div className="flex flex-wrap items-center gap-3"><span className="min-w-0 flex-1 break-all font-mono">{model}</span>{custom && fields.map(field => <label key={field.key} className="flex min-h-11 items-center gap-1.5"><input type="checkbox" checked={caps[field.key] === true} disabled={!!field.requires && !caps[field.requires] || field.key === 'maskEditing' && protocol !== 'openai-images'} onChange={event => capability(model, field.key, event.target.checked)} />{field.label}</label>)}<button type="button" onClick={() => toggle(model)} className="flex min-h-11 min-w-11 items-center justify-center text-red-400" aria-label={`移除模型 ${model}`}><Trash2 size={13} /></button></div>
-            {custom && group === 'image' && (caps.imageToImage || caps.maskEditing) && <p className="text-amber-500">仅在确认上游支持 /v1/images/edits 时开启；开启后工作台参考图、蒙版改图会使用该模型</p>}
-            {group === 'image' && <ImagePresetFields provider={provider} model={model} onChange={update => updateImagePreset(model, update)} />}
-          </div>;
-        })}</div>}
+  return <section className="admin-provider-editor" aria-labelledby={headingId}>
+    <header className="admin-provider-editor-head">
+      <div className="admin-provider-editor-identity">
+        <h3 id={headingId} className="admin-provider-editor-title">{displayName}</h3>
+        <p className="admin-provider-editor-meta">
+          <span>{custom ? '自定义通道' : '内置通道'}</span>
+          <span aria-hidden="true">·</span>
+          <span>{PROVIDER_GROUP_LABELS[group]}能力</span>
+          <span aria-hidden="true">·</span>
+          <span>{custom ? protocolLabel : '内置接口'}</span>
+        </p>
       </div>
-    </fieldset>
-    <RequestFeedback request={discovery} label="连接测试" onRetry={() => void test()} /><RequestFeedback request={saving} label="供应商保存" onRetry={() => void save()} /><RequestFeedback request={removal} label="供应商删除" onRetry={remove} />
-    <footer className="flex flex-wrap gap-2"><button type="button" disabled={discovery.loading || busy} onClick={() => void test()} className="admin-secondary-action flex items-center gap-2 rounded-md border px-4 py-2 text-sm">{discovery.loading ? <RefreshCw size={14} className="animate-spin" /> : <Wifi size={14} />}{discovery.loading ? '正在测试' : '测试连接'}</button><button type="button" disabled={busy || discovery.loading} onClick={() => void save()} className="btn-primary flex items-center gap-2 px-4 py-2 text-sm"><Save size={14} />保存配置</button></footer>
+      <div className="admin-provider-editor-status">
+        <button type="button" disabled={busy} onClick={() => updateDraft({ isActive: !provider.isActive })} className={`admin-status-toggle${provider.isActive ? ' is-on' : ''}`} aria-pressed={provider.isActive}>
+          <span aria-hidden="true" className="admin-status-dot" />{provider.isActive ? '已启用' : '已停用'}
+        </button>
+      </div>
+    </header>
+
+    <div className="admin-provider-editor-body">
+      <fieldset disabled={busy} className="admin-provider-fields">
+        {custom && <section className="admin-provider-section">
+          <div className="admin-provider-section-head">
+            <div><h4>基本信息</h4><p>列表里显示的名称，以及上游使用的调用协议。</p></div>
+          </div>
+          <div className="admin-field-grid">
+            <label className="admin-field"><span>供应商名称</span><input className="input-field text-sm" value={provider.displayName || ''} onChange={event => updateDraft({ displayName: event.target.value })} maxLength={80} placeholder="例如：公司模型网关" /></label>
+            <label className="admin-field"><span>API 协议</span><select className="input-field w-full text-sm" value={protocol} onChange={event => {
+              const apiProtocol = event.target.value as CustomApiProtocol;
+              updateConnection({ apiProtocol, ...(group === 'image' && apiProtocol !== 'openai-images' ? { capabilities: Object.fromEntries(Object.entries(provider.capabilities || {}).map(([model, caps]) => [model, { ...caps, maskEditing: false }])) } : {}) });
+            }}>{apiProtocolOptions(group).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+          </div>
+        </section>}
+
+        <section className="admin-provider-section">
+          <div className="admin-provider-section-head">
+            <div><h4>连接</h4><p>凭据只保存在服务器；列表只显示是否已配置。</p></div>
+          </div>
+          <label className="admin-field"><span>API Key</span><div className="relative"><input type={showKey ? 'text' : 'password'} className="input-field pr-10 font-mono text-sm" aria-label="API Key" name={`provider-api-key-${provider.provider || 'new'}`} autoComplete="new-password" data-lpignore="true" data-1p-ignore="true" value={provider.apiKey} onChange={event => updateConnection({ apiKey: event.target.value, clearApiKey: false })} placeholder={provider.apiKeyConfigured ? '已配置（' + provider.apiKeyHint + '），留空保持不变' : 'sk-...'} /><button type="button" onClick={() => setShowKey(value => !value)} className="admin-field-affix" aria-label={showKey ? '隐藏 API Key' : '显示 API Key'}>{showKey ? <EyeOff size={14} /> : <Eye size={14} />}</button></div></label>
+          {provider.apiKeyConfigured && <label className="admin-check"><input type="checkbox" checked={provider.clearApiKey === true} onChange={event => updateConnection({ clearApiKey: event.target.checked, apiKey: '' })} />清除已保存的 API Key</label>}
+          <label className="admin-field"><span>Base URL {custom ? '(必填)' : '(可选)'}</span><input className="input-field text-sm" name={`provider-base-url-${provider.provider || 'new'}`} autoComplete="url" value={provider.baseUrl || ''} onChange={event => updateConnection({ baseUrl: event.target.value })} placeholder="https://api.example.com/v1" /></label>
+          {(gemini || custom && group !== 'language') && <div className="admin-field"><span>{gemini ? 'HTTP 代理（必填）' : '下载代理（可选，Grok 外链需要）'}<em className="admin-field-note">{provider.proxyConfigured && !provider.clearProxyUrl ? '已配置' : '未配置'}</em></span><div className="relative"><input type={showProxy ? 'text' : 'password'} className="input-field pr-10 font-mono text-sm" autoComplete="new-password" data-lpignore="true" data-1p-ignore="true" value={provider.proxyUrl || ''} onChange={event => updateConnection({ proxyUrl: event.target.value, clearProxyUrl: false })} placeholder={provider.proxyConfigured ? '留空保持现有代理' : 'http://user:password@host:port 或 socks5://host:port'} /><button type="button" onClick={() => setShowProxy(value => !value)} className="admin-field-affix" aria-label={showProxy ? '隐藏代理' : '显示代理'}>{showProxy ? <EyeOff size={14} /> : <Eye size={14} />}</button></div>{provider.proxyConfigured && <label className="admin-check"><input type="checkbox" checked={provider.clearProxyUrl === true} onChange={event => updateConnection({ clearProxyUrl: event.target.checked, proxyUrl: '' })} />清除已保存的代理</label>}</div>}
+          <div className="admin-connection-test">
+            <button type="button" disabled={discovery.loading || busy} onClick={() => void test()} className="admin-secondary-action">{discovery.loading ? <RefreshCw size={14} className="animate-spin" /> : <Wifi size={14} />}{discovery.loading ? '正在测试' : '测试连接'}</button>
+            <span className="admin-connection-hint">{discovered ? `已发现 ${discovered.length} 个可导入模型` : '测试通过后可以批量导入上游模型'}</span>
+          </div>
+          <RequestFeedback request={discovery} label="连接测试" onRetry={() => void test()} />
+        </section>
+
+        <section className="admin-provider-section">
+          <div className="admin-provider-section-head">
+            <div><h4>模型</h4><p>本组 {selectedModels.length} 个 · 总计 {provider.models.length}/{MAX_PROVIDER_MODELS}{discovered ? ` · 本次发现 ${discovered.length} 个` : ''}</p></div>
+            <button type="button" disabled={!selectedModels.length} onClick={clearModels} className="admin-text-action is-danger">一键清空模型</button>
+          </div>
+          <div className="admin-model-add">
+            <input className="input-field min-w-0 flex-1 py-1.5 font-mono text-xs" value={manualModel} onChange={event => setManualModel(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); addManual(); } }} placeholder="手动添加模型 ID（保留完整前缀）" maxLength={128} />
+            <button type="button" onClick={addManual} className="admin-secondary-action" aria-label="添加模型"><Plus size={14} /></button>
+          </div>
+          {!!selectable.length && <div className="admin-model-import">
+            <div className="admin-model-import-head">
+              <span>可导入 {selectable.length} 个</span>
+              <div className="flex gap-3">
+                <button type="button" onClick={() => setSelection(selectable.slice(0, Math.max(0, MAX_PROVIDER_MODELS - provider.models.length)))} className="admin-text-action">全选可导入</button>
+                <button type="button" onClick={() => setSelection([])} className="admin-text-action">取消全选</button>
+              </div>
+            </div>
+            <div className="model-import-list max-h-52 overflow-y-auto rounded-md border border-[var(--line)] p-2">{selectable.map(model => <label key={model} className="flex items-center gap-2 px-2 py-2 text-xs"><input type="checkbox" checked={selection.includes(model)} onChange={event => setSelection(current => event.target.checked ? [...current, model] : current.filter(item => item !== model))} disabled={provider.models.length + selection.length >= MAX_PROVIDER_MODELS && !selection.includes(model) && !provider.models.includes(model)} /><span className="min-w-0 flex-1 break-all font-mono">{model}</span>{discovered && !discovered.includes(model) && <span className="admin-model-known">已配置</span>}</label>)}</div>
+            <button type="button" disabled={!selection.length} onClick={() => { markDirty(); setProvider(current => selection.reduce((result, model) => toggleProviderModel(result, model, group), current)); setSelection([]); }} className="admin-secondary-action"><Plus size={13} />导入已勾选模型 ({selection.length})</button>
+          </div>}
+          <p className="admin-model-protocol-note">{custom
+            ? `能力由 API 协议自动决定${protocolCapabilities.length ? `：${protocolCapabilities.join(' · ')}` : ''}`
+            : '内置通道的能力由服务端固定，不需要在这里配置'}</p>
+          {!!selectedModels.length ? <div className="admin-model-list"><p className="admin-model-list-title">已选模型</p>{selectedModels.map(model => {
+            const expanded = expandedModels.has(model);
+            const presetAvailable = group === 'image';
+            return <div key={model} className={'admin-model-row' + (expanded ? ' is-open' : '')}>
+              <div className="admin-model-row-head">
+                {presetAvailable
+                  ? <button type="button" className="admin-model-toggle" aria-expanded={expanded} aria-label={`${expanded ? '收起' : '展开'} ${model} 出图参数`} onClick={() => toggleExpanded(model)}><ChevronRight size={14} aria-hidden="true" /></button>
+                  : <span className="admin-model-toggle is-static" aria-hidden="true" />}
+                <span className="admin-model-id">{model}</span>
+                {!expanded && presetAvailable && <span className="admin-model-summary">{imagePresetSummary(provider, model)}</span>}
+                <button type="button" onClick={() => toggle(model)} className="admin-model-remove" aria-label={`移除模型 ${model}`}><Trash2 size={13} /></button>
+              </div>
+              {expanded && presetAvailable && <ImagePresetFields provider={provider} model={model} onChange={update => updateImagePreset(model, update)} />}
+            </div>;
+          })}</div> : <p className="admin-model-empty">还没有选择模型。可以手动添加模型 ID，或先测试连接后批量导入。</p>}
+        </section>
+
+        <section className="admin-provider-section admin-provider-section-danger">
+          <div className="admin-provider-section-head">
+            <div><h4>高级</h4><p>删除通道只移除这里的配置，已生成的图片与记录会保留。</p></div>
+          </div>
+          <RequestFeedback request={removal} label="供应商删除" onRetry={remove} />
+          <button type="button" disabled={busy} onClick={remove} className="admin-danger-action" aria-label={`删除 ${displayName} 配置`}><Trash2 size={14} />删除通道</button>
+        </section>
+      </fieldset>
+      <RequestFeedback request={saving} label="供应商保存" onRetry={() => void save()} />
+    </div>
+
+    <footer className="admin-provider-editor-foot">
+      <span className="admin-provider-dirty">{dirtyFlag ? '有未保存的修改' : '修改会先校验再保存'}</span>
+      <div className="flex items-center gap-2">
+        {onClose && <button type="button" className="btn-ghost px-4 py-2" disabled={busy} onClick={onClose}>取消</button>}
+        <button type="button" disabled={busy || discovery.loading} onClick={() => void save()} className="btn-primary flex items-center gap-2 px-4 py-2 text-sm"><Save size={14} />保存配置</button>
+      </div>
+    </footer>
   </section>;
 }

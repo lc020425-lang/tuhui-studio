@@ -4,7 +4,6 @@
 
 | 内容 | 原有许可材料 | 说明 |
 | --- | --- | --- |
-| Infinite Canvas 衍生实现 | [资源声明](frontend/public/THIRD_PARTY_NOTICES.txt)、[模块声明](frontend/src/infinite-canvas/INFINITE_CANVAS_NOTICE.txt) | 保留来源、MIT 及版权；当前主路由未启用独立画布 |
 | 大肥鱼参考代码 | [upstream-MIT.txt](frontend/public/dafeiyu/licenses/upstream-MIT.txt)、[完整声明](frontend/public/dafeiyu/licenses/upstream-THIRD_PARTY_NOTICES.md) | 代码许可不覆盖动画商业使用权 |
 | 角色动画与海报 | [ASSETS.md](frontend/public/dafeiyu/licenses/ASSETS.md) | 上游声明仅限个人非商业使用，须保留署名来源，未明确 CC 版本 |
 | Noto Serif SC 字体 | [OFL 声明](frontend/public/dafeiyu/licenses/NotoSerifSC-OFL.txt) | 遵守 SIL OFL 1.1 |

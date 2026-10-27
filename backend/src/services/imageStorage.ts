@@ -426,6 +426,28 @@ export class LocalImageStorage implements ImageStorage {
     };
   }
 
+  async saveStudyReference(id: string, source: string): Promise<string | null> {
+    const input = await readGeneratedImageBuffer(source);
+    await this.ensureReady();
+    const directory = path.join(this.root, 'study-references');
+    await fs.mkdir(directory, { recursive: true });
+    const target = path.join(directory, `${id}.webp`);
+    const temporary = `${target}.${randomUUID()}.tmp`;
+    try {
+      await sharp(input, { limitInputPixels: 25_000_000, failOn: 'error' })
+        .rotate()
+        .resize({ width: 768, height: 768, fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 75 })
+        .toFile(temporary);
+      await fs.rename(temporary, target);
+      return `${PUBLIC_PREFIX}study-references/${id}.webp`;
+    } catch (error) {
+      await fs.rm(temporary, { force: true }).catch(() => undefined);
+      logger.warn(`Unable to keep study reference for ${id}: ${String(error)}`);
+      return null;
+    }
+  }
+
   async remove(urls: Array<string | null | undefined>): Promise<StorageRemovalResult> {
     const targets = [...new Set(urls.flatMap(url => {
       if (!url?.startsWith(PUBLIC_PREFIX)) return [];

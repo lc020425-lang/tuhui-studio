@@ -12,7 +12,7 @@ function Location() { return <output data-testid="current-path">{useLocation().p
 beforeEach(() => { useUserStore.setState({ token: 'retired-route-test', permissions }); });
 afterEach(() => { cleanup(); useUserStore.getState().logout(); });
 describe('removed creation modules', () => {
-  it.each(['/canvas', '/canvas/old-project', '/asset-library', '/asset-library/old-asset', '/inspiration'])('redirects the retired path %s to the workspace', async path => {
+  it.each(['/canvas', '/canvas/old-project', '/asset-library', '/asset-library/old-asset', '/inspiration'])('drops the retired path %s instead of keeping a module route', async path => {
     render(<MemoryRouter initialEntries={[path]}><App /><Location /></MemoryRouter>);
     await screen.findByText('现有工作台');
     expect(screen.getByTestId('current-path')).toHaveTextContent('/workspace');

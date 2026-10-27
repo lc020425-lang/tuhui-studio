@@ -12,7 +12,7 @@ function Location(){return <output data-testid="path">{useLocation().pathname+us
 beforeEach(()=>useUserStore.setState({token:'retirement-test',permissions}));
 afterEach(()=>{cleanup();useUserStore.getState().logout();});
 describe('retired continuous image chat',()=>{
- it.each(['/image-chat','/image-chat?session=old','/image-chat/sessions/old'])('redirects %s to a retained workspace',async path=>{
+ it.each(['/image-chat','/image-chat?session=old','/image-chat/sessions/old'])('drops %s instead of keeping a module route',async path=>{
   render(<MemoryRouter initialEntries={[path]}><App/><Location/></MemoryRouter>);
   expect(await screen.findByText('商品出图保留')).toBeInTheDocument();expect(screen.getByTestId('path')).toHaveTextContent(/^\/workspace$/);
  });

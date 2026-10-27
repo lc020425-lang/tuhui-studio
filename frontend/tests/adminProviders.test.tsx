@@ -26,8 +26,11 @@ import { Sub2ApiSection } from '../src/components/admin/Sub2ApiSection';
 
 const provider = (overrides: Partial<ProviderRow> = {}): ProviderRow => ({ provider: 'custom-gateway', kind: 'custom', displayName: 'Gateway', apiKey: '', apiKeyConfigured: true, apiKeyHint: 'sk-f********ture', baseUrl: 'https://example.test/v1', isActive: true, apiProtocol: 'openai-images', models: ['gpt-image-1'], capabilities: { 'gpt-image-1': defaultCapabilities('image') }, ...overrides });
 const squarePreset = (): ImageModelPreset => ({ sizes: { '1:1': { width: 1024, height: 1024 } }, quality: 'medium' });
-const openPreset = (model = 'gpt-image-1') => screen.getByRole('group', { name: model + ' 出图预设' });
-const editorNamed = (name: string) => within(screen.getByRole('heading', { name, level: 3 }).closest('section')!);
+const expandModel = (model: string) => fireEvent.click(screen.getByRole('button', { name: `展开 ${model} 出图参数` }));
+async function openProvider(name = 'Gateway') {
+  const heading = await screen.findByRole('heading', { name });
+  fireEvent.click(within(heading).getByRole('button', { name }));
+}
 const backendError = (message: string) => Object.assign(new Error('HTTP 503'), { response: { data: { error: message } } });
 afterEach(cleanup);
 beforeEach(() => {
@@ -40,11 +43,13 @@ beforeEach(() => {
 });
 
 describe('provider and Sub2API capabilities retained by the extracted modules', () => {
-  it('offers supplier configuration without a model routing tab', async () => {
+  it('filters one channel list by capability instead of splitting providers into model-type tabs', async () => {
     render(<ProvidersTab />);
     await waitFor(() => expect(api.providers).toHaveBeenCalled());
     expect(screen.queryByRole('button', { name: '模型路由', exact: true })).toBeNull();
-    for (const label of ['Sub2API', '语言模型', '绘图模型', '视频模型']) expect(screen.getByRole('button', { name: label, exact: true })).toBeInTheDocument();
+    for (const label of ['全部', '语言模型', '绘图模型', '视频模型']) expect(screen.getByRole('button', { name: label, exact: true })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '新增通道' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /导入与迁移/ })).toHaveAttribute('aria-expanded', 'false');
   });
   it('removing a model from one media group preserves the other group and credentials', () => {
     const initial = provider({ models: ['mixed'], capabilities: { mixed: { ...defaultCapabilities('image'), textToVideo: true, imageToVideo: true, keyframes: true } }, imagePresets: { mixed: squarePreset() }, apiKey: 'keep-key', proxyUrl: 'keep-proxy' });
@@ -84,17 +89,21 @@ describe('provider and Sub2API capabilities retained by the extracted modules', 
     expect(screen.getByRole('button', { name: '移除模型 gpt-image-3' })).toBeInTheDocument();
   });
 
-  it('saves credentials and existing image capabilities alongside the editing controls', async () => {
+  it('saves credentials and derives image capabilities from the protocol', async () => {
     const save = vi.fn().mockResolvedValue(undefined);
     const initial = provider({ proxyConfigured: true, capabilities: { 'gpt-image-1': { ...defaultCapabilities('image'), imageToImage: true, strength: true } } });
     render(<ProviderEditor initial={initial} group="image" onSave={save} onDelete={vi.fn()} onSaved={vi.fn()} />);
-    for (const name of ['文生图', '真实图生图', '强度参数']) {
+    for (const name of ['图生图', '强度（需图生图）', '蒙版（需图生图 + OpenAI Images 协议）']) {
       expect(screen.queryByRole('checkbox', { name })).toBeNull();
     }
     expect(screen.getByText(/已选模型/)).toBeInTheDocument();
+    expect(screen.getByText(/文生图 · 图生图 · 强度 · 蒙版改图/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('checkbox', { name: '清除已保存的代理' }));
     fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
-    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ apiKey: '', clearProxyUrl: true, proxyUrl: '', capabilities: initial.capabilities })));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      apiKey: '', clearProxyUrl: true, proxyUrl: '',
+      capabilities: { 'gpt-image-1': { textToImage: true, imageToImage: true, strength: true, maskEditing: true } },
+    })));
   });
 
   it('language deletion has a visible recoverable backend error instead of an unhandled rejection', async () => {
@@ -119,10 +128,10 @@ describe('provider and Sub2API capabilities retained by the extracted modules', 
     expect(screen.getByRole('alert')).toHaveTextContent('runtime-8 unavailable');
     fireEvent.click(candidate);
     expect(screen.getByRole('combobox', { name: '调用协议' })).toHaveValue('grok-video');
-    fireEvent.click(screen.getByRole('checkbox', { name: '图生视频' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: '关键帧' }));
+    expect(screen.queryByRole('checkbox', { name: '图生视频' })).toBeNull();
+    expect(screen.getByText(/能力按协议自动启用：文生视频 · 图生视频/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '添加到视频模型' }));
-    await waitFor(() => expect(api.importModel).toHaveBeenCalledWith(expect.objectContaining({ bindingId: 'binding-9', group: 'video', apiProtocol: 'grok-video', imageToVideo: true, keyframes: true })));
+    await waitFor(() => expect(api.importModel).toHaveBeenCalledWith(expect.objectContaining({ bindingId: 'binding-9', group: 'video', apiProtocol: 'grok-video', textToVideo: true, imageToVideo: true, keyframes: false })));
     expect(imported).toHaveBeenCalledOnce();
     expect(api.sync).toHaveBeenCalledWith({ baseUrl: 'https://sub.test', apiKey: '', userId: 7 });
   });
@@ -135,6 +144,8 @@ describe('per-model image presets', () => {
     render(<ProviderEditor initial={initial} group="image" onSave={save} onDelete={vi.fn()} onSaved={vi.fn()} />);
     expect(screen.queryByRole('spinbutton', { name: /宽度|高度/ })).toBeNull();
     expect(document.querySelector('details')).toBeNull();
+    expandModel('gpt-image-1');
+    expandModel('flux-image');
     fireEvent.change(screen.getByRole('combobox', { name: 'gpt-image-1 默认清晰度' }), { target: { value: '2k' } });
     fireEvent.change(screen.getByRole('combobox', { name: 'gpt-image-1 默认画质' }), { target: { value: 'high' } });
     expect(screen.getByRole('combobox', { name: 'flux-image 默认清晰度' })).toHaveValue('1k');
@@ -146,6 +157,7 @@ describe('per-model image presets', () => {
     const initial = provider({ models: ['gpt-image-1', 'flux-image'], imagePresets: { 'gpt-image-1': squarePreset(), 'flux-image': squarePreset() } });
     const original = structuredClone(initial); const save = vi.fn().mockResolvedValue(undefined);
     render(<ProviderEditor initial={initial} group="image" onSave={save} onDelete={vi.fn()} onSaved={vi.fn()} />);
+    expandModel('gpt-image-1');
     for (const value of ['1K', '2K']) fireEvent.click(screen.getByRole('checkbox', { name: 'gpt-image-1 开放清晰度 ' + value }));
     for (const value of ['low', 'high']) fireEvent.click(screen.getByRole('checkbox', { name: 'gpt-image-1 开放画质 ' + value }));
     fireEvent.change(screen.getByRole('combobox', { name: 'gpt-image-1 默认画质' }), { target: { value: 'high' } });
@@ -158,6 +170,7 @@ describe('per-model image presets', () => {
   it('selects an enabled default when its previous default is unchecked', async () => {
     const save = vi.fn().mockResolvedValue(undefined);
     render(<ProviderEditor initial={provider({ imagePresets: { 'gpt-image-1': squarePreset() } })} group="image" onSave={save} onDelete={vi.fn()} onSaved={vi.fn()} />);
+    expandModel('gpt-image-1');
     for (const value of ['1K', '2K']) fireEvent.click(screen.getByRole('checkbox', { name: 'gpt-image-1 开放清晰度 ' + value }));
     fireEvent.change(screen.getByRole('combobox', { name: 'gpt-image-1 默认清晰度' }), { target: { value: '2k' } });
     fireEvent.click(screen.getByRole('checkbox', { name: 'gpt-image-1 开放清晰度 2K' }));
@@ -175,6 +188,7 @@ describe('per-model image presets', () => {
     const custom: ImageModelPreset = { sizes: { '1:1': { width: 1280, height: 1280 } }, quality: 'standard', strength: 0.6 };
     const save = vi.fn().mockResolvedValue(undefined);
     render(<ProviderEditor initial={provider({ imagePresets: { 'gpt-image-1': custom } })} group="image" onSave={save} onDelete={vi.fn()} onSaved={vi.fn()} />);
+    expandModel('gpt-image-1');
     expect(screen.getByRole('combobox', { name: 'gpt-image-1 默认清晰度' })).toHaveValue('existing');
     expect(screen.getByRole('combobox', { name: 'gpt-image-1 默认画质' })).toHaveValue('standard');
     fireEvent.change(screen.getByRole('combobox', { name: 'gpt-image-1 默认画质' }), { target: { value: 'low' } });
@@ -199,22 +213,20 @@ describe('per-model image presets', () => {
     expect(initial).toEqual(original);
   });
 
-  it.each(['video', 'language'] as const)('hides advanced image fields in %s and preserves existing presets and media capabilities', async group => {
+  it.each(['video', 'language'] as const)('derives %s capabilities from the protocol and keeps image presets untouched', async group => {
     const initial = provider({ models: ['mixed'], apiProtocol: defaultApiProtocol(group), capabilities: { mixed: { ...defaultCapabilities(group), textToImage: true } }, imagePresets: { mixed: squarePreset() } });
     const save = vi.fn().mockResolvedValue(undefined);
     render(<ProviderEditor initial={initial} group={group} onSave={save} onDelete={vi.fn()} onSaved={vi.fn()} />);
     expect(screen.queryByText('出图预设')).toBeNull();
     expect(screen.queryByRole('spinbutton')).toBeNull();
-    if (group === 'video') {
-      fireEvent.click(screen.getByRole('checkbox', { name: '关键帧' }));
-      fireEvent.click(screen.getByRole('checkbox', { name: '图生视频' }));
-      expect(screen.getByRole('checkbox', { name: '关键帧' })).toBeDisabled();
-      expect(screen.getByRole('checkbox', { name: '关键帧' })).not.toBeChecked();
-    } else fireEvent.click(screen.getByRole('checkbox', { name: '看图' }));
+    for (const label of ['文生视频', '图生视频', '关键帧', '文本', '看图']) expect(screen.queryByRole('checkbox', { name: label })).toBeNull();
+    expect(screen.getByText(group === 'video' ? /文生视频 · 图生视频 · 关键帧/ : /文本 · 看图/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
       imagePresets: initial.imagePresets,
-      capabilities: { mixed: expect.objectContaining(group === 'video' ? { textToImage: true, imageToVideo: false, keyframes: false } : { textToImage: true, multimodal: false }) },
+      capabilities: { mixed: group === 'video'
+        ? { textToImage: false, imageToImage: false, strength: false, textToVideo: true, imageToVideo: true, keyframes: true }
+        : { textToImage: false, imageToImage: false, strength: false, text: true, multimodal: true } },
     })));
     expect(imagePresetsForSave({ ...initial, imagePresets: undefined }, group)).toBeUndefined();
   });
@@ -241,7 +253,8 @@ describe('ProvidersTab image preset payloads and independent drafts', () => {
     const initial = provider({ provider: 'openai', displayName: 'OpenAI', kind: 'built-in' });
     api.providers.mockResolvedValue([initial]);
     render(<ProvidersTab />);
-    fireEvent.click(await screen.findByRole('button', { name: '保存配置' }));
+    await openProvider('OpenAI');
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
     await waitFor(() => expect(api.upsert).toHaveBeenCalledWith('openai', {
       apiKey: '', isActive: true, models: ['gpt-image-1'], baseUrl: initial.baseUrl,
       imagePresets: { 'gpt-image-1': defaultImagePreset(initial, 'gpt-image-1') },
@@ -250,7 +263,8 @@ describe('ProvidersTab image preset payloads and independent drafts', () => {
 
   it('forwards the chosen defaults to custom provider updates', async () => {
     api.providers.mockResolvedValue([provider({ imagePresets: { 'gpt-image-1': squarePreset() }, proxyConfigured: true })]);
-    render(<ProvidersTab />); await screen.findByRole('heading', { name: 'Gateway' });
+    render(<ProvidersTab />); await openProvider('Gateway');
+    expandModel('gpt-image-1');
     fireEvent.change(screen.getByRole('combobox', { name: 'gpt-image-1 默认清晰度' }), { target: { value: '2k' } });
     fireEvent.change(screen.getByRole('combobox', { name: 'gpt-image-1 默认画质' }), { target: { value: 'high' } });
     fireEvent.click(screen.getByRole('button', { name: '保存配置' })); await waitFor(() => expect(api.updateCustom).toHaveBeenCalledOnce());
@@ -259,7 +273,7 @@ describe('ProvidersTab image preset payloads and independent drafts', () => {
 
   it('includes defaults when creating a custom image provider', async () => {
     render(<ProvidersTab />);
-    fireEvent.click(screen.getByRole('button', { name: '新增绘图 API 供应商' }));
+    fireEvent.click(screen.getByRole('button', { name: '新增通道' }));
     fireEvent.change(screen.getByLabelText('供应商名称'), { target: { value: 'New gateway' } });
     fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'new-key' } });
     fireEvent.change(screen.getByLabelText('Base URL (必填)'), { target: { value: 'https://new.test/v1' } });
@@ -275,55 +289,30 @@ describe('ProvidersTab image preset payloads and independent drafts', () => {
     api.languageProviders.mockResolvedValue({ providers: [initial], defaultModel: '', models: [], labels: {} });
     render(<ProvidersTab />);
     fireEvent.click(screen.getByRole('button', { name: group === 'video' ? '视频模型' : '语言模型', exact: true }));
-    fireEvent.click(await screen.findByRole('button', { name: '保存配置' }));
+    await openProvider('Gateway');
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
     await waitFor(() => expect(api.updateCustom).toHaveBeenCalledOnce());
     expect(api.updateCustom.mock.calls[0][1]).not.toHaveProperty('imagePresets');
   });
 
-  it('retains image edits, credentials, and video/language drafts when switching tabs and saving another group', async () => {
-    api.providers.mockResolvedValue([provider()]);
+  it('edits one channel at a time in a drawer and leaves the other channels untouched', async () => {
+    const second = provider({ provider: 'custom-video', displayName: 'Second gateway', models: ['grok-imagine-video'], apiProtocol: 'grok-video', capabilities: { 'grok-imagine-video': defaultCapabilities('video') }, imagePresets: undefined });
+    api.providers.mockResolvedValue([provider(), second]);
     render(<ProvidersTab />);
-    await screen.findByRole('heading', { name: 'Gateway' });
-    const image = editorNamed('Gateway');
-    openPreset();
-    fireEvent.change(image.getByLabelText('API Key'), { target: { value: 'image-draft-key' } });
-    fireEvent.change(image.getByRole('combobox', { name: 'gpt-image-1 默认清晰度' }), { target: { value: '2k' } });
-    fireEvent.change(image.getByRole('combobox', { name: 'gpt-image-1 默认画质' }), { target: { value: 'high' } });
-    fireEvent.click(screen.getByRole('button', { name: '视频模型', exact: true }));
-    fireEvent.click(screen.getByRole('button', { name: '新增视频 API 供应商' }));
-    const video = editorNamed('自定义供应商');
-    fireEvent.change(video.getByLabelText('供应商名称'), { target: { value: 'Video draft' } });
-    fireEvent.change(video.getByLabelText('API Key'), { target: { value: 'video-draft-key' } });
-    fireEvent.change(video.getByLabelText('API 协议'), { target: { value: 'grok-video' } });
-    fireEvent.change(video.getByPlaceholderText('手动添加模型 ID（保留完整前缀）'), { target: { value: 'grok-imagine-video' } });
-    fireEvent.click(video.getByRole('button', { name: '添加模型' }));
-    fireEvent.click(video.getByRole('checkbox', { name: '关键帧' }));
-    fireEvent.click(screen.getByRole('button', { name: '语言模型', exact: true }));
-    fireEvent.click(screen.getByRole('button', { name: '新增语言供应商' }));
-    const language = editorNamed('自定义供应商');
-    fireEvent.change(language.getByLabelText('供应商名称'), { target: { value: 'Language draft' } });
-    fireEvent.change(language.getByLabelText('API Key'), { target: { value: 'language-draft-key' } });
-    fireEvent.change(language.getByLabelText('API 协议'), { target: { value: 'anthropic-messages' } });
-    fireEvent.change(language.getByPlaceholderText('手动添加模型 ID（保留完整前缀）'), { target: { value: 'claude-text' } });
-    fireEvent.click(language.getByRole('button', { name: '添加模型' }));
-    fireEvent.click(language.getByRole('checkbox', { name: '看图' }));
-    fireEvent.click(screen.getByRole('button', { name: '绘图模型', exact: true }));
-    expect(image.getByLabelText('API Key')).toHaveValue('image-draft-key');
-    expect(image.getByRole('combobox', { name: 'gpt-image-1 默认清晰度' })).toHaveValue('2k');
-    expect(image.getByRole('combobox', { name: 'gpt-image-1 默认画质' })).toHaveValue('high');
-    fireEvent.click(image.getByRole('button', { name: '保存配置' }));
+    await openProvider('Gateway');
+    expect(screen.getByRole('dialog', { name: '编辑通道 Gateway' })).toBeInTheDocument();
+    expandModel('gpt-image-1');
+    fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'image-draft-key' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'gpt-image-1 默认清晰度' }), { target: { value: '2k' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'gpt-image-1 默认画质' }), { target: { value: 'high' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
     await waitFor(() => expect(api.updateCustom).toHaveBeenCalledOnce());
-    await waitFor(() => expect(api.providers).toHaveBeenCalledTimes(2));
-    fireEvent.click(screen.getByRole('button', { name: '视频模型', exact: true }));
-    expect(video.getByLabelText('API Key')).toHaveValue('video-draft-key');
-    expect(video.getByRole('combobox', { name: 'API 协议' })).toHaveValue('grok-video');
-    expect(video.getByRole('checkbox', { name: '关键帧' })).toBeChecked();
-    expect(video.queryByText('出图预设')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '语言模型', exact: true }));
-    expect(language.getByLabelText('API Key')).toHaveValue('language-draft-key');
-    expect(language.getByRole('combobox', { name: 'API 协议' })).toHaveValue('anthropic-messages');
-    expect(language.getByRole('checkbox', { name: '看图' })).not.toBeChecked();
-    expect(language.queryByText('出图预设')).toBeNull();
+    expect(api.updateCustom.mock.calls[0][0]).toBe('custom-gateway');
+    expect(api.updateCustom.mock.calls[0][1]).toMatchObject({ apiKey: 'image-draft-key' });
+    expect(api.updateCustom.mock.calls[0][1].imagePresets['gpt-image-1']).toMatchObject({ quality: 'high', sizes: { '1:1': { width: 2048, height: 2048 } } });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(await screen.findByRole('heading', { name: 'Second gateway' })).toBeInTheDocument();
+    expect(api.updateCustom).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -392,10 +381,11 @@ describe('provider key preservation controls', () => {
     await waitFor(() => expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ apiKey: '', clearApiKey: true })));
   });
   it.each(['custom', 'built-in'] as const)('includes explicit clearing in the real %s save payload', async kind => {
-    const initial = provider({ kind, provider: kind === 'custom' ? 'custom-gateway' : 'openai' });
+    const initial = provider({ kind, provider: kind === 'custom' ? 'custom-gateway' : 'openai', displayName: kind === 'custom' ? 'Gateway' : 'OpenAI' });
     api.providers.mockResolvedValue([initial]);
     render(<ProvidersTab />);
     fireEvent.click(screen.getByRole('button', { name: '绘图模型', exact: true }));
+    await openProvider(initial.displayName!);
     const clear = await screen.findByRole('checkbox', { name: '清除已保存的 API Key' });
     fireEvent.click(clear);
     fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
@@ -403,74 +393,57 @@ describe('provider key preservation controls', () => {
   });
 });
 
-describe('explicit image editing controls', () => {
-  const imageLabel = '图生图';
-  const strengthLabel = '强度（需图生图）';
-  const maskLabel = '蒙版（需图生图 + OpenAI Images 协议）';
-  const warning = '仅在确认上游支持 /v1/images/edits 时开启；开启后工作台参考图、蒙版改图会使用该模型';
-  it('defaults new image models to all editing capabilities off', () => {
+describe('protocol-derived image capabilities', () => {
+  it('derives editing capabilities from the image protocol when a model is added', () => {
     expect(defaultCapabilities('image')).toMatchObject({ imageToImage: false, strength: false, maskEditing: false });
-    const next = toggleProviderModel(provider({ models: [], capabilities: {} }), 'new-image', 'image');
-    expect(next.capabilities?.['new-image']).toMatchObject({ imageToImage: false, strength: false, maskEditing: false });
+    const images = toggleProviderModel(provider({ models: [], capabilities: {} }), 'new-image', 'image');
+    expect(images.capabilities?.['new-image']).toMatchObject({ textToImage: true, imageToImage: true, strength: true, maskEditing: true });
+    const chat = toggleProviderModel(provider({ models: [], capabilities: {}, apiProtocol: 'openai-chat' }), 'new-image', 'image');
+    expect(chat.capabilities?.['new-image']).toMatchObject({ textToImage: true, imageToImage: false, strength: false, maskEditing: false });
   });
-  it('saves explicitly enabled capabilities through the real provider payload', async () => {
+  it('saves protocol-derived capabilities through the real provider payload', async () => {
     api.providers.mockResolvedValue([provider()]);
     render(<ProvidersTab />);
     fireEvent.click(screen.getByRole('button', { name: '绘图模型', exact: true }));
-    const image = await screen.findByRole('checkbox', { name: imageLabel, exact: true });
-    expect(image).not.toBeChecked();
-    expect(screen.getByRole('checkbox', { name: strengthLabel })).toBeDisabled();
-    expect(screen.getByRole('checkbox', { name: maskLabel })).toBeDisabled();
-    fireEvent.click(image);
-    expect(screen.getByRole('checkbox', { name: maskLabel })).not.toBeChecked();
-    fireEvent.click(screen.getByRole('checkbox', { name: strengthLabel }));
-    fireEvent.click(screen.getByRole('checkbox', { name: maskLabel }));
-    expect(screen.getByText(warning)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '测试图生图' })).toBeNull();
+    await openProvider('Gateway');
+    expect(screen.queryByRole('checkbox', { name: '图生图' })).toBeNull();
+    expect(screen.getByText(/文生图 · 图生图 · 强度 · 蒙版改图/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
-    await waitFor(() => expect(api.updateCustom).toHaveBeenCalledWith('custom-gateway', expect.objectContaining({ capabilities: expect.objectContaining({ 'gpt-image-1': expect.objectContaining({ imageToImage: true, strength: true, maskEditing: true }) }) })));
+    await waitFor(() => expect(api.updateCustom).toHaveBeenCalledWith('custom-gateway', expect.objectContaining({
+      capabilities: { 'gpt-image-1': { textToImage: true, imageToImage: true, strength: true, maskEditing: true } },
+    })));
   });
-  it('clears masks on protocol changes and dependent flags when image editing is disabled', async () => {
+  it('re-derives capabilities when the protocol changes', async () => {
     const save = vi.fn().mockResolvedValue(undefined);
     render(<ProviderEditor initial={provider({ capabilities: { 'gpt-image-1': { ...defaultCapabilities('image'), imageToImage: true, strength: true, maskEditing: true } } })} group="image" onSave={save} onDelete={vi.fn()} onSaved={vi.fn()} />);
     fireEvent.change(screen.getByRole('combobox', { name: 'API 协议' }), { target: { value: 'openai-chat' } });
-    expect(screen.getByRole('checkbox', { name: maskLabel })).toBeDisabled();
-    expect(screen.getByRole('checkbox', { name: maskLabel })).not.toBeChecked();
-    fireEvent.click(screen.getByRole('checkbox', { name: imageLabel, exact: true }));
-    expect(screen.getByRole('checkbox', { name: strengthLabel })).not.toBeChecked();
-    expect(screen.getByRole('checkbox', { name: strengthLabel })).toBeDisabled();
+    expect(screen.getByText(/能力由 API 协议自动决定：文生图$/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
-    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ apiProtocol: 'openai-chat', capabilities: { 'gpt-image-1': expect.objectContaining({ imageToImage: false, strength: false, maskEditing: false }) } })));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      apiProtocol: 'openai-chat',
+      capabilities: { 'gpt-image-1': { textToImage: true, imageToImage: false, strength: false, maskEditing: false } },
+    })));
   });
-  it('shows the existing implicit mask capability for legacy image-editing channels', () => {
-    render(<ProviderEditor initial={provider({ capabilities: { 'gpt-image-1': { textToImage: true, imageToImage: true, strength: false } } })} group="image" onSave={vi.fn()} onDelete={vi.fn()} onSaved={vi.fn()} />);
-    expect(screen.getByRole('checkbox', { name: maskLabel })).toBeChecked();
-  });
-  it('does not show editable capability checkboxes for built-in providers', () => {
+  it('does not offer capability checkboxes for built-in providers either', () => {
     render(<ProviderEditor initial={provider({ kind: 'built-in', provider: 'openai' })} group="image" onSave={vi.fn()} onDelete={vi.fn()} onSaved={vi.fn()} />);
-    expect(screen.queryByRole('checkbox', { name: imageLabel, exact: true })).toBeNull();
-    expect(screen.queryByRole('checkbox', { name: maskLabel })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: '图生图' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: '蒙版（需图生图 + OpenAI Images 协议）' })).toBeNull();
   });
-  it('imports explicit Sub2API editing capabilities and resets them for another candidate', async () => {
+  it('imports Sub2API candidates with protocol-derived capabilities', async () => {
     api.syncConfig.mockResolvedValue({ baseUrl: 'https://sub.test', userId: 7, adminKey: '', adminKeyConfigured: true, models: [], catalog: [
       { id: 'binding-a', model: 'image-a', keyName: 'key-a', suggestedGroup: 'image' }, { id: 'binding-b', model: 'image-b', keyName: 'key-b', suggestedGroup: 'image' },
     ] });
     api.importModel.mockResolvedValue({ group: 'image', model: 'image-a' });
     render(<Sub2ApiSection onImported={vi.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: /image-a key-a/ }));
-    expect(screen.getByRole('checkbox', { name: imageLabel, exact: true })).not.toBeChecked();
-    expect(screen.getByRole('checkbox', { name: maskLabel })).toBeDisabled();
-    fireEvent.click(screen.getByRole('checkbox', { name: imageLabel, exact: true }));
-    fireEvent.click(screen.getByRole('checkbox', { name: strengthLabel }));
-    fireEvent.click(screen.getByRole('checkbox', { name: maskLabel }));
-    expect(screen.getByText(warning)).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: '图生图' })).toBeNull();
+    expect(screen.getByText(/能力按协议自动启用：文生图 · 图生图 · 强度 · 蒙版改图/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '添加到绘图模型' }));
     await waitFor(() => expect(api.importModel).toHaveBeenCalledWith(expect.objectContaining({ bindingId: 'binding-a', imageToImage: true, strength: true, maskEditing: true })));
     await waitFor(() => expect(screen.getByRole('combobox', { name: '调用协议' })).toBeEnabled());
     fireEvent.change(screen.getByRole('combobox', { name: '调用协议' }), { target: { value: 'openai-chat' } });
-    expect(screen.getByRole('checkbox', { name: maskLabel })).toBeDisabled();
-    expect(screen.getByRole('checkbox', { name: maskLabel })).not.toBeChecked();
-    fireEvent.click(screen.getByRole('button', { name: /image-b key-b/ }));
-    for (const label of [imageLabel, strengthLabel, maskLabel]) expect(screen.getByRole('checkbox', { name: label, exact: true })).not.toBeChecked();
+    expect(screen.getByText(/能力按协议自动启用：文生图$/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '添加到绘图模型' }));
+    await waitFor(() => expect(api.importModel).toHaveBeenLastCalledWith(expect.objectContaining({ apiProtocol: 'openai-chat', imageToImage: false, strength: false, maskEditing: false })));
   });
 });

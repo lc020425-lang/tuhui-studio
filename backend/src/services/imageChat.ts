@@ -16,7 +16,7 @@ import { getImageStorage, getUploadDirectory, resolveImageStorageDirectory } fro
  * 一个会话是一棵轮次树：每轮 = 用户指令（可带参考图）+ 模型返回的一张图。生成某一轮时，
  * worker 沿 parentTurnId 回溯这条分支，把历史按 Gemini generateContent 的多轮格式整段发送；
  * 模型返回的 parts（含 thoughtSignature）原样存回，下一轮再原样回放。
- * See docs/IMAGE_CHAT.md.
+ * Historical continuous image-chat helpers. The public route is no longer mounted.
  */
 
 export const IMAGE_CHAT_ASPECT_RATIOS = ['1:1', '4:5', '5:4', '3:4', '4:3', '2:3', '3:2', '9:16', '16:9', '21:9'] as const;

@@ -32,9 +32,37 @@
   padding: 0 12px 0 16px;
   border-bottom: 1px solid var(--line);
 }
+.sidebar-edition-tag {
+  display: inline-flex;
+  height: 18px;
+  flex: none;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--bg-subtle);
+  color: var(--fg-muted);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+.sidebar-version-tag {
+  display: inline-flex;
+  height: 18px;
+  flex: none;
+  align-items: center;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  color: var(--fg-subtle);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10px;
+  line-height: 1;
+  text-decoration: none;
+}
+.sidebar-version-tag:hover { border-color: var(--fg-subtle); color: var(--fg); }
 .sidebar-brand-name {
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   overflow: hidden;
   color: var(--fg);
   font-size: var(--text-md);
