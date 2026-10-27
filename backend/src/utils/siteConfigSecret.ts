@@ -18,6 +18,7 @@ export const VISION_LANGUAGE_MODEL_KEYS = {
 export const IMAGE_HOSTING_KEYS = { apiKey: 'imgbb_api_key', clearApiKey: 'clear_imgbb_api_key' } as const;
 export const WEB_SEARCH_KEYS = {
   provider: 'web_search_provider', apiKey: 'web_search_api_key', clearApiKey: 'clear_web_search_api_key',
+  baseUrl: 'web_search_base_url',
 } as const;
 export const LANGUAGE_MODEL_PROTOCOL_KEYS = {
   protocol: 'language_model_api_protocol', protocols: 'language_model_api_protocols',

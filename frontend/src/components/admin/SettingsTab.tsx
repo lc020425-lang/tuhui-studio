@@ -16,7 +16,7 @@ function announcementRevision(enabled: string, title: string, content: string) {
 }
 const ALLOWED = ['site_name', 'site_desc', 'allow_public', 'max_daily_gen', 'upload_dir', 'video_upload_dir',
   'login_rate_limit', 'generate_rate_limit', 'max_ai_concurrency', 'imgbb_api_key', 'clear_imgbb_api_key',
-  'web_search_provider', 'web_search_api_key', 'clear_web_search_api_key',
+  'web_search_provider', 'web_search_api_key', 'clear_web_search_api_key', 'web_search_base_url',
   'announcement_enabled', 'announcement_title', 'announcement_content', 'announcement_revision'];
 
 const SETTINGS_SECTIONS = [
@@ -134,9 +134,11 @@ export function SettingsTab() {
           <select className="input-field text-sm" value={config.web_search_provider || 'tavily'} onChange={event => update({ web_search_provider: event.target.value })}>
             <option value="tavily">Tavily</option>
             <option value="brave">Brave Search</option>
+            <option value="searxng">SearXNG（自托管）</option>
           </select>
         </label>
-        <label className="block"><span className="mb-1.5 block text-xs">搜索 API Key</span>
+        {config.web_search_provider === 'searxng' && <label className="block"><span className="mb-1.5 block text-xs">SearXNG 地址</span><input className="input-field font-mono text-sm" placeholder="https://search.example.com" value={config.web_search_base_url ?? ''} onChange={event => update({ web_search_base_url: event.target.value })} /></label>}
+        <label className="block"><span className="mb-1.5 block text-xs">{config.web_search_provider === 'searxng' ? 'SearXNG 可选访问令牌' : '搜索 API Key'}</span>
           <input className="input-field font-mono text-sm" type="password" autoComplete="new-password" placeholder={config.web_search_api_key_configured === 'true' ? '留空保持现有密钥' : '输入 Tavily 或 Brave API Key'} value={config.web_search_api_key ?? ''} onChange={event => update({ web_search_api_key: event.target.value, clear_web_search_api_key: 'false' })} />
         </label>
         {config.web_search_api_key_configured === 'true' && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={config.clear_web_search_api_key === 'true'} onChange={event => update({ clear_web_search_api_key: String(event.target.checked), web_search_api_key: '' })} />清除已保存的搜索密钥</label>}

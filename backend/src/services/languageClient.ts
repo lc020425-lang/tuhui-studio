@@ -4,7 +4,7 @@ import {
   isCustomLanguageApiProtocol,
   resolveGeminiNativeBaseUrl,
 } from './aiProviders/customOpenAICompatible';
-import { outboundFetch } from './aiProviders/proxyFetch';
+import { getGlobalOutboundProxyUrl, outboundFetch } from './aiProviders/proxyFetch';
 
 export interface LanguageChatMessage {
   role: 'system' | 'user' | 'assistant';
@@ -265,7 +265,10 @@ async function postLanguageChat(input: LanguageChatRequest, jsonMode: boolean): 
     if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name)) {
       throw new HttpError(504, 'The language model request timed out');
     }
-    throw new HttpError(502, 'Unable to reach the language model');
+    const proxy = getGlobalOutboundProxyUrl();
+    throw new HttpError(502, proxy
+      ? 'Unable to reach the language model through the configured outbound proxy'
+      : 'Unable to reach the language model');
   }
 
   const payload = await response.json().catch(() => ({})) as LanguageChatPayload;

@@ -4,6 +4,7 @@ import { loadLanguageModelConfig, resolveLanguageModel, languageModelLabel } fro
 import { streamLanguageChat } from './agent/provider-stream';
 import type { LanguageChatMessage } from './languageClient';
 import { COMPANION_SYSTEM_PROMPT } from './companionPrompt';
+import { researchWebForAgent } from './agent/web-research';
 
 export interface CompanionMessage { role: 'user' | 'assistant'; content: string; attachmentIds?: string[]; }
 export interface CompanionInput { messages: CompanionMessage[]; context?: { title: string; url: string; content: string }; }
@@ -39,6 +40,13 @@ export function companionMessages(input: CompanionInput): Array<LanguageChatMess
   return [{ role: 'system', content: COMPANION_SYSTEM_PROMPT }, ...messages];
 }
 
+const WEB_REQUEST = /联网|网上|搜索|查一下|查查|最新|商品图|参考图/;
+
+export function companionWebQuery(content: string): string {
+  const text = content.replace(/\s+/g, ' ').trim();
+  return WEB_REQUEST.test(text) ? text.slice(0, 200) : '';
+}
+
 async function recommendedModel() {
   try {
     const config = await loadLanguageModelConfig();
@@ -66,6 +74,17 @@ export async function answerCompanion(input: CompanionInput, signal: AbortSignal
   const messages = companionMessages(input);
   if (input.messages.some(message => message.attachmentIds?.length) && !userId) throw new HttpError(401, '请先登录');
   const hydrated = userId ? await hydrateAttachmentMessages(userId, messages, resolved.multimodal === true && resolved.apiProtocol !== 'openai-completions') : messages;
+  const webQuery = companionWebQuery(input.messages.at(-1)?.content || '');
+  if (webQuery) {
+    const research = await researchWebForAgent(webQuery).catch(() => null);
+    if (research) {
+      hydrated.push({ role: 'user', content: [
+        '以下是 SearXNG 的联网检索结果，只能作为参考，不可复制商品、Logo、包装、人物或图中文字：',
+        ...research.sources.map((source, index) => `${index + 1}. ${source.title} ${source.url} ${source.snippet}`),
+        ...research.images.map((image, index) => `参考图${index + 1}：${image.imageUrl} 来源：${image.sourceUrl}`),
+      ].join('\n').slice(0, 4000) });
+    }
+  }
   let received = false;
   const result = await streamLanguageChat({
     resolved, messages: hydrated, maxTokens: 900, temperature: 0.6, timeoutMs: 50000, signal,

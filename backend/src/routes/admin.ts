@@ -86,7 +86,7 @@ const SITE_CONFIG_KEYS = new Set([
   TEXT_MODEL_KEYS.apiKey, TEXT_MODEL_KEYS.model, TEXT_MODEL_KEYS.baseUrl, TEXT_MODEL_KEYS.clearApiKey,
   MULTIMODAL_MODEL_KEYS.apiKey, MULTIMODAL_MODEL_KEYS.model, MULTIMODAL_MODEL_KEYS.baseUrl, MULTIMODAL_MODEL_KEYS.clearApiKey,
   IMAGE_HOSTING_KEYS.apiKey, IMAGE_HOSTING_KEYS.clearApiKey,
-  WEB_SEARCH_KEYS.provider, WEB_SEARCH_KEYS.apiKey, WEB_SEARCH_KEYS.clearApiKey,
+  WEB_SEARCH_KEYS.provider, WEB_SEARCH_KEYS.apiKey, WEB_SEARCH_KEYS.clearApiKey, WEB_SEARCH_KEYS.baseUrl,
   'upload_dir', 'video_upload_dir',
   'login_rate_limit', 'generate_rate_limit', 'max_ai_concurrency',
   'announcement_enabled', 'announcement_title', 'announcement_content', 'announcement_revision',
@@ -97,7 +97,7 @@ const PRODUCT_SUITE_REGIONS = ['domestic', 'overseas'];
 const MAX_USER_DAILY_GENERATION_QUOTA = 100_000;
 const MAX_STATS_RANGE_DAYS = 366;
 
-export function parseStatsRange(queryValue: Record<string, unknown>, defaultDays = 14) {
+export function parseStatsRange(queryValue: Record<string, unknown>, defaultDays = 1) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const defaultStart = new Date(today);
@@ -1178,8 +1178,18 @@ adminRouter.put(
     }
     if (WEB_SEARCH_KEYS.provider in value) {
       const provider = String(value[WEB_SEARCH_KEYS.provider]).trim().toLowerCase();
-      if (provider && provider !== 'tavily' && provider !== 'brave') {
-        throw new Error('web_search_provider must be tavily or brave');
+      if (provider && !['tavily', 'brave', 'searxng'].includes(provider)) {
+        throw new Error('web_search_provider must be tavily, brave or searxng');
+      }
+    }
+    if (WEB_SEARCH_KEYS.baseUrl in value) {
+      const baseUrl = String(value[WEB_SEARCH_KEYS.baseUrl] || '').trim();
+      if (baseUrl) {
+        let parsed: URL;
+        try { parsed = new URL(baseUrl); } catch { throw new Error('web_search_base_url must be an absolute HTTP(S) URL'); }
+        if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+          throw new Error('web_search_base_url must be an absolute HTTP(S) URL without credentials');
+        }
       }
     }
     return true;

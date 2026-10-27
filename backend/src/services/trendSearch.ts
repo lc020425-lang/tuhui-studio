@@ -57,6 +57,7 @@ export interface ResearchPlatformStylesInput {
 export interface TrendSearchEnv {
   WEB_SEARCH_PROVIDER?: string;
   WEB_SEARCH_API_KEY?: string;
+  WEB_SEARCH_BASE_URL?: string;
 }
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -77,9 +78,10 @@ function envValue(env: TrendSearchEnv | undefined, key: keyof TrendSearchEnv): s
 
 async function loadSiteWebSearchEnv(): Promise<TrendSearchEnv> {
   const { getSiteConfigValue } = await import('../utils/siteConfig');
-  const [provider, encrypted] = await Promise.all([
+  const [provider, encrypted, baseUrl] = await Promise.all([
     getSiteConfigValue(WEB_SEARCH_KEYS.provider),
     getSiteConfigValue(WEB_SEARCH_KEYS.apiKey),
+    getSiteConfigValue(WEB_SEARCH_KEYS.baseUrl),
   ]);
   let apiKey = '';
   try {
@@ -90,6 +92,7 @@ async function loadSiteWebSearchEnv(): Promise<TrendSearchEnv> {
   return {
     WEB_SEARCH_PROVIDER: (provider || 'tavily').trim() || 'tavily',
     WEB_SEARCH_API_KEY: apiKey.trim(),
+    WEB_SEARCH_BASE_URL: (baseUrl || '').trim(),
   };
 }
 
@@ -132,13 +135,27 @@ export function buildStyleQuery(platform: string, category: string): string {
 }
 
 export function webSearchConfigured(env?: TrendSearchEnv): boolean {
-  return Boolean(envValue(env, 'WEB_SEARCH_API_KEY'));
+  const kind = envValue(env, 'WEB_SEARCH_PROVIDER').toLowerCase() || 'tavily';
+  return kind === 'searxng' ? Boolean(envValue(env, 'WEB_SEARCH_BASE_URL')) : Boolean(envValue(env, 'WEB_SEARCH_API_KEY'));
 }
 
-function provider(env?: TrendSearchEnv): 'tavily' | 'brave' {
+function provider(env?: TrendSearchEnv): 'tavily' | 'brave' | 'searxng' {
   const value = envValue(env, 'WEB_SEARCH_PROVIDER').toLowerCase() || 'tavily';
-  if (value !== 'tavily' && value !== 'brave') throw new HttpError(400, 'WEB_SEARCH_PROVIDER must be tavily or brave');
+  if (value !== 'tavily' && value !== 'brave' && value !== 'searxng') throw new HttpError(400, 'WEB_SEARCH_PROVIDER must be tavily, brave or searxng');
   return value;
+}
+
+function searxngEndpoint(env: TrendSearchEnv | undefined, query: string, categories: 'general' | 'images'): URL {
+  const root = envValue(env, 'WEB_SEARCH_BASE_URL');
+  let endpoint: URL;
+  try { endpoint = new URL('/search', root.endsWith('/') ? root : `${root}/`); }
+  catch { throw new HttpError(400, 'SearXNG base URL is invalid'); }
+  if (!['http:', 'https:'].includes(endpoint.protocol)) throw new HttpError(400, 'SearXNG base URL must use HTTP or HTTPS');
+  endpoint.searchParams.set('q', query);
+  endpoint.searchParams.set('format', 'json');
+  endpoint.searchParams.set('categories', categories);
+  endpoint.searchParams.set('safesearch', '1');
+  return endpoint;
 }
 
 function skippedBrief(platform: string, category: string, query: string, reason: string, now: Date): TrendBrief {
@@ -258,6 +275,28 @@ function parseBrave(payload: unknown): TrendSearchHit[] {
   }).filter((item): item is TrendSearchHit => Boolean(item)).slice(0, HIT_MAX);
 }
 
+function parseSearxng(payload: unknown): TrendSearchHit[] {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
+  const results = (payload as { results?: unknown }).results;
+  if (!Array.isArray(results)) return [];
+  return results.map(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const row = item as Record<string, unknown>;
+    return asHit(row.title, row.url, row.content, row.thumbnail || row.img_src);
+  }).filter((item): item is TrendSearchHit => Boolean(item)).slice(0, HIT_MAX);
+}
+
+function parseSearxngImages(payload: unknown): TrendReferenceImage[] {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
+  const results = (payload as { results?: unknown }).results;
+  if (!Array.isArray(results)) return [];
+  return uniqueImages(results.map(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const row = item as Record<string, unknown>;
+    return asReferenceImage(row.img_src || row.thumbnail_src, row.title, row.url);
+  }).filter((item): item is TrendReferenceImage => Boolean(item)));
+}
+
 function parseBraveImages(payload: unknown): TrendReferenceImage[] {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
   const results = (payload as { results?: unknown }).results;
@@ -290,13 +329,19 @@ export async function searchWeb(query: string, deps: TrendSearchDeps = {}): Prom
   if (!q) throw new HttpError(400, 'Search query is required');
   const env = await resolveEnv(deps);
   const key = envValue(env, 'WEB_SEARCH_API_KEY');
-  if (!key) throw new HttpError(503, 'Web search is not configured');
-  const fetchImpl = deps.fetch || ((input: string, init?: RequestInit) => outboundFetch(input, init));
   const kind = provider(env);
+  if (!webSearchConfigured(env)) throw new HttpError(503, 'Web search is not configured');
+  const fetchImpl = deps.fetch || ((input: string, init?: RequestInit) => outboundFetch(input, init));
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), QUERY_TIMEOUT_MS);
   try {
-    const response = kind === 'brave'
+    const response = kind === 'searxng'
+      ? await fetchImpl(searxngEndpoint(env, q, 'general').toString(), {
+        method: 'GET',
+        headers: { Accept: 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+        signal: controller.signal,
+      })
+      : kind === 'brave'
       ? await fetchImpl(`https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=${HIT_MAX}`, {
         method: 'GET',
         headers: { Accept: 'application/json', 'X-Subscription-Token': key },
@@ -318,9 +363,17 @@ export async function searchWeb(query: string, deps: TrendSearchDeps = {}): Prom
       });
     if (!response.ok) throw new HttpError(502, 'Web search request failed');
     const payload = await readJson(response);
-    const hits = kind === 'brave' ? parseBrave(payload) : parseTavily(payload);
+    const hits = kind === 'searxng' ? parseSearxng(payload) : kind === 'brave' ? parseBrave(payload) : parseTavily(payload);
     if (!hits.length) throw new HttpError(502, 'Web search returned no usable results');
-    let images = kind === 'brave' ? imagesFromHits(hits) : parseTavilyImages(payload);
+    let images = kind === 'searxng' ? imagesFromHits(hits) : kind === 'brave' ? imagesFromHits(hits) : parseTavilyImages(payload);
+    if (kind === 'searxng') {
+      const imageResponse = await fetchImpl(searxngEndpoint(env, q, 'images').toString(), {
+        method: 'GET',
+        headers: { Accept: 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+        signal: controller.signal,
+      });
+      if (imageResponse.ok) images = parseSearxngImages(await readJson(imageResponse));
+    }
     if (kind === 'brave' && !images.length) {
       const imageResponse = await fetchImpl(`https://api.search.brave.com/res/v1/images/search?q=${encodeURIComponent(q)}&count=${IMAGE_MAX}`, {
         method: 'GET',

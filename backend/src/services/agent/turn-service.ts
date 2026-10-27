@@ -11,7 +11,8 @@ import { withDatabaseRetry } from '../../utils/databaseRetry';
 import { resolveLanguageModel, type ResolvedLanguageModel } from '../languageModelConfig';
 import { createAgentSse, type AgentSseEmitter } from './sse';
 import { replayChunks, streamLanguageChat } from './provider-stream';
-import { AgentMarkerFilter, parseAgentReply, parseAgentToolCalls } from './tool-parser';
+import { AgentMarkerFilter, parseAgentReply, parseAgentToolCalls, parseAgentWebSearches } from './tool-parser';
+import { researchWebForAgent } from './web-research';
 import { resolveAgentImageModel, submitAgentImage, type AgentImageSnapshot, type AgentImageModelChoice } from './image-tool';
 import type { Response } from 'express';
 import { AGENT_MAX_TEXT_LENGTH, AGENT_HISTORY_MESSAGE_LIMIT, type AgentMessageStatus, type AgentChatMessageView } from './contracts';
@@ -262,6 +263,30 @@ export async function runAgentTurn(
     }
 
     await assertAgentTurnActive(assistantMessage.id, plan.userId);
+    const webRequest = parseAgentWebSearches(streamedText || result.content)[0];
+    if (webRequest) {
+      try {
+        const research = await researchWebForAgent(webRequest.query);
+        const evidence = [
+          '联网检索结果（只借鉴公开信息、光线、构图和背景，禁止临摹商品、Logo、包装、人物或图中文字）：',
+          ...research.sources.map((source, index) => `${index + 1}. ${source.title} ${source.url} ${source.snippet}`),
+          research.images.length ? `已验证 ${research.images.length} 张参考图，可仅用于构图参考。` : '没有可用参考图。',
+        ].join('\n').slice(0, 4_000);
+        const grounded = await streamLanguageChat({
+          resolved: plan.resolved,
+          trace: { sessionId: plan.sessionId, messageId: assistantMessage.id, agentTurnId: assistantMessage.id, traceId: assistantMessage.id },
+          messages: [...messages, { role: 'assistant', content: streamedText }, { role: 'user', content: evidence }],
+          temperature: 0.3,
+          maxTokens: 1_200,
+          signal,
+          onDelta: () => undefined,
+        });
+        if (grounded.ok && grounded.content.trim()) streamedText = grounded.content;
+      } catch (error) {
+        const message = error instanceof HttpError ? error.message : '联网检索暂时不可用';
+        context.emit('error', { message, code: 'web_search_unavailable', messageId: assistantMessage.id });
+      }
+    }
     const finalText = streamedText || result.content;
     const parsed = parseAgentToolCalls(finalText);
     if (parsed.rejectedBlocks) logAgent('agent_tool_parse_rejected', { messageId: assistantMessage.id, count: parsed.rejectedBlocks }, 'warn');

@@ -5,6 +5,7 @@ export const AGENT_MAX_IMAGES_PER_TURN = 4;
 export const AGENT_MAX_PROMPT_LENGTH = 1_000;
 /** 标记块匹配：`<<<IMAGE_GEN {json} >>>`，JSON 部分允许跨行。 */
 const IMAGE_BLOCK = /<<<IMAGE_GEN\s*([\s\S]*?)>>>/g;
+const WEB_BLOCK = /<<<WEB_SEARCH\s*([\s\S]*?)>>>/g;
 
 export interface AgentImageRequest {
   prompt: string;
@@ -164,6 +165,18 @@ function trailingMarkerPrefix(value: string): string {
   return '';
 }
 
+export interface AgentWebSearchRequest { type: 'web_search'; query: string; position: number }
+export function parseAgentWebSearches(content: string): AgentWebSearchRequest[] {
+  const requests: AgentWebSearchRequest[] = [];
+  for (const match of content.matchAll(WEB_BLOCK)) {
+    try {
+      const parsed: unknown = JSON.parse(match[1].trim());
+      const query = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as { query?: unknown }).query : '';
+      if (typeof query === 'string' && query.trim()) requests.push({ type: 'web_search', query: query.trim().slice(0, 200), position: requests.length + 1 });
+    } catch { /* Keep invalid blocks visible in the original text. */ }
+  }
+  return requests.slice(0, 1);
+}
 export interface AgentToolCall { type: 'image_generation'; prompt: string; count: number; position: number }
 export function parseAgentToolCalls(content: string): { text: string; calls: AgentToolCall[]; rejectedBlocks: number } {
   const parsed=parseAgentReply(content);

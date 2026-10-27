@@ -99,7 +99,38 @@ export async function getOutboundProxyConfig(): Promise<OutboundProxyPublicConfi
 }
 
 export async function applyOutboundProxyFromDatabase(): Promise<string | null> {
-  const composed = composedOutboundProxyUrl(await loadOutboundProxyValues());
+  const values = await loadOutboundProxyValues();
+  const composed = composedOutboundProxyUrl(values);
+  if (!composed) {
+    setGlobalOutboundProxyUrl(null);
+    return null;
+  }
+
+  const probe = await testOutboundProxy();
+  if (!probe.ok) {
+    // A saved proxy that cannot connect must not silently turn every provider
+    // request into "fetch failed". Preserve the URL, but stop routing through it.
+    await prisma.siteConfig.upsert({
+      where: { key: OUTBOUND_PROXY_KEYS.enabled },
+      update: { value: 'false' },
+      create: { key: OUTBOUND_PROXY_KEYS.enabled, value: 'false' },
+    });
+    setGlobalOutboundProxyUrl(null);
+    await withControlRedis(client => client.publish(OUTBOUND_PROXY_CHANNEL, 'reload')).catch(() => undefined);
+    const publicConfig = publicOutboundProxy(values);
+    const savedPassword = decryptSiteConfigSecret(
+      values.get(OUTBOUND_PROXY_KEYS.password) || '',
+      OUTBOUND_PROXY_KEYS.password,
+    );
+    const credentials = [publicConfig.username, savedPassword].filter(Boolean);
+    const safeError = credentials.reduce(
+      (message, credential) => message.split(credential).join('[redacted]'),
+      (probe.error || 'unknown').replace(/\/\/(?:[^/?#\s]*:)?[^/?#\s]*@/g, '//'),
+    );
+    logger.warn(`Global outbound proxy is unreachable and was disabled; requests now connect directly. Last error: ${safeError}`);
+    return null;
+  }
+
   setGlobalOutboundProxyUrl(composed);
   return composed;
 }
@@ -122,6 +153,23 @@ export async function updateOutboundProxy(
   validateProxyUrl(url);
   if (enabled && !url) {
     throw new HttpError(400, 'An enabled outbound proxy requires a URL');
+  }
+  if (enabled) {
+    const password = update.clearPassword
+      ? ''
+      : (update.password || decryptSiteConfigSecret(
+        current.get(OUTBOUND_PROXY_KEYS.password) || '',
+        OUTBOUND_PROXY_KEYS.password,
+      ));
+    const probe = await testOutboundProxy({
+      url,
+      username,
+      password,
+      enabled: true,
+    });
+    if (!probe.ok) {
+      throw new HttpError(400, '出站代理无法连接，未启用。请先测试连通或改为直连');
+    }
   }
   if (username.length > 128) {
     throw new HttpError(400, 'proxy username is too long');

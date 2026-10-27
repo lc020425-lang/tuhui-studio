@@ -209,6 +209,10 @@ describe('real admin tab request lifecycle', () => {
       expect(api.dashboard).toHaveBeenCalledWith(expect.objectContaining({ start: expect.any(String), end: expect.any(String) }));
       expect(api.trends).toHaveBeenCalledWith(expect.objectContaining({ start: expect.any(String), end: expect.any(String) }));
     });
+    const today = new Date();
+    const todayValue = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, '0'), String(today.getDate()).padStart(2, '0')].join('-');
+    expect(api.dashboard).toHaveBeenCalledWith({ start: todayValue, end: todayValue });
+    expect(screen.getByRole('button', { name: '今天', pressed: true })).toBeInTheDocument();
     expect(screen.getByText('区间请求')).toBeInTheDocument();
     expect(screen.getByText('12')).toBeInTheDocument();
     expect(router.state.location.search).toContain('tab=operations');

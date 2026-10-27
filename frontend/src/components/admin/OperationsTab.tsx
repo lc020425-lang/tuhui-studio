@@ -77,7 +77,7 @@ function RecentActivity({ items }: { items: DashboardRecentImage[] }) {
 }
 
 export function OperationsTab({ active }: { active: boolean }) {
-  const [draftRange, setDraftRange] = useState<DateRange>(() => recentRange(14));
+  const [draftRange, setDraftRange] = useState<DateRange>(() => recentRange(1));
   const [appliedRange, setAppliedRange] = useState(draftRange);
   const [dashboard, setDashboard] = useState<DashboardStats | null>(null);
   const [trends, setTrends] = useState<ModelTrendResponse | null>(null);
