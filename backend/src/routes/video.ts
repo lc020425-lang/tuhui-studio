@@ -160,6 +160,7 @@ async function storeCompletedVideo(
   try {
     const stored = await getVideoStorage(storageDirectory).save(id, downloadUrl, credentials ? {
       headers: { Authorization: `Bearer ${credentials.apiKey}` },
+      trustedOrigin: credentials.baseUrl,
       allowPrivateHosts: true,
     } : undefined);
     return {

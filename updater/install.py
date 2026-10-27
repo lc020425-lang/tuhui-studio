@@ -25,6 +25,16 @@ def create_secret(path, content, group):
     os.chown(path, 0, group)
 
 
+def prepare_install_directory(directory, mode, group):
+    protected_path(directory.parent, directory=True)
+    if directory.exists() or directory.is_symlink():
+        protected_path(directory, directory=True)
+    else:
+        directory.mkdir(mode=mode, parents=False)
+    os.chmod(directory, mode)
+    os.chown(directory, 0, group)
+
+
 def install(args):
     require(sys.platform.startswith("linux") and os.geteuid() == 0, "LINUX_ROOT_REQUIRED")
     project = Path(args.project_directory).resolve(strict=True)
@@ -37,16 +47,12 @@ def install(args):
         protected_path(file, private=file in args.private_file or file == args.env_file)
     base = Path("/var/lib/tuhui-updater")
     for directory, mode, group in ((Path("/etc/tuhui-updater"), 0o700, 0), (Path("/opt/tuhui-updater"), 0o755, 0), (base, 0o750, args.socket_group), (base / "state", 0o700, 0), (base / "run", 0o750, args.socket_group), (base / "registry", 0o700, 0)):
-        if directory.exists() or directory.is_symlink():
-            require(directory.is_dir() and not directory.is_symlink() and directory.stat().st_uid == 0, "UNSAFE_INSTALL_DIRECTORY")
-        else:
-            directory.mkdir(mode=mode, parents=False)
-        os.chmod(directory, mode)
-        os.chown(directory, 0, group)
+        prepare_install_directory(directory, mode, group)
     source = Path(__file__).resolve().parent
     for name in ("daemon.py", "ctl.py", "security.py"):
         target = Path("/opt/tuhui-updater") / name
-        require(not target.is_symlink(), "UNSAFE_INSTALL_FILE")
+        if target.exists() or target.is_symlink():
+            protected_path(target)
         shutil.copyfile(source / name, target)
         os.chmod(target, 0o755)
         os.chown(target, 0, 0)
@@ -100,6 +106,7 @@ LockPersonality=true
 WantedBy=multi-user.target
 """
     unit_file = Path("/etc/systemd/system/tuhui-updater.service")
+    protected_path(unit_file.parent, directory=True)
     require(not unit_file.exists() and not unit_file.is_symlink(), "SERVICE_ALREADY_EXISTS")
     unit_file.write_text(unit, encoding="utf-8")
     os.chmod(unit_file, 0o644)

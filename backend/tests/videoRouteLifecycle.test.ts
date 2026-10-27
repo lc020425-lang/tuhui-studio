@@ -118,6 +118,17 @@ describe('video route terminal result lifecycle', () => {
     expect(mocks.createRemote).toHaveBeenCalledWith(expect.objectContaining({ width: 1152, height: 648 }), expect.any(Object));
   });
 
+  it('binds completed-video download credentials to the administrator configured origin', async () => {
+    mocks.statusRemote.mockResolvedValue({ ...remoteFailure, status: 'completed', videoUrl: 'https://video.example.invalid/v1/content/video.mp4', error: '' });
+    mocks.saveVideo.mockResolvedValueOnce({ videoUrl: '/videos/saved.mp4' });
+    const response = await dispatch('GET', `/${id}`);
+    expect(response.status).toBe(200);
+    expect(mocks.saveVideo).toHaveBeenCalledExactlyOnceWith(id, 'https://video.example.invalid/v1/content/video.mp4', {
+      headers: { Authorization: 'Bearer test-fixture-key' }, trustedOrigin: 'https://video.example.invalid/v1', allowPrivateHosts: true,
+    });
+    expect(response.body.status).toBe('completed');
+  });
+
   it('refunds a provider-reported failure returned by a successful create response', async () => {
     const response = await dispatch('POST', '/', {
       provider: 'custom-video', model: 'wan2.1', prompt: 'product display', mode: 'text',

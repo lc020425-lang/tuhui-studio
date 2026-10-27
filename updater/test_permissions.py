@@ -3,6 +3,7 @@
 No Docker daemon, root filesystem mutation, or production credentials are used.
 """
 import copy
+import os
 from pathlib import Path
 import stat
 from types import SimpleNamespace
@@ -10,6 +11,9 @@ import unittest
 from unittest.mock import patch
 
 import security as s
+
+if os.name == "posix":
+    import install as installer
 
 
 class ProtectedPathTests(unittest.TestCase):
@@ -57,6 +61,46 @@ class ProtectedPathTests(unittest.TestCase):
         for path in ("relative.yaml", "/safe/../project/compose.yaml", "/safe//project/compose.yaml"):
             with self.assertRaisesRegex(s.SecurityError, "UNSAFE_DEPLOYMENT_PATH"):
                 s.protected_path(path)
+
+
+@unittest.skipUnless(os.name == "posix", "安装目录权限仅适用于 POSIX，须在 Linux 运行")
+class InstallDirectoryTests(unittest.TestCase):
+    def test_rejects_replaceable_parent_before_any_install_mutation(self):
+        directory = Path("/opt/tuhui-updater")
+        for changed_path, attributes in (("/opt", {"st_mode": stat.S_IFDIR | 0o777}),
+                                         ("/opt", {"st_uid": 1000}),
+                                         ("/", {"st_mode": stat.S_IFLNK | 0o777})):
+            def metadata(path):
+                values = {"st_uid": 0, "st_mode": stat.S_IFDIR | 0o755}
+                if str(path) == changed_path:
+                    values.update(attributes)
+                return SimpleNamespace(**values)
+            with self.subTest(path=changed_path, attributes=attributes), patch.object(Path, "lstat", metadata), patch.object(Path, "mkdir") as mkdir, patch.object(installer.os, "chmod") as chmod, patch.object(installer.os, "chown") as chown:
+                with self.assertRaises(s.SecurityError):
+                    installer.prepare_install_directory(directory, 0o755, 0)
+                mkdir.assert_not_called()
+                chmod.assert_not_called()
+                chown.assert_not_called()
+
+    def test_rejects_unsafe_existing_install_directory_instead_of_repairing_blindly(self):
+        directory = Path("/opt/tuhui-updater")
+        for mode in (stat.S_IFDIR | 0o777, stat.S_IFLNK | 0o777):
+            def metadata(path):
+                return SimpleNamespace(st_uid=0, st_mode=mode if path == directory else stat.S_IFDIR | 0o755)
+            with self.subTest(mode=mode), patch.object(Path, "lstat", metadata), patch.object(Path, "exists", return_value=True), patch.object(installer.os, "chmod") as chmod, patch.object(installer.os, "chown") as chown:
+                with self.assertRaises(s.SecurityError):
+                    installer.prepare_install_directory(directory, 0o755, 0)
+                chmod.assert_not_called()
+                chown.assert_not_called()
+
+    def test_safe_parent_allows_fixed_directory_mode_and_owner(self):
+        directory = Path("/opt/tuhui-updater")
+        with patch.object(installer, "protected_path") as protect, patch.object(Path, "exists", return_value=False), patch.object(Path, "is_symlink", return_value=False), patch.object(Path, "mkdir") as mkdir, patch.object(installer.os, "chmod") as chmod, patch.object(installer.os, "chown") as chown:
+            installer.prepare_install_directory(directory, 0o755, 0)
+        protect.assert_called_once_with(directory.parent, directory=True)
+        mkdir.assert_called_once_with(mode=0o755, parents=False)
+        chmod.assert_called_once_with(directory, 0o755)
+        chown.assert_called_once_with(directory, 0, 0)
 
 
 def fixture():

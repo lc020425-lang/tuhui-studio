@@ -20,13 +20,16 @@ import argparse
 import ast
 import base64
 import binascii
+import http.client
 import io
+import ipaddress
 import json
 import mimetypes
 import os
 import random
 import re
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
@@ -380,7 +383,7 @@ def _httpx_client():
     if client is None:
         client = httpx.Client(
             http2=True,
-            follow_redirects=True,
+            follow_redirects=False,
             limits=httpx.Limits(
                 max_connections=4,
                 max_keepalive_connections=2,
@@ -477,7 +480,37 @@ def _request_error_details(details, headers, attempt, attempts_total):
     }
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise GatewayError("Gateway redirects are not allowed.", error_type="unsafe_redirect", status_code=code)
+
+
+def _http_url(value, error_type):
+    try:
+        if not isinstance(value, str) or re.search(r"[\x00-\x20\x7f\\]", value):
+            raise ValueError("invalid URL characters")
+        parsed = urllib.parse.urlsplit(value)
+        if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+                or parsed.username is not None or parsed.password is not None
+                or parsed.fragment or "%" in parsed.hostname
+                or (parsed.port is not None and not 1 <= parsed.port <= 65535)):
+            raise ValueError("invalid HTTP origin")
+        return parsed
+    except ValueError as exc:
+        raise GatewayError("Invalid HTTP(S) URL.", error_type=error_type) from exc
+
+
+def _origin(parsed):
+    return (parsed.scheme, parsed.hostname.lower(), parsed.port or (443 if parsed.scheme == "https" else 80))
+
+
+def _reject_redirect(status):
+    if 300 <= status < 400:
+        raise GatewayError("Gateway redirects are not allowed.", error_type="unsafe_redirect", status_code=status)
+
+
 def _post_bytes(url, body, content_type, api_key, timeout, retries, transport, query_auth=False):
+    _http_url(url, "invalid_base_url")
     selected = _select_transport(transport)
     request_timeout = max(1.0, float(timeout))
     connect_timeout = min(15.0, request_timeout)
@@ -520,7 +553,7 @@ def _post_bytes(url, body, content_type, api_key, timeout, retries, transport, q
                     data=body,
                     headers=headers,
                     timeout=(connect_timeout, request_timeout),
-                    allow_redirects=True,
+                    allow_redirects=False,
                 )
                 raw = response.content
                 status = int(response.status_code)
@@ -529,12 +562,13 @@ def _post_bytes(url, body, content_type, api_key, timeout, retries, transport, q
                 response_headers["x-client-http-version"] = "HTTP/1.1"
             else:
                 request = urllib.request.Request(url, data=body, headers=headers, method="POST")
-                with urllib.request.urlopen(request, timeout=request_timeout) as response:
+                with urllib.request.build_opener(_NoRedirect()).open(request, timeout=request_timeout) as response:
                     raw = response.read()
                     status = int(getattr(response, "status", 200))
                     response_headers = {str(k).lower(): str(v) for k, v in response.headers.items()}
                     response_headers["x-client-transport"] = "urllib"
                     response_headers["x-client-http-version"] = "HTTP/1.1"
+            _reject_redirect(status)
             if status >= 400:
                 message, details = _error_payload(raw)
                 enriched = _request_error_details(
@@ -568,6 +602,7 @@ def _post_bytes(url, body, content_type, api_key, timeout, retries, transport, q
                     )
                 return parsed, response_headers
         except urllib.error.HTTPError as exc:
+            _reject_redirect(int(exc.code))
             raw = exc.read()
             message, details = _error_payload(raw)
             status = int(exc.code)
@@ -615,48 +650,68 @@ def _post_bytes(url, body, content_type, api_key, timeout, retries, transport, q
     raise last_error or GatewayError("Unknown gateway failure.")
 
 
-def _download(url, api_key, timeout, transport, configured_host=None):
-    parsed = urllib.parse.urlparse(url)
-    if parsed.scheme not in {"http", "https"}:
-        raise GatewayError("Image result URL is invalid.", error_type="invalid_image_url", details=url)
+def _download_addresses(parsed, trusted_origin):
+    addresses = socket.getaddrinfo(parsed.hostname, _origin(parsed)[2], type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+    if not addresses:
+        raise GatewayError("Image hostname has no addresses.", error_type="invalid_image_url")
+    if not trusted_origin:
+        for _family, _kind, _proto, _name, address in addresses:
+            ip = ipaddress.ip_address(address[0])
+            mapped = getattr(ip, "ipv4_mapped", None)
+            if (not ip.is_global or ip.is_multicast or ip.is_reserved
+                    or getattr(ip, "is_site_local", False)
+                    or (mapped is not None and not mapped.is_global)):
+                raise GatewayError("Image URL must resolve only to public addresses.", error_type="unsafe_image_url")
+    return addresses
+
+
+def _download_connection(parsed, addresses, timeout):
+    connection_type = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+    connection = connection_type(parsed.hostname, _origin(parsed)[2], timeout=timeout)
+
+    def connect(_address, timeout=None, source_address=None):
+        last_error = None
+        for family, kind, protocol, _name, address in addresses:
+            stream = socket.socket(family, kind, protocol)
+            try:
+                stream.settimeout(timeout)
+                if source_address:
+                    stream.bind(source_address)
+                stream.connect(address)
+                return stream
+            except OSError as exc:
+                stream.close()
+                last_error = exc
+        raise last_error or OSError("Image connection failed")
+
+    # 固定本次已验证的 DNS 地址，TLS SNI/证书及 Host 仍使用原域名，禁止二次解析绕过。
+    connection._create_connection = connect
+    return connection
+
+
+def _download(url, api_key, timeout, transport, configured_url=None):
+    parsed = _http_url(url, "invalid_image_url")
+    configured = _http_url(configured_url, "invalid_base_url") if configured_url else None
+    trusted_origin = configured is not None and _origin(parsed) == _origin(configured)
+    if not trusted_origin and parsed.scheme != "https":
+        raise GatewayError("External image URLs must use HTTPS.", error_type="unsafe_image_url")
     headers = {"Accept": "image/*", "User-Agent": "ShadowBot-988665-DualImage/1.0"}
-    if configured_host and parsed.hostname == configured_host:
+    if trusted_origin:
         headers["Authorization"] = "Bearer " + str(api_key)
-    selected = _select_transport(transport)
-    request_timeout = max(1.0, float(timeout))
-    connect_timeout = min(15.0, request_timeout)
+    connection = None
     try:
-        if selected == "httpx":
-            response = _httpx_client().get(
-                url,
-                headers=headers,
-                timeout=httpx.Timeout(
-                    request_timeout,
-                    connect=connect_timeout,
-                    read=request_timeout,
-                    write=request_timeout,
-                    pool=connect_timeout,
-                ),
-            )
-            data = response.content
-            status = int(response.status_code)
-            content_type = response.headers.get("content-type")
-        elif selected == "requests":
-            response = _requests_session().get(
-                url,
-                headers=headers,
-                timeout=(connect_timeout, request_timeout),
-                allow_redirects=True,
-            )
-            data = response.content
-            status = int(response.status_code)
-            content_type = response.headers.get("content-type")
-        else:
-            request = urllib.request.Request(url, headers=headers, method="GET")
-            with urllib.request.urlopen(request, timeout=request_timeout) as response:
-                data = response.read()
-                status = int(getattr(response, "status", 200))
-                content_type = response.headers.get_content_type()
+        addresses = _download_addresses(parsed, trusted_origin)
+        # 媒体响应统一走固定地址的标准库连接，不使用隐式代理或自动重定向。
+        connection = _download_connection(parsed, addresses, max(1.0, float(timeout)))
+        path = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
+        connection.request("GET", path, headers=headers)
+        with connection.getresponse() as response:
+            status = int(response.status)
+            _reject_redirect(status)
+            data = response.read(64 * 1024 * 1024 + 1)
+            content_type = response.getheader("Content-Type")
+        if len(data) > 64 * 1024 * 1024:
+            raise GatewayError("Generated image is too large.", error_type="image_download_too_large")
         if status >= 400:
             message, details = _error_payload(data)
             raise GatewayError(
@@ -673,6 +728,9 @@ def _download(url, api_key, timeout, transport, configured_host=None):
         raise
     except Exception as exc:
         raise GatewayError("Image download failed: %s" % exc, error_type="image_download_error", details=str(exc)) from exc
+    finally:
+        if connection is not None:
+            connection.close()
 
 
 def _decode_data_url(value):
@@ -840,7 +898,11 @@ def _save(data, save_dir, name, overwrite):
 
 
 def _base_root(base_url):
-    return str(base_url or DEFAULT_BASE_URL).strip().rstrip("/")
+    value = str(base_url or DEFAULT_BASE_URL).strip().rstrip("/")
+    parsed = _http_url(value, "invalid_base_url")
+    if parsed.query:
+        raise GatewayError("Base URL must not include a query.", error_type="invalid_base_url")
+    return value
 
 
 def _gpt_base(base_url):
@@ -858,7 +920,7 @@ def _nana_endpoint(base_url, model, nana_base_url=None):
     hostname = parsed.hostname or ""
     if nana_base_url is None and hostname.lower() in {"988665.xyz", "www.988665.xyz"}:
         hostname = "api.988665.xyz"
-    netloc = hostname
+    netloc = "[" + hostname + "]" if ":" in hostname else hostname
     if parsed.port:
         netloc += ":%d" % parsed.port
     root = urllib.parse.urlunsplit((parsed.scheme, netloc, "", "", "")).rstrip("/")
@@ -983,7 +1045,7 @@ def _run_protocol(payload, images, metrics, protocol, transport, timeout, retrie
             raise GatewayError("No image found in generations response.", error_type="image_missing_in_response", details=response)
         if isinstance(found[0], str):
             image_data, content_type = _download(
-                found[0], api_key, timeout, transport, urllib.parse.urlparse(endpoint).hostname
+                found[0], api_key, timeout, transport, endpoint
             )
         else:
             image_data, content_type = found
@@ -1010,7 +1072,7 @@ def _run_protocol(payload, images, metrics, protocol, transport, timeout, retrie
         raise GatewayError("No image found in edits response.", error_type="image_missing_in_response", details=response)
     if isinstance(found[0], str):
         image_data, response_content_type = _download(
-            found[0], api_key, timeout, transport, urllib.parse.urlparse(endpoint).hostname
+            found[0], api_key, timeout, transport, endpoint
         )
     else:
         image_data, response_content_type = found

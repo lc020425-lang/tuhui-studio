@@ -1,5 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ paths: vi.fn(), legacy: vi.fn(), realpath: vi.fn(), upload: vi.fn(), video: vi.fn() }));
+import type * as ActualPath from 'node:path';
+const mocks = vi.hoisted(() => ({ paths: vi.fn(), legacy: vi.fn(), realpath: vi.fn(), upload: vi.fn(), video: vi.fn(), windowsPaths: false }));
+// 自动更新控制器只支持Linux的/data挂载；跨平台测试显式模拟目标部署的路径语义。
+vi.mock('path', async original => {
+  const actual = await original<typeof ActualPath>();
+  const selected = () => mocks.windowsPaths ? actual.win32 : actual.posix;
+  return { default: {
+    ...actual.default,
+    resolve: (...parts: string[]) => selected().resolve(...parts),
+    dirname: (value: string) => selected().dirname(value),
+    join: (...parts: string[]) => selected().join(...parts),
+  } };
+});
 vi.mock('fs/promises', () => ({ realpath: mocks.realpath }));
 vi.mock('../src/services/imageStorage', () => ({ getUploadDirectory: mocks.upload }));
 vi.mock('../src/services/videoStorage', () => ({ getVideoUploadDirectory: mocks.video }));
@@ -10,6 +22,7 @@ vi.mock('../src/utils/prisma', () => ({ prisma: {
 } }));
 import { isPersistentDataPath, isUpdateStorageSafe } from '../src/services/updateStorage';
 beforeEach(() => {
+  mocks.windowsPaths = false;
   vi.resetAllMocks(); mocks.paths.mockResolvedValue([]); mocks.legacy.mockResolvedValue([]);
   mocks.realpath.mockImplementation(async value => value); mocks.upload.mockReturnValue('/data/uploads');
   mocks.video.mockReturnValue('/data/videos'); vi.stubEnv('CHAT_ATTACHMENT_DIR', '');
@@ -41,6 +54,12 @@ describe('automatic update media preservation boundary', () => {
     vi.stubEnv('CHAT_ATTACHMENT_DIR', ''); mocks.legacy.mockResolvedValue([{ attachments: '[{"storageDir":"/outside"}]' }]);
     expect(await isUpdateStorageSafe()).toBe(false);
     mocks.legacy.mockResolvedValue([{ attachments: '{broken' }]); expect(await isUpdateStorageSafe()).toBe(false);
+  });
+  it('不将Windows本机盘符路径误认为Linux持久化挂载', async () => {
+    mocks.windowsPaths = true;
+    expect(await isPersistentDataPath('/data/uploads')).toBe(false);
+    expect(await isPersistentDataPath('C:/data/uploads')).toBe(false);
+    expect(mocks.realpath).not.toHaveBeenCalled();
   });
   it('rejects unbounded inventories and propagates unavailable storage indexes', async () => {
     mocks.paths.mockResolvedValue(Array.from({ length: 257 }, () => ({ storageDir: '/data/uploads' })));

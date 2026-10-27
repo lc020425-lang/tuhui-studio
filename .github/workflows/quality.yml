@@ -123,6 +123,9 @@ jobs:
       - name: Test security runner boundaries
         if: ${{ !cancelled() && steps.security-python.outcome == 'success' }}
         run: python -m unittest discover -s security -p 'test_*.py'
+      - name: Test image adapter network boundaries
+        if: ${{ !cancelled() && steps.security-python.outcome == 'success' }}
+        run: python -m unittest discover -s backend/python -p 'test_*.py'
       - name: Test independent updater boundaries
         if: ${{ !cancelled() && steps.security-python.outcome == 'success' }}
         run: python -m unittest discover -s updater -p 'test_*.py'

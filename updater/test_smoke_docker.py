@@ -122,6 +122,28 @@ class SmokeBoundaryTests(unittest.TestCase):
         self.assertNotIn("secret", output.getvalue())
         self.assertNotIn("private-container-id", output.getvalue())
 
+    def test_fixed_docker_command_keeps_metacharacters_as_one_argument(self):
+        fixture = self.fixture()
+        fixture.docker_binary = "/usr/bin/docker"
+        fixture.environment = {"DOCKER_HOST": "unix:///var/run/docker.sock", "DOCKER_CONFIG": "/srv/fixture/registry"}
+        marker = "$(touch injected); --config /private"
+        args = ["inspect", marker]
+        result = SimpleNamespace(returncode=0, stdout=b"{}", stderr=b"")
+        with patch.object(smoke.subprocess, "run", return_value=result) as runner:
+            self.assertEqual(smoke.Fixture.command(fixture, args, timeout=19), b"{}")
+        self.assertEqual(runner.call_args.args[0], ["/usr/bin/docker", "inspect", marker])
+        self.assertFalse(runner.call_args.kwargs.get("shell", False))
+        self.assertEqual(runner.call_args.kwargs["env"], fixture.environment)
+        self.assertEqual(runner.call_args.kwargs["timeout"], 19)
+
+    def test_invalid_revision_is_rejected_before_platform_or_docker_operations(self):
+        for revision in ("--help", "a" * 40 + ";touch injected", "$(id)", "a" * 39):
+            with self.subTest(revision=revision), patch.object(smoke.shutil, "which") as which, patch.object(Path, "mkdir") as mkdir:
+                with self.assertRaisesRegex(UpdateError, "INVALID_SMOKE_REVISION"):
+                    smoke.Fixture("unused", revision)
+                which.assert_not_called()
+                mkdir.assert_not_called()
+
     def test_diagnostic_does_not_forward_malformed_or_secret_error_fields(self):
         fixture = self.fixture()
         fixture.phase = "verify-base-sentinels"

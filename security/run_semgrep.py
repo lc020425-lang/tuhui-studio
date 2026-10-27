@@ -6,7 +6,7 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import shutil
 import subprocess
@@ -35,7 +35,8 @@ def safe_extract(archive: Path, destination: Path) -> None:
             raise ScanFailure('Upstream rule archive exceeds safety limits')
         for member in members:
             parts = PurePosixPath(member.name)
-            if (parts.is_absolute() or '..' in parts.parts or member.issym()
+            if (parts.is_absolute() or PureWindowsPath(member.name).drive
+                    or '\\' in member.name or '..' in parts.parts or member.issym()
                     or member.islnk() or not (member.isfile() or member.isdir())):
                 raise ScanFailure('Unsafe member in upstream rule archive')
         source.extractall(destination, filter='data')
@@ -70,17 +71,19 @@ def assess_report(report_path: Path, returncode: int) -> dict:
     return {'blocked': bool(results), 'findings': len(results), 'scanned_files': len(scanned)}
 
 
-def canonical_rule_id(value: str) -> str:
-    # Only remove the namespace of our temporary selected/ rule directory.
-    # An arbitrary matching suffix must not qualify as a reviewed rule.
-    if '.selected.' in value:
-        suffix = value.rsplit('.selected.', 1)[1]
-        if suffix.startswith(('javascript.', 'typescript.', 'python.')):
+def canonical_rule_id(value: str, selected_namespace: str | None = None) -> str:
+    # 只剥离调用者明确绑定的本次规则目录前缀，默认不进行任何剥离。
+    if (selected_namespace and re.fullmatch(
+            r'.*\btuhui-semgrep-[a-z0-9_]{8}\.selected\.', selected_namespace)
+            and value.startswith(selected_namespace)):
+        suffix = value[len(selected_namespace):]
+        if re.fullmatch(r'(?:javascript|typescript|python)\.[A-Za-z0-9_.-]+', suffix):
             return suffix
     return value
 
 
-def reviewed_findings(report_path: Path, reviews_path: Path, root: Path, rules_commit: str) -> dict:
+def reviewed_findings(report_path: Path, reviews_path: Path, root: Path, rules_commit: str,
+                      selected_namespace: str | None = None) -> dict:
     try:
         document = json.loads(reviews_path.read_text())
     except (OSError, ValueError) as error:
@@ -93,6 +96,7 @@ def reviewed_findings(report_path: Path, reviews_path: Path, root: Path, rules_c
 
     def valid_path(value):
         return (isinstance(value, str) and bool(value) and not PurePosixPath(value).is_absolute()
+                and not PureWindowsPath(value).drive and '\\' not in value
                 and '..' not in PurePosixPath(value).parts and not any(char in value for char in '*?['))
 
     def unchanged(name, digest):
@@ -127,32 +131,60 @@ def reviewed_findings(report_path: Path, reviews_path: Path, root: Path, rules_c
         entries[key] = entry
 
     report = json.loads(report_path.read_text())
-    accepted, unreviewed = [], []
+    accepted, unreviewed, seen = [], [], set()
     for finding in report['results']:
-        key = (canonical_rule_id(finding['check_id']), finding['path'],
+        key = (canonical_rule_id(finding['check_id'], selected_namespace), finding['path'],
                finding['start']['line'], finding['end']['line'])
+        seen.add(key)
         entry = entries.get(key)
         if (entry and unchanged(entry['path'], entry['source_sha256'])
                 and all(unchanged(guard['path'], guard['sha256']) for guard in entry.get('guards', []))):
             accepted.append({'rule_id': key[0], 'path': key[1], 'line': key[2], 'reason': entry['reason']})
         else:
             unreviewed.append({'rule_id': key[0], 'path': key[1], 'line': key[2]})
+    # 陈旧记录仅供清理，不能覆盖新的定位或内容，也不单独阻断已修复的 finding。
+    stale = [{'rule_id': key[0], 'path': key[1], 'start_line': key[2], 'end_line': key[3],
+              'reason': 'source_missing' if not (root / key[1]).is_file() else 'finding_not_reported'}
+             for key in entries.keys() - seen]
     assessment = {'blocked': bool(unreviewed), 'findings': len(report['results']),
                   'reviewed_findings': len(accepted), 'unreviewed_findings': len(unreviewed)}
-    (report_path.parent / 'review.json').write_text(json.dumps({**assessment, 'reviewed': accepted, 'unreviewed': unreviewed}, ensure_ascii=False, indent=2) + '\n')
+    (report_path.parent / 'review.json').write_text(json.dumps(
+        {**assessment, 'reviewed': accepted, 'unreviewed': unreviewed,
+         'stale_reviews': sorted(stale, key=lambda item: (item['path'], item['start_line'], item['rule_id']))},
+        ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     return assessment
 
 
+class ArchiveRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        # 固定 codeload 归档无需重定向；在发出下一跳请求前拒绝所有跳转。
+        raise ScanFailure('Upstream rule archive redirects are not allowed')
+
+
 def prepare_rules(lock: dict, temporary: Path, archive_path: Path | None) -> Path:
+    commit = lock.get('rules_commit')
+    if (lock.get('rules_repository') != 'semgrep/semgrep-rules'
+            or not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}', commit)
+            or not isinstance(lock.get('archive_sha256'), str)
+            or not re.fullmatch(r'[0-9a-f]{64}', lock['archive_sha256'])):
+        raise ScanFailure('Invalid pinned upstream rule repository, commit or SHA-256')
+    expected_url = f'https://codeload.github.com/semgrep/semgrep-rules/tar.gz/{commit}'
+    if lock.get('archive_url') != expected_url:
+        raise ScanFailure('Rule archive URL must use the trusted HTTPS host and pinned commit')
     archive = temporary / 'upstream.tar.gz'
+    limit = 16 * 1024 * 1024
     if archive_path:
-        data = archive_path.read_bytes()
+        with archive_path.open('rb') as source:
+            data = source.read(limit + 1)
     else:
-        request = urllib.request.Request(lock['archive_url'], headers={'User-Agent': 'TUHUI-security-check'})
-        with urllib.request.urlopen(request, timeout=60) as response:
-            data = response.read(16 * 1024 * 1024 + 1)
-        if len(data) > 16 * 1024 * 1024:
-            raise ScanFailure('Upstream rule download exceeds safety limit')
+        request = urllib.request.Request(expected_url, headers={'User-Agent': 'TUHUI-security-check'})
+        opener = urllib.request.build_opener(ArchiveRedirectHandler())
+        with opener.open(request, timeout=60) as response:
+            if response.status != 200 or response.geturl() != expected_url:
+                raise ScanFailure('Unexpected upstream rule archive response')
+            data = response.read(limit + 1)
+    if len(data) > limit:
+        raise ScanFailure('Upstream rule archive exceeds download safety limit')
     verified_archive(data, lock['archive_sha256'], archive)
     safe_extract(archive, temporary / 'upstream')
     upstream = temporary / 'upstream' / ('semgrep-rules-' + lock['rules_commit'])
@@ -236,7 +268,7 @@ def self_test(binary: str, rules: Path, temporary: Path, output: Path) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--self-test', action='store_true')
-    parser.add_argument('--semgrep', default='semgrep')
+    parser.add_argument('--semgrep', default='semgrep', help='由可信操作者选择的本地扫描器可执行文件')
     parser.add_argument('--rules-archive', type=Path, help='Use an already downloaded archive; SHA-256 is still verified')
     arguments = parser.parse_args()
     output = ROOT / 'security-reports' / ('self-test' if arguments.self_test else 'scan')
@@ -262,7 +294,9 @@ def main() -> int:
                     'backend/src/server.ts', 'backend/src/utils/apiKeyCrypto.ts',
                     'backend/python/image_to_image_dual_988665.py', 'frontend/src/App.tsx',
                     'frontend/src/vendor/dafeiyu/widget.ts',
-                    'frontend/src/infinite-canvas/pages/canvas/project.tsx',
+                    'frontend/src/components/mask/ImageMaskEditor.tsx',
+                    'frontend/src/services/galleryDownloads.ts',
+                    'backend/src/routes/admin.ts', 'backend/src/services/accountDeletion.ts',
                     'backend/tests/accountRegression.test.ts', 'frontend/tests/adminDashboard.test.tsx',
                     'maintenance/image-retention.cjs', 'security/run_semgrep.py',
                     'backend/src/routes/updates.ts', 'backend/src/services/updateStorage.ts',
@@ -273,7 +307,9 @@ def main() -> int:
                 }
                 if required - scanned:
                     raise ScanFailure('Scan coverage is missing required source/test/vendor files: ' + ', '.join(sorted(required - scanned)))
-                assessment.update(reviewed_findings(report, ROOT / 'security' / 'reviewed-findings.json', ROOT, lock['rules_commit']))
+                selected_namespace = rules.resolve().as_posix().strip('/').replace('/', '.') + '.'
+                assessment.update(reviewed_findings(report, ROOT / 'security' / 'reviewed-findings.json',
+                                                    ROOT, lock['rules_commit'], selected_namespace))
                 if assessment['blocked']:
                     status.update(assessment)
                     raise ScanFailure(f'{assessment["unreviewed_findings"]} new/changed security findings require review; see review.json')

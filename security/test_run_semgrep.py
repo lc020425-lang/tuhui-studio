@@ -20,7 +20,9 @@ COVERED_PROJECT_PATHS = [
     'backend/src/server.ts', 'backend/src/utils/apiKeyCrypto.ts',
     'backend/python/image_to_image_dual_988665.py', 'frontend/src/App.tsx',
     'frontend/src/vendor/dafeiyu/widget.ts',
-    'frontend/src/infinite-canvas/pages/canvas/project.tsx',
+    'frontend/src/components/mask/ImageMaskEditor.tsx',
+    'frontend/src/services/galleryDownloads.ts',
+    'backend/src/routes/admin.ts', 'backend/src/services/accountDeletion.ts',
     'backend/tests/accountRegression.test.ts', 'frontend/tests/adminDashboard.test.tsx',
     'maintenance/image-retention.cjs', 'security/run_semgrep.py',
     'backend/src/routes/updates.ts', 'backend/src/services/updateStorage.ts',
@@ -210,6 +212,12 @@ class ArchiveExtractionTests(TemporaryInputs):
         member, contents = self.regular_file('../outside.txt', b'overwrite attempt')
         self.assert_rejected(member, contents)
 
+    def test_windows_drive_and_backslash_paths_are_rejected_before_extraction(self) -> None:
+        for name in ('C:/outside.txt', 'C:outside.txt', 'rules\\..\\outside.txt', '\\\\server\\share\\outside.txt'):
+            with self.subTest(name=name):
+                member, contents = self.regular_file(name, b'overwrite attempt')
+                self.assert_rejected(member, contents)
+
     def test_symbolic_links_are_rejected(self) -> None:
         member = tarfile.TarInfo('linked-file')
         member.type = tarfile.SYMTYPE
@@ -233,7 +241,8 @@ class RuleIntegrityTests(TemporaryInputs):
         super().setUp()
         self.data = b'downloaded untrusted archive bytes'
         self.lock = {
-            'archive_url': 'https://example.invalid/rules.tar.gz',
+            'rules_repository': 'semgrep/semgrep-rules',
+            'archive_url': 'https://codeload.github.com/semgrep/semgrep-rules/tar.gz/' + 'a' * 40,
             'archive_sha256': hashlib.sha256(b'different trusted bytes').hexdigest(),
             'rules_commit': 'a' * 40,
             'languages': ['python'],
@@ -268,14 +277,105 @@ class RuleIntegrityTests(TemporaryInputs):
         extract.assert_not_called()
         self.assertFalse((self.directory / 'upstream.tar.gz').exists())
 
+    def mock_download(self, data: bytes, *, status: int = 200, url: str | None = None):
+        response = mock.MagicMock()
+        response.__enter__.return_value = response
+        response.status = status
+        response.geturl.return_value = self.lock['archive_url'] if url is None else url
+        response.read.return_value = data
+        opener = mock.Mock()
+        opener.open.return_value = response
+        return mock.patch.object(scanner.urllib.request, 'build_opener', return_value=opener), opener, response
+
     def test_downloaded_archive_with_wrong_hash_never_reaches_extraction(self) -> None:
-        with mock.patch.object(scanner.urllib.request, 'urlopen', return_value=io.BytesIO(self.data)) as download:
-            with mock.patch.object(scanner, 'safe_extract') as extract:
-                with self.assertRaises(scanner.ScanFailure):
-                    scanner.prepare_rules(self.lock, self.directory, None)
-        download.assert_called_once()
+        download, opener, response = self.mock_download(self.data)
+        with download, mock.patch.object(scanner, 'safe_extract') as extract:
+            with self.assertRaisesRegex(scanner.ScanFailure, 'SHA-256 mismatch'):
+                scanner.prepare_rules(self.lock, self.directory, None)
+        opener.open.assert_called_once()
+        response.read.assert_called_once_with(16 * 1024 * 1024 + 1)
         extract.assert_not_called()
         self.assertFalse((self.directory / 'upstream.tar.gz').exists())
+
+    def test_untrusted_schemes_hosts_and_commits_are_rejected_before_download(self) -> None:
+        urls = [
+            'file:///etc/passwd', 'ftp://codeload.github.com/archive',
+            self.lock['archive_url'].replace('https:', 'http:'),
+            self.lock['archive_url'].replace('codeload.github.com', 'evil.invalid'),
+            self.lock['archive_url'].replace('codeload.github.com', 'codeload.github.com.evil.invalid'),
+            self.lock['archive_url'].replace('codeload.github.com', 'codeload.github.com@evil.invalid'),
+            self.lock['archive_url'].replace('codeload.github.com', 'user@codeload.github.com'),
+            self.lock['archive_url'].replace('codeload.github.com', 'codeload.github.com:8443'),
+            self.lock['archive_url'] + '?redirect=evil', self.lock['archive_url'] + '#fragment',
+            self.lock['archive_url'].replace('a' * 40, 'b' * 40),
+        ]
+        for url in urls:
+            with self.subTest(url=url), mock.patch.object(scanner.urllib.request, 'build_opener') as download:
+                with self.assertRaises(scanner.ScanFailure):
+                    scanner.prepare_rules({**self.lock, 'archive_url': url}, self.directory, None)
+                download.assert_not_called()
+        for field, value in (('rules_commit', '../main'), ('rules_commit', 'main'),
+                             ('rules_repository', 'attacker/rules'), ('archive_sha256', 'bad')):
+            with self.subTest(field=field), mock.patch.object(scanner.urllib.request, 'build_opener') as download:
+                with self.assertRaises(scanner.ScanFailure):
+                    scanner.prepare_rules({**self.lock, field: value}, self.directory, None)
+                download.assert_not_called()
+
+    def test_redirect_handler_rejects_every_target_before_following(self) -> None:
+        handler = scanner.ArchiveRedirectHandler()
+        request = scanner.urllib.request.Request(self.lock['archive_url'])
+        for target in ('file:///etc/passwd', 'http://codeload.github.com/archive',
+                       'https://evil.invalid/archive', self.lock['archive_url']):
+            with self.subTest(target=target), self.assertRaises(scanner.ScanFailure):
+                handler.redirect_request(request, None, 302, 'Found', {}, target)
+
+    def test_download_uses_redirect_guard_and_explicit_timeout(self) -> None:
+        download, opener, _response = self.mock_download(self.data)
+        with download as build:
+            with self.assertRaisesRegex(scanner.ScanFailure, 'SHA-256 mismatch'):
+                scanner.prepare_rules(self.lock, self.directory, None)
+        self.assertIsInstance(build.call_args.args[0], scanner.ArchiveRedirectHandler)
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.full_url, self.lock['archive_url'])
+        self.assertEqual(opener.open.call_args.kwargs, {'timeout': 60})
+
+    def test_unexpected_response_status_or_final_url_never_reads_archive(self) -> None:
+        for status, url in ((206, None), (302, None), (200, 'https://evil.invalid/archive')):
+            with self.subTest(status=status, url=url):
+                download, _opener, response = self.mock_download(self.data, status=status, url=url)
+                with download, mock.patch.object(scanner, 'safe_extract') as extract:
+                    with self.assertRaises(scanner.ScanFailure):
+                        scanner.prepare_rules(self.lock, self.directory, None)
+                response.read.assert_not_called()
+                extract.assert_not_called()
+
+    def test_oversized_download_or_local_archive_never_reaches_hash_or_extraction(self) -> None:
+        oversized = b'x' * (16 * 1024 * 1024 + 1)
+        download, _opener, response = self.mock_download(oversized)
+        with download, mock.patch.object(scanner, 'verified_archive') as verify:
+            with self.assertRaises(scanner.ScanFailure):
+                scanner.prepare_rules(self.lock, self.directory, None)
+        verify.assert_not_called()
+        response.read.assert_called_once_with(len(oversized))
+        local_archive = self.directory / 'oversized.tar.gz'
+        local_archive.write_bytes(oversized)
+        with mock.patch.object(scanner, 'verified_archive') as verify:
+            with self.assertRaises(scanner.ScanFailure):
+                scanner.prepare_rules(self.lock, self.directory, local_archive)
+        verify.assert_not_called()
+
+    def test_valid_download_is_verified_before_extraction(self) -> None:
+        self.lock['archive_sha256'] = hashlib.sha256(self.data).hexdigest()
+        download, _opener, _response = self.mock_download(self.data)
+
+        def inspect_archive(archive: Path, _destination: Path) -> None:
+            self.assertEqual(archive.read_bytes(), self.data)
+            raise scanner.ScanFailure('verified archive reached extraction')
+
+        with download, mock.patch.object(scanner, 'safe_extract', side_effect=inspect_archive) as extract:
+            with self.assertRaisesRegex(scanner.ScanFailure, 'verified archive reached extraction'):
+                scanner.prepare_rules(self.lock, self.directory, None)
+        extract.assert_called_once()
 
     def test_main_blocks_findings_even_if_the_scanner_returns_zero(self) -> None:
         security = self.directory / 'security'
@@ -322,9 +422,9 @@ class ReviewedFindingTests(TemporaryInputs):
         self.finding = {'check_id': self.rule, 'path': 'src/a.js', 'start': {'line': 2}, 'end': {'line': 2}}
         self.entry = {
             'rule_id': self.rule, 'path': 'src/a.js', 'start_line': 2, 'end_line': 2,
-            'source_sha256': hashlib.sha256(self.source.read_bytes()).hexdigest(),
+            'source_sha256': hashlib.sha256(self.source.read_bytes().replace(b'\r\n', b'\n')).hexdigest(),
             'reason': 'The input is a fixed local fixture and the guard enforces the trust boundary.',
-            'guards': [{'path': 'src/guard.js', 'sha256': hashlib.sha256(self.guard.read_bytes()).hexdigest()}],
+            'guards': [{'path': 'src/guard.js', 'sha256': hashlib.sha256(self.guard.read_bytes().replace(b'\r\n', b'\n')).hexdigest()}],
         }
         self.write_report([self.finding])
         self.write_reviews([self.entry])
@@ -335,8 +435,9 @@ class ReviewedFindingTests(TemporaryInputs):
     def write_reviews(self, entries: list) -> None:
         self.reviews_path.write_text(json.dumps({'rules_commit': self.commit, 'findings': entries}), encoding='utf-8')
 
-    def assess(self) -> dict:
-        return scanner.reviewed_findings(self.report_path, self.reviews_path, self.root, self.commit)
+    def assess(self, selected_namespace: str | None = None) -> dict:
+        return scanner.reviewed_findings(self.report_path, self.reviews_path, self.root,
+                                         self.commit, selected_namespace)
 
     def assert_unreviewed(self) -> None:
         self.assertEqual(self.assess(), {
@@ -391,8 +492,8 @@ class ReviewedFindingTests(TemporaryInputs):
         self.assert_unreviewed()
 
     def test_crlf_checkout_matches_lf_review_but_source_or_guard_code_changes_do_not(self) -> None:
-        source_crlf = self.source.read_bytes().replace(b'\n', b'\r\n')
-        guard_crlf = self.guard.read_bytes().replace(b'\n', b'\r\n')
+        source_crlf = self.source.read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+        guard_crlf = self.guard.read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
         self.source.write_bytes(source_crlf)
         self.guard.write_bytes(guard_crlf)
         self.assertEqual(self.assess(), {
@@ -452,7 +553,9 @@ class ReviewedFindingTests(TemporaryInputs):
     def test_review_requires_precise_location_fingerprint_and_nonempty_reason(self) -> None:
         mutations = [
             ('rule_id', '*'), ('rule_id', ''), ('path', 'src/*'), ('path', '../src/a.js'),
-            ('path', '/src/a.js'), ('start_line', True), ('start_line', 0),
+            ('path', '/src/a.js'), ('path', 'C:/src/a.js'), ('path', 'C:src/a.js'),
+            ('path', 'src\\a.js'), ('path', '\\\\server\\share\\a.js'),
+            ('start_line', True), ('start_line', 0),
             ('end_line', 1), ('source_sha256', 'not-a-sha256'), ('reason', ''),
             ('reason', '  \n'), ('guards', {}),
         ]
@@ -467,6 +570,9 @@ class ReviewedFindingTests(TemporaryInputs):
     def test_guard_entries_require_exact_paths_and_sha256(self) -> None:
         for guard in ({}, {'path': 'src/*', 'sha256': 'a' * 64},
                       {'path': '../guard.js', 'sha256': 'a' * 64},
+                      {'path': 'C:/guard.js', 'sha256': 'a' * 64},
+                      {'path': 'src\\guard.js', 'sha256': 'a' * 64},
+                      {'path': '\\\\server\\share\\guard.js', 'sha256': 'a' * 64},
                       {'path': 'src/guard.js', 'sha256': 'bad'}):
             with self.subTest(guard=guard):
                 entry = copy.deepcopy(self.entry)
@@ -480,21 +586,54 @@ class ReviewedFindingTests(TemporaryInputs):
         with self.assertRaises(scanner.ScanFailure):
             self.assess()
 
-    def test_only_temporary_selected_namespaces_are_normalized(self) -> None:
+    def test_only_bound_temporary_selected_namespace_is_normalized(self) -> None:
+        temporary_root = Path(tempfile.gettempdir()).as_posix().strip('/').replace('/', '.')
+        namespace = 'tmp.tuhui-semgrep-o5bc37ol.selected.'
         for language in ('javascript', 'typescript', 'python'):
             rule = f'{language}.lang.security.rule'
-            with self.subTest(language=language):
-                self.assertEqual(scanner.canonical_rule_id(f'tmp.scan-id.selected.{rule}'), rule)
+            for root in ('tmp', temporary_root):
+                prefix = f'{root}.tuhui-semgrep-o5bc37ol.selected.'
+                with self.subTest(language=language, root=root):
+                    self.assertEqual(scanner.canonical_rule_id(prefix + rule, prefix), rule)
+                    self.assertEqual(scanner.canonical_rule_id(prefix + rule), prefix + rule)
         for value in (f'other.{self.rule}', f'selected.{self.rule}',
+                      f'attacker.selected.{self.rule}', f'evil.{namespace}{self.rule}',
+                      f'tmp.scan-id.selected.{self.rule}', f'tmp.tuhui-semgrep-short.selected.{self.rule}',
+                      f'tmp.tuhui-semgrep-abcdefgh.selected.{self.rule}',
+                      f'{namespace}selected.{self.rule}',
+                      'tmp.tuhui-semgrep-o5bc37ol.selected.ruby.lang.security.rule',
                       'tmp.selected.ruby.lang.security.rule', 'tmp.selection.javascript.lang.security.rule'):
             with self.subTest(value=value):
-                self.assertEqual(scanner.canonical_rule_id(value), value)
+                self.assertEqual(scanner.canonical_rule_id(value, namespace), value)
+        forged = 'attacker.selected.'
+        self.assertEqual(scanner.canonical_rule_id(forged + self.rule, forged), forged + self.rule)
 
     def test_normalized_exact_rule_matches_but_an_arbitrary_suffix_does_not(self) -> None:
-        self.write_report([{**self.finding, 'check_id': f'tmp.scan-id.selected.{self.rule}'}])
+        namespace = 'tmp.tuhui-semgrep-o5bc37ol.selected.'
+        self.write_report([{**self.finding, 'check_id': namespace + self.rule}])
+        self.assertTrue(self.assess()['blocked'])
+        self.assertFalse(self.assess(namespace)['blocked'])
+        for value in (f'unrelated.namespace.{self.rule}', f'attacker.selected.{self.rule}',
+                      f'evil.{namespace}{self.rule}', f'tmp.tuhui-semgrep-abcdefgh.selected.{self.rule}'):
+            with self.subTest(value=value):
+                self.write_report([{**self.finding, 'check_id': value}])
+                self.assertTrue(self.assess(namespace)['blocked'])
+
+    def test_stale_review_is_reported_without_waiving_or_blocking_clean_results(self) -> None:
+        self.write_report([])
         self.assertFalse(self.assess()['blocked'])
-        self.write_report([{**self.finding, 'check_id': f'unrelated.namespace.{self.rule}'}])
+        stale = json.loads((self.report_path.parent / 'review.json').read_text())['stale_reviews']
+        self.assertEqual(stale, [{'rule_id': self.rule, 'path': 'src/a.js', 'start_line': 2,
+                                 'end_line': 2, 'reason': 'finding_not_reported'}])
+        self.source.unlink()
+        self.assertFalse(self.assess()['blocked'])
+        stale = json.loads((self.report_path.parent / 'review.json').read_text())['stale_reviews']
+        self.assertEqual(stale[0]['reason'], 'source_missing')
+        self.write_report([{**self.finding, 'start': {'line': 1}}])
         self.assert_unreviewed()
+        details = json.loads((self.report_path.parent / 'review.json').read_text())
+        self.assertEqual(len(details['stale_reviews']), 1)
+        self.assertEqual(len(details['unreviewed']), 1)
 
     def test_main_applies_reviews_only_after_strict_report_and_coverage_validation(self) -> None:
         security = self.root / 'security'
@@ -533,6 +672,85 @@ class ReviewedFindingTests(TemporaryInputs):
                 review.assert_not_called()
             status = json.loads((self.root / 'security-reports/scan/status.json').read_text())
             self.assertIn('coverage', status['error'].lower())
+
+    def test_new_required_sources_cannot_be_omitted_individually(self) -> None:
+        security = self.root / 'security'
+        security.mkdir()
+        (security / 'semgrep-lock.json').write_text(json.dumps({'engine_version': 'test-version', 'rules_commit': self.commit}))
+        (security / 'reviewed-findings.json').write_bytes(self.reviews_path.read_bytes())
+        omitted = None
+
+        def scan(_binary: str, _rules: Path, _cwd: Path, output: Path) -> tuple[int, Path]:
+            output.mkdir(parents=True, exist_ok=True)
+            report = output / 'semgrep.json'
+            report.write_text(json.dumps({'results': [], 'errors': [], 'paths': {
+                'scanned': [path for path in COVERED_PROJECT_PATHS if path != omitted],
+            }}))
+            return 0, report
+
+        with mock.patch.object(scanner, 'ROOT', self.root), \
+                mock.patch.object(scanner.sys, 'argv', ['run_semgrep.py']), \
+                mock.patch.object(scanner.subprocess, 'run', return_value=SimpleNamespace(stdout='test-version')), \
+                mock.patch.object(scanner, 'prepare_rules', return_value=self.directory / 'rules'), \
+                mock.patch.object(scanner, 'run_scan', side_effect=scan), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(scanner.main(), 0)
+            for omitted in ('frontend/src/components/mask/ImageMaskEditor.tsx',
+                            'frontend/src/services/galleryDownloads.ts',
+                            'backend/src/routes/admin.ts', 'backend/src/services/accountDeletion.ts'):
+                with self.subTest(omitted=omitted), mock.patch.object(scanner, 'reviewed_findings') as review:
+                    self.assertEqual(scanner.main(), 1)
+                    review.assert_not_called()
+                    status = json.loads((self.root / 'security-reports/scan/status.json').read_text())
+                    self.assertIn(omitted, status['error'])
+
+
+class ScannerProcessTests(TemporaryInputs):
+    def test_scan_uses_argv_no_shell_and_removes_application_token(self) -> None:
+        binary = str(self.directory / 'trusted scanner;not-a-shell.exe')
+        rules = self.directory / 'rules with spaces'
+        output = self.directory / 'scan'
+        output.mkdir()
+        (output / 'semgrep.json').write_text('{"results": ["old"]}')
+        (output / 'semgrep.sarif').write_text('old sarif')
+        (output / 'scan.log').write_text('old log')
+
+        def invoke(command, **kwargs):
+            self.assertIsInstance(command, list)
+            self.assertEqual(command[0], binary)
+            self.assertEqual(command[command.index('--config') + 1], str(rules))
+            self.assertFalse(kwargs.get('shell', False))
+            self.assertEqual(kwargs['cwd'], self.directory)
+            self.assertNotIn('SEMGREP_APP_TOKEN', kwargs['env'])
+            self.assertEqual(kwargs['env']['SEMGREP_SEND_METRICS'], 'off')
+            self.assertEqual(kwargs['timeout'], 600)
+            self.assertFalse((output / 'semgrep.json').exists())
+            self.assertFalse((output / 'semgrep.sarif').exists())
+            self.assertFalse((output / 'scan.log').exists())
+            return SimpleNamespace(returncode=2, stdout='scanner failed')
+
+        with mock.patch.dict(scanner.os.environ, {'SEMGREP_APP_TOKEN': 'test-only-placeholder'}), \
+                mock.patch.object(scanner.subprocess, 'run', side_effect=invoke), redirect_stdout(io.StringIO()):
+            code, report = scanner.run_scan(binary, rules, self.directory, output)
+        self.assertEqual(code, 2)
+        self.assertFalse(report.exists())
+        self.assertEqual((output / 'scan.log').read_text(), 'scanner failed')
+
+    def test_version_command_uses_trusted_operator_binary_as_single_argv(self) -> None:
+        security = self.directory / 'security'
+        security.mkdir()
+        (security / 'semgrep-lock.json').write_text(json.dumps({'engine_version': 'test-version'}))
+        binary = str(self.directory / 'trusted scanner;not-a-shell.exe')
+        with mock.patch.object(scanner, 'ROOT', self.directory), \
+                mock.patch.object(scanner.sys, 'argv', ['run_semgrep.py', '--self-test', '--semgrep', binary]), \
+                mock.patch.object(scanner.subprocess, 'run', return_value=SimpleNamespace(stdout='test-version')) as invoke, \
+                mock.patch.object(scanner, 'prepare_rules', return_value=self.directory / 'rules'), \
+                mock.patch.object(scanner, 'self_test', return_value={'fixture': 'passed'}), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(scanner.main(), 0)
+        self.assertEqual(invoke.call_args.args[0], [binary, '--version'])
+        self.assertFalse(invoke.call_args.kwargs.get('shell', False))
+        self.assertEqual(invoke.call_args.kwargs['timeout'], 30)
 
 
 class SelfTestIsolationTests(TemporaryInputs):

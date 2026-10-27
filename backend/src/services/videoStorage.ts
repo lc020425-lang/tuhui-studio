@@ -112,6 +112,7 @@ function isBlockedIpAddress(address: string): boolean {
 export interface SaveRemoteVideoOptions {
   headers?: Record<string, string>;
   allowPrivateHosts?: boolean;
+  trustedOrigin?: string;
 }
 
 function assertSafeRemoteUrl(url: URL, allowPrivateHosts = false): void {
@@ -178,9 +179,15 @@ async function openRemoteVideo(
   options: SaveRemoteVideoOptions = {},
 ): Promise<{ response: IncomingMessage; finalUrl: URL; contentType: string }> {
   let current = new URL(source);
+  const trustedOrigin = options.trustedOrigin ? new URL(options.trustedOrigin).origin : undefined;
   for (let redirect = 0; redirect <= 3; redirect += 1) {
-    assertSafeRemoteUrl(current, options.allowPrivateHosts);
-    const response = await requestRemoteVideo(current, options.headers, options.allowPrivateHosts);
+    const trusted = current.origin === trustedOrigin;
+    const allowPrivateHosts = trusted && options.allowPrivateHosts === true;
+    assertSafeRemoteUrl(current, allowPrivateHosts);
+    if (!trusted && current.protocol !== 'https:') {
+      throw new Error('External video URL must use HTTPS');
+    }
+    const response = await requestRemoteVideo(current, trusted ? options.headers : undefined, allowPrivateHosts);
     const status = response.statusCode || 0;
     if (status >= 300 && status < 400) {
       const header = response.headers.location;

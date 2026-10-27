@@ -9,5 +9,18 @@
 **/.pytest_cache/
 **/.venv/
 security-reports/
+# Non-source workstation state: credentials, media, caches and local backups.
+.aiproject/
+.workbuddy-ai/
+**/.env
+**/.env.local
+**/.env.development
+**/logs/
+**/uploads/
+**/videos/
+**/chat-attachments/
+**/dist-gallery-check/
+/data/
+/backups/
 # Deliberately vulnerable gate tests are scanned separately by --self-test.
 security/fixtures/

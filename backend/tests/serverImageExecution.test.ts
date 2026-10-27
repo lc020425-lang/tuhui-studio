@@ -1,4 +1,5 @@
 import type * as ActualImageStorage from '../src/services/imageStorage';
+import type * as ActualModelRouting from '../src/services/modelRouting';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -15,7 +16,7 @@ vi.mock('../src/utils/prisma', () => ({ prisma: {
 } }));
 vi.mock('../src/utils/apiKeyCrypto', () => ({ decryptApiKey: mocks.sharedKey, decryptProxyUrl: () => '' }));
 vi.mock('../src/services/modelRouting', async original => ({
-  ...await original<typeof import('../src/services/modelRouting')>(),
+  ...await original<typeof ActualModelRouting>(),
   resolveLogicalCandidates: mocks.logicalCandidates,
 }));
 vi.mock('../src/services/imageStorage', async original => ({
