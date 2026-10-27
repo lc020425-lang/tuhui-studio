@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
       findMany: vi.fn(), groupBy: vi.fn(), count: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(),
       delete: vi.fn(), deleteMany: vi.fn(),
     },
+    generatedVideo: { findMany: vi.fn(), groupBy: vi.fn(), count: vi.fn(), findFirst: vi.fn() },
     galleryGroup: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
     galleryFavorite: { findUnique: vi.fn(), create: vi.fn(), delete: vi.fn() },
     $transaction: vi.fn(),
@@ -25,16 +26,19 @@ vi.mock('express-rate-limit', () => ({
 }));
 
 import { galleryRouter, galleryWindowStart } from '../src/routes/gallery';
+import { isValidVideoAccessToken } from '../src/services/videoAccess';
 
 type Row = Record<string, any>;
 const ownerId = '10000000-0000-4000-8000-000000000001';
 const otherId = '10000000-0000-4000-8000-000000000002';
 const imageId = (number: number) => `20000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
+const videoId = (number: number) => `40000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
 const groupId = '30000000-0000-4000-8000-000000000001';
 const privateGroupId = '30000000-0000-4000-8000-000000000002';
 const oldDate = new Date('2000-01-01T12:00:00.000Z');
 let users: Row[];
 let images: Row[];
+let videos: Row[];
 let groups: Row[];
 
 function image(number: number, overrides: Row = {}): Row {
@@ -46,6 +50,20 @@ function image(number: number, overrides: Row = {}): Row {
     imageUrl: `/images/${imageId(number)}.png`,
     thumbnailUrl: `/images/${imageId(number)}.webp?size=small`,
     user: { username: 'Owner' }, favorites: [],
+    ...overrides,
+  };
+}
+
+function video(number: number, overrides: Row = {}): Row {
+  return {
+    id: videoId(number), userId: ownerId, status: 'completed',
+    prompt: 'moving portrait', provider: 'fixture', model: 'fixture-video',
+    width: 1152, height: 768, numFrames: 121, frameRate: 24, createdAt: new Date(),
+    videoUrl: `/videos/${videoId(number)}.mp4`, user: { username: 'Owner' },
+    negativePrompt: 'internal negative prompt', remoteTaskId: 'internal-remote-task',
+    remoteVideoId: 'internal-remote-video', storageDir: '/internal/video-storage',
+    error: 'internal provider error', apiKey: 'internal-provider-credential',
+    sourceImageUrl: '/private-source.png', keyframeUrls: '["/private-frame.png"]',
     ...overrides,
   };
 }
@@ -132,6 +150,15 @@ beforeEach(() => {
     image(8, { status: 'pending' }),
     image(9, { userId: null }),
   ];
+  videos = [
+    video(1),
+    video(2, { createdAt: oldDate }),
+    video(3, { userId: otherId, user: { username: 'Other' } }),
+    video(4, { status: 'queued' }),
+    video(5, { status: 'in_progress' }),
+    video(6, { status: 'failed' }),
+    video(7, { videoUrl: '' }),
+  ];
   groups = [];
   mocks.db.user.findUnique.mockImplementation(async ({ where }) => users.find(user => user.id === where.id) || null);
   mocks.db.user.findMany.mockImplementation(async args => selected(users, args));
@@ -148,6 +175,14 @@ beforeEach(() => {
     matching.forEach(row => Object.assign(row, data));
     return { count: matching.length };
   });
+  mocks.db.generatedVideo.groupBy.mockImplementation(async ({ where }) => {
+    const counts = new Map<string, number>();
+    for (const item of videos.filter(row => matches(row, where))) counts.set(item.userId, (counts.get(item.userId) || 0) + 1);
+    return [...counts].map(([userId, count]) => ({ userId, _count: { _all: count } }));
+  });
+  mocks.db.generatedVideo.findMany.mockImplementation(async args => selected(videos, args));
+  mocks.db.generatedVideo.count.mockImplementation(async ({ where }) => videos.filter(row => matches(row, where)).length);
+  mocks.db.generatedVideo.findFirst.mockImplementation(async ({ where, select }) => projected(videos.find(row => matches(row, where)), select));
   mocks.db.galleryGroup.findMany.mockImplementation(async args => groups.map(group => ({
     ...group, images: images.filter(row => row.galleryGroupId === group.id),
   })).filter(group => matches(group, args.where)).map(group => ({
@@ -473,6 +508,205 @@ describe('automatic gallery user folders', () => {
 });
 
 
+describe('画廊视频文件夹与私有视频列表', () => {
+  const ownedVideoWhere = () => ({
+    userId: ownerId, status: 'completed', videoUrl: { not: '' },
+    createdAt: { gte: galleryWindowStart() },
+  });
+
+  it('按当前用户汇总全部有效视频，包含后续页且保持文件夹返回结构', async () => {
+    videos.push(...Array.from({ length: 26 }, (_, index) => video(index + 100)));
+    videos.push(video(200, { createdAt: galleryWindowStart() }));
+    videos.push(video(201, { createdAt: new Date(galleryWindowStart().getTime() - 1) }));
+    const response = await dispatch('GET', '/folders?mediaType=video&limit=1&mine=false');
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ folders: [
+      { ownerId, ownerName: 'Owner', imageCount: 28, isMine: true },
+    ], total: 28 });
+    expect(mocks.db.generatedVideo.groupBy).toHaveBeenCalledWith({
+      by: ['userId'], where: ownedVideoWhere(), _count: { _all: true },
+    });
+    expect(mocks.db.generatedVideo.findMany).not.toHaveBeenCalled();
+    expect(mocks.db.generatedImage.groupBy).not.toHaveBeenCalled();
+    expect(JSON.stringify(response.body)).not.toMatch(/videoUrl|access_token|storageDir|negativePrompt/);
+  });
+
+  it('显式 image 与省略 mediaType 保持相同的图片文件夹行为', async () => {
+    images.push(image(100, { isPublic: true }));
+    const implicit = await dispatch('GET', '/folders');
+    const explicit = await dispatch('GET', '/folders?mediaType=image');
+    expect(explicit).toEqual(implicit);
+    expect(explicit.body).toEqual({ folders: [
+      { ownerId, ownerName: 'Owner', imageCount: 1, isMine: true },
+    ], total: 1 });
+    expect(mocks.db.generatedVideo.groupBy).not.toHaveBeenCalled();
+  });
+
+  it('视频文件夹先应用搜索和 ownerId，并且 mine 不能扩大本人作用域', async () => {
+    videos.push(video(100, { prompt: 'running cat' }));
+    const response = await dispatch('GET', `/folders?mediaType=video&search=%20cat%20&ownerId=${ownerId}&mine=false`);
+    expect(response.body).toEqual({ folders: [
+      { ownerId, ownerName: 'Owner', imageCount: 1, isMine: true },
+    ], total: 1 });
+    expect(mocks.db.generatedVideo.groupBy.mock.calls[0][0].where).toEqual({
+      ...ownedVideoWhere(), prompt: { contains: 'cat' }, AND: [{ userId: ownerId }],
+    });
+    for (const mine of ['true', 'false']) {
+      for (const selectedOwner of [otherId, 'unassigned']) {
+        const filtered = await dispatch('GET', `/folders?mediaType=video&mine=${mine}&ownerId=${selectedOwner}`);
+        expect(filtered.body).toEqual({ folders: [], total: 0 });
+      }
+    }
+  });
+
+  it('视频没有收藏记录时，文件夹和列表的收藏筛选均为空', async () => {
+    expect((await dispatch('GET', '/folders?mediaType=video&favorite=true')).body).toEqual({ folders: [], total: 0 });
+    expect((await dispatch('GET', '/videos?favorite=true')).body).toEqual({ items: [], total: 0, nextCursor: null });
+    expect(mocks.db.generatedVideo.groupBy.mock.calls[0][0].where).toEqual({
+      ...ownedVideoWhere(), AND: [{ id: { in: [] } }],
+    });
+    expect(mocks.db.galleryFavorite.findUnique).not.toHaveBeenCalled();
+    expect(mocks.db.galleryFavorite.create).not.toHaveBeenCalled();
+  });
+
+  it('忽略伪造的状态和用户参数，仅返回本人近七天已完成且非空 URL 的视频', async () => {
+    const response = await dispatch('GET', `/videos?mine=false&userId=${otherId}&status=queued&isPublic=true&createdAt=2000-01-01`);
+    expect(response.status).toBe(200);
+    expect(response.body.items.map((item: Row) => item.id)).toEqual([videoId(1)]);
+    expect(response.body).toMatchObject({ total: 1, nextCursor: null });
+    expect(Object.keys(response.body).sort()).toEqual(['items', 'nextCursor', 'total']);
+    expect(mocks.db.generatedVideo.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: ownedVideoWhere(), take: 21, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    }));
+    expect(mocks.db.generatedVideo.count).toHaveBeenCalledWith({ where: ownedVideoWhere() });
+    expect(mocks.db.generatedImage.findMany).not.toHaveBeenCalled();
+  });
+
+  it('只选择安全展示字段，生成可验证的本地视频签名 URL 且不泄漏内部字段', async () => {
+    videos[0].videoUrl += '?download=1';
+    const response = await dispatch('GET', '/videos');
+    const item = response.body.items[0];
+    expect(item).toMatchObject({
+      id: videoId(1), userId: ownerId, prompt: 'moving portrait', provider: 'fixture', model: 'fixture-video',
+      width: 1152, height: 768, numFrames: 121, frameRate: 24, ownerName: 'Owner', isMine: true,
+    });
+    expect(item.videoUrl).toMatch(new RegExp(`^/videos/${videoId(1)}\\.mp4\\?download=1&access_token=`));
+    const url = new URL(item.videoUrl, 'http://gallery.test');
+    expect(isValidVideoAccessToken({ id: item.id, userId: item.userId }, url.searchParams.get('access_token'))).toBe(true);
+    expect(Object.keys(item).sort()).toEqual([
+      'id', 'userId', 'prompt', 'provider', 'model', 'width', 'height', 'numFrames', 'frameRate',
+      'createdAt', 'videoUrl', 'ownerName', 'isMine',
+    ].sort());
+    expect(mocks.db.generatedVideo.findMany.mock.calls[0][0].select).toEqual({
+      id: true, userId: true, prompt: true, provider: true, model: true, width: true, height: true,
+      numFrames: true, frameRate: true, createdAt: true, videoUrl: true, user: { select: { username: true } },
+    });
+    for (const field of ['user', 'negativePrompt', 'remoteTaskId', 'remoteVideoId', 'storageDir', 'error', 'apiKey', 'sourceImageUrl', 'keyframeUrls']) {
+      expect(item).not.toHaveProperty(field);
+    }
+    expect(JSON.stringify(response.body)).not.toMatch(/internal-|internal |private-source|private-frame/);
+  });
+
+  it('不同登录用户只能看到各自的视频文件夹和签名视频', async () => {
+    const folders = await dispatch('GET', '/folders?mediaType=video', otherId);
+    expect(folders.body).toEqual({ folders: [
+      { ownerId: otherId, ownerName: 'Other', imageCount: 1, isMine: true },
+    ], total: 1 });
+    const response = await dispatch('GET', '/videos', otherId);
+    expect(response.body.items.map((item: Row) => item.id)).toEqual([videoId(3)]);
+    expect(response.body.items[0]).toMatchObject({ userId: otherId, ownerName: 'Other', isMine: true });
+    const url = new URL(response.body.items[0].videoUrl, 'http://gallery.test');
+    expect(isValidVideoAccessToken({ id: videoId(3), userId: otherId }, url.searchParams.get('access_token'))).toBe(true);
+    expect(isValidVideoAccessToken({ id: videoId(3), userId: ownerId }, url.searchParams.get('access_token'))).toBe(false);
+    expect((await dispatch('GET', `/videos?ownerId=${ownerId}`, otherId)).body).toEqual({ items: [], total: 0, nextCursor: null });
+  });
+
+  it('视频 ownerId 与本人作用域相交，搜索在列表和计数中保持一致', async () => {
+    videos.push(video(100, { prompt: 'running cat' }));
+    const response = await dispatch('GET', `/videos?search=%20cat%20&ownerId=${ownerId}&mine=true`);
+    expect(response.body.items.map((item: Row) => item.id)).toEqual([videoId(100)]);
+    expect(response.body.total).toBe(1);
+    const where = { ...ownedVideoWhere(), prompt: { contains: 'cat' }, AND: [{ userId: ownerId }] };
+    expect(mocks.db.generatedVideo.findMany.mock.calls[0][0].where).toEqual(where);
+    expect(mocks.db.generatedVideo.count).toHaveBeenCalledWith({ where });
+    for (const mine of ['true', 'false']) {
+      for (const selectedOwner of [otherId, 'unassigned']) {
+        const filtered = await dispatch('GET', `/videos?mine=${mine}&ownerId=${selectedOwner}`);
+        expect(filtered.body).toEqual({ items: [], total: 0, nextCursor: null });
+      }
+    }
+  });
+
+  it('按创建时间和 id 稳定分页，额外查询一条并且末页没有伪 nextCursor', async () => {
+    const now = new Date();
+    videos = [video(1, { createdAt: now }), video(2, { createdAt: now }), video(3, { createdAt: new Date(now.getTime() - 1000) })];
+    const first = await dispatch('GET', '/videos?limit=2');
+    expect(first.body.items.map((item: Row) => item.id)).toEqual([videoId(2), videoId(1)]);
+    expect(first.body).toMatchObject({ total: 3, nextCursor: videoId(1) });
+    expect(mocks.db.generatedVideo.findMany.mock.calls[0][0].take).toBe(3);
+    const second = await dispatch('GET', `/videos?limit=2&cursor=${first.body.nextCursor}`);
+    expect(second.body.items.map((item: Row) => item.id)).toEqual([videoId(3)]);
+    expect(second.body).toMatchObject({ total: 3, nextCursor: null });
+    expect(mocks.db.generatedVideo.findFirst).toHaveBeenCalledWith({
+      where: { ...ownedVideoWhere(), id: videoId(1) }, select: { id: true },
+    });
+    expect(mocks.db.generatedVideo.findMany.mock.calls[1][0]).toMatchObject({
+      cursor: { id: videoId(1) }, skip: 1, take: 3, where: ownedVideoWhere(),
+    });
+    const exact = await dispatch('GET', '/videos?limit=3');
+    expect(exact.body.items).toHaveLength(3);
+    expect(exact.body.nextCursor).toBeNull();
+    const last = await dispatch('GET', `/videos?limit=2&cursor=${videoId(3)}`);
+    expect(last.body).toEqual({ items: [], total: 3, nextCursor: null });
+  });
+
+  it.each([2, 3, 4, 5, 6, 7, 99])('拒绝过期、其他用户、未完成、无文件或不存在的视频游标 %i', async number => {
+    const response = await dispatch('GET', `/videos?mine=false&userId=${otherId}&cursor=${videoId(number)}`);
+    expect(response).toEqual({ status: 400, body: { error: 'Invalid gallery videos cursor' } });
+    expect(mocks.db.generatedVideo.findFirst).toHaveBeenCalledWith({
+      where: { ...ownedVideoWhere(), id: videoId(number) }, select: { id: true },
+    });
+    expect(mocks.db.generatedVideo.findMany).not.toHaveBeenCalled();
+    expect(mocks.db.generatedVideo.count).not.toHaveBeenCalled();
+  });
+
+  it.each(['search=unmatched', `ownerId=${otherId}`, 'favorite=true'])('游标校验保留当前过滤条件 %s', async query => {
+    const response = await dispatch('GET', `/videos?${query}&cursor=${videoId(1)}`);
+    expect(response.status).toBe(400);
+    expect(mocks.db.generatedVideo.findMany).not.toHaveBeenCalled();
+    expect(mocks.db.generatedVideo.count).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'limit=0', 'limit=101', 'limit=1.5', 'limit=abc', 'cursor=invalid', `search=${'x'.repeat(201)}`,
+    'ownerId=invalid', 'mediaType=audio', 'mine=invalid', 'favorite=invalid', 'page=0',
+  ])('视频列表和文件夹在访问数据库前校验 %s', async query => {
+    expect((await dispatch('GET', `/videos?${query}`)).status).toBe(400);
+    expect((await dispatch('GET', `/folders?mediaType=video&${query}`)).status).toBe(400);
+    expect(mocks.db.generatedVideo.findMany).not.toHaveBeenCalled();
+    expect(mocks.db.generatedVideo.findFirst).not.toHaveBeenCalled();
+    expect(mocks.db.generatedVideo.count).not.toHaveBeenCalled();
+    expect(mocks.db.generatedVideo.groupBy).not.toHaveBeenCalled();
+    expect(mocks.db.generatedImage.groupBy).not.toHaveBeenCalled();
+  });
+
+  it.each(['/videos', '/folders?mediaType=video'])('认证和画廊权限仍保护 %s', async path => {
+    expect((await dispatch('GET', path, null)).status).toBe(401);
+    expect((await dispatch('GET', path, videoId(99))).status).toBe(401);
+    users[0].isActive = false;
+    expect((await dispatch('GET', path)).status).toBe(401);
+    users[0].isActive = true;
+    users[0].canUseGallery = false;
+    expect((await dispatch('GET', path)).status).toBe(403);
+    expect(mocks.db.generatedVideo.groupBy).not.toHaveBeenCalled();
+    expect(mocks.db.generatedVideo.findMany).not.toHaveBeenCalled();
+    expect(mocks.db.generatedVideo.count).not.toHaveBeenCalled();
+    users[0].canUseGallery = true;
+    users[0].canUseWorkspace = false;
+    expect((await dispatch('GET', path)).status).toBe(200);
+  });
+});
+
 afterEach(() => vi.unstubAllEnvs());
 describe('personal gallery ownership', () => {
   beforeEach(() => {
@@ -506,6 +740,20 @@ describe('personal gallery ownership', () => {
       const entries = Array.isArray(result.body) ? result.body : result.body.items || result.body.folders;
       expect(entries).toEqual([]);
     }
+  });
+
+  it('个人版视频文件夹和列表仍保持本人范围，并保留画廊权限', async () => {
+    const folders = await dispatch('GET', '/folders?mediaType=video');
+    expect(folders.body).toEqual({ folders: [
+      { ownerId, ownerName: 'Owner', imageCount: 1, isMine: true },
+    ], total: 1 });
+    const response = await dispatch('GET', '/videos');
+    expect(response.body.items.map((item: Row) => item.id)).toEqual([videoId(1)]);
+    expect((await dispatch('GET', `/videos?ownerId=${otherId}`)).body.items).toEqual([]);
+    expect((await dispatch('GET', `/folders?mediaType=video&ownerId=${otherId}`)).body.folders).toEqual([]);
+    expect((await dispatch('GET', '/videos', otherId)).status).toBe(401);
+    users[0].canUseGallery = false;
+    expect((await dispatch('GET', '/videos')).status).toBe(403);
   });
 
   it('allows own private detail and favorite while rejecting foreign and discarded images', async () => {

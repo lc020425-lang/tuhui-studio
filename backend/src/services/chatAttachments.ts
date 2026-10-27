@@ -76,7 +76,10 @@ export async function hydrateAttachmentMessages(userId: string, messages: Array<
     documentTexts.set(id, JSON.stringify({ file: record.name, text: excerpt, partial: record.truncated || excerpt.length < record.text.length }));
   }
   const imageData = new Map<string, string>();
-  for (const id of imageIds) imageData.set(id, await attachmentImage(byId.get(id)!));
+  // 并发读取（最多 4 张），避免串行磁盘 IO + base64 编码拖慢首字延迟。
+  await Promise.all([...imageIds].map(async id => {
+    imageData.set(id, await attachmentImage(byId.get(id)!));
+  }));
   return messages.map(message => {
     if (!message.attachmentIds?.length) return { role: message.role, content: message.content };
     const parts: Exclude<LanguageChatMessage['content'], string> = typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : [...message.content];

@@ -1,10 +1,10 @@
 import type * as ActualEnvironment from '../src/config/environment';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ images: vi.fn(), videos: vi.fn(), configs: vi.fn(), site: vi.fn(), page: vi.fn(), imageCount: vi.fn(), videoCount: vi.fn() }));
+const mocks = vi.hoisted(() => ({ images: vi.fn(), videos: vi.fn(), configs: vi.fn(), site: vi.fn(), page: vi.fn(), imageCount: vi.fn(), videoCount: vi.fn(), imageGroup: vi.fn(), videoGroup: vi.fn() }));
 vi.mock('../src/utils/prisma', () => ({ prisma: {
-  generatedImage: { findMany: mocks.images, count: mocks.imageCount },
-  generatedVideo: { findMany: mocks.videos, count: mocks.videoCount },
+  generatedImage: { findMany: mocks.images, count: mocks.imageCount, groupBy: mocks.imageGroup },
+  generatedVideo: { findMany: mocks.videos, count: mocks.videoCount, groupBy: mocks.videoGroup },
   apiConfig: { findMany: mocks.configs },
   siteConfig: { findMany: mocks.site },
   $queryRaw: mocks.page,
@@ -20,6 +20,9 @@ const provider = 'custom-11111111-2222-3333-4444-555555666666';
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.imageCount.mockResolvedValue(1); mocks.videoCount.mockResolvedValue(1);
+  // /dashboard 改为数据库聚合后，状态计数来自 groupBy 而非全量 findMany。
+  mocks.imageGroup.mockResolvedValue([{ status: 'completed', _count: { _all: 1 } }]);
+  mocks.videoGroup.mockResolvedValue([{ status: 'completed', _count: { _all: 1 } }]);
   mocks.page.mockResolvedValue([{ id: 'image-1', kind: 'image' }, { id: 'video-1', kind: 'video' }]);
   mocks.configs.mockResolvedValue([{ provider, displayName: '团队图像渠道', apiKey: 'never-expose-provider-key' }]);
   mocks.images.mockResolvedValue([{ id: 'image-1', provider, model: 'image-model', prompt: 'cup', status: 'completed', createdAt: new Date('2026-10-18T10:00:00Z'), userId: 'user-1',

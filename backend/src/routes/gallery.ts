@@ -10,6 +10,7 @@ import { handleValidationErrors } from '../middleware/validation';
 import { requireUserPermission, userAuthMiddleware, UserAuthRequest } from '../middleware/auth';
 import { HttpError } from '../utils/httpError';
 import { imageUrlForAccess, thumbnailUrlForAccess } from '../services/imageAccess';
+import { videoUrlForAccess } from '../services/videoAccess';
 import { IMAGE_LIFECYCLE } from '../services/imageLifecycle';
 
 export const galleryRouter = Router();
@@ -34,6 +35,7 @@ const assetsQueryValidation = [
 
 const galleryQueryValidation = [
   ...assetsQueryValidation,
+  query('mediaType').optional().isIn(['image', 'video']).withMessage('mediaType must be image or video'),
   query('page').optional().isInt({ min: 1, max: 100_000 }).withMessage('page must be a positive integer').toInt(),
   query('favorite').optional().isBoolean().withMessage('favorite must be a boolean').toBoolean(),
   query('mine').optional().isBoolean().withMessage('mine must be a boolean').toBoolean(),
@@ -119,6 +121,26 @@ function imageWhereFor(
     ...(ownerId ? { AND: [{ userId: ownerId === 'unassigned' ? null : ownerId }] } : {}),
     ...(search ? { prompt: { contains: search } } : {}),
     ...(favorite ? { favorites: { some: { visitorId: userId } } } : {}),
+  };
+}
+
+function videoWhereFor(
+  userId: string,
+  queryValue: { search?: unknown; favorite?: unknown; ownerId?: unknown },
+): Prisma.GeneratedVideoWhereInput {
+  const search = typeof queryValue.search === 'string' && queryValue.search ? queryValue.search : undefined;
+  const favorite = queryValue.favorite === true || queryValue.favorite === 'true';
+  const ownerId = typeof queryValue.ownerId === 'string' ? queryValue.ownerId : undefined;
+  const filters: Prisma.GeneratedVideoWhereInput[] = [];
+  if (ownerId) filters.push(ownerId === 'unassigned' ? { id: { in: [] } } : { userId: ownerId });
+  if (favorite) filters.push({ id: { in: [] } });
+  return {
+    userId,
+    status: 'completed',
+    videoUrl: { not: '' },
+    createdAt: { gte: galleryWindowStart() },
+    ...(search ? { prompt: { contains: search } } : {}),
+    ...(filters.length ? { AND: filters } : {}),
   };
 }
 
@@ -211,6 +233,27 @@ galleryRouter.get(
   handleValidationErrors,
   asyncHandler<UserAuthRequest>(async (req, res: Response) => {
     const userId = req.userId!;
+    if (req.query.mediaType === 'video') {
+      const counts = await prisma.generatedVideo.groupBy({
+        by: ['userId'],
+        where: videoWhereFor(userId, req.query),
+        _count: { _all: true },
+      });
+      const ownerIds = counts.map(folder => folder.userId);
+      const owners = ownerIds.length ? await prisma.user.findMany({
+        where: { id: { in: ownerIds } },
+        select: { id: true, username: true },
+      }) : [];
+      const names = new Map(owners.map(owner => [owner.id, owner.username]));
+      const folders = counts.map(folder => ({
+        ownerId: folder.userId,
+        ownerName: names.get(folder.userId) || '未知用户',
+        imageCount: folder._count._all,
+        isMine: folder.userId === userId,
+      }));
+      res.json({ folders, total: folders.reduce((sum, folder) => sum + folder.imageCount, 0) });
+      return;
+    }
     const counts = await prisma.generatedImage.groupBy({
       by: ['userId'],
       where: imageWhereFor(userId, req.query),
@@ -238,6 +281,65 @@ galleryRouter.get(
   }),
 );
 
+
+galleryRouter.get(
+  '/videos',
+  galleryQueryValidation,
+  handleValidationErrors,
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const userId = req.userId!;
+    const limit = typeof req.query.limit === 'number' ? req.query.limit : 20;
+    const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
+    const where = videoWhereFor(userId, req.query);
+
+    if (cursor) {
+      const anchor = await prisma.generatedVideo.findFirst({
+        where: { ...where, id: cursor },
+        select: { id: true },
+      });
+      if (!anchor) throw new HttpError(400, 'Invalid gallery videos cursor');
+    }
+
+    const [videos, total] = await Promise.all([
+      prisma.generatedVideo.findMany({
+        where,
+        take: limit + 1,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: {
+          id: true,
+          userId: true,
+          prompt: true,
+          provider: true,
+          model: true,
+          width: true,
+          height: true,
+          numFrames: true,
+          frameRate: true,
+          createdAt: true,
+          videoUrl: true,
+          user: { select: { username: true } },
+        },
+      }),
+      prisma.generatedVideo.count({ where }),
+    ]);
+    const hasMore = videos.length > limit;
+    const items = videos.slice(0, limit).map(video => {
+      const { user, ...item } = video;
+      return {
+        ...item,
+        videoUrl: videoUrlForAccess(video),
+        ownerName: user?.username || '未知用户',
+        isMine: video.userId === userId,
+      };
+    });
+    res.json({
+      items,
+      total,
+      nextCursor: hasMore ? items[items.length - 1].id : null,
+    });
+  }),
+);
 
 galleryRouter.get(
   '/',

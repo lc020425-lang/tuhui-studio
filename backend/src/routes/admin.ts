@@ -26,7 +26,6 @@ import { HttpError } from '../utils/httpError';
 import { environment } from '../config/environment';
 import { editionAllowsUsername, isPersonalEdition } from '../config/applicationEdition';
 import { readableProviderName } from '../services/providerLabels';
-import { listUserImageApiKeys, normalizeImageExecution, saveUserImageApiKey } from '../services/userImageApiKeys';
 import { ACCOUNT_CLEANUP_PREFIX, AccountTransferRequiredError, deleteAccount, getAccountDeletionOptions } from '../services/accountDeletion';
 import { imageUrlForAccess, thumbnailUrlForAccess } from '../services/imageAccess';
 import { videoUrlForAccess } from '../services/videoAccess';
@@ -134,6 +133,7 @@ const MANAGED_USER_SELECT = {
   dailyGenerationQuota: true,
   imageExecution: true,
   createdAt: true,
+  adminNote: { select: { note: true } },
   ...USER_PERMISSION_SELECT,
 } as const;
 
@@ -143,6 +143,7 @@ type ManagedUserRecord = {
   isActive: boolean;
   dailyGenerationQuota: number;
   imageExecution?: string | null;
+  adminNote?: { note: string } | null;
   createdAt: Date;
 } & UserPermissions;
 
@@ -152,7 +153,8 @@ function serializeManagedUser(user: ManagedUserRecord) {
     username: user.username,
     isActive: user.isActive,
     dailyGenerationQuota: user.dailyGenerationQuota,
-    imageExecution: normalizeImageExecution(user.imageExecution),
+    imageExecution: 'server',
+    adminNote: user.adminNote?.note || '',
     createdAt: user.createdAt,
     permissions: userPermissionsFromRecord(user),
   };
@@ -255,12 +257,12 @@ adminRouter.get(
   asyncHandler<AuthRequest>(async (req, res: Response) => {
     const range = parseStatsRange(req.query as Record<string, unknown>);
     const createdAt = { gte: range.start, lt: range.endExclusive };
-    const [rangeImages, rangeVideos, keptInRange, providers, recentImages, globalKeepRate] = await Promise.all([
-      prisma.generatedImage.findMany({
-        where: { createdAt },
-        select: { status: true, lifecycle: true, createdAt: true },
-      }),
-      prisma.generatedVideo.findMany({ where: { createdAt }, select: { status: true } }),
+    // 用数据库聚合代替「全量查出再在内存里 filter」：记录数随生成量线性增长，
+    // 这里只需要按状态计数，交给 PostgreSQL 做 group by 即可。
+    const [imageStatusCounts, videoStatusCounts, todayImages, keptInRange, providers, recentImages, globalKeepRate] = await Promise.all([
+      prisma.generatedImage.groupBy({ by: ['status'], where: { createdAt }, _count: { _all: true } }),
+      prisma.generatedVideo.groupBy({ by: ['status'], where: { createdAt }, _count: { _all: true } }),
+      prisma.generatedImage.count({ where: { createdAt: { gte: range.endDay, lt: range.endExclusive } } }),
       prisma.generatedImage.count({ where: { status: 'completed', lifecycle: 'kept', keptAt: { gte: range.start, lt: range.endExclusive } } }),
       prisma.apiConfig.findMany({ select: { provider: true, isActive: true, displayName: true } }),
       prisma.generatedImage.findMany({
@@ -269,17 +271,22 @@ adminRouter.get(
       }),
       getKeepRateStats(),
     ]);
+    const PENDING_STATUSES = ['pending', 'running', 'queued', 'in_progress', 'processing'];
+    const countByStatus = (rows: Array<{ status: string; _count: { _all: number } }>, statuses: string[]) =>
+      rows.reduce((sum, row) => (statuses.includes(row.status) ? sum + row._count._all : sum), 0);
+    const totalImages = imageStatusCounts.reduce((sum, row) => sum + row._count._all, 0);
+    const totalVideos = videoStatusCounts.reduce((sum, row) => sum + row._count._all, 0);
     const providerLabels = new Map(providers.map(provider => [provider.provider, provider.displayName]));
-    const imageSuccess = rangeImages.filter(item => item.status === 'completed').length;
+    const imageSuccess = countByStatus(imageStatusCounts, ['completed']);
     const kept = keptInRange;
-    const failed = rangeImages.filter(item => item.status === 'failed').length + rangeVideos.filter(item => item.status === 'failed').length;
-    const pending = [...rangeImages, ...rangeVideos].filter(item => ['pending', 'running', 'queued', 'in_progress', 'processing'].includes(item.status)).length;
+    const failed = countByStatus(imageStatusCounts, ['failed']) + countByStatus(videoStatusCounts, ['failed']);
+    const pending = countByStatus(imageStatusCounts, PENDING_STATUSES) + countByStatus(videoStatusCounts, PENDING_STATUSES);
     res.json({
       range: { start: range.startKey, end: range.endKey, days: range.days },
-      totalImages: rangeImages.length,
-      todayImages: rangeImages.filter(item => range.dayKey(item.createdAt) === range.endKey).length,
+      totalImages,
+      todayImages,
       rangeSummary: {
-        total: rangeImages.length + rangeVideos.length,
+        total: totalImages + totalVideos,
         imageSuccess,
         kept,
         failed,
@@ -352,6 +359,7 @@ adminRouter.get(
   asyncHandler<AuthRequest>(async (req, res: Response) => {
     const range = parseStatsRange(req.query as Record<string, unknown>, 30);
     const createdAt = { gte: range.start, lt: range.endExclusive };
+    res.set('Cache-Control', 'no-store');
     const page = typeof req.query.page === 'number' ? req.query.page : 1;
     const limit = typeof req.query.limit === 'number' ? req.query.limit : 20;
     const search = typeof req.query.search === 'string' ? req.query.search : '';
@@ -760,25 +768,48 @@ adminRouter.post(
   }),
 );
 
-adminRouter.get(
-  '/users/:id/image-api-keys',
-  param('id').isUUID(), handleValidationErrors,
+// Notes are private administrator metadata, never a user profile field.
+adminRouter.put(
+  '/users/:id/note',
+  param('id').isUUID().withMessage('id must be a UUID'),
+  body().custom(value => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)
+      || Object.keys(value).length !== 1 || !Object.prototype.hasOwnProperty.call(value, 'note')) {
+      throw new Error('provide the administrator note only');
+    }
+    return true;
+  }),
+  body('note').isString().withMessage('note must be a string').bail()
+    .trim().isLength({ max: 500 }).withMessage('备注最多 500 字')
+    .custom(value => !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value))
+    .withMessage('备注不能包含控制字符'),
+  handleValidationErrors,
   asyncHandler<AuthRequest>(async (req, res: Response) => {
-    res.set('Cache-Control', 'no-store').json(await listUserImageApiKeys(req.params.id));
+    const note = req.body.note as string;
+    const saved = await prisma.$transaction(async tx => {
+      const user = await tx.user.findUnique({ where: { id: req.params.id }, select: { id: true } });
+      if (!user) throw new HttpError(404, 'User not found');
+      return tx.adminUserNote.upsert({
+        where: { userId: user.id },
+        create: { userId: user.id, note },
+        update: { note },
+        select: { userId: true, note: true, updatedAt: true },
+      });
+    }).catch(error => {
+      if (error?.code === 'P2003' || error?.code === 'P2025') throw new HttpError(404, 'User not found');
+      throw error;
+    });
+    res.set('Cache-Control', 'no-store').json({ userId: saved.userId, adminNote: saved.note, updatedAt: saved.updatedAt });
   }),
 );
 
-adminRouter.put(
-  '/users/:id/image-api-keys',
-  param('id').isUUID(),
-  body('provider').isString().trim().toLowerCase().custom(value => isCustomProviderName(value)),
-  body('apiKey').isString().trim().isLength({ max: 4096 }).matches(/^[^\s]*$/),
-  handleValidationErrors,
-  asyncHandler<AuthRequest>(async (req, res: Response) => {
-    await saveUserImageApiKey(req.params.id, req.body.provider, req.body.apiKey);
-    res.set('Cache-Control', 'no-store').json({ success: true });
-  }),
-);
+adminRouter.route('/users/:id/image-api-keys')
+  .get((_req, res: Response) => {
+    res.set('Cache-Control', 'no-store').status(410).json({ error: '个人生图 Key 功能已退役，请在模型通道中统一配置平台 Key' });
+  })
+  .put((_req, res: Response) => {
+    res.set('Cache-Control', 'no-store').status(410).json({ error: '个人生图 Key 功能已退役，请在模型通道中统一配置平台 Key' });
+  });
 
 adminRouter.patch(
   '/users/:id',
@@ -812,27 +843,32 @@ adminRouter.patch(
     if (typeof req.body.dailyGenerationQuota === 'number') data.dailyGenerationQuota = req.body.dailyGenerationQuota;
     // Applies to new submissions only; tasks already accepted keep the mode they were created with.
     data.imageExecution = 'server';
-    if (typeof req.body.isActive === 'boolean') {
-      if (isPersonalEdition()) {
-        const target = await prisma.user.findUnique({ where: { id: req.params.id }, select: { username: true } });
-        if (!target) throw new HttpError(404, 'User not found');
-        if (req.body.isActive && !editionAllowsUsername(target.username)) {
-          throw new HttpError(403, '个人版不能启用其他成员，请切换为团队版后使用');
+    const user = await prisma.$transaction(async tx => {
+      const target = await tx.user.findUnique({ where: { id: req.params.id }, select: { username: true, isActive: true, tokenVersion: true } });
+      if (!target) throw new HttpError(404, 'User not found');
+      if (typeof req.body.isActive === 'boolean') {
+        if (isPersonalEdition()) {
+          if (req.body.isActive && !editionAllowsUsername(target.username)) {
+            throw new HttpError(403, '个人版不能启用其他成员，请切换为团队版后使用');
+          }
+          if (!req.body.isActive && editionAllowsUsername(target.username)) {
+            throw new HttpError(400, '个人版不能停用拥有者账号');
+          }
         }
-        if (!req.body.isActive && editionAllowsUsername(target.username)) {
-          throw new HttpError(400, '个人版不能停用拥有者账号');
+        // Quota-only edits and repeated saves must not invalidate a user's session.
+        if (target.isActive !== req.body.isActive) {
+          data.isActive = req.body.isActive;
+          data.tokenVersion = { increment: 1 };
         }
       }
-      data.isActive = req.body.isActive;
-      data.tokenVersion = { increment: 1 };
-    }
-    const user = await prisma.user.update({
-      where: { id: req.params.id },
-      data,
-      select: MANAGED_USER_SELECT,
-    }).catch(error => {
-      if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') {
-        throw new HttpError(404, 'User not found');
+      return tx.user.update({
+        where: { id: req.params.id, tokenVersion: target.tokenVersion },
+        data,
+        select: MANAGED_USER_SELECT,
+      });
+    }, { isolationLevel: 'Serializable' }).catch(error => {
+      if (error && typeof error === 'object' && 'code' in error && ['P2025', 'P2034'].includes(String(error.code))) {
+        throw new HttpError(409, '用户状态已变化，请刷新后重试');
       }
       throw error;
     });
@@ -867,7 +903,7 @@ adminRouter.patch(
         .filter(key => typeof req.body[key] === 'boolean')
         .map(key => [key, req.body[key]]),
     ) as Partial<UserPermissions>;
-    if (data.canUseProductSuite === false) data.canUseSharedPresets = false;
+    // Shared presets are independent of the retired product-suite navigation toggle.
 
     const user = await prisma.user.update({
       where: { id: req.params.id },

@@ -34,6 +34,33 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 async function mount() { await act(async () => { render(<VideoPage />); }); }
 
 describe('video status polling', () => {
+  it('defaults new video submissions to 16:9 without changing existing task dimensions', async () => {
+    api.providers.mockResolvedValue([{ provider: 'provider', label: 'Provider', models: ['model'], capabilities: { model: { textToVideo: true } } }]);
+    api.create.mockResolvedValue({ ...queued, id: 'new-wide-video', width: 1152, height: 648 });
+    await mount();
+    expect(screen.getByRole('button', { name: '16:9 1152 x 648' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '3:2 1152 x 768' })).toHaveAttribute('aria-pressed', 'false');
+    await act(async () => {
+      fireEvent.change(screen.getByRole('textbox', { name: /视频提示词/ }), { target: { value: 'Wide landscape video' } });
+    });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '生成视频' })); });
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ width: 1152, height: 648 }));
+    expect(queued).toMatchObject({ width: 1152, height: 768 });
+  });
+
+  it('preserves a manually selected portrait ratio instead of forcing the default', async () => {
+    api.providers.mockResolvedValue([{ provider: 'provider', label: 'Provider', models: ['model'], capabilities: { model: { textToVideo: true } } }]);
+    api.create.mockResolvedValue({ ...queued, id: 'new-portrait-video', width: 648, height: 1152 });
+    await mount();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '9:16 648 x 1152' }));
+      fireEvent.change(screen.getByRole('textbox', { name: /视频提示词/ }), { target: { value: 'Portrait video' } });
+    });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '生成视频' })); });
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ width: 648, height: 1152 }));
+    expect(screen.getByRole('button', { name: '9:16 648 x 1152' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('waits for a slow status request before starting the next poll', async () => {
     const first = deferred<typeof queued>();
     api.detail.mockReturnValueOnce(first.promise);

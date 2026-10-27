@@ -55,7 +55,7 @@ function extractDocument(data: Buffer, extension: string): Promise<{ text: strin
   return new Promise((resolve, reject) => {
     const worker = new Worker(DOCUMENT_WORKER, { eval: true, resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 32 }, workerData: { data, extension, limit: ATTACHMENT_TEXT_LIMIT, pdfjs: pathToFileURL(require.resolve('pdfjs-dist/legacy/build/pdf.mjs')).href, fflate: require.resolve('fflate') } });
     const timer = setTimeout(() => { void worker.terminate(); reject(new HttpError(400, '文档解析超时，请缩小文件后重试')); }, 12000);
-    worker.once('message', result => { clearTimeout(timer); void worker.terminate(); result.error ? reject(new HttpError(400, String(result.error).slice(0, 180))) : resolve(result); });
+    worker.once('message', result => { clearTimeout(timer); void worker.terminate(); if (result.error) reject(new HttpError(400, String(result.error).slice(0, 180))); else resolve(result); });
     worker.once('error', () => { clearTimeout(timer); reject(new HttpError(400, '文档解析失败，请检查格式或缩小文件')); });
     worker.once('exit', code => { clearTimeout(timer); if (code !== 0) reject(new HttpError(400, '文档解析中断，请缩小文件后重试')); });
   });

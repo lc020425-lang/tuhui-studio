@@ -468,9 +468,9 @@ export function ConversationImagePage() {
   const completedIds = completedResults.map(r => r.id);
   const allSel = completedIds.length > 0 && completedIds.every(id => selectedResultIds.has(id));
 
-  const toggleSel = (id: string) => setSelectedResultIds(cur => { const n = new Set(cur); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const toggleSel = (id: string) => setSelectedResultIds(cur => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const toggleAll = () => setSelectedResultIds(allSel ? new Set() : new Set(completedIds));
-  const toggleCompare = (id: string) => setCompareResultIds(cur => { const n = new Set(cur); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const toggleCompare = (id: string) => setCompareResultIds(cur => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   const dlOne = (r: GenerateResult, i: number) => {
     const extension = r.imageUrl.match(/\.(png|jpe?g|webp)(?:[?#]|$)/i)?.[1] || 'png';

@@ -1,18 +1,10 @@
 import { useEffect, useState } from 'react';
-import { DatePicker, ConfigProvider } from 'antd';
-import zhCN from 'antd/es/locale/zh_CN';
-import dayjs from 'dayjs';
-import 'dayjs/locale/zh-cn';
 import { Activity, AlertTriangle, CheckCircle2, Clock3, Image, RefreshCw, ServerCog, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { getDashboard, getModelTrends, type DashboardRecentImage, type DashboardStats, type ModelTrendResponse } from '../../api';
 import { useRuntimeStatus } from '../../hooks/useRuntimeStatus';
-import { useThemeStore } from '../../store';
-import { appAntTheme } from '../../theme/antTheme';
 import { UsageTrendChart } from './UsageTrendChart';
 import { providerName } from './providerName';
 import { RequestFeedback, useAdminRequest } from './adminRequests';
-
-dayjs.locale('zh-cn');
 
 type DateRange = { start: string; end: string };
 
@@ -85,7 +77,6 @@ function RecentActivity({ items }: { items: DashboardRecentImage[] }) {
 }
 
 export function OperationsTab({ active }: { active: boolean }) {
-  const { theme, mode } = useThemeStore();
   const [draftRange, setDraftRange] = useState<DateRange>(() => recentRange(14));
   const [appliedRange, setAppliedRange] = useState(draftRange);
   const [dashboard, setDashboard] = useState<DashboardStats | null>(null);
@@ -151,34 +142,26 @@ export function OperationsTab({ active }: { active: boolean }) {
           })}
         </div>
         <div className="operations-filter-divider" aria-hidden="true" />
-        <div className="operations-date-picker-wrap">
-          <ConfigProvider locale={zhCN} theme={appAntTheme(theme, mode)}>
-            <DatePicker.RangePicker
-              value={appliedRange.start && appliedRange.end ? [dayjs(appliedRange.start), dayjs(appliedRange.end)] : undefined}
-              format="YYYY/MM/DD"
-              allowClear={false}
-              disabledDate={current => current && current > dayjs().endOf('day')}
-              onChange={dates => {
-                if (dates && dates[0] && dates[1]) {
-                  const nextRange = {
-                    start: dates[0].format('YYYY-MM-DD'),
-                    end: dates[1].format('YYYY-MM-DD'),
-                  };
-                  applyRange(nextRange);
-                }
-              }}
-              className="operations-range-picker"
-              placeholder={['开始日期', '结束日期']}
-            />
-          </ConfigProvider>
+        <div className="operations-date-picker-wrap flex items-center gap-2">
+          <input
+            type="date"
+            className="input-field"
+            aria-label="开始日期"
+            value={draftRange.start}
+            max={draftRange.end}
+            onChange={event => setDraftRange(current => ({ ...current, start: event.target.value }))}
+          />
+          <span className="text-xs opacity-60" aria-hidden="true">至</span>
+          <input
+            type="date"
+            className="input-field"
+            aria-label="结束日期"
+            value={draftRange.end}
+            min={draftRange.start}
+            onChange={event => setDraftRange(current => ({ ...current, end: event.target.value }))}
+          />
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => applyRange()}>应用时间</button>
         </div>
-      </div>
-
-      {/* 保持可访问性及自动化测试兼容的隐藏字段 */}
-      <div className="sr-only" style={{ position: 'absolute', width: 1, height: 1, padding: 0, margin: -1, overflow: 'hidden', clip: 'rect(0, 0, 0, 0)', whiteSpace: 'nowrap', border: 0 }}>
-        <label><span>开始日期</span><input type="date" aria-label="开始日期" value={draftRange.start} onChange={event => setDraftRange(current => ({ ...current, start: event.target.value }))} tabIndex={-1} /></label>
-        <label><span>结束日期</span><input type="date" aria-label="结束日期" value={draftRange.end} onChange={event => setDraftRange(current => ({ ...current, end: event.target.value }))} tabIndex={-1} /></label>
-        <button type="button" onClick={() => applyRange()} tabIndex={-1}>应用时间</button>
       </div>
     </section>
 

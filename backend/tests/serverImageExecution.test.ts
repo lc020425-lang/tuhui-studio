@@ -5,17 +5,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const provider = 'custom-8813191f-f131-4f8d-980c-3df6042d48b4';
 const mocks = vi.hoisted(() => ({
   configFind: vi.fn(), imageFind: vi.fn(), imageUpdateMany: vi.fn(), transaction: vi.fn(),
-  userKey: vi.fn(), execution: vi.fn(), sharedKey: vi.fn(), save: vi.fn(), remove: vi.fn(),
+  userFind: vi.fn(), sharedKey: vi.fn(), logicalCandidates: vi.fn(), save: vi.fn(), remove: vi.fn(),
 }));
 vi.mock('../src/utils/prisma', () => ({ prisma: {
   apiConfig: { findUnique: mocks.configFind },
+  user: { findUnique: mocks.userFind },
   generatedImage: { findUnique: mocks.imageFind, updateMany: mocks.imageUpdateMany },
   $transaction: mocks.transaction,
 } }));
-vi.mock('../src/utils/apiKeyCrypto', () => ({ decryptApiKey: () => mocks.sharedKey(), decryptProxyUrl: () => '' }));
-vi.mock('../src/services/userImageApiKeys', () => ({
-  getUserImageApiKey: mocks.userKey,
-  getUserImageExecution: mocks.execution,
+vi.mock('../src/utils/apiKeyCrypto', () => ({ decryptApiKey: mocks.sharedKey, decryptProxyUrl: () => '' }));
+vi.mock('../src/services/modelRouting', async original => ({
+  ...await original<typeof import('../src/services/modelRouting')>(),
+  resolveLogicalCandidates: mocks.logicalCandidates,
 }));
 vi.mock('../src/services/imageStorage', async original => ({
   ...await original<typeof ActualImageStorage>(),
@@ -24,7 +25,7 @@ vi.mock('../src/services/imageStorage', async original => ({
 vi.mock('../src/services/usageStats', () => ({ recordGenerationSuccess: vi.fn() }));
 vi.mock('../src/utils/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
-import { resolveImageProvider, runGenerationAttempt } from '../src/services/generationRunner';
+import { resolveImageProvider, resolveLogicalImageRoute, runGenerationAttempt } from '../src/services/generationRunner';
 import { getProvider } from '../src/services/aiProviders';
 import { ProviderGenerationError } from '../src/services/aiProviders/types';
 
@@ -43,9 +44,9 @@ beforeEach(() => {
     baseUrl: 'https://images.example/v1', models: '["gpt-image-2"]',
     capabilities: JSON.stringify({ 'gpt-image-2': { textToImage: true, imageToImage: true } }),
   });
-  mocks.sharedKey.mockReturnValue('');
-  mocks.userKey.mockResolvedValue('owner-key');
-  mocks.execution.mockResolvedValue('browser');
+  mocks.sharedKey.mockReturnValue('platform-key');
+  mocks.userFind.mockResolvedValue({ imageExecution: 'browser', imageApiKeys: JSON.stringify({ [provider]: 'legacy-owner-key' }) });
+  mocks.logicalCandidates.mockResolvedValue([]);
   mocks.imageFind.mockImplementation(async ({ select }: { select: Record<string, boolean> }) => (
     select.imageUrl ? { imageUrl: '', thumbnailUrl: '' } : select.provider ? { ...task } : { status: 'running' }
   ));
@@ -55,37 +56,86 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-describe('per-account image execution', () => {
-  it('runs new requests on the server even for a legacy browser account, using its own key', async () => {
-    expect(await resolveImageProvider(provider, 'gpt-image-2', textToImage, 'owner-1'))
-      .toMatchObject({ apiKey: 'owner-key' });
-    mocks.execution.mockResolvedValue('server');
-    expect(await resolveImageProvider(provider, 'gpt-image-2', textToImage, 'owner-1'))
-      .toMatchObject({ apiKey: 'owner-key' });
-  });
-
-  it('resolves only server credentials without a browser-direct flag', async () => {
-    const resolved = await resolveImageProvider(provider, 'gpt-image-2', textToImage, 'owner-1', 'server');
-    expect(resolved.apiKey).toBe('owner-key');
+describe('统一平台密钥的服务器生图执行', () => {
+  it.each(['auto', 'server'] as const)('%s 执行只解析平台密钥，旧个人密钥不能覆盖', async execution => {
+    const resolved = await resolveImageProvider(provider, 'gpt-image-2', textToImage, 'owner-1', execution);
+    expect(resolved).toMatchObject({ apiKey: 'platform-key' });
     expect(resolved).not.toHaveProperty('browserDirect');
+    expect(mocks.sharedKey).toHaveBeenCalledWith('encrypted', provider);
+    expect(mocks.userFind).not.toHaveBeenCalled();
   });
 
-  it('falls back to the shared group key on the server when the account has none', async () => {
-    mocks.userKey.mockResolvedValue('');
-    mocks.sharedKey.mockReturnValue('shared-key');
+  it.each(['{invalid-json', '[]', 'null', JSON.stringify({ [provider]: 'unreadable-legacy-encrypted-key' })])('历史用户密钥数据损坏也不影响平台通道：%s', async imageApiKeys => {
+    mocks.userFind.mockResolvedValue({ imageApiKeys });
     expect(await resolveImageProvider(provider, 'gpt-image-2', textToImage, 'owner-1'))
-      .toMatchObject({ apiKey: 'shared-key' });
+      .toMatchObject({ apiKey: 'platform-key' });
+    expect(mocks.userFind).not.toHaveBeenCalled();
+  });
+
+  it('用户记录不可读时仍可使用平台密钥', async () => {
+    mocks.userFind.mockRejectedValue(new Error('个人密钥读取不得发生'));
+    expect(await resolveImageProvider(provider, 'gpt-image-2', textToImage, 'owner-1'))
+      .toMatchObject({ apiKey: 'platform-key' });
+    expect(mocks.userFind).not.toHaveBeenCalled();
+  });
+
+  it('平台通道没有密钥时直接失败，不回退到旧个人密钥', async () => {
+    mocks.sharedKey.mockReturnValue('');
+    await expect(resolveImageProvider(provider, 'gpt-image-2', textToImage, 'owner-1')).rejects.toMatchObject({
+      statusCode: 400, message: expect.stringContaining('管理员在模型通道中配置平台 Key'),
+    });
+    expect(mocks.userFind).not.toHaveBeenCalled();
   });
 });
 
-describe('server-side attempt with the owner key', () => {
-  it('calls the upstream with the owner key, records completion time and drops the payload', async () => {
+describe('逻辑路由继续使用各通道的平台密钥', () => {
+  const secondProvider = 'custom-7fc458c8-b1d6-4487-a24b-290c3e326210';
+  const candidate = (providerName: string, priority: number) => ({
+    provider: providerName, upstreamModel: 'gpt-image-2', priority, apiProtocol: 'openai-images',
+    flags: { textToImage: true, imageToImage: true, strength: false },
+  });
+
+  it('优先通道缺少平台密钥时继续下一通道，不读取任何个人密钥', async () => {
+    const config = await mocks.configFind();
+    mocks.configFind.mockImplementation(async ({ where }) => ({ ...config, provider: where.provider, apiKey: where.provider === provider ? '' : 'second-encrypted' }));
+    mocks.sharedKey.mockImplementation(value => value === 'second-encrypted' ? 'second-platform-key' : '');
+    mocks.logicalCandidates.mockResolvedValue([candidate(provider, 1), candidate(secondProvider, 2)]);
+    const resolved = await resolveLogicalImageRoute('gpt-image-2', textToImage, 'owner-1');
+    expect(resolved).toMatchObject({ providerName: secondProvider, apiKey: 'second-platform-key', logicalModel: 'gpt-image-2', fallbackRoutes: 0 });
+    expect(mocks.configFind.mock.calls.slice(-2).map(([args]) => args.where.provider)).toEqual([provider, secondProvider]);
+    expect(mocks.userFind).not.toHaveBeenCalled();
+  });
+
+  it('所有通道缺少平台密钥时失败，不以旧个人密钥绕过配置检查', async () => {
+    mocks.sharedKey.mockReturnValue('');
+    mocks.logicalCandidates.mockResolvedValue([candidate(provider, 1), candidate(secondProvider, 2)]);
+    await expect(resolveLogicalImageRoute('gpt-image-2', textToImage, 'owner-1')).rejects.toMatchObject({
+      statusCode: 400, message: expect.stringContaining('所有渠道均不可用'),
+    });
+    expect(mocks.userFind).not.toHaveBeenCalled();
+  });
+});
+
+describe('服务器使用平台密钥执行任务', () => {
+  it('平台密钥缺失时不调用上游、不领取执行任务，也不读取个人密钥', async () => {
+    mocks.sharedKey.mockReturnValue('');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(runGenerationAttempt({ generationId: 'task-1', schemaVersion: 1 })).rejects.toMatchObject({ statusCode: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(mocks.imageUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(mocks.userFind).not.toHaveBeenCalled();
+  });
+
+  it('使用平台密钥调用上游，记录完成时间并清除任务负载', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ data: [{ b64_json: 'aW1n' }] }), {
       status: 200, headers: { 'content-type': 'application/json' },
     })));
     await runGenerationAttempt({ generationId: 'task-1', schemaVersion: 1 });
     const headers = vi.mocked(fetch).mock.calls[0]?.[1]?.headers as Record<string, string>;
-    expect(headers.Authorization).toBe('Bearer owner-key');
+    expect(headers.Authorization).toBe('Bearer platform-key');
+    expect(mocks.userFind).not.toHaveBeenCalled();
     const completion = mocks.imageUpdateMany.mock.calls.find(([update]) => update.data.status === 'completed')?.[0];
     expect(completion.data).toMatchObject({ jobPayload: '{}', completedAt: expect.any(Date) });
   });

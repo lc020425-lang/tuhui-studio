@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, Heart, X, Download, Grid3X3, LayoutGrid, Check,
-  FolderPlus, Folder, FolderOpen, ArrowLeft, ChevronRight, Pencil, Images, Trash2,
+  FolderPlus, Folder, FolderOpen, ArrowLeft, ChevronRight, Pencil, Images, Trash2, Film, Play, LoaderCircle,
 } from 'lucide-react';
 import {
   createGalleryGroup,
@@ -10,6 +10,8 @@ import {
   GalleryGroup,
   GalleryFolder,
   GalleryImage,
+  GalleryVideo,
+  getGalleryVideos,
   getGalleryFolders,
   getGallery,
   getGalleryGroups,
@@ -23,6 +25,7 @@ import { ImageLightbox } from '../components/common/ImageLightbox';
 import { PageToolbar } from '../components/layout/PageToolbar';
 import { useApplicationProfile } from '../contexts/ApplicationProfile';
 import { DIALOG_DURATION_SECONDS, EASE_OUT_STRONG, ENTER_DURATION_SECONDS } from '../utils/motion';
+import { downloadGalleryMedia, type GalleryDownload } from '../services/galleryDownloads';
 
 function localDateKey(value: Date | string): string {
   const date = typeof value === 'string' ? new Date(value) : value;
@@ -64,6 +67,14 @@ export function GalleryPage() {
   const [groupsLoading, setGroupsLoading] = useState(false);
   const folderRequestVersion = useRef(0);
   const activeOwnerId = activeFolder ? activeFolder.ownerId ?? 'unassigned' : undefined;
+  const [mediaType, setMediaType] = useState<'image' | 'video'>('image');
+  const isVideo = mediaType === 'video';
+  const [videos, setVideos] = useState<GalleryVideo[]>([]);
+  const [videoPreview, setVideoPreview] = useState<GalleryVideo | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState('');
+  const downloadController = useRef<AbortController | null>(null);
+  const downloadVersion = useRef(0);
   const [items, setItems] = useState<GalleryImage[]>([]);
   const [groups, setGroups] = useState<GalleryGroup[]>([]);
   const [total, setTotal] = useState(0);
@@ -82,6 +93,7 @@ export function GalleryPage() {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [cols, setCols] = useState<4 | 8>(4);
+  const viewVersion = useRef(0);
   const requestVersion = useRef(0);
   const groupRequestVersion = useRef(0);
 
@@ -90,19 +102,19 @@ export function GalleryPage() {
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  const galleryQuery = {
+  const galleryQuery = useMemo(() => ({
     search: search || undefined,
-    favorite: favOnly || undefined,
+    favorite: !isVideo && favOnly || undefined,
     mine: mineOnly || undefined,
     ownerId: activeOwnerId,
-  };
+  }), [search, favOnly, mineOnly, activeOwnerId, isVideo]);
 
   const loadFolders = useCallback(async () => {
     const requestId = ++folderRequestVersion.current;
     setFoldersLoading(true);
     setFoldersError('');
     try {
-      const data = await getGalleryFolders({ search: search || undefined, favorite: favOnly || undefined, mine: mineOnly || undefined });
+      const data = await getGalleryFolders({ mediaType, search: search || undefined, favorite: !isVideo && favOnly || undefined, mine: mineOnly || undefined });
       if (requestId !== folderRequestVersion.current) return;
       setFolders(data.folders);
       setFolderTotal(data.total);
@@ -111,10 +123,10 @@ export function GalleryPage() {
     } finally {
       if (requestId === folderRequestVersion.current) setFoldersLoading(false);
     }
-  }, [mineOnly, search, favOnly]);
+  }, [mineOnly, search, favOnly, mediaType, isVideo]);
 
   const loadGroups = useCallback(async () => {
-    if (!activeOwnerId) return;
+    if (!activeOwnerId || isVideo) return;
     setGroupsLoading(true);
     setGroupsError('');
     const requestId = ++groupRequestVersion.current;
@@ -128,23 +140,33 @@ export function GalleryPage() {
     } finally {
       if (requestId === groupRequestVersion.current) setGroupsLoading(false);
     }
-  }, [mineOnly, search, favOnly, activeOwnerId]);
+  }, [galleryQuery, activeOwnerId, isVideo]);
 
-  const load = useCallback(async (reset = false) => {
+  const load = useCallback(async (reset = false, nextCursor?: string | null) => {
     if (!activeOwnerId) return;
     setImagesError('');
     const requestId = ++requestVersion.current;
     setLoading(true);
     try {
-      const data = await getGallery({
+      const query = {
         limit: 20,
         ...galleryQuery,
-        cursor: reset ? undefined : (cursor ?? undefined),
-      });
-      if (requestId !== requestVersion.current) return;
-      setItems(previous => reset ? data.items : [...previous, ...data.items]);
-      setTotal(data.total);
-      setCursor(data.nextCursor);
+        favorite: !isVideo && favOnly || undefined,
+        cursor: reset ? undefined : (nextCursor ?? undefined),
+      };
+      if (isVideo) {
+        const data = await getGalleryVideos(query);
+        if (requestId !== requestVersion.current) return;
+        setVideos(previous => reset ? data.items : [...previous, ...data.items]);
+        setTotal(data.total);
+        setCursor(data.nextCursor);
+      } else {
+        const data = await getGallery(query);
+        if (requestId !== requestVersion.current) return;
+        setItems(previous => reset ? data.items : [...previous, ...data.items]);
+        setTotal(data.total);
+        setCursor(data.nextCursor);
+      }
     } catch (error: unknown) {
       if (requestId === requestVersion.current) {
         setImagesError(error instanceof Error ? error.message : '加载画廊失败');
@@ -152,7 +174,7 @@ export function GalleryPage() {
     } finally {
       if (requestId === requestVersion.current) setLoading(false);
     }
-  }, [cursor, mineOnly, search, favOnly, activeOwnerId]);
+  }, [galleryQuery, activeOwnerId, isVideo, favOnly]);
 
   const refreshGallery = useCallback(async () => {
     setCursor(null);
@@ -161,8 +183,16 @@ export function GalleryPage() {
   }, [load, loadGroups, loadFolders]);
 
   useEffect(() => {
+    viewVersion.current += 1;
+    downloadVersion.current += 1;
+    downloadController.current?.abort();
+    setDownloading(false);
+    setDownloadProgress('');
     setItems([]);
+    setVideos([]);
     setGroups([]);
+    setLoading(false);
+    setGroupsLoading(false);
     setTotal(0);
     setCursor(null);
     setSelectionMode(false);
@@ -171,15 +201,21 @@ export function GalleryPage() {
     setGroupsError('');
     setExpandedGroup(null);
     setLightbox(null);
+    setVideoPreview(null);
+    setGroupEditor(null);
+    setSavingGroup(false);
     void refreshGallery();
     return () => {
+      viewVersion.current += 1;
       requestVersion.current += 1;
       groupRequestVersion.current += 1;
       folderRequestVersion.current += 1;
     };
-  }, [search, mineOnly, favOnly, activeOwnerId]);
+  }, [refreshGallery]);
 
   useEffect(() => () => {
+    downloadVersion.current += 1;
+    downloadController.current?.abort();
     requestVersion.current += 1;
     groupRequestVersion.current += 1;
     folderRequestVersion.current += 1;
@@ -189,26 +225,29 @@ export function GalleryPage() {
     setItems(current => current
       .map(image => image.id === imageId ? { ...image, isFavorite } : image)
       .filter(image => !favOnly || image.isFavorite));
-    setGroups(current => current
-      .map(group => ({
-        ...group,
-        cover: group.cover.id === imageId ? { ...group.cover, isFavorite } : group.cover,
-        images: group.images
-          .map(image => image.id === imageId ? { ...image, isFavorite } : image)
-          .filter(image => !favOnly || image.isFavorite),
-      }))
-      .filter(group => group.images.length > 0));
-    if (lightbox?.id === imageId) setLightbox(current => current ? { ...current, isFavorite } : null);
+    const patchGroup = (group: GalleryGroup): GalleryGroup | null => {
+      const images = group.images
+        .map(image => image.id === imageId ? { ...image, isFavorite } : image)
+        .filter(image => !favOnly || image.isFavorite);
+      if (!images.length) return null;
+      const cover = images.find(image => image.id === group.coverImageId) || images[0];
+      return { ...group, images, imageCount: images.length, cover, coverImageId: cover.id };
+    };
+    setGroups(current => current.map(patchGroup).filter((group): group is GalleryGroup => group !== null));
+    setExpandedGroup(current => current ? patchGroup(current) : null);
+    if (lightbox?.id === imageId) setLightbox(current => current && (!favOnly || isFavorite) ? { ...current, isFavorite } : null);
   };
 
   const handleFav = async (id: string, event?: React.MouseEvent) => {
     event?.stopPropagation();
+    const view = viewVersion.current;
     try {
       const { isFavorite } = await toggleFavorite(id);
+      if (view !== viewVersion.current) return;
       patchFavorite(id, isFavorite);
       if (favOnly && !isFavorite) void refreshGallery();
     } catch (error: unknown) {
-      toast.error(error instanceof Error ? error.message : '收藏操作失败');
+      if (view === viewVersion.current) toast.error(error instanceof Error ? error.message : '收藏操作失败');
     }
   };
 
@@ -223,7 +262,7 @@ export function GalleryPage() {
   };
 
   const openCreateGroup = () => {
-    const selectedImages = items.filter(image => selectedIds.has(image.id));
+    const selectedImages = items.filter(image => selectedIds.has(image.id) && image.isMine && !image.galleryGroupId);
     if (selectedImages.length < 2) {
       toast.error('请先选择至少两张图片');
       return;
@@ -249,6 +288,7 @@ export function GalleryPage() {
 
   const saveGroup = async () => {
     if (!groupEditor) return;
+    const view = viewVersion.current;
     const name = groupName.trim();
     if (!name) {
       toast.error('请输入图组名称');
@@ -262,37 +302,42 @@ export function GalleryPage() {
           imageIds: groupEditor.images.map(image => image.id),
           coverImageId,
         });
+        if (view !== viewVersion.current) return;
         toast.success('图组已创建');
         setSelectionMode(false);
       } else {
         await updateGalleryGroup(groupEditor.group.id, { name, coverImageId });
+        if (view !== viewVersion.current) return;
         toast.success('图组已保存');
       }
       closeGroupEditor(true);
       await refreshGallery();
     } catch (error: unknown) {
-      toast.error(error instanceof Error ? error.message : '保存图组失败');
+      if (view === viewVersion.current) toast.error(error instanceof Error ? error.message : '保存图组失败');
     } finally {
-      setSavingGroup(false);
+      if (view === viewVersion.current) setSavingGroup(false);
     }
   };
 
   const dissolveGroup = async () => {
     if (!groupEditor || groupEditor.kind !== 'edit') return;
+    const view = viewVersion.current;
     if (!confirm(`确定解散“${groupEditor.group.name}”？图片会保留在未分组作品中。`)) return;
     setSavingGroup(true);
     try {
       await dissolveGalleryGroup(groupEditor.group.id);
+      if (view !== viewVersion.current) return;
       closeGroupEditor(true);
       await refreshGallery();
-      toast.success('图组已解散');
+      if (view === viewVersion.current) toast.success('图组已解散');
     } catch (error: unknown) {
-      toast.error(error instanceof Error ? error.message : '解散图组失败');
+      if (view === viewVersion.current) toast.error(error instanceof Error ? error.message : '解散图组失败');
     } finally {
-      setSavingGroup(false);
+      if (view === viewVersion.current) setSavingGroup(false);
     }
   };
 
+  const videoDialogRef = useDialogFocus<HTMLDivElement>(Boolean(videoPreview), () => setVideoPreview(null));
   const groupDialogRef = useDialogFocus<HTMLDivElement>(Boolean(groupEditor), () => closeGroupEditor());
   const expandedGroupDialogRef = useDialogFocus<HTMLDivElement>(
     Boolean(expandedGroup && !groupEditor && !lightbox),
@@ -310,7 +355,53 @@ export function GalleryPage() {
     return sections;
   }, [items]);
 
-  const hasContent = groups.length > 0 || items.length > 0;
+  const visibleImages = useMemo(() => [...new Map([...items, ...groups.flatMap(group => group.images)].map(image => [image.id, image])).values()], [items, groups]);
+  const selectableMedia: GalleryDownload[] = isVideo
+    ? videos.map(video => ({ id: video.id, url: video.videoUrl, kind: 'video' }))
+    : visibleImages.map(image => ({ id: image.id, url: image.imageUrl, kind: 'image' }));
+  const selectedMedia = selectableMedia.filter(item => selectedIds.has(item.id));
+  const allSelected = selectableMedia.length > 0 && selectedMedia.length === selectableMedia.length;
+  const canCreateGroup = !isVideo && selectedMedia.length >= 2 && selectedMedia.length <= 50
+    && items.filter(image => selectedIds.has(image.id) && image.isMine && !image.galleryGroupId).length === selectedMedia.length;
+  const handleDownload = useCallback(async (media: GalleryDownload[]) => {
+    if (downloadController.current && !downloadController.current.signal.aborted) return;
+    const version = ++downloadVersion.current;
+    const controller = new AbortController();
+    let timedOut = false;
+    const deadline = setTimeout(() => { timedOut = true; controller.abort(); }, 300_000);
+    downloadController.current = controller;
+    setDownloading(true);
+    setDownloadProgress(`准备下载 ${media.length} 个作品…`);
+    try {
+      await downloadGalleryMedia(media, {
+        signal: controller.signal,
+        onProgress: (done, count) => {
+          if (version === downloadVersion.current) setDownloadProgress(`正在下载 ${done}/${count}`);
+        },
+      });
+      if (version === downloadVersion.current) toast.success(media.length > 1 ? '已开始下载选中作品 ZIP' : '已开始下载');
+    } catch (error: unknown) {
+      if (version === downloadVersion.current && (!controller.signal.aborted || timedOut)) toast.error(timedOut ? '下载超时，请重试' : error instanceof Error ? error.message : '下载失败，请重试');
+    } finally {
+      clearTimeout(deadline);
+      if (version === downloadVersion.current) {
+        downloadController.current = null;
+        setDownloading(false);
+        setDownloadProgress('');
+      }
+    }
+  }, []);
+  const videoSections = useMemo(() => {
+    const sections: Array<{ key: string; label: string; items: GalleryVideo[] }> = [];
+    for (const item of videos) {
+      const key = localDateKey(item.createdAt);
+      const last = sections[sections.length - 1];
+      if (last?.key === key) last.items.push(item);
+      else sections.push({ key, label: dateSectionLabel(key), items: [item] });
+    }
+    return sections;
+  }, [videos]);
+  const hasContent = isVideo ? videos.length > 0 : groups.length > 0 || items.length > 0;
   const currentFolder = activeFolder ? folders.find(folder => folder.ownerId === activeFolder.ownerId) || activeFolder : null;
   const folderImageCount = currentFolder ? total + groups.reduce((sum, group) => sum + group.imageCount, 0) : folderTotal;
   const dense = cols === 8;
@@ -330,7 +421,7 @@ export function GalleryPage() {
           if (event.currentTarget !== event.target) return;
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
-            selectionMode ? toggleSelection(item.id) : setLightbox(item);
+            if (selectionMode) toggleSelection(item.id); else setLightbox(item);
           }
         }}
         role="button"
@@ -349,9 +440,14 @@ export function GalleryPage() {
         {selectionMode ? (
           <span className="gallery-card-check" aria-hidden="true"><Check size={13} /></span>
         ) : (
-          <button type="button" onClick={event => handleFav(item.id, event)} className={'gallery-card-fav' + (item.isFavorite ? ' is-active' : '')} aria-label={item.isFavorite ? '取消收藏' : '收藏'} title={item.isFavorite ? '取消收藏' : '收藏'}>
-            <Heart size={14} className={item.isFavorite ? 'fill-current' : ''} />
-          </button>
+          <div className="gallery-card-actions">
+            <button type="button" onClick={event => { event.stopPropagation(); void handleDownload([{ id: item.id, url: item.imageUrl, kind: 'image' }]); }} disabled={downloading} className="gallery-card-action" aria-label={`下载图片 ${item.prompt}`} title="下载原图">
+              <Download size={14} />
+            </button>
+            <button type="button" onClick={event => handleFav(item.id, event)} className={'gallery-card-action' + (item.isFavorite ? ' is-active' : '')} aria-label={item.isFavorite ? '取消收藏' : '收藏'} title={item.isFavorite ? '取消收藏' : '收藏'}>
+              <Heart size={14} className={item.isFavorite ? 'fill-current' : ''} />
+            </button>
+          </div>
         )}
       </motion.div>
     );
@@ -360,7 +456,7 @@ export function GalleryPage() {
   return (
     <div className="page gallery-page">
       <PageToolbar>
-        <span className="toolbar-note">近 7 天 {folderImageCount} 张作品{currentFolder ? ' · ' + currentFolder.ownerName : personal ? ' · 个人画廊' : ' · ' + folders.length + ' 个用户'}</span>
+        <span className="toolbar-note">近 7 天 {folderImageCount} {isVideo ? '个视频' : '张图片'}{currentFolder ? ' · ' + currentFolder.ownerName : personal ? ' · 个人画廊' : ' · ' + folders.length + ' 个用户'}</span>
       </PageToolbar>
       {personal && <p className="mb-4 text-xs text-[var(--fg-muted)]">这里仅展示你的近 7 天作品。个人版新作品默认不进入团队公开画廊；带访问凭据的图片链接仍可供持有链接者查看，请谨慎分享。</p>}
 
@@ -374,16 +470,20 @@ export function GalleryPage() {
         </nav>
       )}
       <div className="gallery-filters">
+        <div className="segmented segmented-sm" role="group" aria-label="作品类型">
+          <button type="button" aria-pressed={!isVideo} onClick={() => { setMediaType('image'); setActiveFolder(null); }}><Images size={14} />图片</button>
+          <button type="button" aria-pressed={isVideo} onClick={() => { setMediaType('video'); setFavOnly(false); setActiveFolder(null); }}><Film size={14} />视频</button>
+        </div>
         <label className="gallery-search">
           <Search size={15} aria-hidden="true" />
           <input className="input-field" placeholder="搜索提示词…" aria-label="搜索提示词" value={searchInput} onChange={event => setSearchInput(event.target.value)} />
         </label>
         <div className="gallery-filter-chips">
-          {!personal && <button type="button" className="chip" aria-pressed={mineOnly} onClick={() => setMineOnly(value => !value)}>仅看我的</button>}
-          <button type="button" className="chip" aria-pressed={favOnly} onClick={() => setFavOnly(value => !value)}>
+          {!personal && !isVideo && <button type="button" className="chip" aria-pressed={mineOnly} onClick={() => setMineOnly(value => !value)}>仅看我的</button>}
+          {!isVideo && <button type="button" className="chip" aria-pressed={favOnly} onClick={() => setFavOnly(value => !value)}>
             <Heart size={13} className={favOnly ? 'fill-current' : ''} />仅看收藏
-          </button>
-          {currentFolder?.isMine && <button
+          </button>}
+          {currentFolder && <button
             type="button"
             className="chip"
             aria-pressed={selectionMode}
@@ -392,7 +492,7 @@ export function GalleryPage() {
               setSelectedIds(new Set());
             }}
           >
-            <Check size={13} />{selectionMode ? '结束选择' : '选择图片'}
+            <Check size={13} />{selectionMode ? '结束选择' : '选择作品'}
           </button>}
         </div>
         {currentFolder && <div className="segmented segmented-sm gallery-density" role="group" aria-label="网格密度">
@@ -401,6 +501,8 @@ export function GalleryPage() {
         </div>}
       </div>
 
+      {isVideo && <p className="mb-4 text-xs text-[var(--fg-muted)]">视频仅本人可见，展示近 7 天已完成作品。</p>}
+      {downloading && <div className="gallery-download-status" role="status"><LoaderCircle size={14} className="animate-spin" /><span>{downloadProgress}</span><button type="button" className="btn-quiet btn-sm" onClick={() => downloadController.current?.abort()}>取消下载</button></div>}
       {!currentFolder && (
         <section aria-label="用户文件夹">
           <div className="section-heading"><h1 className="page-section-title">{personal ? '我的文件夹' : '用户文件夹'}</h1><span className="badge tabular">{folders.length}</span>{!personal && <span className="ml-auto text-xs text-[var(--fg-subtle)]">按用户名排列</span>}</div>
@@ -409,23 +511,25 @@ export function GalleryPage() {
               : folders.length ? <div className="gallery-folder-grid">{folders.map(folder => (
                 <button key={folder.ownerId ?? 'unassigned'} type="button" className="gallery-owner-folder" onClick={() => setActiveFolder(folder)} aria-label={'打开用户文件夹 ' + folder.ownerName}>
                   <span className="gallery-folder-icon"><Folder size={28} strokeWidth={1.5} /></span>
-                  <span className="gallery-folder-info"><strong title={folder.ownerName}>{folder.ownerName}</strong><span className="tabular">{folder.imageCount} 张图片</span></span>
+                  <span className="gallery-folder-info"><strong title={folder.ownerName}>{folder.ownerName}</strong><span className="tabular">{folder.imageCount} {isVideo ? '个视频' : '张图片'}</span></span>
                   {folder.isMine && <span className="badge">我</span>}<ChevronRight size={16} className="gallery-folder-chevron" aria-hidden="true" />
                 </button>
               ))}</div>
-                : <div className="empty-state py-20"><span className="empty-state-icon"><Folder size={24} /></span><h2 className="empty-state-title">暂无用户图片</h2><p className="empty-state-text">当前筛选条件下，近 7 天还没有可查看的作品。</p></div>}
+                : <div className="empty-state py-20"><span className="empty-state-icon"><Folder size={24} /></span><h2 className="empty-state-title">暂无用户作品</h2><p className="empty-state-text">当前筛选条件下，近 7 天还没有可查看的作品。</p></div>}
         </section>
       )}
 
       {currentFolder && <>
-      {imagesError && <div className="mb-4 flex flex-wrap items-center gap-3"><p role="alert" className="field-error">{imagesError}</p><button type="button" className="btn-ghost btn-sm" onClick={() => void load(items.length === 0)}>重试加载图片</button></div>}
+      {imagesError && <div className="mb-4 flex flex-wrap items-center gap-3"><p role="alert" className="field-error">{imagesError}</p><button type="button" className="btn-ghost btn-sm" onClick={() => void load(!hasContent, cursor)}>重试加载图片</button></div>}
       {groupsError && <div className="mb-4 flex flex-wrap items-center gap-3"><p role="alert" className="field-error">{groupsError}</p><button type="button" className="btn-ghost btn-sm" onClick={() => void loadGroups()}>重试加载图组</button></div>}
       {selectionMode && (
         <div className="selection-bar" role="status">
-          <span>已选择 <strong className="tabular">{selectedIds.size}</strong> 张图片{selectedIds.size < 2 ? '，至少选择 2 张可创建图组' : ''}</span>
-          <button type="button" onClick={openCreateGroup} disabled={selectedIds.size < 2} className="btn-primary btn-sm">
-            <FolderPlus size={14} />创建图组
-          </button>
+          <span>已选择 <strong className="tabular">{selectedMedia.length}</strong> 个作品<span className="ml-2 text-xs text-[var(--fg-muted)]">多选打包 ZIP · 每次最多 50 个 / 200 MB</span></span>
+          <div className="gallery-selection-actions">
+            <button type="button" className="btn-ghost btn-sm" disabled={!selectableMedia.length} onClick={() => setSelectedIds(allSelected ? new Set() : new Set(selectableMedia.map(item => item.id)))}>{allSelected ? '取消全选' : '全选已加载作品'}</button>
+            {!isVideo && currentFolder.isMine && <button type="button" onClick={openCreateGroup} disabled={!canCreateGroup} className="btn-ghost btn-sm" title="选择 2 至 50 张本人未分组图片"><FolderPlus size={14} />创建图组</button>}
+            <button type="button" className="btn-primary btn-sm" disabled={!selectedMedia.length || downloading} onClick={() => void handleDownload(selectedMedia)}><Download size={14} />{downloading ? '下载中…' : `下载选中（${selectedMedia.length}）`}</button>
+          </div>
         </div>
       )}
 
@@ -433,7 +537,7 @@ export function GalleryPage() {
         <div className="empty-state py-24">
           <span className="empty-state-icon"><Images size={20} /></span>
           <p className="empty-state-title">暂无作品</p>
-          <p className="empty-state-text">当前筛选条件下还没有公开或收藏的作品</p>
+          <p className="empty-state-text">{isVideo ? '当前筛选条件下还没有已完成的视频' : '当前筛选条件下还没有公开或收藏的作品'}</p>
         </div>
       ) : (
         <div className="grid gap-8">
@@ -478,7 +582,25 @@ export function GalleryPage() {
           )}
 
           <section className="grid gap-8">
-            {datedItems.map(section => (
+            {isVideo && videoSections.map(section => (
+              <div key={section.key}>
+                <div className="section-heading"><h2 className="page-section-title">{section.label}</h2><span className="badge tabular">{section.items.length} 个视频</span></div>
+                <div className={gridClass}>
+                  {section.items.map(video => (
+                    <div key={video.id} className={'gallery-card gallery-video-card' + (selectedIds.has(video.id) ? ' is-selected' : '') + (selectionMode ? ' is-selecting' : '')} role="button" tabIndex={0}
+                      aria-label={`${selectionMode ? '选择' : '查看'}视频 ${video.prompt}`} aria-pressed={selectionMode ? selectedIds.has(video.id) : undefined}
+                      onClick={() => selectionMode ? toggleSelection(video.id) : setVideoPreview(video)}
+                      onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); if (selectionMode) toggleSelection(video.id); else setVideoPreview(video); } }}>
+                      <video src={video.videoUrl} muted playsInline preload="metadata" aria-label={video.prompt} />
+                      <span className="gallery-video-play" aria-hidden="true"><Play size={22} /></span>
+                      <div className="gallery-video-caption"><p>{video.prompt}</p><span>{video.ownerName} · {video.width} × {video.height}</span></div>
+                      {selectionMode ? <span className="gallery-card-check" aria-hidden="true"><Check size={13} /></span> : <div className="gallery-card-actions"><button type="button" className="gallery-card-action" aria-label={`下载视频 ${video.prompt}`} title="下载视频" disabled={downloading} onClick={event => { event.stopPropagation(); void handleDownload([{ id: video.id, url: video.videoUrl, kind: 'video' }]); }}><Download size={14} /></button></div>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+            {!isVideo && datedItems.map(section => (
               <div key={section.key}>
                 <div className="section-heading">
                   <h2 className="page-section-title">{groups.length > 0 && section === datedItems[0] ? '未分组作品 · ' : ''}{section.label}</h2>
@@ -499,7 +621,7 @@ export function GalleryPage() {
       )}
 
       {cursor !== null && (
-        <div className="mt-8 flex justify-center"><button type="button" onClick={() => void load(false)} disabled={loading} className="btn-ghost px-8">{loading ? '加载中…' : '加载更多'}</button></div>
+        <div className="mt-8 flex justify-center"><button type="button" onClick={() => void load(false, cursor)} disabled={loading} className="btn-ghost px-8">{loading ? '加载中…' : '加载更多'}</button></div>
       )}
 
       </>}
@@ -532,9 +654,9 @@ export function GalleryPage() {
           <OverlayPortal>
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: DIALOG_DURATION_SECONDS, ease: EASE_OUT_STRONG }} className="dialog-overlay" onClick={() => setExpandedGroup(null)}>
               <motion.div ref={expandedGroupDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`图组 ${expandedGroup.name}`} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} transition={{ duration: DIALOG_DURATION_SECONDS, ease: EASE_OUT_STRONG }} className="dialog w-full max-w-6xl" onClick={event => event.stopPropagation()}>
-                <div className="dialog-header"><div className="min-w-0"><h3 className="dialog-title truncate">{expandedGroup.name}</h3><p className="dialog-subtitle">{expandedGroup.imageCount} 张图片</p></div><button type="button" onClick={() => setExpandedGroup(null)} className="icon-btn" aria-label="关闭"><X size={18} /></button></div>
+                <div className="dialog-header"><div className="min-w-0"><h3 className="dialog-title truncate">{expandedGroup.name}</h3><p className="dialog-subtitle">{expandedGroup.imageCount} 张图片</p></div><button type="button" className="btn-primary btn-sm" disabled={downloading} onClick={() => void handleDownload(expandedGroup.images.map(image => ({ id: image.id, url: image.imageUrl, kind: 'image' })))}><Download size={14} />下载图组</button><button type="button" onClick={() => setExpandedGroup(null)} className="icon-btn" aria-label="关闭"><X size={18} /></button></div>
                 <div className="dialog-body p-5">
-                  <div className="gallery-grid">{expandedGroup.images.map(image => <button key={image.id} type="button" onClick={() => setLightbox(image)} className="gallery-card" aria-label={`查看图片 ${image.prompt}`}><img src={image.thumbnailUrl || image.imageUrl} alt={image.prompt} style={{ aspectRatio: `${image.width}/${image.height}` }} />{image.kept && <span className="badge badge-on-media is-kept gallery-card-badge"><Check size={11} />已保存</span>}</button>)}</div>
+                  <div className="gallery-grid">{expandedGroup.images.map(imageCard)}</div>
                 </div>
               </motion.div>
             </motion.div>
@@ -542,11 +664,22 @@ export function GalleryPage() {
         )}
       </AnimatePresence>
 
+      <AnimatePresence>
+        {videoPreview && <OverlayPortal>
+          <motion.div className="dialog-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setVideoPreview(null)}>
+            <div ref={videoDialogRef} role="dialog" aria-modal="true" aria-label="视频预览" tabIndex={-1} className="dialog w-full max-w-5xl" onClick={event => event.stopPropagation()}>
+              <div className="dialog-header"><h3 className="dialog-title">视频预览</h3><button type="button" className="icon-btn" aria-label="关闭视频预览" onClick={() => setVideoPreview(null)}><X size={18} /></button></div>
+              <div className="dialog-body p-5"><video className="gallery-video-player" src={videoPreview.videoUrl} controls autoPlay playsInline /><p className="mt-4 text-sm">{videoPreview.prompt}</p><p className="mt-2 text-xs text-[var(--fg-muted)]">{videoPreview.ownerName} · {videoPreview.width} × {videoPreview.height} · {new Date(videoPreview.createdAt).toLocaleString()}</p></div>
+              <div className="dialog-footer"><button type="button" className="btn-primary" disabled={downloading} onClick={() => void handleDownload([{ id: videoPreview.id, url: videoPreview.videoUrl, kind: 'video' }])}><Download size={15} />{downloading ? '下载中…' : '下载视频'}</button></div>
+            </div>
+          </motion.div>
+        </OverlayPortal>}
+      </AnimatePresence>
       <ImageLightbox
         src={lightbox?.imageUrl}
         alt={lightbox?.prompt}
         title={lightbox?.prompt}
-        downloadName={lightbox ? `gallery-${lightbox.id}.png` : undefined}
+        actions={lightbox && <button type="button" className="lightbox-btn" aria-label="下载图片" title="下载原图" disabled={downloading} onClick={() => void handleDownload([{ id: lightbox.id, url: lightbox.imageUrl, kind: 'image' }])}><Download size={17} /></button>}
         onClose={() => setLightbox(null)}
       >
         {lightbox && (
@@ -565,7 +698,7 @@ export function GalleryPage() {
               <button type="button" onClick={event => handleFav(lightbox.id, event)} className={lightbox.isFavorite ? 'btn-ghost text-[var(--status-favorite)]' : 'btn-ghost'} aria-pressed={lightbox.isFavorite}>
                 <Heart size={15} className={lightbox.isFavorite ? 'fill-current' : ''} />{lightbox.isFavorite ? '已收藏' : '收藏'}
               </button>
-              <a href={lightbox.imageUrl} download className="btn-primary" aria-label="下载"><Download size={15} />下载原图</a>
+              <button type="button" className="btn-primary" aria-label="下载" disabled={downloading} onClick={() => void handleDownload([{ id: lightbox.id, url: lightbox.imageUrl, kind: 'image' }])}><Download size={15} />{downloading ? '下载中…' : '下载原图'}</button>
             </div>
           </div>
         )}

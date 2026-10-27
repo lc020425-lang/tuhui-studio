@@ -328,6 +328,18 @@ describe('ProvidersTab image preset payloads and independent drafts', () => {
 });
 
 describe('provider key preservation controls', () => {
+  it('requires a platform key for a new active Images provider after removing personal keys', async () => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    render(<ProviderEditor initial={provider({ provider: '', apiKey: '', apiKeyConfigured: false })} group="image" onSave={save} onDelete={vi.fn()} onSaved={vi.fn()} />);
+    expect(screen.queryByText('共享 API Key（选填）')).not.toBeInTheDocument();
+    expect(screen.queryByText('用户专用 Key 在账户消耗中配置')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('启用供应商前请填写 API Key');
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'platform-fixture-key' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'platform-fixture-key' })));
+  });
   it.each(['image', 'video', 'language'] as const)('prefills a hidden saved key and explicitly clears or replaces a %s provider key', async group => {
     const save = vi.fn().mockResolvedValue(undefined);
     render(<ProviderEditor initial={provider({ apiKey: 'saved-fixture-key', apiProtocol: group === 'language' ? 'openai-messages' : group === 'video' ? 'grok-video' : 'openai-images' })} group={group} onSave={save} onDelete={vi.fn()} onSaved={vi.fn()} />);
@@ -339,7 +351,7 @@ describe('provider key preservation controls', () => {
     expect(input).toHaveValue('saved-fixture-key');
     fireEvent.click(screen.getByRole('button', { name: '隐藏 API Key' }));
     expect(input).toHaveAttribute('type', 'password');
-    if (group === 'image') expect(screen.getByText('用户专用 Key 在账户消耗中配置')).toBeInTheDocument();
+    expect(screen.queryByText('用户专用 Key 在账户消耗中配置')).not.toBeInTheDocument();
     fireEvent.change(input, { target: { value: 'replacement-key' } });
     const clear = screen.getByRole('checkbox', { name: '清除已保存的 API Key' });
     fireEvent.click(clear);

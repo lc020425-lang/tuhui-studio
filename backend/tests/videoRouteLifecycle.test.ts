@@ -108,6 +108,16 @@ beforeEach(() => {
 });
 
 describe('video route terminal result lifecycle', () => {
+  it('accepts the 16:9 frontend default and forwards its exact dimensions to the provider', async () => {
+    const response = await dispatch('POST', '/', {
+      provider: 'custom-video', model: 'wan2.1', prompt: 'wide product display', mode: 'text',
+      width: 1152, height: 648, numFrames: 121, frameRate: 24,
+    });
+    expect(response.status).toBe(202);
+    expect(mocks.record).toMatchObject({ width: 1152, height: 648 });
+    expect(mocks.createRemote).toHaveBeenCalledWith(expect.objectContaining({ width: 1152, height: 648 }), expect.any(Object));
+  });
+
   it('refunds a provider-reported failure returned by a successful create response', async () => {
     const response = await dispatch('POST', '/', {
       provider: 'custom-video', model: 'wan2.1', prompt: 'product display', mode: 'text',

@@ -5,8 +5,8 @@ import jwt from 'jsonwebtoken';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
-  const models = ['admin', 'user', 'siteConfig', 'commercePlatform', 'productProject', 'creationScheme', 'generatedImage', 'generatedVideo', 'userDailyGenerationQuota', 'dailyGenerationQuota'];
-  const methods = ['findUnique', 'findFirst', 'findMany', 'count', 'create', 'update', 'updateMany', 'upsert', 'delete', 'deleteMany'];
+  const models = ['admin', 'user', 'adminUserNote', 'siteConfig', 'commercePlatform', 'productProject', 'creationScheme', 'generatedImage', 'generatedVideo', 'userDailyGenerationQuota', 'dailyGenerationQuota'];
+  const methods = ['findUnique', 'findFirst', 'findMany', 'groupBy', 'count', 'create', 'update', 'updateMany', 'upsert', 'delete', 'deleteMany'];
   return {
     db: Object.fromEntries(models.map(model => [model, Object.fromEntries(methods.map(method => [method, vi.fn()]))])) as any,
     remove: vi.fn(), resolveDirectory: vi.fn(), log: vi.fn(),
@@ -78,7 +78,11 @@ function matches(row: Row, where: Row = {}): boolean {
 
 function projected(row: Row | undefined, select?: Row) {
   if (!row) return null;
-  return structuredClone(select ? Object.fromEntries(Object.keys(select).filter(key => select[key]).map(key => [key, row[key]])) : row);
+  return structuredClone(select ? Object.fromEntries(Object.keys(select).filter(key => select[key]).map(key => [
+    key, key === 'adminNote' && typeof select[key] === 'object'
+      ? projected(state.adminUserNote.find(note => note.userId === row.id), select[key].select)
+      : row[key],
+  ])) : row);
 }
 
 function dbError(code: string): Error {
@@ -105,6 +109,7 @@ function operation(model: string, method: string, args: Row = {}) {
     return matching.slice(args.skip || 0, args.take === undefined ? undefined : (args.skip || 0) + args.take).map(row => projected(row, args.select));
   }
   if (method === 'count') return rows.filter(row => matches(row, args.where)).length;
+  if (method === 'groupBy') return []; // These account fixtures contain no generated media.
   events.push(`${model}.${method}`);
   if (failWrite === `${model}.${method}`) throw dbError('TEST_WRITE');
   const apply = (row: Row, data: Row) => {
@@ -141,6 +146,7 @@ function operation(model: string, method: string, args: Row = {}) {
       if (deleteFailure) throw dbError(deleteFailure);
       if (['productProject', 'creationScheme'].some(name => state[name].some(row => row.ownerId === found.id || row.createdById === found.id))) throw dbError('P2003');
       state.generatedVideo = state.generatedVideo.filter(row => row.userId !== found.id);
+      state.adminUserNote = state.adminUserNote.filter(note => note.userId !== found.id);
       state.generatedImage.forEach(row => { if (row.userId === found.id) row.userId = null; });
     }
     state[model] = rows.filter(row => row !== found);
@@ -189,7 +195,7 @@ beforeEach(() => {
       canUseWorkspace: true, canUseProductTools: true, canUseProductSuite: true,
       canUseGallery: true, canUseSharedPresets: true,
     }],
-    siteConfig: [], commercePlatform: [], productProject: [], creationScheme: [], generatedImage: [], generatedVideo: [], userDailyGenerationQuota: [], dailyGenerationQuota: [],
+    adminUserNote: [], siteConfig: [], commercePlatform: [], productProject: [], creationScheme: [], generatedImage: [], generatedVideo: [], userDailyGenerationQuota: [], dailyGenerationQuota: [],
   };
   for (const model of Object.keys(state)) {
     for (const method of Object.keys(mocks.db[model])) mocks.db[model][method].mockImplementation((args: Row) => lazy(() => operation(model, method, args)));
@@ -210,6 +216,120 @@ beforeEach(() => {
   vi.stubEnv('ADMIN_USERNAME', 'admin'); vi.stubEnv('ADMIN_PASSWORD', oldPassword);
 });
 afterEach(() => vi.unstubAllEnvs());
+
+describe('administrator-only account notes', () => {
+  const secretNote = '内部客户资料，仅管理员可见';
+  const save = (note: unknown, token = adminToken(), id = userId) => dispatch(adminRouter, 'PUT', `/users/${id}/note`, { note }, token);
+
+  it('saves, trims, replaces and clears a private note without changing user sessions or profile fields', async () => {
+    const version = state.user[0].tokenVersion;
+    expect((await save(`  ${secretNote}\n第二行  `)).body).toMatchObject({ userId, adminNote: `${secretNote}\n第二行` });
+    expect(state.adminUserNote).toHaveLength(1);
+    expect(state.adminUserNote[0]).toMatchObject({ userId, note: `${secretNote}\n第二行` });
+    expect(state.user[0]).not.toHaveProperty('adminNote');
+    expect(state.user[0].tokenVersion).toBe(version);
+    expect((await save('updated')).body.adminNote).toBe('updated');
+    expect(state.adminUserNote).toHaveLength(1);
+    expect((await save('   ')).body.adminNote).toBe('');
+  });
+
+  it('includes the note only in the administrator user serializer and list', async () => {
+    await save(secretNote);
+    const response = await dispatch(adminRouter, 'PATCH', `/users/${userId}`, { dailyGenerationQuota: 51 }, adminToken());
+    expect(response.status).toBe(200);
+    expect(response.body.adminNote).toBe(secretNote);
+    const list = await dispatch(adminRouter, 'GET', '/users/usage', {}, adminToken());
+    expect(list.status).toBe(200);
+    expect(list.body.items.find((item: Row) => item.id === userId).adminNote).toBe(secretNote);
+    expect((await dispatch(adminRouter, 'GET', '/users/usage', {}, userToken())).status).toBe(401);
+  });
+
+  it('rejects an ordinary user token even for its own account, and anonymous or stale admin tokens', async () => {
+    for (const token of [undefined, userToken(), adminToken(0)]) {
+      const response = await dispatch(adminRouter, 'PUT', `/users/${userId}/note`, { note: secretNote }, token);
+      expect(response.status).toBe(401);
+    }
+    expect(state.adminUserNote).toEqual([]);
+    expect(mocks.db.adminUserNote.upsert).not.toHaveBeenCalled();
+  });
+
+  it.each([null, 42, {}, ['text'], 'x'.repeat(501), 'bad\u0000note'])('rejects invalid private notes before writing (%j)', async note => {
+    expect((await save(note)).status).toBe(400);
+    expect(mocks.db.adminUserNote.upsert).not.toHaveBeenCalled();
+  });
+
+  it('requires a UUID, an existing user and a note-only payload', async () => {
+    expect((await save(secretNote, adminToken(), 'bad-id')).status).toBe(400);
+    expect((await save(secretNote, adminToken(), randomUUID())).status).toBe(404);
+    expect((await dispatch(adminRouter, 'PUT', `/users/${userId}/note`, { note: secretNote, username: 'renamed' }, adminToken())).status).toBe(400);
+    expect((await dispatch(adminRouter, 'PUT', `/users/${userId}/note`, {}, adminToken())).status).toBe(400);
+    expect(state.adminUserNote).toEqual([]);
+  });
+
+  it('never returns private notes in login, current-user or profile responses', async () => {
+    await save(secretNote);
+    const token = userToken();
+    const responses = [
+      await login(oldPassword),
+      await dispatch(userAuthRouter, 'GET', '/me', {}, token),
+      await dispatch(userAuthRouter, 'PATCH', '/profile', { displayName: 'Visible name', adminNote: 'forged' }, token),
+    ];
+    for (const response of responses) {
+      expect(response.status).toBe(200);
+      expect(response.body).not.toHaveProperty('adminNote');
+      expect(response.body).not.toHaveProperty('note');
+      expect(JSON.stringify(response.body)).not.toContain(secretNote);
+    }
+    expect(state.adminUserNote[0].note).toBe(secretNote);
+    expect((await dispatch(userAuthRouter, 'PATCH', '/profile', { adminNote: 'forged' }, token)).status).toBe(400);
+    expect(state.adminUserNote[0].note).toBe(secretNote);
+  });
+
+  it('returns no private data when a note write fails', async () => {
+    failWrite = 'adminUserNote.upsert';
+    expect((await save(secretNote)).status).toBe(500);
+    expect(state.adminUserNote).toEqual([]);
+  });
+});
+
+describe('managed user status and independent permission updates', () => {
+  it.each([false, true])('keeps existing sessions when changing quota (unchanged status submitted: %s)', async includeStatus => {
+    const token = userToken();
+    const version = state.user[0].tokenVersion;
+    const response = await dispatch(adminRouter, 'PATCH', `/users/${userId}`, {
+      dailyGenerationQuota: 88, ...(includeStatus ? { isActive: true } : {}),
+    }, adminToken());
+    expect(response.status).toBe(200);
+    expect(state.user[0]).toMatchObject({ dailyGenerationQuota: 88, isActive: true, tokenVersion: version });
+    expect((await dispatch(userAuthRouter, 'GET', '/me', {}, token)).status).toBe(200);
+  });
+
+  it('revokes old sessions exactly when activation state actually changes', async () => {
+    const token = userToken();
+    const version = state.user[0].tokenVersion;
+    expect((await dispatch(adminRouter, 'PATCH', `/users/${userId}`, { isActive: false }, adminToken())).status).toBe(200);
+    expect(state.user[0]).toMatchObject({ isActive: false, tokenVersion: version + 1 });
+    expect((await dispatch(userAuthRouter, 'GET', '/me', {}, token)).status).toBe(401);
+    expect((await dispatch(adminRouter, 'PATCH', `/users/${userId}`, { isActive: false }, adminToken())).status).toBe(200);
+    expect(state.user[0].tokenVersion).toBe(version + 1);
+    expect((await dispatch(adminRouter, 'PATCH', `/users/${userId}`, { isActive: true }, adminToken())).status).toBe(200);
+    expect(state.user[0].tokenVersion).toBe(version + 2);
+    expect((await dispatch(userAuthRouter, 'GET', '/me', {}, token)).status).toBe(401);
+  });
+
+  it('does not let a retired suite flag silently disable an explicit preset grant', async () => {
+    const response = await dispatch(adminRouter, 'PATCH', `/users/${userId}/permissions`, {
+      canUseProductSuite: false, canUseSharedPresets: true,
+    }, adminToken());
+    expect(response.status).toBe(200);
+    expect(state.user[0]).toMatchObject({ canUseProductSuite: false, canUseSharedPresets: true });
+  });
+
+  it('rejects missing users before any quota update', async () => {
+    expect((await dispatch(adminRouter, 'PATCH', `/users/${randomUUID()}`, { dailyGenerationQuota: 88 }, adminToken())).status).toBe(404);
+    expect(state.user[0].dailyGenerationQuota).toBe(50);
+  });
+});
 
 describe('bootstrap account rotation through seedAdmin', () => {
   it.each(['password', 'username', 'both'])('synchronizes %s and rejects both previously issued tokens', async change => {

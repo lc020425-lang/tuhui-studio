@@ -163,8 +163,7 @@ describe('generation submission', () => {
     mocks.presetFind.mockResolvedValue(null);
     mocks.providerCapabilities.mockReturnValue(capabilities);
     mocks.providerFind.mockResolvedValue({ isActive: true, models: '["demo-image-1"]', apiKey: 'test-key', baseUrl: null, apiProtocol: 'openai-images' });
-    // The worker looks up the task owner's own key; this owner has none, so the shared key applies.
-    mocks.userFind.mockResolvedValue({ imageApiKeys: '{}' });
+    mocks.userFind.mockRejectedValue(new Error('生图凭据必须使用平台通道，不得读取个人密钥'));
     mocks.resolveGenerationSeed.mockReturnValue(4242);
     mocks.reserveGenerationSlot.mockResolvedValue({ allowPublic: true });
     mocks.findFirst.mockResolvedValue(null);

@@ -4,13 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { useUserStore } from '../src/store';
 import { handOffToMaskEdit, maskEditingProviders, maskEditAspectRatio, readMaskEditHistory, takeMaskEditHandoff, writeMaskEditHistory } from '../src/services/maskEdit';
-import type { CanvasImageMaskEditPayload } from '../src/infinite-canvas/components/canvas/canvas-node-mask-edit-dialog';
+import type { CanvasImageMaskEditPayload } from '../src/components/mask/ImageMaskEditor';
 
 const api = vi.hoisted(() => ({ providers: vi.fn(), config: vi.fn(), generate: vi.fn(), status: vi.fn(), keep: vi.fn(), profile: vi.fn(), error: vi.fn(), normalize: vi.fn() }));
 vi.mock('../src/api', async original => ({ ...await original<typeof ActualApi>(), getImageModelProviders: api.providers, getPublicSiteConfig: api.config, generate: api.generate, getGenerateStatus: api.status, keepGeneratedImage: api.keep, getCurrentUser: api.profile }));
 vi.mock('react-hot-toast', () => ({ default: { error: api.error, success: vi.fn() } }));
 vi.mock('../src/services/referenceImages', () => ({ isAcceptedReferenceType: () => true, toReferenceDataUrl: api.normalize }));
-vi.mock('../src/infinite-canvas/components/canvas/canvas-node-mask-edit-dialog', () => ({ ImageMaskEditor: ({ dataUrl, busy, generateDisabled, onConfirm, controls }: { dataUrl: string; busy: boolean; generateDisabled: boolean; onConfirm: (edit: CanvasImageMaskEditPayload) => void; controls: React.ReactNode }) => <div>
+vi.mock('../src/components/mask/ImageMaskEditor', () => ({ ImageMaskEditor: ({ dataUrl, busy, generateDisabled, onConfirm, controls }: { dataUrl: string; busy: boolean; generateDisabled: boolean; onConfirm: (edit: CanvasImageMaskEditPayload) => void; controls: React.ReactNode }) => <div>
   <img src={dataUrl} alt="测试原图" />{controls}
   <button disabled={busy || generateDisabled || !dataUrl} onClick={() => onConfirm({ prompt: '把选中区域改成蓝色', maskDataUrl: 'blue-overlay', inpaintMaskDataUrl: 'data:image/png;base64,bWFzaw==', width: 800, height: 1000, generate: true })}>提交蒙版</button>
 </div> }));

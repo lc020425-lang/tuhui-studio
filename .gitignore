@@ -16,6 +16,7 @@ node_modules/
 dist/
 dist-before-*/
 dist-release-*/
+dist-gallery-check/
 *.tsbuildinfo
 
 # Runtime state and local database files

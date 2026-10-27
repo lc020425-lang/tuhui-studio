@@ -415,17 +415,38 @@ describe('provider key preservation and explicit clearing', () => {
       expect(events).toEqual([]);
     });
   }
-  it('allows a new OpenAI Images channel with no shared key', async () => {
-    const response = await dispatch(configRouter, 'POST', '/admin/custom', { ...customBody(), apiKey: '' });
-    expect(response.status).toBe(201);
-    const catalog = await dispatch(configRouter, 'GET', '/admin/all');
-    expect(catalog.body[0]).toMatchObject({ apiKey: '', apiKeyConfigured: false, apiKeyHint: '' });
+  it.each(['', '   '])('拒绝创建没有平台密钥的启用 OpenAI Images 通道：%s', async apiKey => {
+    const response = await dispatch(configRouter, 'POST', '/admin/custom', { ...customBody(), apiKey });
+    expect(response.status).toBe(400);
+    expect(response.body.error).toContain('API key');
+    expect(state.apiConfig).toEqual([]);
+    expect(events).toEqual([]);
   });
-  it.each(['built-in', 'custom'])('still requires a key for an active %s channel when its protocol requires one', async kind => {
+  it('允许保存禁用且无密钥的 Images 通道，但必须配置平台密钥后才能启用', async () => {
+    const body = { ...customBody(), apiKey: '', isActive: false };
+    const created = await dispatch(configRouter, 'POST', '/admin/custom', body);
+    expect(created.status).toBe(201);
+    const route = `/admin/custom/${created.body.provider}`;
+    const before = structuredClone(state);
+    events = [];
+    const rejected = await dispatch(configRouter, 'PUT', route, { ...body, isActive: true });
+    expect(rejected.status).toBe(400);
+    expect(rejected.body.error).toContain('API key');
+    expect(state).toEqual(before);
+    expect(events).toEqual([]);
+    const enabled = await dispatch(configRouter, 'PUT', route, { ...body, isActive: true, apiKey: 'configured-platform-key' });
+    expect(enabled.status).toBe(200);
+    expect(state.apiConfig[0]).toMatchObject({ isActive: true, apiKey: 'enc:configured-platform-key' });
+  });
+  it.each(['built-in', 'custom-images', 'custom-chat'])('启用 %s 通道不能清除平台密钥且保持启用', async kind => {
     const saved = await savedProvider(kind);
-    const extra = kind === 'custom' ? { apiProtocol: 'openai-chat' } : {};
+    const extra = kind === 'custom-chat' ? { apiProtocol: 'openai-chat' } : {};
+    const before = structuredClone(state);
+    events = [];
     const response = await dispatch(configRouter, 'PUT', saved.route, { ...saved.body, ...extra, apiKey: '', clearApiKey: true });
     expect(response.status).toBe(400);
+    expect(state).toEqual(before);
+    expect(events).toEqual([]);
     expect(state.apiConfig.find(row => row.provider === saved.provider)?.apiKey).toBe('enc:fixture-key');
   });
 });

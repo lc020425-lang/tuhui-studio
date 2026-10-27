@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ConfigProvider } from 'antd';
-import zhCN from 'antd/es/locale/zh_CN';
 import { Bookmark, BookmarkCheck, Brush, ClipboardPaste, Download, ImagePlus, LoaderCircle, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getCurrentUser, getGenerateStatus, getImageModelProviders, getPublicSiteConfig, keepGeneratedImage, providerModelLabel, type PublicProvider } from '../api';
-import { useThemeStore, useUserStore } from '../store';
-import { ImageMaskEditor, type CanvasImageMaskEditPayload } from '../infinite-canvas/components/canvas/canvas-node-mask-edit-dialog';
-import { appAntTheme } from '../theme/antTheme';
+import { useUserStore } from '../store';
+import { ImageMaskEditor, type CanvasImageMaskEditPayload } from '../components/mask/ImageMaskEditor';
 import { isAcceptedReferenceType, toReferenceDataUrl } from '../services/referenceImages';
 import { ImageLightbox } from '../components/common/ImageLightbox';
 import { PageToolbar } from '../components/layout/PageToolbar';
@@ -30,8 +27,6 @@ export function MaskEditPage() {
 }
 
 function MaskEditWorkspace({ owner }: { owner: string }) {
-  const mode = useThemeStore(state => state.mode);
-  const theme = useThemeStore(state => state.theme);
   const [source, setSource] = useState<MaskEditHandoff | null>(null);
   const [loadingImage, setLoadingImage] = useState(false);
   const [providers, setProviders] = useState<PublicProvider[]>([]);
@@ -177,7 +172,7 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
     finally { if (ownsPage()) setSaving(null); }
   };
 
-  return <ConfigProvider locale={zhCN} theme={appAntTheme(theme, mode)}>
+  return <>
     <div className="page mask-page" onPaste={event => {
       const file = Array.from(event.clipboardData.files).find(file => isAcceptedReferenceType(file.type));
       if (file && !busy && !loadingImage) { event.preventDefault(); addFile(file); }
@@ -229,5 +224,5 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
       </section>}
       <ImageLightbox src={preview} alt="蒙版改图结果" label="改图结果" downloadName="mask-edit.png" onClose={() => setPreview(null)} />
     </div>
-  </ConfigProvider>;
+  </>;
 }

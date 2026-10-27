@@ -1,72 +1,101 @@
+import { existsSync, readFileSync } from 'node:fs';
+import jwt from 'jsonwebtoken';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ user: vi.fn(), config: vi.fn(), configs: vi.fn(), update: vi.fn(), transaction: vi.fn(), lock: vi.fn() }));
+
+const mocks = vi.hoisted(() => ({
+  adminFind: vi.fn(), userFind: vi.fn(), userUpdate: vi.fn(), configFind: vi.fn(), transaction: vi.fn(),
+  secret: 'retired-image-key-regression-fixture-not-a-deployment-secret',
+}));
 vi.mock('../src/utils/prisma', () => ({ prisma: {
-  user: { findUnique: mocks.user }, apiConfig: { findUnique: mocks.config, findMany: mocks.configs }, $transaction: mocks.transaction,
+  admin: { findUnique: mocks.adminFind },
+  user: { findUnique: mocks.userFind, update: mocks.userUpdate },
+  apiConfig: { findMany: mocks.configFind, findUnique: mocks.configFind },
+  $transaction: mocks.transaction,
 } }));
-vi.mock('../src/config/environment', () => ({ getApiConfigEncryptionSecret: () => 'browser-image-key-test-secret-32-characters' }));
-import { encryptApiKey } from '../src/utils/apiKeyCrypto';
-import { decryptUserImageApiKey, encryptUserImageApiKey, getUserImageApiKey, listUserImageApiKeys, saveUserImageApiKey } from '../src/services/userImageApiKeys';
-const provider = 'custom-browser-images';
+vi.mock('../src/config/environment', () => ({
+  environment: { isProduction: false }, getJwtSecret: () => mocks.secret,
+}));
+vi.mock('../src/config/applicationEdition', () => ({ isPersonalEdition: () => false, editionAllowsUsername: () => true }));
+vi.mock('../src/utils/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
+vi.mock('../src/services/imageStorage', () => ({}));
+vi.mock('../src/services/videoStorage', () => ({}));
+vi.mock('../src/services/imageAccess', () => ({}));
+vi.mock('../src/services/videoAccess', () => ({}));
+vi.mock('../src/services/aiProviders', () => ({}));
+vi.mock('../src/services/visionPrompt', () => ({}));
+vi.mock('../src/services/aiConcurrency', () => ({}));
+vi.mock('../src/queue/concurrencyChannel', () => ({}));
+vi.mock('../src/services/imageLifecycle', () => ({}));
+vi.mock('../src/services/outboundProxy', () => ({}));
+vi.mock('../src/services/productSuitePresets', () => ({ PRODUCT_SUITE_PLATFORMS: [], isProductSuitePromptItem: () => true }));
+
+import { adminRouter } from '../src/routes/admin';
+
+const userId = '20000000-0000-4000-8000-000000000001';
+const adminId = '10000000-0000-4000-8000-000000000001';
+const source = (relativePath: string) => readFileSync(new URL(relativePath, import.meta.url), 'utf8');
+
+function dispatch(method: string, body: unknown = {}, authorized = true): Promise<{ status: number; body: any; headers: Record<string, string> }> {
+  return new Promise((resolve, reject) => {
+    const url = `/users/${userId}/image-api-keys`;
+    const token = jwt.sign({ adminId, tokenVersion: 1 }, mocks.secret);
+    const req: any = { method, url, originalUrl: url, body, query: {}, params: {}, headers: authorized ? { authorization: `Bearer ${token}` } : {} };
+    const headers: Record<string, string> = {};
+    const res: any = {
+      statusCode: 200,
+      status(code: number) { this.statusCode = code; return this; },
+      set(name: string, value: string) { headers[name] = value; return this; },
+      json(value: unknown) { resolve({ status: this.statusCode, body: value, headers }); return this; },
+    };
+    (adminRouter as any).handle(req, res, (error: unknown) => reject(error ?? new Error('退役接口未处理请求')));
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.user.mockResolvedValue({ imageApiKeys: '{}' });
-  mocks.config.mockResolvedValue({ apiProtocol: 'openai-images', baseUrl: 'https://images.example/v1' });
-  mocks.configs.mockResolvedValue([{ provider, displayName: 'Images', baseUrl: 'https://images.example/v1', isActive: true }]);
-  mocks.transaction.mockImplementation(async action => action({ $queryRaw: mocks.lock, user: { findUnique: mocks.user, update: mocks.update }, apiConfig: { findUnique: mocks.config } }));
+  mocks.adminFind.mockResolvedValue({ id: adminId, username: 'admin', tokenVersion: 1 });
+  mocks.userFind.mockRejectedValue(new Error('退役接口不得读取个人密钥'));
+  mocks.userUpdate.mockRejectedValue(new Error('退役接口不得写入个人密钥'));
+  mocks.configFind.mockRejectedValue(new Error('退役接口不得访问模型通道'));
+  mocks.transaction.mockRejectedValue(new Error('退役接口不得执行数据变更'));
 });
 
-describe('admin-assigned per-user image keys', () => {
-  it('encrypts keys bound to the account and provider, and only returns a mask to the admin', async () => {
-    await saveUserImageApiKey('owner', provider, 'user-secret-key');
-    const stored = mocks.update.mock.calls[0][0].data.imageApiKeys;
-    expect(stored).not.toContain('user-secret-key');
-    const encrypted = JSON.parse(stored)[provider];
-    expect(decryptUserImageApiKey(encrypted, 'owner', provider)).toBe('user-secret-key');
-    expect(() => decryptUserImageApiKey(encrypted, 'other', provider)).toThrow();
-    mocks.user.mockResolvedValue({ imageApiKeys: stored });
-    expect(await getUserImageApiKey('owner', provider)).toBe('user-secret-key');
-    const configs = await listUserImageApiKeys('owner');
-    expect(configs[0].configured).toBe(true);
-    expect(JSON.stringify(configs)).not.toContain('user-secret-key');
-    expect(configs[0].maskedApiKey).toContain('********');
+describe('个人生图 Key 功能退役防回归', () => {
+  it.each(['GET', 'PUT'])('%s 旧接口返回 410，且不读取或写入历史密钥', async method => {
+    const response = await dispatch(method, { provider: 'custom-retired-images', apiKey: 'retired-fixture-key' });
+    expect(response).toMatchObject({ status: 410, headers: { 'Cache-Control': 'no-store' } });
+    expect(response.body.error).toContain('模型通道');
+    expect(response.body).not.toHaveProperty('apiKey');
+    expect(mocks.adminFind).toHaveBeenCalledOnce();
+    expect(mocks.userFind).not.toHaveBeenCalled();
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+    expect(mocks.configFind).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
   });
-  it('blocks a key from being sent to a different API origin while preserving its masked configuration', async () => {
-    const value = encryptUserImageApiKey('old-key', 'owner', provider, 'https://images.example/v1');
-    mocks.user.mockResolvedValue({ imageApiKeys: JSON.stringify({ [provider]: value }) });
-    await expect(getUserImageApiKey('owner', provider, 'https://relay.example/v1')).rejects.toMatchObject({ statusCode: 400 });
-    expect(await getUserImageApiKey('owner', provider, 'https://images.example/another-prefix')).toBe('old-key');
-    mocks.configs.mockResolvedValue([{ provider, baseUrl: 'https://relay.example/v1', isActive: true }]);
-    expect((await listUserImageApiKeys('owner'))[0]).toMatchObject({ configured: true, needsReplacement: true });
-  });
-  it('authenticates the origin binding and can still read legacy user keys', async () => {
-    const value = encryptUserImageApiKey('key', 'owner', provider, 'https://images.example/v1');
-    const tampered = value.replace(Buffer.from('https://images.example').toString('base64url'), Buffer.from('https://relay.example').toString('base64url'));
-    expect(() => decryptUserImageApiKey(tampered, 'owner', provider)).toThrow();
-    const legacy = encryptApiKey('legacy-key', `user:owner:${provider}`);
-    mocks.user.mockResolvedValue({ imageApiKeys: JSON.stringify({ [provider]: legacy }) });
-    expect(await getUserImageApiKey('owner', provider, 'https://images.example/v1')).toBe('legacy-key');
-  });
-  it('removes just the selected group key', async () => {
-    mocks.user.mockResolvedValue({ imageApiKeys: JSON.stringify({ [provider]: 'encrypted', 'custom-other-images': 'keep' }) });
-    await saveUserImageApiKey('owner', provider, '');
-    expect(JSON.parse(mocks.update.mock.calls[0][0].data.imageApiKeys)).toEqual({ 'custom-other-images': 'keep' });
-  });
-  it('rejects non-image protocols', async () => {
-    mocks.config.mockResolvedValue({ apiProtocol: 'openai-messages', baseUrl: 'https://images.example/v1' });
-    await expect(saveUserImageApiKey('owner', provider, 'key')).rejects.toMatchObject({ statusCode: 400 });
-  });
-});
 
-describe('server-side key endpoint validation', () => {
-  it('saves an account key for an internal HTTP endpoint', async () => {
-    mocks.config.mockResolvedValue({ apiProtocol: 'openai-images', baseUrl: 'http://192.168.1.8:8080/v1' });
-    await saveUserImageApiKey('owner', provider, 'internal-fixture-key');
-    mocks.user.mockResolvedValue({ imageApiKeys: mocks.update.mock.calls[0][0].data.imageApiKeys });
-    expect(await getUserImageApiKey('owner', provider, 'http://192.168.1.8:8080/v1')).toBe('internal-fixture-key');
+  it('不再解析或验证旧接口提交的个人密钥字段', async () => {
+    const response = await dispatch('PUT', { provider: null, apiKey: { invalid: true } });
+    expect(response.status).toBe(410);
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
   });
-  it.each([null, '', 'not a url', 'ftp://images.example/v1', 'http://user:pass@images.example/v1', 'https://images.example/v1?token=test', 'http://images.example/v1#fragment'])('rejects an invalid server endpoint: %s', async baseUrl => {
-    mocks.config.mockResolvedValue({ apiProtocol: 'openai-images', baseUrl });
-    await expect(saveUserImageApiKey('owner', provider, 'key')).rejects.toMatchObject({ statusCode: 400 });
-    expect(mocks.update).not.toHaveBeenCalled();
+
+  it.each(['GET', 'PUT'])('%s 旧接口仍要求管理员身份', async method => {
+    expect((await dispatch(method, {}, false)).status).toBe(401);
+    expect(mocks.adminFind).not.toHaveBeenCalled();
+    expect(mocks.userFind).not.toHaveBeenCalled();
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+  });
+
+  it('删除个人密钥服务，生成与后台不再依赖历史密钥列', () => {
+    expect(existsSync(new URL('../src/services/userImageApiKeys.ts', import.meta.url))).toBe(false);
+    for (const relativePath of ['../src/services/generationRunner.ts', '../src/routes/admin.ts']) {
+      expect(source(relativePath)).not.toMatch(/userImageApiKeys|imageApiKeys|getUserImageApiKey|listUserImageApiKeys|saveUserImageApiKey|normalizeImageExecution/);
+    }
+    expect(source('../src/routes/admin.ts')).toContain("imageExecution: 'server'");
+  });
+
+  it('保留数据库历史密钥列，不删除已有数据', () => {
+    expect(source('../prisma/schema.prisma')).toMatch(/imageApiKeys\s+String\s+@default\("\{\}"\)/);
   });
 });

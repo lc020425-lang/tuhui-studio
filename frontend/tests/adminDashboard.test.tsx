@@ -7,7 +7,7 @@ import type { AccountUsagePage, ModelUsageResponse } from '../src/api';
 const api = vi.hoisted(() => ({
   accounts: vi.fn(), models: vi.fn(), logs: vi.fn(), skills: vi.fn(),
   dashboard: vi.fn(), trends: vi.fn(),
-  site: vi.fn(), publicSite: vi.fn(), storage: vi.fn(), proxy: vi.fn(), removeUser: vi.fn(), deletionOptions: vi.fn(), createUser: vi.fn(), saveUser: vi.fn(), savePermissions: vi.fn(), resetPassword: vi.fn(),
+  site: vi.fn(), publicSite: vi.fn(), storage: vi.fn(), proxy: vi.fn(), removeUser: vi.fn(), deletionOptions: vi.fn(), createUser: vi.fn(), saveUser: vi.fn(), savePermissions: vi.fn(), resetPassword: vi.fn(), note: vi.fn(),
   providers: vi.fn(), language: vi.fn(), catalog: vi.fn(), sub2api: vi.fn(), prompts: vi.fn(),
   experience: vi.fn(), feedback: vi.fn(),
   error: vi.fn(), success: vi.fn(),
@@ -19,7 +19,7 @@ vi.mock('../src/api', async original => ({
   getPublicSiteConfig: api.publicSite,
   getOutboundProxy: api.proxy, deleteManagedUser: api.removeUser, getManagedUserDeletionOptions: api.deletionOptions,
   createManagedUser: api.createUser, updateManagedUser: api.saveUser, resetManagedUserPassword: api.resetPassword,
-  updateManagedUserPermissions: api.savePermissions, getGenerationExperience: api.experience,
+  updateManagedUserPermissions: api.savePermissions, updateManagedUserNote: api.note, getGenerationExperience: api.experience,
   getAdminProviders: api.providers, getAdminLanguageModel: api.language,
   getAdminLanguageProviders: api.catalog, getSub2ApiSyncConfig: api.sub2api,
    getAdminPromptLibrarySources: api.prompts, getAdminFeedback: api.feedback,
@@ -104,6 +104,7 @@ describe('real admin tab request lifecycle', () => {
     api.experience.mockReset().mockResolvedValue({ range: { start: '2026-09-01', end: '2026-09-30', days: 30 }, items: [] });
     api.savePermissions.mockReset().mockResolvedValue({ success: true });
     api.resetPassword.mockReset().mockResolvedValue({ success: true });
+    api.note.mockReset().mockImplementation(async (userId: string, note: string) => ({ userId, adminNote: note, updatedAt: new Date().toISOString() }));
     api.providers.mockReset().mockResolvedValue([]);
     api.language.mockReset().mockResolvedValue({ group: 'language', apiKey: '', apiKeyConfigured: false, models: [], model: '', baseUrl: '' });
     api.catalog.mockReset().mockResolvedValue({ providers: [], models: [], labels: {}, defaultModel: '' });
@@ -374,34 +375,181 @@ describe('real admin tab request lifecycle', () => {
     expect(api.resetPassword).toHaveBeenLastCalledWith('user-1', 'reset-password-123');
   });
 
+  it('removes personal image-key controls while keeping platform provider configuration', async () => {
+    mount();
+    await screen.findByText('alpha');
+    expect(screen.queryByRole('button', { name: /配置 .* 的生图 API Key/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('生图 Key', { exact: true })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'API 配置', exact: true })).toBeInTheDocument();
+  });
+
+  it('adds and edits an administrator-only account note without changing quota or permissions', async () => {
+    mount(); await screen.findByText('alpha');
+    fireEvent.click(screen.getByRole('button', { name: '编辑 alpha 的管理员备注' }));
+    const dialog = screen.getByRole('dialog', { name: '编辑管理员备注' });
+    expect(within(dialog).getByText(/仅管理员可见/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: '保存备注' })).toBeDisabled();
+    fireEvent.change(within(dialog).getByRole('textbox', { name: '账号备注' }), { target: { value: '  设计组 / 客户 A  ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存备注' }));
+    await waitFor(() => expect(api.note).toHaveBeenCalledWith('user-1', '设计组 / 客户 A'));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '编辑管理员备注' })).not.toBeInTheDocument());
+    expect(screen.getByText('设计组 / 客户 A')).toBeInTheDocument();
+    expect(api.saveUser).not.toHaveBeenCalled(); expect(api.savePermissions).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '编辑 alpha 的管理员备注' }));
+    expect(screen.getByRole('textbox', { name: '账号备注' })).toHaveValue('设计组 / 客户 A');
+  });
+
+  it('clears a saved note and keeps failed saves editable for retry', async () => {
+    const data = accounts(); data.items[0].adminNote = '旧备注'; api.accounts.mockResolvedValue(data);
+    mount(); await screen.findByText('alpha');
+    fireEvent.click(screen.getByRole('button', { name: '编辑 alpha 的管理员备注' }));
+    fireEvent.click(screen.getByRole('button', { name: '清空备注' }));
+    expect(screen.getByRole('textbox', { name: '账号备注' })).toHaveValue('');
+    api.note.mockRejectedValueOnce(backendError('备注服务暂时不可用'));
+    fireEvent.click(screen.getByRole('button', { name: '保存备注' }));
+    const dialog = screen.getByRole('dialog', { name: '编辑管理员备注' });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('备注服务暂时不可用');
+    expect(within(dialog).getByRole('textbox', { name: '账号备注' })).toBeEnabled();
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存备注' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '编辑管理员备注' })).not.toBeInTheDocument());
+    expect(api.note).toHaveBeenLastCalledWith('user-1', '');
+    expect(screen.queryByText('旧备注')).not.toBeInTheDocument();
+  });
+
+  it('guards unsaved note drafts and discards stale account responses after a note save', async () => {
+    const old = deferred<AccountUsagePage>();
+    mount(); await screen.findByText('alpha');
+    api.accounts.mockReturnValueOnce(old.promise);
+    fireEvent.click(screen.getByRole('button', { name: '查询', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: '编辑 alpha 的管理员备注' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '账号备注' }), { target: { value: '私有备注' } });
+    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    fireEvent.click(screen.getByRole('button', { name: '取消', exact: true }));
+    expect(screen.getByRole('textbox', { name: '账号备注' })).toHaveValue('私有备注');
+    // An old account read started before the save must not restore its old note.
+    fireEvent.click(screen.getByRole('button', { name: '保存备注' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '编辑管理员备注' })).not.toBeInTheDocument());
+    await act(async () => old.resolve(accounts()));
+    expect(screen.getByText('私有备注')).toBeInTheDocument();
+  });
+
+  it('locks note fields while saving and ignores a result after the dashboard unmounts', async () => {
+    const pending = deferred<{ userId: string; adminNote: string; updatedAt: string }>();
+    api.note.mockReturnValueOnce(pending.promise);
+    const view = mount(); await screen.findByText('alpha');
+    fireEvent.click(screen.getByRole('button', { name: '编辑 alpha 的管理员备注' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '账号备注' }), { target: { value: '私有草稿' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存备注' }));
+    expect(screen.getByRole('textbox', { name: '账号备注' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '关闭管理员备注' })).toBeDisabled();
+    api.success.mockClear(); view.unmount();
+    await act(async () => pending.resolve({ userId: 'user-1', adminNote: '私有草稿', updatedAt: new Date().toISOString() }));
+    expect(api.success).not.toHaveBeenCalled();
+  });
+
+  it('updates only quota without resubmitting an unchanged activation state', async () => {
+    mount();
+    await screen.findByText('alpha');
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'alpha 每日额度' }), { target: { value: '88' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存 alpha 的配置' }));
+    await waitFor(() => expect(api.saveUser).toHaveBeenCalledWith('user-1', { dailyGenerationQuota: 88 }));
+  });
+
+  it('saves visible preset permission without overwriting hidden legacy permission flags', async () => {
+    const data = accounts();
+    data.items[0].permissions.canUseProductSuite = false;
+    data.items[0].permissions.canUseSharedPresets = false;
+    api.accounts.mockResolvedValue(data);
+    mount();
+    await screen.findByText('alpha');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'alpha 管理员预设权限' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存权限' }));
+    await waitFor(() => expect(api.savePermissions).toHaveBeenCalledWith('user-1', { canUseSharedPresets: true }));
+  });
+
+  it('rejects an empty quota instead of silently saving zero', async () => {
+    mount(); await screen.findByText('alpha');
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'alpha 每日额度' }), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存 alpha 的配置' }));
+    expect(api.saveUser).not.toHaveBeenCalled();
+    expect(api.error).toHaveBeenCalledWith('每日额度必须是 0 到 100000 之间的整数');
+  });
+
+  it('locks a user draft while saving so subsequent edits cannot be lost on completion', async () => {
+    const pending = deferred<unknown>(); api.saveUser.mockReturnValue(pending.promise);
+    mount(); await screen.findByText('alpha');
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'alpha 每日额度' }), { target: { value: '88' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存 alpha 的配置' }));
+    expect(screen.getByRole('spinbutton', { name: 'alpha 每日额度' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'alpha 账户启用状态' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'alpha 画廊权限' })).toBeDisabled();
+    await act(async () => pending.resolve({ success: true }));
+    await waitFor(() => expect(screen.getByRole('spinbutton', { name: 'alpha 每日额度' })).toBeEnabled());
+  });
+
   it('updates managed-user permissions from the account row', async () => {
     mount();
     await screen.findByText('alpha');
     expect(screen.queryByRole('checkbox', { name: 'alpha 主图＋子图权限' })).toBeNull();
     fireEvent.click(screen.getByRole('checkbox', { name: 'alpha 画廊权限' }));
     fireEvent.click(screen.getByRole('button', { name: '保存权限' }));
-    await waitFor(() => expect(api.savePermissions).toHaveBeenCalledWith('user-1', {
-      canUseWorkspace: true,
-      canUseProductTools: true,
-      canUseProductSuite: true,
-      canUseGallery: false,
-      canUseSharedPresets: true,
-    }));
+    await waitFor(() => expect(api.savePermissions).toHaveBeenCalledWith('user-1', { canUseGallery: false }));
+  });
+
+  it('deletes through an in-page confirmation even when the embedded browser blocks native confirm', async () => {
+    vi.mocked(window.confirm).mockImplementation(() => { throw new Error('Native dialogs are blocked'); });
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '删除用户 alpha' }));
+    expect(screen.getByRole('alertdialog', { name: '删除用户 alpha' })).toBeInTheDocument();
+    expect(api.removeUser).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '确认删除', exact: true }));
+    await waitFor(() => expect(api.removeUser).toHaveBeenCalledExactlyOnceWith('user-1'));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(window.confirm).not.toHaveBeenCalled();
+  });
+
+  it('keeps a failed deletion visible and retries only the confirmed account once', async () => {
+    const pending = deferred<{ success: true; username: string; retainedImages: number }>();
+    api.removeUser.mockRejectedValueOnce(backendError('删除暂时失败')).mockReturnValueOnce(pending.promise);
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '删除用户 alpha' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认删除', exact: true }));
+    const dialog = screen.getByRole('alertdialog', { name: '删除用户 alpha' });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('删除暂时失败');
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认删除', exact: true }));
+    expect(within(dialog).getByRole('button', { name: '删除中…', exact: true })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: '取消', exact: true })).toBeDisabled();
+    expect(api.removeUser).toHaveBeenCalledTimes(2);
+    await act(async () => pending.resolve({ success: true, username: 'alpha', retainedImages: 0 }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+  });
+
+  it('closes delete confirmation with Escape without issuing a delete request', async () => {
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '删除用户 alpha' }));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(api.removeUser).not.toHaveBeenCalled();
   });
 
   it('deletes an unrelated account with the original one-argument request and filters a stale list refresh', async () => {
     mount();
     fireEvent.click(await screen.findByRole('button', { name: '删除用户 alpha' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认删除', exact: true }));
     await waitFor(() => expect(api.removeUser.mock.calls).toEqual([['user-1']]));
     await waitFor(() => expect(screen.queryByRole('button', { name: '删除用户 alpha' })).toBeNull());
     expect(api.deletionOptions).not.toHaveBeenCalled();
     expect(api.success).toHaveBeenCalledWith('已删除 alpha，保留 1 条历史记录');
   });
 
-  it('does not delete when the original confirmation is cancelled', async () => {
-    vi.mocked(window.confirm).mockReturnValue(false);
+  it('does not delete when the in-page confirmation is cancelled', async () => {
     mount();
     fireEvent.click(await screen.findByRole('button', { name: '删除用户 alpha' }));
+    const dialog = screen.getByRole('alertdialog', { name: '删除用户 alpha' });
+    expect(within(dialog).getByText(/此操作不可撤销/)).toBeInTheDocument();
+    expect(api.removeUser).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消', exact: true }));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     expect(api.removeUser).not.toHaveBeenCalled();
     expect(api.deletionOptions).not.toHaveBeenCalled();
   });
@@ -410,6 +558,7 @@ describe('real admin tab request lifecycle', () => {
     api.removeUser.mockRejectedValueOnce(transferRequired());
     mount();
     fireEvent.click(await screen.findByRole('button', { name: '删除用户 alpha' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认删除', exact: true }));
     const dialog = await screen.findByRole('dialog', { name: '移交并删除用户' });
     expect(within(dialog).getByText(/关联 2 个项目、3 个创作方案/)).toBeInTheDocument();
     await within(dialog).findByRole('option', { name: 'beta' });
@@ -427,6 +576,7 @@ describe('real admin tab request lifecycle', () => {
     api.deletionOptions.mockResolvedValueOnce(deletionOptions('beta', 'user-2', true)).mockResolvedValueOnce(deletionOptions('gamma', 'user-3'));
     mount();
     fireEvent.click(await screen.findByRole('button', { name: '删除用户 alpha' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认删除', exact: true }));
     const dialog = await screen.findByRole('dialog', { name: '移交并删除用户' });
     await within(dialog).findByText(/前 50 个候选/);
     fireEvent.change(within(dialog).getByRole('textbox', { name: '搜索接收用户' }), { target: { value: ' gamma ' } });
@@ -440,13 +590,14 @@ describe('real admin tab request lifecycle', () => {
     await waitFor(() => expect(api.removeUser.mock.calls).toEqual([['user-1'], ['user-1', 'user-3']]));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.queryByRole('button', { name: '删除用户 alpha' })).toBeNull();
-    expect(window.confirm).toHaveBeenCalledTimes(1);
+    expect(window.confirm).not.toHaveBeenCalled();
   });
 
   it('keeps a rejected transfer visible when the receiver becomes inactive and allows choosing a new receiver', async () => {
     api.removeUser.mockRejectedValueOnce(transferRequired()).mockRejectedValueOnce(backendError('接收用户已停用，请重新选择', {}, 409));
     mount();
     fireEvent.click(await screen.findByRole('button', { name: '删除用户 alpha' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认删除', exact: true }));
     const dialog = await screen.findByRole('dialog', { name: '移交并删除用户' });
     await within(dialog).findByRole('option', { name: 'beta' });
     fireEvent.change(within(dialog).getByRole('combobox', { name: '接收用户' }), { target: { value: 'user-2' } });
@@ -469,6 +620,7 @@ describe('real admin tab request lifecycle', () => {
     api.deletionOptions.mockRejectedValueOnce(backendError('接收用户暂时无法加载'));
     mount();
     fireEvent.click(await screen.findByRole('button', { name: '删除用户 alpha' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认删除', exact: true }));
     const dialog = await screen.findByRole('dialog', { name: '移交并删除用户' });
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('接收用户暂时无法加载');
     fireEvent.click(within(dialog).getByRole('button', { name: '重试接收用户' }));
@@ -485,6 +637,7 @@ describe('real admin tab request lifecycle', () => {
     api.deletionOptions.mockReturnValueOnce(old.promise).mockReturnValueOnce(latest.promise);
     mount();
     fireEvent.click(await screen.findByRole('button', { name: '删除用户 alpha' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认删除', exact: true }));
     const dialog = await screen.findByRole('dialog', { name: '移交并删除用户' });
     fireEvent.change(within(dialog).getByRole('textbox', { name: '搜索接收用户' }), { target: { value: 'gamma' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '搜索', exact: true }));
@@ -502,6 +655,7 @@ describe('real admin tab request lifecycle', () => {
     }));
     const { router } = mount();
     fireEvent.click(await screen.findByRole('button', { name: '删除用户 alpha' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认删除', exact: true }));
     expect(await screen.findByRole('alert')).toHaveTextContent('账号已删除');
     expect(screen.getByRole('alert')).toHaveTextContent('Worker cleanup unavailable');
     expect(screen.queryByRole('button', { name: '保存 alpha 的配置' })).toBeNull();

@@ -387,7 +387,24 @@ export interface GalleryFolder {
   isMine: boolean;
 }
 
+export interface GalleryVideo {
+  id: string;
+  userId: string;
+  prompt: string;
+  provider: string;
+  model: string;
+  width: number;
+  height: number;
+  numFrames: number;
+  frameRate: number;
+  videoUrl: string;
+  createdAt: string;
+  ownerName: string;
+  isMine: boolean;
+}
+
 export interface GalleryQuery {
+  mediaType?: 'image' | 'video';
   ownerId?: string;
   limit?: number;
   search?: string;
@@ -398,6 +415,9 @@ export interface GalleryQuery {
 
 export const getGallery = (params?: GalleryQuery) =>
   api.get<{ items: GalleryImage[]; total: number; nextCursor: string | null }>('/gallery', { params }).then(r => r.data);
+
+export const getGalleryVideos = (params?: GalleryQuery) =>
+  api.get<{ items: GalleryVideo[]; total: number; nextCursor: string | null }>('/gallery/videos', { params }).then(r => r.data);
 
 export const getMyAssets = (params?: { limit?: number; search?: string; cursor?: string }) =>
   api.get<{ items: GalleryImage[]; total: number; nextCursor: string | null }>('/gallery/assets', { params }).then(r => r.data);
@@ -837,6 +857,8 @@ interface AccountUsageItem {
   isActive: boolean;
   dailyGenerationQuota: number;
   imageExecution: ImageExecution;
+  /** Administrator-only metadata. Never included in the current-user profile. */
+  adminNote?: string;
   createdAt: string;
   permissions: UserPermissions;
   usage: {
@@ -867,6 +889,8 @@ export interface ManagedUser {
   isActive: boolean;
   dailyGenerationQuota: number;
   imageExecution: ImageExecution;
+  /** Administrator-only metadata. Never included in the current-user profile. */
+  adminNote?: string;
   createdAt: string;
   permissions: UserPermissions;
 }
@@ -907,24 +931,11 @@ export interface GenerationExperience {
 export const getGenerationExperience = (params?: { start?: string; end?: string }) =>
   api.get<GenerationExperience>('/admin/generation-experience', { params }).then(r => r.data);
 
-export const updateManagedUserPermissions = (id: string, permissions: UserPermissions) =>
+export const updateManagedUserPermissions = (id: string, permissions: Partial<UserPermissions>) =>
   api.patch<ManagedUser>(`/admin/users/${id}/permissions`, permissions).then(r => r.data);
 
-export interface UserImageApiKeyConfig {
-  provider: string;
-  displayName: string | null;
-  baseUrl: string | null;
-  isActive: boolean;
-  configured: boolean;
-  needsReplacement?: boolean;
-  maskedApiKey: string;
-}
-
-export const getUserImageApiKeys = (id: string) =>
-  api.get<UserImageApiKeyConfig[]>(`/admin/users/${id}/image-api-keys`).then(r => r.data);
-
-export const saveUserImageApiKey = (id: string, provider: string, apiKey: string) =>
-  api.put<{ success: true }>(`/admin/users/${id}/image-api-keys`, { provider, apiKey }).then(r => r.data);
+export const updateManagedUserNote = (id: string, note: string) =>
+  api.put<{ userId: string; adminNote: string; updatedAt: string }>(`/admin/users/${encodeURIComponent(id)}/note`, { note }).then(r => r.data);
 
 export const resetManagedUserPassword = (id: string, newPassword: string) =>
   api.post<{ success: true }>(`/admin/users/${id}/reset-password`, { newPassword }).then(r => r.data);

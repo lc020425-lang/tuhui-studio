@@ -6,7 +6,6 @@ import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
 import { HttpError } from '../utils/httpError';
 import { decryptApiKey, decryptProxyUrl } from '../utils/apiKeyCrypto';
-import { getUserImageApiKey } from './userImageApiKeys';
 import { withDatabaseRetry } from '../utils/databaseRetry';
 import {
   AIProvider,
@@ -119,7 +118,7 @@ export function routeSupportsImageMode(
 }
 
 /**
- * Picks the first logical route that resolves (credentials, per-user key, proxy).
+ * 选择首个可解析平台凭据与代理配置的逻辑路由。
  * Configuration problems on one channel fall through to the next; the last
  * configuration error is reported when no route is usable.
  */
@@ -243,12 +242,8 @@ export async function resolveImageProvider(
   const capabilities = provider.getModelCapabilities(configuredModel) || undefined;
   if (mode) validateImageProviderMode({ providerName: normalized, model: configuredModel, capabilities, apiProtocol: config.apiProtocol }, mode);
 
-  const userKey = userId && isCustomProviderName(normalized) && config.apiProtocol === 'openai-images'
-    ? await getUserImageApiKey(userId, normalized, config.baseUrl) : '';
-  const apiKey = userKey || resolveProviderApiKey(normalized, decryptApiKey(config.apiKey, normalized));
-  if (!apiKey) throw new HttpError(400, userId && config.apiProtocol === 'openai-images'
-    ? '请联系管理员，先为当前用户配置该分组的 Sub2API 生图 Key'
-    : `Provider ${normalized} has no API key`);
+  const apiKey = resolveProviderApiKey(normalized, decryptApiKey(config.apiKey, normalized));
+  if (!apiKey) throw new HttpError(400, `模型通道 ${normalized} 未配置 API Key，请联系管理员在模型通道中配置平台 Key`);
   const proxyUrl = decryptProxyUrl(config.proxyUrl || '', normalized) || null;
   if (normalized === 'gemini' && !proxyUrl) {
     throw new HttpError(400, 'Gemini requires an HTTP proxy configuration');

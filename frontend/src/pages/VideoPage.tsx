@@ -42,8 +42,8 @@ const MODES: Array<{ id: VideoGenerationMode; label: string; icon: typeof Type }
 ];
 
 const VIDEO_SIZES = [
-  { label: '推荐', detail: '1152 x 768', width: 1152, height: 768 },
   { label: '16:9', detail: '1152 x 648', width: 1152, height: 648 },
+  { label: '3:2', detail: '1152 x 768', width: 1152, height: 768 },
   { label: '9:16', detail: '648 x 1152', width: 648, height: 1152 },
   { label: '1:1', detail: '768 x 768', width: 768, height: 768 },
   { label: '4:3', detail: '1024 x 768', width: 1024, height: 768 },
@@ -88,8 +88,8 @@ const initialForm: FormState = {
   mode: 'text',
   sourceImageUrl: '',
   keyframeUrls: ['', ''],
-  width: 1152,
-  height: 768,
+  width: VIDEO_SIZES[0].width,
+  height: VIDEO_SIZES[0].height,
   numFrames: 121,
   frameRate: 24,
   numInferenceSteps: 30,

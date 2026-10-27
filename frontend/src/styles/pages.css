@@ -341,6 +341,21 @@
 .gallery-card.is-selected .gallery-card-check { border-color: var(--accent-solid); background: var(--accent-solid); color: var(--accent-fg); }
 @media (hover: none) { .gallery-card-fav { opacity: 1; } }
 
+.gallery-card-actions { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; }
+.gallery-card-action { display: inline-flex; width: 32px; height: 32px; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg-panel); color: var(--fg); cursor: pointer; }
+.gallery-card-action:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--accent-line); }
+.gallery-card-action.is-active { color: var(--status-favorite); }
+.gallery-card-action:disabled { opacity: 0.6; cursor: wait; }
+.gallery-selection-actions, .gallery-download-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gallery-download-status { margin-bottom: 14px; color: var(--fg-muted); font-size: var(--text-sm); }
+.gallery-video-card > video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; pointer-events: none; }
+.gallery-grid.is-dense .gallery-video-card > video { aspect-ratio: 16 / 9; }
+.gallery-video-play { position: absolute; top: 32%; left: 50%; display: flex; width: 44px; height: 44px; align-items: center; justify-content: center; border-radius: 50%; background: var(--bg-panel); color: var(--fg); transform: translate(-50%, -50%); pointer-events: none; }
+.gallery-video-caption { padding: 10px 12px; background: var(--bg-panel); color: var(--fg); }
+.gallery-video-caption p { overflow: hidden; margin: 0 0 4px; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-sm); }
+.gallery-video-caption span { color: var(--fg-muted); font-size: var(--text-xs); }
+.gallery-video-player { display: block; width: 100%; max-height: 65vh; background: var(--bg-media); }
+
 .gallery-group-grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .gallery-group { position: relative; padding-top: 10px; cursor: pointer; }
 .gallery-group::before,

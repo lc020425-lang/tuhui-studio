@@ -16,8 +16,7 @@
     "noUnusedParameters": false,
     "noFallthroughCasesInSwitch": true,
     "paths": {
-      "@/*": ["./src/*"],
-      "@ic/*": ["./src/infinite-canvas/*"]
+      "@/*": ["./src/*"]
     }
   },
   "include": ["src"],

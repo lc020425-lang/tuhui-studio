@@ -107,7 +107,7 @@ export function PromptLibraryDialog({ open, onClose, onSelect }: PromptLibraryDi
     }
   };
 
-  const usePrompt = (prompt: string) => {
+  const applyPrompt = (prompt: string) => {
     const normalized = prompt.length > 4_000 ? prompt.slice(0, 4_000) : prompt;
     onSelect(normalized);
     onClose();
@@ -233,7 +233,7 @@ export function PromptLibraryDialog({ open, onClose, onSelect }: PromptLibraryDi
                   <PromptCard
                     key={`${item.sourceId}:${item.id}`}
                     item={item}
-                    onUse={() => usePrompt(item.prompt)}
+                    onUse={() => applyPrompt(item.prompt)}
                     onCopy={() => void copyPrompt(item.prompt)}
                   />
                 ))}

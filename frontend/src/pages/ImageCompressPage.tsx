@@ -123,7 +123,7 @@ function ImageCompressWorkspace({ userId }: { userId: string | null }) {
     setZipping(true);
     setError('');
     try {
-      const { createZip } = await import('../infinite-canvas/lib/zip');
+      const { createZip } = await import('../lib/zip');
       const zip = await createZip(completed.map((item, index) => ({ name: `${String(index + 1).padStart(2, '0')}-${item.result.name}`, data: item.result.blob })));
       if (runId === batch.current) saveAs(zip, 'compressed-images.zip');
     } catch {

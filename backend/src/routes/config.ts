@@ -983,7 +983,7 @@ async function saveCustomProvider(
     .some(capability => capability.text === true || capability.multimodal === true);
   if (!displayName) throw new HttpError(400, 'A custom provider display name is required');
   if (isActive && !baseUrl) throw new HttpError(400, 'An active custom provider requires a Base URL');
-  if (isActive && !apiKey && apiProtocol !== 'openai-images') throw new HttpError(400, 'An active custom provider requires an API key');
+  if (isActive && !apiKey.trim()) throw new HttpError(400, 'An active custom provider requires an API key');
   if (isActive && models.length === 0) throw new HttpError(400, 'An active custom provider requires at least one model');
   if (hasImageModels && !isCustomImageApiProtocol(apiProtocol)) {
     throw new HttpError(400, `API protocol ${apiProtocol} does not support image model capabilities`);

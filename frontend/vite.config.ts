@@ -75,7 +75,6 @@ export default defineConfig(({ mode }) => {
   resolve: {
     alias: {
       '@': resolve(frontendRoot, 'src'),
-      '@ic': resolve(frontendRoot, 'src', 'infinite-canvas'),
     },
   },
   server: {
@@ -99,11 +98,8 @@ export default defineConfig(({ mode }) => {
         // 把重型第三方库拆成独立 chunk，利用浏览器缓存 + 并行加载
         manualChunks: {
           'react-vendor': ['react', 'react-dom', 'react-router-dom'],
-          'charts':       ['recharts'],          // 仅管理后台用
           'motion':       ['framer-motion'],     // 动画库
           'ui-vendor':    ['lucide-react', 'react-hot-toast'],
-          'canvas-antd':  ['antd', '@ant-design/icons'],
-          'canvas-markdown': ['streamdown'],
         },
       },
     },

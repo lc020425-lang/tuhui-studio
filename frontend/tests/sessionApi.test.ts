@@ -170,6 +170,17 @@ describe('managed account deletion contract', () => {
     useUserStore.getState().setAuth('ordinary-user', 'user');
   });
 
+  it('sends private account notes only to the admin route using the admin session', async () => {
+    const data = { userId, adminNote: '仅管理员可见', updatedAt: '2026-10-27T01:00:00Z' };
+    adapter.mockImplementation(config => Promise.resolve(response(config, data)));
+    expect(await api.updateManagedUserNote(userId, data.adminNote)).toEqual(data);
+    const config = adapter.mock.calls[0][0];
+    expect(config.method).toBe('put');
+    expect(config.url).toBe(`/admin/users/${userId}/note`);
+    expect(JSON.parse(config.data)).toEqual({ note: data.adminNote });
+    expect(config.headers.get('Authorization')).toBe('Bearer admin-current');
+  });
+
   it('preserves DELETE without transfer parameters and uses the administrator token', async () => {
     adapter.mockImplementation(config => Promise.resolve(response(config, { success: true, username: 'alpha', retainedImages: 2 })));
     expect(await api.deleteManagedUser(userId)).toEqual({ success: true, username: 'alpha', retainedImages: 2 });
