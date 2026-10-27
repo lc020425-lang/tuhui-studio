@@ -556,19 +556,18 @@ galleryRouter.get(
         ...(isPersonalEdition() ? { userId } : { isPublic: true }),
         lifecycle: { not: IMAGE_LIFECYCLE.discarded },
       },
-      select: { id: true, userId: true, prompt: true, negPrompt: true, provider: true, model: true, mode: true, quality: true, style: true, width: true, height: true, accessToken: true, jobPayload: true },
+      select: { id: true, prompt: true, negPrompt: true, provider: true, model: true, mode: true, quality: true, style: true, width: true, height: true, isPublic: true, accessToken: true, jobPayload: true },
     });
     if (!image) {
       res.status(404).json({ error: 'Not found' });
       return;
     }
     const study = studyFromPayload(image.jobPayload);
-    const owner = image.userId === userId;
-    const referenceUrl = owner && typeof study.referenceUrl === 'string' && study.referenceUrl.startsWith('/uploads/study-references/')
+    const referenceUrl = typeof study.referenceUrl === 'string' && study.referenceUrl.startsWith('/uploads/study-references/')
       ? study.referenceUrl
       : '';
     const readableReference = referenceUrl
-      ? imageUrlForAccess({ imageUrl: referenceUrl, isPublic: false, accessToken: image.accessToken })
+      ? imageUrlForAccess({ imageUrl: referenceUrl, isPublic: image.isPublic, accessToken: image.accessToken })
       : '';
     res.setHeader('Cache-Control', 'private, no-store');
     res.json({
@@ -582,8 +581,8 @@ galleryRouter.get(
       width: image.width,
       height: image.height,
       referenceUrl: readableReference,
-      referenceAvailable: owner && (Boolean(readableReference) || study.referenceRetained === true),
-      referenceShared: owner,
+      referenceAvailable: Boolean(readableReference) || study.referenceRetained === true,
+      referenceShared: true,
       retained: Boolean(study.prompt) || Boolean(readableReference),
     });
   }),

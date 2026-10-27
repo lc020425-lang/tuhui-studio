@@ -727,7 +727,7 @@ export function GalleryPage() {
                 <>
                   <div className="study-prompt"><p className="image-details-prompt">{study.prompt}</p><button type="button" className="icon-btn" aria-label="复制提示词" onClick={() => void copyStudyPrompt()}><Copy size={15} /></button></div>
                   {study.negPrompt && <p className="study-note">负向词：{study.negPrompt}</p>}
-                  {study.referenceUrl ? <button type="button" className="study-reference" aria-label="查看参考图" onClick={() => setReferencePreview(study.referenceUrl)}><img src={study.referenceUrl} alt="参考图" /></button> : <p className="study-note">{study.referenceShared ? (study.mode === 'img2img' ? '参考图未保留' : '纯文字生成') : '参考图仅作者可见'}</p>}
+                  {study.referenceUrl ? <button type="button" className="study-reference" aria-label="查看参考图" onClick={() => setReferencePreview(study.referenceUrl)}><img src={study.referenceUrl} alt="参考图" /></button> : <p className="study-note">{study.mode === 'img2img' ? '参考图未保留' : '纯文字生成'}</p>}
                   <p className="study-note">{study.provider}{study.model ? ` · ${study.model}` : ''} · {study.width} × {study.height}{study.quality ? ` · ${study.quality}` : ''}</p>
                   {!study.retained && <p className="study-note">这是较早的生成记录，只保留了当时的提示词。</p>}
                 </>

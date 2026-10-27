@@ -86,12 +86,12 @@ function createUploadStaticMiddleware(): express.RequestHandler {
       });
       if (image) {
         const accessToken = typeof req.query.access_token === 'string' ? req.query.access_token : '';
-        if (!canReadGeneratedImage(studyReference ? { ...image, isPublic: false } : image, accessToken)) {
+        if (!canReadGeneratedImage(image, accessToken)) {
           res.sendStatus(404);
           return;
         }
         const root = await resolveImageStorageDirectory(image.storageDir, [publicUrl]);
-        const privateAccess = studyReference || isPersonalEdition() || !image.isPublic;
+        const privateAccess = isPersonalEdition() || !image.isPublic;
         if (privateAccess) res.setHeader('Cache-Control', 'private, no-store');
         express.static(root, { ...staticOptions, ...(privateAccess ? { cacheControl: false, maxAge: 0 } : {}) })(req, res, error => {
           if (error) next(error);
