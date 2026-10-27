@@ -1711,7 +1711,7 @@
       "rule_id": "javascript.browser.security.insecure-document-method",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
       "start_line": 157,
-      "end_line": 157,
+      "end_line": 182,
       "source_sha256": "da5717ead0d118f070936523e017c3fa0378d618f68b2a1822f27f2917abdd77",
       "reason": "render() 写入 shadow root 的标记完全由模块内常量 styles 与 icons.ts 的固定 SVG 组成，不含用户或模型返回内容；可变文本后续通过 textContent 写入。",
       "guards": [
@@ -1737,7 +1737,7 @@
       "rule_id": "javascript.browser.security.insecure-innerhtml",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
       "start_line": 157,
-      "end_line": 157,
+      "end_line": 182,
       "source_sha256": "da5717ead0d118f070936523e017c3fa0378d618f68b2a1822f27f2917abdd77",
       "reason": "同一处 innerHTML 赋值的插值项只有 styles 常量与 icon() 生成的静态 SVG，没有请求数据；气泡正文使用 pet-bubble-text 的 textContent 更新。",
       "guards": [
