@@ -34,9 +34,9 @@
     {
       "rule_id": "javascript.express.security.audit.remote-property-injection",
       "path": "backend/src/routes/admin.ts",
-      "start_line": 1254,
-      "end_line": 1254,
-      "source_sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c",
+      "start_line": 1258,
+      "end_line": 1258,
+      "source_sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035",
       "reason": "WEB_SEARCH_KEYS.provider 是服务端固定常量；请求体在进入更新逻辑前经过 SITE_CONFIG_KEYS 允许列表、字符串长度校验和管理员 authMiddleware，攻击者不能控制对象属性名或原型路径。",
       "guards": [
         {
@@ -52,9 +52,9 @@
     {
       "rule_id": "javascript.express.security.audit.remote-property-injection",
       "path": "backend/src/routes/admin.ts",
-      "start_line": 1263,
-      "end_line": 1263,
-      "source_sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c",
+      "start_line": 1267,
+      "end_line": 1267,
+      "source_sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035",
       "reason": "secretConfigs 的 key 和 clearKey 均由服务端固定数组提供；每次更新只处理允许的密钥配置键，提交值仅作为密钥明文进入加密函数，不作为属性名或代码执行。",
       "guards": [
         {
@@ -74,9 +74,9 @@
     {
       "rule_id": "javascript.express.security.audit.express-path-join-resolve-traversal",
       "path": "backend/src/routes/admin.ts",
-      "start_line": 1274,
-      "end_line": 1274,
-      "source_sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c",
+      "start_line": 1278,
+      "end_line": 1278,
+      "source_sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035",
       "reason": "upload_dir 和 video_upload_dir 是管理员明确选择的媒体存储根目录，入口受管理员鉴权并限制为允许键及绝对路径或 ./ 格式；path.resolve 后仅执行目录创建和访问检查，不是普通用户文件名拼接写入。任意根目录是产品运维能力而非未授权路径穿越。",
       "guards": [
         {
@@ -100,9 +100,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/routes/admin.ts",
-      "start_line": 1274,
-      "end_line": 1274,
-      "source_sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c",
+      "start_line": 1278,
+      "end_line": 1278,
+      "source_sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035",
       "reason": "同 ID6：该路径由已鉴权管理员配置媒体存储根目录，经过允许键及绝对路径或 ./ 格式校验后用于初始化存储；系统没有把普通用户可控文件名、相对片段拼入受保护根目录的执行上下文。",
       "guards": [
         {
@@ -615,7 +615,7 @@
         },
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/server.ts",
@@ -657,7 +657,7 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/services/generation.ts",
@@ -695,7 +695,7 @@
         },
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/services/generation.ts",
@@ -738,7 +738,7 @@
         },
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/server.ts",
@@ -784,7 +784,7 @@
         },
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/services/generation.ts",
@@ -822,7 +822,7 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/services/generation.ts",
@@ -860,7 +860,7 @@
         },
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/server.ts",
@@ -902,7 +902,7 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/services/generation.ts",
@@ -940,7 +940,7 @@
         },
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/server.ts",
@@ -986,7 +986,7 @@
         },
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/server.ts",
@@ -1028,7 +1028,7 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/services/generation.ts",
@@ -1070,7 +1070,7 @@
         },
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/server.ts",
@@ -1116,11 +1116,11 @@
         },
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/routes/prompt.ts",
-          "sha256": "5393a3cdbb1b6bf62975cc5888c81fb400692f1ed727aa9190fc3dfe08926861"
+          "sha256": "9f00b03346ed5fa79e01f7eded823d04ed48d4ea66ec55e557ce2670ef1733ad"
         },
         {
           "path": "backend/tests/backendStorageBoundaries.test.ts",
@@ -1143,11 +1143,11 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/routes/prompt.ts",
-          "sha256": "5393a3cdbb1b6bf62975cc5888c81fb400692f1ed727aa9190fc3dfe08926861"
+          "sha256": "9f00b03346ed5fa79e01f7eded823d04ed48d4ea66ec55e557ce2670ef1733ad"
         },
         {
           "path": "backend/tests/backendStorageBoundaries.test.ts",
@@ -1174,11 +1174,11 @@
         },
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/services/visionPrompt.ts",
-          "sha256": "2f3cf18d109ea65138aa36355557112261659ad8a8ed6309e33eac1e19db3e57"
+          "sha256": "f576028428d58f5984bb17acc2d37147c47741bf6f7a1b19d3f7a9e12dd1f73d"
         },
         {
           "path": "backend/tests/backendStorageBoundaries.test.ts",
@@ -1226,7 +1226,7 @@
         },
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/routes/video.ts",
@@ -1256,7 +1256,7 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/routes/video.ts",
@@ -1286,7 +1286,7 @@
         },
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/routes/video.ts",
@@ -1320,7 +1320,7 @@
         },
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/routes/video.ts",
@@ -1359,7 +1359,7 @@
         },
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/routes/video.ts",
@@ -1389,7 +1389,7 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/routes/video.ts",
@@ -1423,7 +1423,7 @@
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "6116098fd6fd9c2be0538d2bbcbd004024cff58467603fa2254e367b80d1ae8c"
+          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
         },
         {
           "path": "backend/src/routes/video.ts",
