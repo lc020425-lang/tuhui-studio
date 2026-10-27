@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const provider = 'custom-8813191f-f131-4f8d-980c-3df6042d48b4';
 const mocks = vi.hoisted(() => ({
   configFind: vi.fn(), imageFind: vi.fn(), imageUpdateMany: vi.fn(), transaction: vi.fn(),
-  userFind: vi.fn(), sharedKey: vi.fn(), logicalCandidates: vi.fn(), save: vi.fn(), remove: vi.fn(),
+  userFind: vi.fn(), sharedKey: vi.fn(), logicalCandidates: vi.fn(), save: vi.fn(), study: vi.fn(async () => null as string | null), remove: vi.fn(async () => ({ failedPaths: [] as string[] })),
 }));
 vi.mock('../src/utils/prisma', () => ({ prisma: {
   apiConfig: { findUnique: mocks.configFind },
@@ -21,7 +21,7 @@ vi.mock('../src/services/modelRouting', async original => ({
 }));
 vi.mock('../src/services/imageStorage', async original => ({
   ...await original<typeof ActualImageStorage>(),
-  getUploadDirectory: () => './uploads', getImageStorage: () => ({ save: mocks.save, remove: mocks.remove }),
+  getUploadDirectory: () => './uploads', getImageStorage: () => ({ save: mocks.save, saveStudyReference: mocks.study, remove: mocks.remove }),
 }));
 vi.mock('../src/services/usageStats', () => ({ recordGenerationSuccess: vi.fn() }));
 vi.mock('../src/utils/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
@@ -138,7 +138,12 @@ describe('服务器使用平台密钥执行任务', () => {
     expect(headers.Authorization).toBe('Bearer platform-key');
     expect(mocks.userFind).not.toHaveBeenCalled();
     const completion = mocks.imageUpdateMany.mock.calls.find(([update]) => update.data.status === 'completed')?.[0];
-    expect(completion.data).toMatchObject({ jobPayload: '{}', completedAt: expect.any(Date) });
+    expect(completion.data).toMatchObject({ completedAt: expect.any(Date) });
+    // The replayable payload is dropped; only the non-replayable learning record survives.
+    const persisted = JSON.parse(completion.data.jobPayload);
+    expect(persisted).toMatchObject({ study: { prompt: 'A cup', model: 'gpt-image-2', mode: 'txt2img', referenceRetained: false } });
+    expect(persisted).not.toHaveProperty('sourceImage');
+    expect(persisted).not.toHaveProperty('width');
   });
 
   it('never lets the queue resend a request that reached the upstream unless the provider says so', async () => {

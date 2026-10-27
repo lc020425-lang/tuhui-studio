@@ -338,12 +338,22 @@ describe('real admin tab request lifecycle', () => {
     mount('accounts', 'today');
     await screen.findByText('alpha');
     fireEvent.click(screen.getByRole('button', { name: /至/ }));
-    fireEvent.click(screen.getByRole('button', { name: '开始日期' }));
-    fireEvent.click(screen.getByRole('button', { name: '2026-01-01' }));
-    fireEvent.click(screen.getByRole('button', { name: '2026-01-31' }));
+    // The panel opens on the month of the current value, which depends on the
+    // clock and on the preset range. Step back one month so every cell is
+    // selectable, then read the month the grid actually rendered.
+    fireEvent.click(screen.getByRole('button', { name: '上个月' }));
+    const label = screen.getByRole('grid').getAttribute('aria-label') || '';
+    const parts = /^(\d{4})年(\d{1,2})月$/.exec(label);
+    expect(parts).not.toBeNull();
+    const month = `${parts![1]}-${String(parts![2]).padStart(2, '0')}`;
+    const start = `${month}-05`;
+    const end = `${month}-20`;
+    fireEvent.click(screen.getByRole('button', { name: /开始日期/ }));
+    fireEvent.click(screen.getByRole('gridcell', { name: start }));
+    fireEvent.click(screen.getByRole('gridcell', { name: end }));
     fireEvent.click(screen.getByRole('button', { name: '应用时间' }));
-    await waitFor(() => expect(api.accounts).toHaveBeenCalledWith(expect.objectContaining({ start: '2026-01-01', end: '2026-01-31' })));
-    await waitFor(() => expect(api.models).toHaveBeenCalledWith(expect.objectContaining({ start: '2026-01-01', end: '2026-01-31' })));
+    await waitFor(() => expect(api.accounts).toHaveBeenCalledWith(expect.objectContaining({ start, end })));
+    await waitFor(() => expect(api.models).toHaveBeenCalledWith(expect.objectContaining({ start, end })));
     fireEvent.click(screen.getByRole('tab', { name: '用户数据与权限' }));
     fireEvent.change(screen.getByRole('spinbutton', { name: 'alpha 每日额度' }), { target: { value: '123' } });
     fireEvent.click(screen.getByRole('tab', { name: '今日消耗' }));

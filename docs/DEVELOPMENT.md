@@ -112,6 +112,22 @@ node --test maintenance/image-retention.test.cjs
 
 后端 `build` 使用 TypeScript 输出至 `backend/dist`；前端 `build` 先检查 TypeScript，再由 Vite 输出至 `frontend/dist`。后端构建前应完成 `db:generate`。构建不等于已验证真实供应商连接。
 
+后端单元测试直接读取进程环境变量（`API_CONFIG_ENCRYPTION_KEY`、数据库与 Redis 连接串等），不会自动加载根 `.env`。未导入时会出现一批与代码无关的失败，例如 `API_CONFIG_ENCRYPTION_KEY is required`。运行前先把 `.env` 导入当前 shell：
+
+```bash
+set -a && . ./.env && set +a && npm --prefix backend test
+```
+
+```powershell
+Get-Content .env | Where-Object { $_ -match '^\s*[^#][^=]*=' } | ForEach-Object {
+  $name, $value = $_ -split '=', 2
+  Set-Item -Path "env:$($name.Trim())" -Value $value.Trim()
+}
+npm --prefix backend test
+```
+
+前端测试不依赖这些密钥。
+
 后端另有隔离的基础业务集成测试：
 
 ```bash

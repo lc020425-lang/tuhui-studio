@@ -72,7 +72,7 @@ vi.mock('../src/services/usageStats', () => ({
 vi.mock('../src/services/imageStorage', () => ({
   getUploadDirectory: () => 'E:/draw-v0.2.1/backend/uploads',
   storageDirectoryForRecord: () => './uploads',
-  getImageStorage: () => ({ save: mocks.save, remove: vi.fn() }),
+  getImageStorage: () => ({ save: mocks.save, saveStudyReference: async () => null, remove: async () => ({ failedPaths: [] }) }),
 }));
 vi.mock('../src/utils/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('../src/utils/apiKeyCrypto', () => ({ decryptApiKey: () => 'test-key', decryptProxyUrl: () => '' }));

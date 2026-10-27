@@ -1,5 +1,13 @@
 # 变更记录
 
+## 未发布 · 测试基线修复
+
+- 修复后端 8 个长期失败的用例：存储桩补齐 `saveStudyReference`，`remove` 按真实契约返回 `{ failedPaths }`；任务完成后 `jobPayload` 的断言改为校验非可重放的学习记录，并确认原图与尺寸参数已被丢弃。
+- 队列可靠性用例补齐代理连通性探测所需的 `outboundFetch` 桩，避免探测失败掩盖「pubsub 不泄露代理凭据」这一断言。
+- 管理后台日期范围用例改为按网格实际渲染的月份推导目标日期，并以 `gridcell` 角色选取日期单元格，去掉对固定月份和系统时钟的依赖。
+- `ImageStorage` 接口补上 `saveStudyReference` 声明，与 `LocalImageStorage` 实现对齐。
+- 开发文档补充：后端单元测试读取进程环境变量，运行前需先导入根 `.env`，否则会出现与代码无关的密钥缺失失败。
+
 ## 未发布 · 大肥鱼主动关心
 
 - 新增 `companionCare` 服务：合并 Open-Meteo 天气与重庆两江新区公开页面标题，进程内缓存 20 分钟；标题解析去除标签与日期后缀，仅接受 `liangjiang.gov.cn` 的 https 链接，最多取 3 条。

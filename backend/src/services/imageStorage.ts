@@ -29,6 +29,7 @@ export interface StorageRemovalResult {
 interface ImageStorage {
   ensureReady(): Promise<void>;
   save(id: string, result: GenerateResult, requestedSize?: { width?: number; height?: number; limitFileSize?: boolean; preserveOriginal?: boolean }): Promise<StoredImage>;
+  saveStudyReference(id: string, source: string): Promise<string | null>;
   remove(urls: Array<string | null | undefined>): Promise<StorageRemovalResult>;
 }
 

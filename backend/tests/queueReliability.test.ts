@@ -61,6 +61,11 @@ vi.mock('../src/services/aiProviders', () => ({
 vi.mock('../src/services/aiProviders/proxyFetch', () => ({
   setGlobalOutboundProxyUrl: mocks.proxy, isSupportedProxyUrl: () => true,
   composeProxyUrl: (x: string) => x,
+  // The save path probes the draft proxy before persisting it; answer the probe
+  // so this test stays focused on what the pubsub message carries.
+  outboundFetch: vi.fn(async () => new Response(JSON.stringify({ ip: '203.0.113.10' }), {
+    status: 200, headers: { 'content-type': 'application/json' },
+  })),
 }));
 vi.mock('../src/services/imageStorage', () => ({ setUploadDirectory: vi.fn(), getUploadDirectory: () => './uploads', getImageStorage: () => ({ save: mocks.save, remove: mocks.remove, ensureReady: async () => undefined }) }));
 vi.mock('../src/services/usageStats', () => ({ recordGenerationSuccess: mocks.success }));
