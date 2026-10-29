@@ -9,7 +9,7 @@ import { useAdminStore, useUserStore } from './store';
 import { ThemeRuntime } from './theme/ThemeRuntime';
 import { firstAllowedPath } from './userPermissions';
 
-// 懒加载页面：首屏只加载工作台，画廊/管理后台(含 recharts)按需加载
+// 懒加载页面：首屏只加载工作台，画廊/管理后台按需加载
 const WorkspacePage  = lazy(() => import('./pages/WorkspacePage').then(m => ({ default: m.WorkspacePage })));
 const AgentPage      = lazy(() => import('./pages/AgentPage').then(m => ({ default: m.AgentPage })));
 const MaskEditPage   = lazy(() => import('./pages/MaskEditPage').then(m => ({ default: m.MaskEditPage })));

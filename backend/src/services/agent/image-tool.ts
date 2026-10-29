@@ -1,3 +1,4 @@
+import { mutateAgentMessage } from './message-state';
 import { publishAgentEvent } from './events';
 import { prisma } from '../../utils/prisma';
 import { HttpError } from '../../utils/httpError';
@@ -89,6 +90,8 @@ export async function submitAgentImage(input: SubmitAgentImageInput): Promise<Su
   });
 
   if (placeholder.generationId) return view(placeholder);
+  const imageCount = await prisma.agentChatImage.count({ where: { messageId: input.messageId } });
+  await mutateAgentMessage(input.messageId, current => current.imageCount === imageCount ? null : { imageCount });
   try {
     const generation = await generateImage({
       prompt: input.prompt,
@@ -101,7 +104,7 @@ export async function submitAgentImage(input: SubmitAgentImageInput): Promise<Su
       // 标记来源为 Agent 会话，worker 据此把结果置为 kept，
       // 否则会被「废图清扫」当成一次性资源回收掉。
       agentTurnId: input.messageId,
-    }, input.ipAddress, input.userId);
+    }, input.ipAddress, input.userId, { action: 'agent' });
 
     const linked = await withDatabaseRetry('Link agent chat image', () => prisma.agentChatImage.update({
       where: { id: placeholder.id },
@@ -110,6 +113,7 @@ export async function submitAgentImage(input: SubmitAgentImageInput): Promise<Su
       data: { generationId: generation.id, status: generation.pending === false ? 'completed' : 'pending' },
       select: { id: true, generationId: true, position: true, prompt: true, status: true },
     }));
+    await mutateAgentMessage(input.messageId, () => ({ imageCount: { increment: 0 } }));
     await publishAgentEvent({ type: 'generation', messageId: input.messageId, generationId: generation.id, status: linked.status });
     return view(linked);
   } catch (error) {
@@ -118,7 +122,8 @@ export async function submitAgentImage(input: SubmitAgentImageInput): Promise<Su
       where: { id: placeholder.id },
       data: { status: 'failed', error: message },
     }).catch(() => undefined);
-    logger.warn(JSON.stringify({ event: 'agent_image_submit_failed', messageId: input.messageId, position: input.position, code: error instanceof HttpError ? error.statusCode : 'internal' }));
+    await mutateAgentMessage(input.messageId, () => ({ imageCount: { increment: 0 } })).catch(() => undefined);
+    logger.warn('agent_image_submit_failed', { traceId: input.messageId, kind: 'agent_image', phase: 'submit', messageId: input.messageId, position: input.position, errorCode: error instanceof HttpError ? error.statusCode : 'internal' });
     throw error;
   }
 }
@@ -182,7 +187,8 @@ export async function readAgentImageSnapshots(
     for (const generation of accepted) {
       const image = keyToImage.get(generation.idempotencyKey!);
       if (!image) continue;
-      await prisma.agentChatImage.updateMany({ where: { id: image.id, generationId: null }, data: { generationId: generation.id, status: generation.status } });
+      const linked = await prisma.agentChatImage.updateMany({ where: { id: image.id, generationId: null }, data: { generationId: generation.id, status: generation.status } });
+      if (linked.count) await mutateAgentMessage(image.messageId, () => ({ imageCount: { increment: 0 } }));
       const record = records.find(r=>r.id===image.id);
       if (record) { record.generationId=generation.id; record.status=generation.status; }
     }
@@ -242,9 +248,10 @@ export async function readAgentImageSnapshots(
 
   // 缓存回写只影响下次读取的展示，失败不影响本次结果。
   for (const write of cacheWrites) {
-    await prisma.agentChatImage.updateMany({
-      where: { id: write.id },
-      data: { status: write.status, error: write.error },
+    await prisma.$transaction(async tx => {
+      const image = await tx.agentChatImage.findUnique({ where: { id: write.id }, select: { messageId: true } });
+      const changed = await tx.agentChatImage.updateMany({ where: { id: write.id, status: { not: write.status } }, data: { status: write.status, error: write.error } });
+      if (image && changed.count) await mutateAgentMessage(image.messageId, () => ({ imageCount: { increment: 0 } }), tx);
     }).catch(() => undefined);
   }
 
@@ -270,7 +277,7 @@ export async function keepAgentImages(userId: string, generationIds: string[]): 
   await prisma.generatedImage.updateMany({
     where: { id: { in: uniqueIds }, userId, status: 'completed', lifecycle: IMAGE_LIFECYCLE.active },
     data: { lifecycle: IMAGE_LIFECYCLE.kept, keptAt: new Date() },
-  }).catch(error => {
+  }).catch(() => {
     logger.warn('[agent] 图片保活暂不可用，将在下次详情读取时重试');
   });
 }

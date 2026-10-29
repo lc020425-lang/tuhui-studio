@@ -5,7 +5,7 @@ import jwt from 'jsonwebtoken';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
-  const models = ['admin', 'user', 'adminUserNote', 'siteConfig', 'commercePlatform', 'productProject', 'creationScheme', 'generatedImage', 'generatedVideo', 'userDailyGenerationQuota', 'dailyGenerationQuota'];
+  const models = ['admin', 'user', 'adminUserNote', 'siteConfig', 'commercePlatform', 'productProject', 'creationScheme', 'generatedImage', 'generatedVideo', 'chatAttachment', 'userDailyGenerationQuota', 'dailyGenerationQuota'];
   const methods = ['findUnique', 'findFirst', 'findMany', 'groupBy', 'count', 'create', 'update', 'updateMany', 'upsert', 'delete', 'deleteMany'];
   return {
     db: Object.fromEntries(models.map(model => [model, Object.fromEntries(methods.map(method => [method, vi.fn()]))])) as any,
@@ -195,7 +195,7 @@ beforeEach(() => {
       canUseWorkspace: true, canUseProductTools: true, canUseProductSuite: true,
       canUseGallery: true, canUseSharedPresets: true,
     }],
-    adminUserNote: [], siteConfig: [], commercePlatform: [], productProject: [], creationScheme: [], generatedImage: [], generatedVideo: [], userDailyGenerationQuota: [], dailyGenerationQuota: [],
+    adminUserNote: [], siteConfig: [], commercePlatform: [], productProject: [], creationScheme: [], generatedImage: [], generatedVideo: [], chatAttachment: [], userDailyGenerationQuota: [], dailyGenerationQuota: [],
   };
   for (const model of Object.keys(state)) {
     for (const method of Object.keys(mocks.db[model])) mocks.db[model][method].mockImplementation((args: Row) => lazy(() => operation(model, method, args)));

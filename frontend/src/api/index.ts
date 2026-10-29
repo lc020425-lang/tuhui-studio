@@ -135,8 +135,16 @@ export interface RuntimeStatus {
   limitScope?: 'image-queue-global;other-ai-per-api-process';
 }
 
-export const getRuntimeStatus = () =>
-  api.get<RuntimeStatus>('/runtime-status', { timeout: 5_000 }).then(r => r.data);
+export interface ServiceHealth extends RuntimeStatus {
+  version: string;
+  revision?: string;
+}
+
+export const getRuntimeStatus = (signal?: AbortSignal) =>
+  api.get<RuntimeStatus>('/runtime-status', { timeout: 5_000, signal }).then(r => r.data);
+
+export const getServiceHealth = (signal?: AbortSignal) =>
+  api.get<ServiceHealth>('/health', { timeout: 5_000, signal }).then(r => r.data);
 
 export interface NetworkEntryPointsResponse {
   port: number;
@@ -182,15 +190,19 @@ export function isCustomImageAspectRatio(value: unknown): value is string {
 export interface ImageModelPreset {
   resolution?: '1k' | '2k' | '4k';
   resolutions?: ImageOutputResolution[];
-  qualities?: ImageOutputQuality[];
+  qualities?: ImageQualityToken[];
   applyQuality?: boolean;
   sizes: Partial<Record<ImageAspectRatio, { width: number; height: number }>>;
-  quality: 'low' | 'medium' | 'high' | 'standard' | 'hd';
+  quality: ImageQualityToken;
   strength?: number;
 }
 
 export type ImageOutputResolution = '1k' | '2k' | '4k';
+/** Legacy tokens administrators can publish; `standard`/`hd` are aliases of medium/high. */
 export type ImageOutputQuality = 'low' | 'medium' | 'high' | 'standard' | 'hd';
+/** Every quality token the server accepts, including the OpenAI Images native ones. */
+export type ImageQualityToken = ImageOutputQuality | 'auto' | 'xhigh' | 'max';
+export type ImageOutputFormat = 'png' | 'jpeg' | 'webp';
 
 export interface GeneratePayload {
   resolution?: ImageOutputResolution;
@@ -200,6 +212,8 @@ export interface GeneratePayload {
   customAspectRatio?: string;
   limitFileSize?: boolean;
   sourceImage?: string; mask?: string; maskMode?: 'guided' | 'native'; strength?: number; seed?: number;
+  outputFormat?: ImageOutputFormat;
+  outputCompression?: number;
   idempotencyKey?: string;
 }
 
@@ -234,7 +248,14 @@ function normalizedGeneratePayload(data: GeneratePayload): GeneratePayload {
   }
 
   if (data.resolution !== undefined && !['1k', '2k', '4k'].includes(data.resolution)) throw new Error('请选择 1K、2K 或 4K 清晰度');
-  if (ratioMode && data.quality !== undefined && !['low', 'medium', 'high', 'standard', 'hd'].includes(data.quality)) throw new Error('请选择有效画质');
+  if (ratioMode && data.quality !== undefined && !['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'standard', 'hd'].includes(data.quality)) throw new Error('请选择有效画质');
+  if (data.outputFormat !== undefined && !['png', 'jpeg', 'webp'].includes(data.outputFormat)) throw new Error('输出格式只能是 png、jpeg 或 webp');
+  if (data.outputCompression !== undefined && (!Number.isInteger(data.outputCompression) || data.outputCompression < 0 || data.outputCompression > 100)) {
+    throw new Error('压缩率必须是 0 到 100 之间的整数');
+  }
+  if (data.seed !== undefined && (!Number.isInteger(data.seed) || data.seed < 0 || data.seed > 2_147_483_647)) {
+    throw new Error('种子必须是 0 到 2147483647 之间的整数');
+  }
 
   const sourceImage = data.sourceImage?.replace(/^data:image\/jpg;/i, 'data:image/jpeg;');
   if (sourceImage && !/^data:image\/(png|jpeg|webp|gif);base64,/i.test(sourceImage)) {
@@ -269,8 +290,10 @@ function normalizedGeneratePayload(data: GeneratePayload): GeneratePayload {
       height,
       quality: data.quality === 'hd' || data.quality === 'high' ? 'high' : data.quality === 'low' ? 'low' : 'medium',
       ...(data.strength !== undefined ? { strength: data.strength } : {}),
-      ...(Number.isInteger(data.seed) ? { seed: data.seed } : {}),
     }),
+    ...(Number.isInteger(data.seed) ? { seed: data.seed } : {}),
+    ...(data.outputFormat ? { outputFormat: data.outputFormat } : {}),
+    ...(Number.isInteger(data.outputCompression) ? { outputCompression: data.outputCompression } : {}),
     ...(data.resolution ? { resolution: data.resolution } : {}),
     ...(ratioMode && data.quality !== undefined ? { quality: data.quality } : {}),
     ...(data.limitFileSize === true ? { limitFileSize: true } : {}),
@@ -411,6 +434,12 @@ export interface GalleryQuery {
   favorite?: boolean;
   mine?: boolean;
   cursor?: string;
+  tag?: string;
+  model?: string;
+  prompt?: string;
+  createdFrom?: string;
+  createdTo?: string;
+  lifecycle?: 'active' | 'discarded';
 }
 
 export const getGallery = (params?: GalleryQuery) =>
@@ -419,7 +448,7 @@ export const getGallery = (params?: GalleryQuery) =>
 export const getGalleryVideos = (params?: GalleryQuery) =>
   api.get<{ items: GalleryVideo[]; total: number; nextCursor: string | null }>('/gallery/videos', { params }).then(r => r.data);
 
-export const getMyAssets = (params?: { limit?: number; search?: string; cursor?: string }) =>
+export const getMyAssets = (params?: GalleryQuery) =>
   api.get<{ items: GalleryImage[]; total: number; nextCursor: string | null }>('/gallery/assets', { params }).then(r => r.data);
 
 export const getGalleryFolders = (params?: GalleryQuery) =>
@@ -451,6 +480,18 @@ export interface ModelCapabilities {
   text?: boolean;
   multimodal?: boolean;
   maskEditing?: boolean;
+  mask?: boolean;
+  streaming?: boolean;
+  structuredOutput?: boolean;
+  nativeWebSearch?: boolean;
+  maxToolCalls?: number | null;
+}
+export interface CapabilityVerification {
+  status: 'verified' | 'unsupported' | 'unverified';
+  verifiedAt: string | null;
+  checkedActions: string[];
+  protocol: string;
+  errorCode: string | null;
 }
 
 export interface PublicProvider {
@@ -461,16 +502,71 @@ export interface PublicProvider {
   modelLabels?: Record<string, string>;
   modelDescriptions?: Record<string, string>;
   capabilities?: Record<string, ModelCapabilities>;
+  capabilityVerification?: Record<string, CapabilityVerification>;
   aspectRatios?: Record<string, ImageAspectRatio[]>;
-  imageOptions?: Record<string, { resolutions: ImageOutputResolution[]; qualities: ImageOutputQuality[] }>;
+  imageOptions?: Record<string, { resolutions: ImageOutputResolution[]; qualities: ImageQualityToken[] }>;
 }
 
-/** Drop stale task preferences that are no longer enabled for the selected model. */
-export function imageOutputChoices(provider: PublicProvider | undefined, model: string, params: { outputResolution?: ImageOutputResolution; outputQuality?: ImageOutputQuality }): Pick<GeneratePayload, 'resolution' | 'quality'> {
+/** Legacy tokens stay available for every non-OpenAI-Images model. */
+const LEGACY_QUALITY_TOKENS: ImageQualityToken[] = ['low', 'medium', 'high', 'standard', 'hd'];
+/** OpenAI Images native tokens; `xhigh`/`max` exist only on gpt-image-2.5. */
+export const GPT_IMAGE_QUALITY_TOKENS: ImageQualityToken[] = ['auto', 'low', 'medium', 'high'];
+export const GPT_IMAGE_25_QUALITY_TOKENS: ImageQualityToken[] = [...GPT_IMAGE_QUALITY_TOKENS, 'xhigh', 'max'];
+
+/** Tokens this model family can send at all; mirrors the provider-side enum check. */
+export function modelQualityTokens(model: string): ImageQualityToken[] {
+  const id = model.trim().toLowerCase();
+  if (/^gpt-image-2\.5(?:-|$)/.test(id)) return GPT_IMAGE_25_QUALITY_TOKENS;
+  if (/^gpt-image(?:-|$)/.test(id)) return GPT_IMAGE_QUALITY_TOKENS;
+  return LEGACY_QUALITY_TOKENS;
+}
+
+/** OpenAI Images models follow their own capability table instead of an administrator list. */
+export function isOpenAIImageModel(model: string): boolean {
+  return /^gpt-image(?:-|$)|^chatgpt-image-latest$/.test(model.trim().toLowerCase());
+}
+
+/**
+ * Options offered to the user. An empty administrator list means "no restriction"
+ * for OpenAI Images models — they fall back to the model capability set — while
+ * every other model keeps the historical rule that nothing published means nothing offered.
+ */
+export function imageQualityOptions(provider: PublicProvider | undefined, model: string): ImageQualityToken[] {
+  const published = provider?.imageOptions?.[model]?.qualities ?? [];
+  const native = modelQualityTokens(model);
+  if (!published.length) return isOpenAIImageModel(model) ? native : [];
+  return published.filter(token => native.includes(token));
+}
+
+export interface ImageAdvancedParams {
+  outputFormat?: ImageOutputFormat;
+  outputCompression?: number;
+}
+
+/** 只发送输出格式与有效压缩率，忽略历史任务残留的背景和固定种子偏好。 */
+export function imageAdvancedChoices(params: ImageAdvancedParams): Pick<GeneratePayload, 'outputFormat' | 'outputCompression'> {
+  const format = params.outputFormat && ['png', 'jpeg', 'webp'].includes(params.outputFormat) ? params.outputFormat : undefined;
+  const compression = format === 'jpeg' || format === 'webp' ? params.outputCompression : undefined;
+  return {
+    ...(format ? { outputFormat: format } : {}),
+    ...(typeof compression === 'number' && Number.isInteger(compression) && compression >= 0 && compression <= 100 ? { outputCompression: compression } : {}),
+  };
+}
+
+/**
+ * Drop stale task preferences that are no longer enabled for the selected model.
+ */
+export function imageOutputChoices(
+  provider: PublicProvider | undefined,
+  model: string,
+  params: { outputResolution?: ImageOutputResolution; outputQuality?: ImageQualityToken } & ImageAdvancedParams,
+): Pick<GeneratePayload, 'resolution' | 'quality' | 'outputFormat' | 'outputCompression'> {
   const allowed = provider?.imageOptions?.[model];
+  const qualities = imageQualityOptions(provider, model);
   return {
     ...(params.outputResolution && allowed?.resolutions.includes(params.outputResolution) ? { resolution: params.outputResolution } : {}),
-    ...(params.outputQuality && allowed?.qualities.includes(params.outputQuality) ? { quality: params.outputQuality } : {}),
+    ...(params.outputQuality && qualities.includes(params.outputQuality) ? { quality: params.outputQuality } : {}),
+    ...imageAdvancedChoices(params),
   };
 }
 
@@ -487,6 +583,7 @@ export const getImageModelProviders = () =>
 export const getVideoModelProviders = () =>
   api.get<PublicProvider[]>('/config/providers/video').then(r => r.data);
 
+export type VideoAcceptanceState = 'not_submitted' | 'submitting' | 'accepted' | 'unknown_acceptance' | 'reconciled' | 'rejected';
 export type VideoGenerationMode = 'text' | 'image' | 'keyframes';
 type VideoGenerationStatus = 'queued' | 'in_progress' | 'completed' | 'failed';
 
@@ -517,9 +614,12 @@ export interface VideoGeneration {
   createdAt: string;
   updatedAt: string;
   pollWarning?: string;
+  requestKey?: string;
+  acceptanceState?: VideoAcceptanceState;
 }
 
 export interface CreateVideoGenerationPayload {
+  requestKey?: string;
   provider: string;
   model: string;
   prompt: string;
@@ -570,7 +670,7 @@ export interface AdminProvider extends PublicProvider {
   imagePresets?: Record<string, ImageModelPreset>;
 }
 
-export type LanguageApiProtocol = 'openai-completions' | 'openai-messages' | 'anthropic-messages' | 'google-gemini';
+export type LanguageApiProtocol = 'openai-completions' | 'openai-messages' | 'openai-responses' | 'anthropic-messages' | 'google-gemini';
 export type CustomApiProtocol = 'openai-images' | 'openai-chat' | 'gemini' | 'agnes-video' | 'grok-video' | LanguageApiProtocol;
 
 export interface AdminLanguageModelConfig {
@@ -685,6 +785,7 @@ export interface CustomProviderPayload {
   isActive: boolean;
   models: string[];
   capabilities: Record<string, ModelCapabilities>;
+  capabilityVerification?: Record<string, CapabilityVerification>;
   imagePresets?: Record<string, ImageModelPreset>;
   baseUrl: string;
   apiProtocol: CustomApiProtocol;

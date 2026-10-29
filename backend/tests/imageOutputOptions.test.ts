@@ -32,11 +32,12 @@ describe('per-request output settings', () => {
     expect(openAIImageRequestValues(options)).not.toHaveProperty('quality');
     expect(openAIImageRequestValues(options)).not.toHaveProperty('resolution');
   });
-  it('keeps legacy defaults but does not infer permission to override them', () => {
+  it('keeps legacy resolution defaults while quality follows model capability', () => {
     const legacy = { image: { sizes: { '1:1': { width: 2048, height: 2048 } }, resolution: '2k' as const, quality: 'high' as const } };
     expect(resolveUserImageModelPreset('custom', 'image', '1:1', undefined, legacy, {})).toMatchObject({ width: 2048, quality: 'high' });
     expect(() => resolveUserImageModelPreset('custom', 'image', '1:1', undefined, legacy, { resolution: '4k' })).toThrow(/管理员/);
-    expect(() => resolveUserImageModelPreset('custom', 'image', '1:1', undefined, legacy, { quality: 'low' })).toThrow(/管理员/);
+    // Quality is a model capability, not an administrator permission: an absent list never narrows.
+    expect(resolveUserImageModelPreset('custom', 'image', '1:1', undefined, legacy, { quality: 'low' })).toMatchObject({ quality: 'low' });
   });
   it.each([
     { resolutions: ['8k'] }, { resolutions: ['1k', '1k'] }, { resolutions: null },

@@ -35,16 +35,31 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_DB: ai_drawing_ci
-          POSTGRES_USER: ai_drawing
-          POSTGRES_PASSWORD: ai-drawing-ci-password
+          POSTGRES_DB: tuhui_agent_verify_full
+          POSTGRES_USER: verify
+          POSTGRES_HOST_AUTH_METHOD: trust
         ports:
-          - 5432:5432
+          - 5432/tcp
         options: >-
-          --health-cmd "pg_isready -U ai_drawing -d ai_drawing_ci"
+          --health-cmd "pg_isready -U verify -d tuhui_agent_verify_full"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      AGENT_VERIFY_ISOLATED: "true"
+      DATABASE_URL: postgresql://verify@127.0.0.1:${{ job.services.postgres.ports[5432] }}/tuhui_agent_verify_full?schema=public
+      REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports[6379] }}/0
+      LOG_TO_FILES: "false"
+      TZ: Asia/Shanghai
     defaults:
       run:
         working-directory: backend
@@ -63,12 +78,35 @@ jobs:
         run: npx prisma generate
       - name: Validate migrations on a fresh PostgreSQL database
         run: npx prisma migrate deploy
+      - name: Create isolated fresh and upgrade databases
+        run: |
+          psql -v ON_ERROR_STOP=1 -c 'CREATE DATABASE tuhui_agent_verify_fresh'
+          psql -v ON_ERROR_STOP=1 -c 'CREATE DATABASE tuhui_agent_verify_upgrade'
         env:
-          DATABASE_URL: postgresql://ai_drawing:ai-drawing-ci-password@127.0.0.1:5432/ai_drawing_ci?schema=public
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGUSER: verify
+          PGDATABASE: tuhui_agent_verify_full
+      - name: Verify expand-only migration from empty database
+        run: node tests/integration/verify-migrations.cjs fresh
+        env:
+          DATABASE_URL: postgresql://verify@127.0.0.1:${{ job.services.postgres.ports[5432] }}/tuhui_agent_verify_fresh?schema=public
+      - name: Verify old-schema upgrade with synthetic data
+        run: node tests/integration/verify-migrations.cjs upgrade
+        env:
+          DATABASE_URL: postgresql://verify@127.0.0.1:${{ job.services.postgres.ports[5432] }}/tuhui_agent_verify_upgrade?schema=public
+      - name: Lint
+        run: npm run lint
       - name: Build
         run: npm run build
+      - name: Test runner safety boundaries
+        run: node --test tests/safeRunner.test.cjs
       - name: Unit tests
         run: npm test
+      - name: Isolated SQLite foundation tests
+        run: npm run test:foundation
+      - name: Verify PostgreSQL quota video leases and Agent workflow
+        run: node tests/integration/run-isolated.cjs
 
   frontend:
     runs-on: ubuntu-latest
@@ -86,6 +124,8 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Install dependencies
         run: npm ci
+      - name: Lint
+        run: npm run lint
       - name: Build
         run: npm run build
       - name: Unit tests

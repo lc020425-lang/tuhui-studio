@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HttpError } from '../src/utils/httpError';
-import { languageChatContent, languageChatErrorMessage, requestLanguageChat } from '../src/services/languageClient';
+import { buildNativeWebSearchBody, languageChatContent, languageChatErrorMessage, requestLanguageChat } from '../src/services/languageClient';
 import * as proxyFetch from '../src/services/aiProviders/proxyFetch';
 
 function mockFetch(body: unknown, status = 200, urlCapture?: { url?: string; init?: RequestInit }) {
@@ -31,8 +31,7 @@ describe('languageChatContent', () => {
   });
 });
 
-describe('requestLanguageChat protocols', () => {
-  const base = {
+const base = {
     model: 'test-model',
     apiKey: 'key',
     baseUrl: 'https://provider.invalid/v1',
@@ -43,6 +42,7 @@ describe('requestLanguageChat protocols', () => {
     timeoutMs: 5_000,
   };
 
+describe('requestLanguageChat protocols', () => {
   it('posts OpenAI Chat Completions by default', async () => {
     const captured: { url?: string; init?: RequestInit } = {};
     mockFetch({ choices: [{ message: { content: 'ok' } }] }, 200, captured);
@@ -93,6 +93,51 @@ describe('requestLanguageChat protocols', () => {
     expect(JSON.parse(String(outbound.mock.calls[0]?.[1]?.body)).response_format).toEqual({ type: 'json_object' });
     expect(JSON.parse(String(outbound.mock.calls[1]?.[1]?.body)).response_format).toBeUndefined();
     expect(result.content).toBe('{"ok":true}');
+  });
+});
+
+describe('native web search', () => {
+  it('仅按显式能力设置max_tool_calls，不按Grok或GPT名称猜测', () => {
+    const grok = buildNativeWebSearchBody({
+      ...base,
+      model: 'merchant-alias',
+      apiProtocol: 'openai-messages',
+      capabilities: { maxToolCalls: 3 },
+    }, 'required');
+    const gpt = buildNativeWebSearchBody({
+      ...base,
+      model: 'gpt-6.1-sol',
+      apiProtocol: 'openai-messages',
+    }, 'auto');
+    expect(grok.tools).toEqual([{ type: 'web_search' }]);
+    expect(grok.tool_choice).toBe('required');
+    expect(grok.max_tool_calls).toBe(3);
+    expect(gpt.tool_choice).toBe('auto');
+    expect(gpt.max_tool_calls).toBeUndefined();
+    expect(gpt.include).toEqual(['web_search_call.action.sources']);
+  });
+
+  it('routes an enabled search through /responses and reads the answer', async () => {
+    const captured: { url?: string; init?: RequestInit } = {};
+    mockFetch({
+      status: 'completed',
+      output_text: 'pip 26.2.2',
+      output: [{ type: 'web_search_call', status: 'completed' }],
+    }, 200, captured);
+    const result = await requestLanguageChat({ ...base, model: 'merchant-alias', apiProtocol: 'openai-messages', webSearch: 'auto', capabilities: { nativeWebSearch: true }, capabilityVerification: { status: 'verified', verifiedAt: '2026-10-29T00:00:00Z', checkedActions: ['web_search'], protocol: 'openai-messages', errorCode: null } });
+    expect(captured.url).toBe('https://provider.invalid/v1/responses');
+    expect(JSON.parse(String(captured.init?.body)).tool_choice).toBe('auto');
+    expect(result.content).toBe('pip 26.2.2');
+  });
+});
+
+describe('response activity frames', () => {
+  it('turns search progress into activity and keeps citations out of the answer text', async () => {
+    const { agentProviderAdapter } = await import('../src/services/agent/provider-adapters');
+    const adapter = agentProviderAdapter('openai-messages');
+    expect(adapter.parse(JSON.stringify({ type: 'response.web_search_call.searching', action: { query: 'pip version' } }))[0]).toMatchObject({ type: 'activity', phase: 'searching' });
+    expect(adapter.parse(JSON.stringify({ type: 'response.output_text.delta', delta: '答案' }))[0]).toEqual({ type: 'text', text: '答案' });
+    expect(adapter.parse(JSON.stringify({ annotation: { type: 'url_citation', url: 'https://pypi.org/project/pip/', title: 'pip' } }))[0]).toMatchObject({ type: 'source' });
   });
 });
 

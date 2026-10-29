@@ -7,15 +7,26 @@ const timestamp = winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' });
 const errors = winston.format.errors({ stack: true });
 const splat = winston.format.splat();
 
-const consoleFormat = winston.format.combine(
-  timestamp,
-  errors,
-  splat,
-  winston.format.colorize(),
-  winston.format.printf(({ level, message, timestamp: time, stack }) => (
-    stack ? `${time} [${level}]: ${message}\n${stack}` : `${time} [${level}]: ${message}`
-  )),
-);
+export function redactLogValue(value: unknown, key = '', seen = new WeakSet<object>()): unknown {
+  if (/(?:authorization|cookie|password|api[_-]?key|token|secret|prompt|query|summary|attachment|imageData|sourceImage|preview|^text$|^content$)/i.test(key)) return '[redacted]';
+  if (typeof value === 'string') return value
+    .replace(/Bearer\s+[^\s,;"']+/gi, 'Bearer [redacted]')
+    .replace(/data:[^\s"']+;base64,[A-Za-z0-9+/=]+/gi, '[attachment]')
+    .replace(/\b(?:sk|key)-[A-Za-z0-9_-]{8,}/g, '[redacted]')
+    .replace(/((?:api[_-]?key|access[_-]?token|token|secret|password)\s*[:=]\s*)[^\s,;&"']+/gi, '$1[redacted]')
+    .replace(/https?:\/\/[^\s"'<>]+/gi, raw => { try { const url = new URL(raw); return `${url.origin}${url.pathname}${url.search ? '?[redacted]' : ''}${url.hash ? '#[redacted]' : ''}`; } catch { return '[url]'; } });
+  if (value instanceof Error) return { name: value.name, message: redactLogValue(value.message), ...(value.stack ? { stack: redactLogValue(value.stack) } : {}) };
+  if (!value || typeof value !== 'object') return value;
+  if (seen.has(value)) return '[circular]';
+  seen.add(value);
+  if (Array.isArray(value)) return value.map(item => redactLogValue(item, key, seen));
+  return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, redactLogValue(item, field, seen)]));
+}
+const redact = winston.format(info => {
+  for (const key of Object.keys(info)) info[key] = redactLogValue(info[key], key);
+  return info;
+});
+const consoleFormat = winston.format.combine(timestamp, errors, splat, redact(), winston.format.json());
 
 const transports: winston.transport[] = [
   new winston.transports.Console({ format: consoleFormat }),
@@ -27,7 +38,7 @@ if (process.env.LOG_TO_FILES !== 'false') {
     maxsize: 10 * 1024 * 1024,
     maxFiles: 5,
     tailable: true,
-    format: winston.format.combine(timestamp, errors, splat, winston.format.json()),
+    format: winston.format.combine(timestamp, errors, splat, redact(), winston.format.json()),
   };
   transports.push(
     new winston.transports.File({ ...fileOptions, filename: path.join(logDirectory, 'error.log'), level: 'error' }),

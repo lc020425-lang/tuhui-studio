@@ -6,13 +6,14 @@ import { AppLayout } from '../src/components/layout/AppLayout';
 import { ErrorBoundary } from '../src/components/common/ErrorBoundary';
 import { useAdminStore, useThemeStore, useUserStore } from '../src/store';
 
-const api = vi.hoisted(() => ({ getRuntimeStatus: vi.fn(), getPublicSiteConfig: vi.fn() }));
+const api = vi.hoisted(() => ({ getRuntimeStatus: vi.fn(), getServiceHealth: vi.fn(), getPublicSiteConfig: vi.fn() }));
 vi.mock('../src/api', () => api);
 vi.mock('../src/components/layout/UserAccountPanel', () => ({ UserAccountPanel: () => null }));
 
 beforeEach(() => {
   api.getRuntimeStatus.mockResolvedValue({ active: 0, limit: 4, queued: 0, images: { active: 0, queued: 0 } });
   api.getPublicSiteConfig.mockResolvedValue({});
+  api.getServiceHealth.mockResolvedValue({ version: '1.1.0' });
   useUserStore.setState({ permissions: { canUseWorkspace: true, canUseProductTools: true, canUseProductSuite: true, canUseGallery: true, canUseSharedPresets: true } });
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ version: '1.1.0' }) })));
@@ -30,12 +31,20 @@ describe('shared shell regression', () => {
   });
 
   it('shows a configured team name independently of the site brand', async () => {
+    useUserStore.setState({ token: 'user-token' });
     api.getPublicSiteConfig.mockResolvedValue({ app_edition: 'team', team_name: '产品设计组', site_name: '图绘工作室' });
     render(<MemoryRouter><AppLayout /></MemoryRouter>);
     expect(await screen.findByText('团队版')).toHaveAttribute('title', '产品设计组');
     expect(screen.queryByText('产品设计组')).not.toBeInTheDocument();
     expect(screen.getAllByText('图绘工作室').length).toBeGreaterThan(0);
     expect(await screen.findByRole('link', { name: 'v1.1.0' })).toHaveAttribute('href', 'https://github.com/lc020425-lang/ai-drawing-platform/releases');
+  });
+
+  it('shows the release version when anonymous health requests are rejected', async () => {
+    useUserStore.setState({ token: 'user-token' });
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 })));
+    render(<MemoryRouter><AppLayout /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: 'v1.1.0' })).toBeInTheDocument();
   });
 
   it('retries public configuration failures without claiming a personal workspace', async () => {
@@ -83,7 +92,7 @@ describe('shared shell regression', () => {
     useUserStore.setState({ token: 'user-token' });
     render(<MemoryRouter><AppLayout /></MemoryRouter>);
     await waitFor(() => expect(screen.getAllByRole('status', { name: '全站正在生图 0 张，排队 0 张' })).toHaveLength(2));
-    expect(screen.getByText('全站生图')).toBeInTheDocument();
+    expect(screen.getByText('正在生图')).toBeInTheDocument();
   });
   it('uses the global image total rather than the mixed AI concurrency number', async () => {
     useUserStore.setState({ token: 'user-token' });

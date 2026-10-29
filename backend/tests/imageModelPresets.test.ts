@@ -48,9 +48,11 @@ import { configRouter } from '../src/routes/config';
 import { CustomOpenAICompatibleProvider } from '../src/services/aiProviders/customOpenAICompatible';
 import { SUB2API_MODEL_SYNC_KEYS } from '../src/utils/siteConfigSecret';
 import {
-  imageAspectRatios, imageModelPresetsKey, loadImageModelPresets,
+  imageAspectRatios, imageModelPresetsKey, imageOutputOptions, loadImageModelPresets, modelQualityCapability,
   IMAGE_SCALE_SIZES, inferImageQuality, inferImageScale, isCustomImageAspectRatio, resolveCustomImageModelPreset, resolveImageModelPreset, validateImageModelPresets,
+  validateUserImageOutputChoices,
 } from '../src/services/imageModelPresets';
+import type { ImageModelPresets } from '../src/services/imageModelPresets';
 
 type Row = Record<string, any>;
 let state: { apiConfig: Row[]; siteConfig: Row[] };
@@ -355,6 +357,91 @@ describe('image preset validation', () => {
   });
 });
 
+describe('画质由模型能力决定，管理员只能收窄', () => {
+  it('offers every supported quality when no administrator list is configured', () => {
+    expect(imageOutputOptions('gpt-image-2.5', {})).toEqual({
+      resolutions: [], qualities: ['auto', 'low', 'medium', 'high', 'xhigh', 'max'],
+    });
+    expect(imageOutputOptions('gpt-image-2', {})).toEqual({
+      resolutions: [], qualities: ['auto', 'low', 'medium', 'high'],
+    });
+    expect(imageOutputOptions('chatgpt-image-latest', {}).qualities).toEqual(['auto', 'low', 'medium', 'high']);
+  });
+
+  it('keeps unrelated vendors unconstrained instead of inheriting OpenAI tokens', () => {
+    expect(modelQualityCapability('dall-e-3')).toBeNull();
+    expect(modelQualityCapability('grok-imagine-image-quality')).toBeNull();
+    expect(modelQualityCapability('doubao-seedream')).toBeNull();
+    expect(imageOutputOptions('dall-e-3', {}).qualities).toEqual([]);
+    // No capability means no narrowing, so historical choices keep working.
+    expect(() => validateUserImageOutputChoices('dall-e-3', {}, { quality: 'hd' })).not.toThrow();
+    expect(() => validateUserImageOutputChoices('grok-imagine-image-quality', {}, { quality: 'medium' })).not.toThrow();
+  });
+
+  it('lets the administrator narrow the list and rejects a quality outside it', () => {
+    const presets = validateImageModelPresets({
+      'gpt-image-2.5': { sizes: { '1:1': { width: 1024, height: 1024 } }, quality: 'low', qualities: ['low', 'high'] },
+    }, ['gpt-image-2.5']);
+    expect(imageOutputOptions('gpt-image-2.5', presets).qualities).toEqual(['low', 'high']);
+    expect(() => validateUserImageOutputChoices('gpt-image-2.5', presets, { quality: 'low' })).not.toThrow();
+    expect(() => validateUserImageOutputChoices('gpt-image-2.5', presets, { quality: 'high' })).not.toThrow();
+    expect(() => validateUserImageOutputChoices('gpt-image-2.5', presets, { quality: 'medium' }))
+      .toThrow('该模型的此画质未被启用（可用：low、high）');
+    // xhigh is a real capability of 2.5 but the administrator did not enable it.
+    expect(() => validateUserImageOutputChoices('gpt-image-2.5', presets, { quality: 'xhigh' }))
+      .toThrow('该模型的此画质未被启用（可用：low、high）');
+    // Legacy aliases count as the level they map to, so old clients keep working.
+    expect(() => validateUserImageOutputChoices('gpt-image-2.5', presets, { quality: 'hd' })).not.toThrow();
+  });
+
+  it('never lets an administrator widen what the model supports', () => {
+    // Publishing an impossible level is rejected when the preset is saved.
+    expect(() => validateImageModelPresets({
+      'gpt-image-2': { sizes: { '1:1': { width: 1024, height: 1024 } }, quality: 'high', qualities: ['high', 'xhigh'] },
+    }, ['gpt-image-2'])).toThrow('模型 gpt-image-2 不支持画质 xhigh');
+    // A stale stored config cannot widen the selectable list either.
+    const presets: ImageModelPresets = {
+      'gpt-image-2': { sizes: { '1:1': { width: 1024, height: 1024 } }, quality: 'high', qualities: ['high', 'xhigh'] },
+    };
+    expect(imageOutputOptions('gpt-image-2', presets).qualities).toEqual(['high']);
+    expect(() => validateUserImageOutputChoices('gpt-image-2', presets, { quality: 'xhigh' }))
+      .toThrow('模型 gpt-image-2 不支持画质 xhigh（可用：auto、low、medium、high）');
+  });
+
+  it('rejects an unsupported quality on an unconfigured gpt-image-2 and an unknown token', () => {
+    expect(() => validateUserImageOutputChoices('gpt-image-2', {}, { quality: 'xhigh' }))
+      .toThrow('模型 gpt-image-2 不支持画质 xhigh（可用：auto、low、medium、high）');
+    expect(() => validateUserImageOutputChoices('gpt-image-2', {}, { quality: 'max' })).toThrow(/不支持画质 max/);
+    expect(() => validateUserImageOutputChoices('gpt-image-2', {}, { quality: 'ultra' }))
+      .toThrow('Unsupported image quality: ultra');
+    expect(() => validateUserImageOutputChoices('gpt-image-2.5', {}, { quality: 'max' })).not.toThrow();
+    // Legacy aliases keep working without an administrator list; the provider maps them.
+    expect(() => validateUserImageOutputChoices('gpt-image-2', {}, { quality: 'hd' })).not.toThrow();
+    expect(() => validateUserImageOutputChoices('gpt-image-2', {}, { quality: 'standard' })).not.toThrow();
+  });
+
+  it('falls back to the capability list when the administrator list cannot be intersected', () => {
+    // A legacy list of only aliases still narrows to the levels they map to.
+    const aliases = validateImageModelPresets({
+      'gpt-image-2': { sizes: { '1:1': { width: 1024, height: 1024 } }, quality: 'hd', qualities: ['standard', 'hd'] },
+    }, ['gpt-image-2']);
+    expect(imageOutputOptions('gpt-image-2', aliases).qualities).toEqual(['medium', 'high']);
+    // A stale config that only lists an impossible level falls back instead of going empty.
+    const stale: ImageModelPresets = {
+      'gpt-image-2': { sizes: { '1:1': { width: 1024, height: 1024 } }, quality: 'high', qualities: ['xhigh'] },
+    };
+    expect(imageOutputOptions('gpt-image-2', stale).qualities).toEqual(['auto', 'low', 'medium', 'high']);
+  });
+
+  it('keeps the resolution list semantics untouched', () => {
+    expect(imageOutputOptions('gpt-image-2', {}).resolutions).toEqual([]);
+    const presets = validateImageModelPresets({
+      'gpt-image-2': { sizes: { '1:1': { width: 1024, height: 1024 } }, quality: 'high', resolutions: ['1k', '2k'] },
+    }, ['gpt-image-2']);
+    expect(imageOutputOptions('gpt-image-2', presets).resolutions).toEqual(['1k', '2k']);
+  });
+});
+
 it('type-checks only preset/config/generation source files without emitting a build', () => {
   const files = [
     'services/imageModelPresets.ts', 'routes/config.ts', 'routes/generate.ts',
@@ -392,10 +479,10 @@ describe('provider key preservation and explicit clearing', () => {
         expect(state.apiConfig.find(row => row.provider === saved.provider)?.apiKey).toBe(expected);
       },
     );
-    it(kind + ' returns the saved key to admins without caching', async () => {
+    it(kind + ' 仅向管理员返回configured和hint且禁止缓存', async () => {
       const saved = await savedProvider(kind);
       const response = await dispatch(configRouter, 'GET', '/admin/all');
-      expect(response.body.find((row: Row) => row.provider === saved.provider)).toMatchObject({ apiKey: 'fixture-key', apiKeyConfigured: true, apiKeyHint: 'masked' });
+      expect(response.body.find((row: Row) => row.provider === saved.provider)).toMatchObject({ apiKey: '', apiKeyConfigured: true, apiKeyHint: 'masked' });
       expect(response.headers['cache-control']).toBe('no-store');
     });
     it(kind + ' tests its saved key when the submitted field is blank', async () => {
@@ -485,7 +572,8 @@ describe('language channel key metadata', () => {
     const route = '/admin/custom/' + created.body.provider;
     expect((await dispatch(configRouter, 'PUT', route, { ...body, apiKey: '' })).status).toBe(200);
     const before = await dispatch(configRouter, 'GET', '/admin/language-providers');
-    expect(before.body.providers[0]).toMatchObject({ apiKey: 'fixture-key', apiKeyConfigured: true, apiKeyHint: 'masked' });
+    expect(before.body.providers[0]).toMatchObject({ apiKey: '', apiKeyConfigured: true, apiKeyHint: 'masked' });
+    expect(JSON.stringify(before.body)).not.toContain('fixture-key');
     expect(before.headers['cache-control']).toBe('no-store');
     expect((await dispatch(configRouter, 'PUT', route, { ...body, apiKey: '', clearApiKey: true, isActive: false })).status).toBe(200);
     const after = await dispatch(configRouter, 'GET', '/admin/language-providers');

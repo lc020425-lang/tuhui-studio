@@ -2,6 +2,8 @@ import { AlertCircle, Bookmark, BookmarkCheck, CheckCircle2, Columns2, Download,
 import type { GenerateResult } from '../../store';
 import { formatGenerationTimings, GenerationFlow, generationPhaseLabel } from '../common/GenerationFlow';
 import { ProgressiveImage } from '../common/ProgressiveImage';
+import { AssetActions } from './AssetActions';
+import { useGenerateStore } from '../../store';
 
 function ResultStatus({ result }: { result: GenerateResult }) {
   if (result.status === 'pending') return <span className="badge badge-on-media"><LoaderCircle size={11} className="animate-spin" />{generationPhaseLabel(result.phase)}</span>;
@@ -36,6 +38,7 @@ export function ResultCard({
   placeholderRatio?: string;
   fallbackPrompt?: string;
 }) {
+  const params = useGenerateStore(state => state.params);
   const completed = result.status === 'completed' && Boolean(result.imageUrl);
   const prompt = result.scenePrompt || fallbackPrompt;
   // Results of one task share its prompt; repeating it on every card is noise. Scene results carry their own.
@@ -44,7 +47,7 @@ export function ResultCard({
   const label = result.scene || `#${index + 1}`;
 
   return (
-    <article className={'result-card is-' + result.status + (selected ? ' is-selected' : '')} aria-label={`第 ${index + 1} 张结果`}>
+    <article id={'generation-result-' + result.id} className={'result-card is-' + result.status + (selected ? ' is-selected' : '')} aria-label={`第 ${index + 1} 张结果`}>
       <div className="result-media" style={completed && !comparing ? undefined : { aspectRatio: aspectRatioStyle(placeholderRatio) || '4 / 3' }}>
         {result.status === 'pending' && (
           <div className="result-placeholder">
@@ -109,6 +112,7 @@ export function ResultCard({
         </div>
         {result.sceneGoal && <p className="result-goal">{result.sceneGoal}</p>}
         {showPrompt && <p className="result-prompt">{prompt}</p>}
+        {completed && <AssetActions imageUrl={result.imageUrl} prompt={prompt || params.prompt} model={params.model} sourceRef={{ page: '/workspace', messageId: result.id }} />}
       </div>
     </article>
   );

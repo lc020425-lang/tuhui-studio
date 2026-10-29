@@ -2,12 +2,13 @@ import type * as ActualApi from '../src/api';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGenerateStore, useUserStore } from '../src/store';
-const api = vi.hoisted(() => ({ providers: vi.fn(), config: vi.fn(), generate: vi.fn(), status: vi.fn(), scenes: vi.fn(), skills: vi.fn(), profile: vi.fn(), lookup: vi.fn() }));
-vi.mock('../src/api', async original => ({ ...await original<typeof ActualApi>(), getImageModelProviders: api.providers, getPublicSiteConfig: api.config, generate: api.generate, getGenerateStatus: api.status, getAgentSkills: api.skills, getCurrentUser: api.profile, getGenerationByIdempotencyKey: api.lookup }));
+const api = vi.hoisted(() => ({ providers: vi.fn(), config: vi.fn(), generate: vi.fn(), status: vi.fn(), scenes: vi.fn(), skills: vi.fn(), profile: vi.fn(), lookup: vi.fn(), promptOptions: vi.fn() }));
+vi.mock('../src/api', async original => ({ ...await original<typeof ActualApi>(), getImageModelProviders: api.providers, getPublicSiteConfig: api.config, generate: api.generate, getGenerateStatus: api.status, getAgentSkills: api.skills, getCurrentUser: api.profile, getGenerationByIdempotencyKey: api.lookup, getPromptOptions: api.promptOptions }));
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }));
 import { WorkspacePage } from '../src/pages/WorkspacePage';
 const permissions = { canUseWorkspace: true, canUseProductTools: true, canUseProductSuite: true, canUseGallery: true, canUseSharedPresets: true };
 beforeEach(() => {
+  localStorage.clear();
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   useUserStore.getState().setAuth('conversation-token', 'conversation-user');
   useUserStore.getState().applyProfile('conversation-token', { id: 'conversation-owner', username: 'conversation-user', permissions });
@@ -18,10 +19,27 @@ beforeEach(() => {
   api.config.mockResolvedValue({}); api.skills.mockResolvedValue([]); api.generate.mockResolvedValue({ id: 'conversation-image', pending: true });
   api.status.mockResolvedValue({ id: 'conversation-image', status: 'running', phase: 'generate', imageUrl: '' });
   api.profile.mockResolvedValue({ id: 'conversation-owner', username: 'conversation-user', permissions });
+  api.promptOptions.mockResolvedValue({ scenes: {}, categories: {}, styles: {}, productUnderstanding: { enabled: false, available: false } });
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); useUserStore.getState().logout(); });
 async function ready() { render(<WorkspacePage />); await waitFor(() => expect(screen.getByRole('button', { name: '生成图片' })).toBeEnabled()); }
 describe('conversation image generation inside 商品出图', () => {
+  it('直接显示输出格式且不提交历史背景和固定种子', async () => {
+    useGenerateStore.getState().setParams({ outputFormat: 'webp', outputCompression: 64 });
+    await ready();
+    expect(screen.getByRole('combobox', { name: '输出格式' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: '高级参数' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: '背景' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('种子')).not.toBeInTheDocument();
+    const saved = { ...useGenerateStore.getState().params, outputBackground: 'transparent', outputSeedRandom: false, outputSeed: 123 };
+    act(() => { useGenerateStore.setState({ params: saved }); });
+    fireEvent.click(screen.getByRole('button', { name: '生成图片' }));
+    await waitFor(() => expect(api.generate).toHaveBeenCalledOnce());
+    expect(api.generate.mock.calls[0][0]).toMatchObject({ outputFormat: 'webp', outputCompression: 64 });
+    expect(api.generate.mock.calls[0][0]).not.toHaveProperty('background');
+    expect(api.generate.mock.calls[0][0]).not.toHaveProperty('seed');
+  });
+
   it('replaces a retired logical selection with a real supplier while keeping the prompt', async () => {
     useGenerateStore.getState().setParams({ provider: 'logical', model: 'old-model-alias' });
     await ready();

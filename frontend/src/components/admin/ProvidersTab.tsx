@@ -41,17 +41,14 @@ function buildEntries(providers: ProviderRow[], languageProviders: ProviderRow[]
     groups.forEach(group => existing.groups.add(group));
     const capabilities = { ...existing.row.capabilities };
     for (const [model, caps] of Object.entries(incoming.capabilities || {})) {
-      const next = { ...(capabilities[model] || {}) };
-      for (const [key, value] of Object.entries(caps)) {
-        const field = key as keyof typeof next;
-        if (value === true || next[field] === undefined) next[field] = value;
-      }
-      capabilities[model] = next;
+      const previous = capabilities[model];
+      capabilities[model] = { ...previous, ...caps, ...Object.fromEntries(['textToImage', 'imageToImage', 'strength', 'maskEditing', 'mask', 'textToVideo', 'imageToVideo', 'keyframes'].map(key => [key, previous?.[key as keyof typeof previous] === true || caps[key as keyof typeof caps] === true])) };
     }
     existing.row = {
       ...existing.row,
       models: uniqueModels([...existing.row.models, ...incoming.models]),
       capabilities,
+      capabilityVerification: { ...existing.row.capabilityVerification, ...incoming.capabilityVerification },
       displayName: existing.row.displayName || incoming.displayName,
       baseUrl: existing.row.baseUrl || incoming.baseUrl,
       apiKeyConfigured: existing.row.apiKeyConfigured ?? incoming.apiKeyConfigured,
@@ -114,7 +111,7 @@ export function ProvidersTab() {
       const payload = {
         displayName: provider.displayName || '', apiKey: provider.apiKey, isActive: provider.isActive,
         ...(provider.clearApiKey === undefined ? {} : { clearApiKey: provider.clearApiKey }),
-        models: provider.models, capabilities: provider.capabilities || {}, baseUrl: provider.baseUrl || '',
+        models: provider.models, capabilities: provider.capabilities || {}, capabilityVerification: provider.capabilityVerification || {}, baseUrl: provider.baseUrl || '',
         apiProtocol: provider.apiProtocol || 'openai-images', proxyUrl: provider.proxyUrl, clearProxyUrl: provider.clearProxyUrl,
         ...(provider.imagePresets === undefined ? {} : { imagePresets: provider.imagePresets }),
       };
@@ -123,6 +120,7 @@ export function ProvidersTab() {
     } else {
       await upsertProvider(provider.provider, {
         apiKey: provider.apiKey, isActive: provider.isActive, models: provider.models, baseUrl: provider.baseUrl,
+        capabilities: provider.capabilities, capabilityVerification: provider.capabilityVerification,
         ...(provider.clearApiKey === undefined ? {} : { clearApiKey: provider.clearApiKey }),
         ...(provider.imagePresets === undefined ? {} : { imagePresets: provider.imagePresets }),
         ...(provider.provider === 'gemini' ? { proxyUrl: provider.proxyUrl, clearProxyUrl: provider.clearProxyUrl } : {}),
@@ -227,6 +225,7 @@ export function ProvidersTab() {
               <h3 className="admin-provider-name"><button type="button" onClick={() => openEntry(entry)}>{name}</button></h3>
               <span className="admin-provider-id">{entry.row.provider || '待创建'}</span>
               {entry.groups.map(group => <span key={group} className={'admin-capability-chip is-' + group}>{PROVIDER_GROUP_LABELS[group]}</span>)}
+              {entry.groups.includes('language') && <span className="admin-issue-chip">{entry.row.models.filter(model => entry.row.capabilityVerification?.[model]?.status === 'verified').length}/{entry.row.models.length} 个模型有验证记录</span>}
               {issues.map(issue => <span key={issue.code} className="admin-issue-chip">{issue.label}</span>)}
             </div>
             <p className="admin-provider-row-meta">

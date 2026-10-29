@@ -26,7 +26,7 @@ vi.mock('../src/services/imageStorage', async original => ({
 vi.mock('../src/services/usageStats', () => ({ recordGenerationSuccess: vi.fn() }));
 vi.mock('../src/utils/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
-import { resolveImageProvider, resolveLogicalImageRoute, runGenerationAttempt } from '../src/services/generationRunner';
+import { resolveGenerationSeed, resolveImageProvider, resolveLogicalImageRoute, runGenerationAttempt, taskRequestFromRecord } from '../src/services/generationRunner';
 import { getProvider } from '../src/services/aiProviders';
 import { ProviderGenerationError } from '../src/services/aiProviders/types';
 
@@ -144,6 +144,63 @@ describe('服务器使用平台密钥执行任务', () => {
     expect(persisted).toMatchObject({ study: { prompt: 'A cup', model: 'gpt-image-2', mode: 'txt2img', referenceRetained: false } });
     expect(persisted).not.toHaveProperty('sourceImage');
     expect(persisted).not.toHaveProperty('width');
+  });
+
+  it.each([false, true])('旧任务重放丢弃 background，重试沿用首次受理的 seed（改图：%s）', async editing => {
+    const seed = resolveGenerationSeed();
+    const payload = {
+      ...JSON.parse(task.jobPayload),
+      background: 'transparent',
+      seed,
+      outputFormat: 'jpeg',
+      outputCompression: 0,
+      responseFormat: 'b64_json',
+      ...(editing ? { sourceImage: 'data:image/png;base64,c291cmNl' } : {}),
+    };
+    const jobPayload = JSON.stringify(payload);
+    const storedTask = { ...task, jobPayload };
+    const replayed = taskRequestFromRecord(storedTask);
+    expect(replayed).not.toHaveProperty('background');
+    expect(replayed).toMatchObject({ seed, outputFormat: 'jpeg', outputCompression: 0, responseFormat: 'b64_json' });
+    expect(storedTask.jobPayload).toBe(jobPayload);
+    expect(JSON.parse(storedTask.jobPayload).background).toBe('transparent');
+
+    let attempts = 0;
+    mocks.imageFind.mockImplementation(async ({ select }) => select.provider
+      ? { ...storedTask, attempts: attempts++ }
+      : { status: 'running' });
+    let requests = 0;
+    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => {
+      requests += 1;
+      return requests === 1
+        ? new Response(JSON.stringify({ error: 'retryable connection rejection' }), { status: 429, headers: { 'content-type': 'application/json' } })
+        : new Response(JSON.stringify({ data: [{ b64_json: 'aW1n' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }));
+
+    vi.useFakeTimers();
+    try {
+      const firstAttempt = runGenerationAttempt({ generationId: task.id, schemaVersion: 1 });
+      await vi.runAllTimersAsync();
+      await firstAttempt;
+      // 再次从同一持久负载重放，模拟 worker 重试或重启，不再次生成 seed。
+      await runGenerationAttempt({ generationId: task.id, schemaVersion: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(3);
+    for (const [url, init] of vi.mocked(fetch).mock.calls) {
+      expect(String(url)).toContain(editing ? '/images/edits' : '/images/generations');
+      const body = editing ? Object.fromEntries((init?.body as FormData).entries()) : JSON.parse(String(init?.body));
+      expect(body.seed).toBe(editing ? String(seed) : seed);
+      expect(body).not.toHaveProperty('background');
+      expect(body).toMatchObject(editing
+        ? { output_format: 'jpeg', output_compression: '0', response_format: 'b64_json' }
+        : { output_format: 'jpeg', output_compression: 0, response_format: 'b64_json' });
+      expect((init?.headers as Record<string, string>)['Idempotency-Key']).toBe(task.id);
+    }
+    expect(storedTask.jobPayload).toBe(jobPayload);
+    expect(JSON.parse(storedTask.jobPayload).background).toBe('transparent');
   });
 
   it('never lets the queue resend a request that reached the upstream unless the provider says so', async () => {

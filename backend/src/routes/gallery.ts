@@ -12,6 +12,7 @@ import { HttpError } from '../utils/httpError';
 import { imageUrlForAccess, thumbnailUrlForAccess } from '../services/imageAccess';
 import { videoUrlForAccess } from '../services/videoAccess';
 import { IMAGE_LIFECYCLE } from '../services/imageLifecycle';
+import { encodeGalleryCursor, galleryCursorWhere, galleryFilters, galleryFilterValidation, validGalleryCursor, type GalleryFilters } from '../services/galleryQuery';
 
 export const galleryRouter = Router();
 galleryRouter.use(userAuthMiddleware);
@@ -30,14 +31,15 @@ export function galleryWindowStart(now = new Date()): Date {
 const assetsQueryValidation = [
   query('limit').optional().isInt({ min: 1, max: 100 }).withMessage('limit must be between 1 and 100').toInt(),
   query('search').optional().isString().trim().isLength({ max: 200 }).withMessage('search is too long'),
-  query('cursor').optional().isUUID().withMessage('cursor must be a UUID'),
+  query('cursor').optional().custom(validGalleryCursor).withMessage('游标格式无效'),
+  query('favorite').optional().isBoolean().withMessage('favorite must be a boolean').toBoolean(),
+  ...galleryFilterValidation,
 ];
 
 const galleryQueryValidation = [
   ...assetsQueryValidation,
   query('mediaType').optional().isIn(['image', 'video']).withMessage('mediaType must be image or video'),
   query('page').optional().isInt({ min: 1, max: 100_000 }).withMessage('page must be a positive integer').toInt(),
-  query('favorite').optional().isBoolean().withMessage('favorite must be a boolean').toBoolean(),
   query('mine').optional().isBoolean().withMessage('mine must be a boolean').toBoolean(),
   query('ownerId').optional().isString().bail().matches(/^(?:unassigned|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i).withMessage('ownerId must be a UUID or unassigned'),
 ];
@@ -51,6 +53,7 @@ const GALLERY_SELECT = {
   imageUrl: true,
   thumbnailUrl: true,
   provider: true,
+  model: true,
   createdAt: true,
   lifecycle: true,
   keptAt: true,
@@ -103,12 +106,14 @@ function withFavoriteState<T extends {
   };
 }
 
+function favoriteWhere(userId: string, value: unknown): Prisma.GeneratedImageWhereInput {
+  return value === true || value === 'true' ? { favorites: { some: { visitorId: userId } } } : {};
+}
+
 function imageWhereFor(
   userId: string,
-  queryValue: { search?: unknown; favorite?: unknown; mine?: unknown; ownerId?: unknown },
+  queryValue: GalleryFilters & { favorite?: unknown; mine?: unknown; ownerId?: unknown },
 ): Prisma.GeneratedImageWhereInput {
-  const search = typeof queryValue.search === 'string' && queryValue.search ? queryValue.search : undefined;
-  const favorite = queryValue.favorite === true || queryValue.favorite === 'true';
   const mine = queryValue.mine === true || queryValue.mine === 'true';
   const ownerId = typeof queryValue.ownerId === 'string' ? queryValue.ownerId : undefined;
   return {
@@ -117,21 +122,24 @@ function imageWhereFor(
     lifecycle: { not: IMAGE_LIFECYCLE.discarded },
     createdAt: { gte: galleryWindowStart() },
     ...(mine ? { userId } : {}),
-    // Conjoin owner filtering so it cannot override the authenticated mine-only scope.
-    ...(ownerId ? { AND: [{ userId: ownerId === 'unassigned' ? null : ownerId }] } : {}),
-    ...(search ? { prompt: { contains: search } } : {}),
-    ...(favorite ? { favorites: { some: { visitorId: userId } } } : {}),
+    // 与归属、公开窗口共同取交集，不能被日期或owner筛选覆盖。
+    AND: [galleryFilters(queryValue),
+      ...(ownerId ? [{ userId: ownerId === 'unassigned' ? null : ownerId }] : []),
+      ...(typeof queryValue.tag === 'string' && queryValue.tag ? [{ tags: { contains: queryValue.tag } }] : [])],
+    ...favoriteWhere(userId, queryValue.favorite),
   };
 }
 
 function videoWhereFor(
   userId: string,
-  queryValue: { search?: unknown; favorite?: unknown; ownerId?: unknown },
+  queryValue: GalleryFilters & { favorite?: unknown; ownerId?: unknown },
 ): Prisma.GeneratedVideoWhereInput {
-  const search = typeof queryValue.search === 'string' && queryValue.search ? queryValue.search : undefined;
   const favorite = queryValue.favorite === true || queryValue.favorite === 'true';
   const ownerId = typeof queryValue.ownerId === 'string' ? queryValue.ownerId : undefined;
-  const filters: Prisma.GeneratedVideoWhereInput[] = [];
+  const { lifecycle, ...commonFilters } = galleryFilters(queryValue);
+  const filters: Prisma.GeneratedVideoWhereInput[] = [commonFilters];
+  if (lifecycle) filters.push({ id: { in: [] } });
+  if (typeof queryValue.tag === 'string' && queryValue.tag) filters.push({ id: { in: [] } });
   if (ownerId) filters.push(ownerId === 'unassigned' ? { id: { in: [] } } : { userId: ownerId });
   if (favorite) filters.push({ id: { in: [] } });
   return {
@@ -139,7 +147,6 @@ function videoWhereFor(
     status: 'completed',
     videoUrl: { not: '' },
     createdAt: { gte: galleryWindowStart() },
-    ...(search ? { prompt: { contains: search } } : {}),
     ...(filters.length ? { AND: filters } : {}),
   };
 }
@@ -188,38 +195,31 @@ galleryRouter.get(
   asyncHandler<UserAuthRequest>(async (req, res: Response) => {
     const userId = req.userId!;
     const limit = typeof req.query.limit === 'number' ? req.query.limit : 20;
-    const search = typeof req.query.search === 'string' && req.query.search ? req.query.search : undefined;
     const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
     const where: Prisma.GeneratedImageWhereInput = {
       userId,
       status: 'completed',
       lifecycle: IMAGE_LIFECYCLE.kept,
-      ...(search ? { prompt: { contains: search } } : {}),
+      AND: [galleryFilters(req.query)],
+      ...favoriteWhere(userId, req.query.favorite),
+      ...(typeof req.query.tag === 'string' && req.query.tag ? { tags: { contains: req.query.tag } } : {}),
     };
-
-    if (cursor) {
-      const anchor = await prisma.generatedImage.findFirst({
-        where: { ...where, id: cursor },
-        select: { id: true },
-      });
-      if (!anchor) throw new HttpError(400, 'Invalid assets cursor');
-    }
+    const cursorWhere = await galleryCursorWhere(cursor, id => prisma.generatedImage.findFirst({ where: { AND: [where, { id }] }, select: { id: true, createdAt: true } }));
 
     const [items, total] = await Promise.all([
       prisma.generatedImage.findMany({
-        where,
-        take: limit,
-        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-        orderBy: [{ keptAt: 'desc' }, { id: 'desc' }],
+        where: { AND: [where, cursorWhere] },
+        take: limit + 1,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         select: selectForOwner(userId),
       }),
       prisma.generatedImage.count({ where }),
     ]);
 
     res.json({
-      items: items.map(item => withFavoriteState(item, userId)),
+      items: items.slice(0, limit).map(item => withFavoriteState(item, userId)),
       total,
-      nextCursor: items.length === limit ? items[items.length - 1].id : null,
+      nextCursor: items.length > limit ? encodeGalleryCursor(items[limit - 1]) : null,
     });
   }),
 );
@@ -292,19 +292,12 @@ galleryRouter.get(
     const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
     const where = videoWhereFor(userId, req.query);
 
-    if (cursor) {
-      const anchor = await prisma.generatedVideo.findFirst({
-        where: { ...where, id: cursor },
-        select: { id: true },
-      });
-      if (!anchor) throw new HttpError(400, 'Invalid gallery videos cursor');
-    }
+    const cursorWhere = await galleryCursorWhere(cursor, id => prisma.generatedVideo.findFirst({ where: { AND: [where, { id }] }, select: { id: true, createdAt: true } }));
 
     const [videos, total] = await Promise.all([
       prisma.generatedVideo.findMany({
-        where,
+        where: { AND: [where, cursorWhere] },
         take: limit + 1,
-        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         select: {
           id: true,
@@ -336,7 +329,7 @@ galleryRouter.get(
     res.json({
       items,
       total,
-      nextCursor: hasMore ? items[items.length - 1].id : null,
+      nextCursor: hasMore ? encodeGalleryCursor(videos[limit - 1]) : null,
     });
   }),
 );
@@ -352,21 +345,22 @@ galleryRouter.get(
     const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
     const baseWhere = imageWhereFor(userId, req.query);
     const where: Prisma.GeneratedImageWhereInput = { ...baseWhere, galleryGroupId: null };
+    const cursorWhere = await galleryCursorWhere(cursor, id => prisma.generatedImage.findFirst({ where: { AND: [where, { id }] }, select: { id: true, createdAt: true } }));
 
     const [items, total] = await Promise.all([
       prisma.generatedImage.findMany({
-        where,
-        take: limit,
-        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : { skip: (page - 1) * limit }),
+        where: { AND: [where, cursorWhere] },
+        take: limit + 1,
+        ...(!cursor ? { skip: (page - 1) * limit } : {}),
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         select: selectForOwner(userId),
       }),
       prisma.generatedImage.count({ where }),
     ]);
 
-    const nextCursor = items.length === limit ? items[items.length - 1].id : null;
+    const nextCursor = items.length > limit ? encodeGalleryCursor(items[limit - 1]) : null;
     res.json({
-      items: items.map(item => withFavoriteState(item, userId)),
+      items: items.slice(0, limit).map(item => withFavoriteState(item, userId)),
       total,
       page,
       totalPages: Math.ceil(total / limit),

@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import type { Response } from 'express';
 /** SSE 事件名（前端唯一契约）。 */
-export type AgentSseEvent = 'ready' | 'update' | 'start' | 'delta' | 'image' | 'image-update' | 'done' | 'error';
+export type AgentSseEvent = 'ready' | 'update' | 'start' | 'status' | 'delta' | 'image' | 'image-update' | 'done' | 'error';
 export type AgentSseEmitter = (event: AgentSseEvent, data: unknown) => void;
 
 export interface AgentSse {
@@ -58,7 +58,7 @@ export function createAgentSse(res: Response, sessionId?: string): AgentSse {
       if (closed) return;
       try {
         const value = data && typeof data === 'object' ? data as Record<string, unknown> : {};
-        const envelope = {eventId: randomUUID(),sessionId,type:event,occurredAt:new Date().toISOString(),payload:data,...value};
+        const envelope = {version: 1, eventId: randomUUID(),sessionId,type:event,occurredAt:new Date().toISOString(),offsetUnit:'utf16',payload:data,...value};
         res.write(`id: ${envelope.eventId}\nevent: ${event}\ndata: ${JSON.stringify(envelope)}\n\n`);
       } catch {
         close();

@@ -14,6 +14,7 @@ import { promptLibraryRouter } from './routes/promptLibrary';
 import { networkRouter } from './routes/network';
 import { userAuthRouter } from './routes/userAuth';
 import { videoRouter } from './routes/video';
+import { taskRouter } from './modules/tasks/task.controller';
 import { createCommercePlatformsRouter } from './routes/commercePlatforms';
 import { createPlatformRepository } from './services/platformRepository';
 import { suitePackRouter } from './routes/suitePacks';
@@ -27,6 +28,7 @@ import { requestLogger } from './middleware/requestLogger';
 import { environment, getTrustProxySetting } from './config/environment';
 import { resolveImageStorageDirectory } from './services/imageStorage';
 import { resolveVideoStorageDirectory } from './services/videoStorage';
+import { frontendStaticOptions } from './services/frontendStatic';
 import { prisma } from './utils/prisma';
 import { parseStoredReferences } from './services/imageChatHistory';
 import { logger } from './utils/logger';
@@ -39,6 +41,7 @@ import { getBuildInfo } from './services/buildInfo';
 import { validUpdaterAuthorization } from './services/updateCredentials';
 import { getUpdateReadiness } from './services/updateReadiness';
 import { canReadGeneratedImage } from './services/imageAccess';
+import { findStudyReferenceImage } from './services/studyReferenceAccess';
 import { isPersonalEdition } from './config/applicationEdition';
 
 function corsOptions(): CorsOptions {
@@ -72,18 +75,18 @@ function createUploadStaticMiddleware(): express.RequestHandler {
     const publicUrl = `/uploads/${relativePath}`;
     try {
       const studyReference = publicUrl.startsWith('/uploads/study-references/');
-      const image = await prisma.generatedImage.findFirst({
-        where: studyReference
-          ? { lifecycle: { not: 'discarded' }, jobPayload: { contains: publicUrl } }
-          : {
+      const image = studyReference
+        ? await findStudyReferenceImage(`/uploads${req.path}`, prisma.generatedImage)
+        : await prisma.generatedImage.findFirst({
+          where: {
             lifecycle: { not: 'discarded' },
             OR: [
               { imageUrl: publicUrl },
               { thumbnailUrl: publicUrl },
             ],
           },
-        select: { storageDir: true, isPublic: true, accessToken: true },
-      });
+          select: { storageDir: true, isPublic: true, accessToken: true },
+        });
       if (image) {
         const accessToken = typeof req.query.access_token === 'string' ? req.query.access_token : '';
         if (!canReadGeneratedImage(image, accessToken)) {
@@ -251,6 +254,7 @@ export function createApp(): express.Express {
   app.use('/api/user-auth', userAuthRouter);
   app.use('/api/generate', generateRouter);
   app.use('/api/videos', videoRouter);
+  app.use('/api/tasks', taskRouter);
   app.use('/api/gallery', galleryRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api/config', configRouter);
@@ -276,13 +280,7 @@ export function createApp(): express.Express {
     const resolvedFrontendDirectory = path.resolve(frontendDirectory);
     const indexFile = path.join(resolvedFrontendDirectory, 'index.html');
     if (existsSync(indexFile)) {
-      app.use(express.static(resolvedFrontendDirectory, {
-        index: 'index.html',
-        maxAge: environment.isProduction ? '1d' : 0,
-        setHeaders: (res, filePath) => {
-          if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-        },
-      }));
+      app.use(express.static(resolvedFrontendDirectory, frontendStaticOptions(resolvedFrontendDirectory, environment.isProduction)));
       app.get('*', (_req, res) => {
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
         res.sendFile(indexFile);

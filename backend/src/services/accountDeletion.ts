@@ -1,3 +1,4 @@
+import { pinAttachmentCleanup, removeAttachmentCleanup, type AttachmentCleanupEntry } from './chatAttachments';
 import { prisma } from '../utils/prisma';
 import { HttpError } from '../utils/httpError';
 import { logger } from '../utils/logger';
@@ -45,6 +46,7 @@ type CleanupManifest = {
   username: string;
   retainedImages: number;
   localVideos: Array<{ videoUrl: string; storageDir: string }>;
+  attachments?: AttachmentCleanupEntry[];
 };
 
 function readManifest(value: string, userId: string): CleanupManifest {
@@ -55,6 +57,7 @@ function readManifest(value: string, userId: string): CleanupManifest {
       && video.videoUrl.startsWith('/videos/') && typeof video.storageDir === 'string')) {
     throw new HttpError(503, 'User video cleanup record is invalid; administrator repair is required');
   }
+  if (data.attachments !== undefined && (!Array.isArray(data.attachments) || !data.attachments.every(attachment => attachment && /^[a-f0-9-]{36}$/i.test(attachment.id) && typeof attachment.storageDir === 'string'))) throw new HttpError(503, '附件清理清单无效，请管理员核验');
   return data;
 }
 
@@ -111,12 +114,13 @@ export async function deleteAccount(userId: string, transferToUserId?: string) {
       }
     }
 
-    const [retainedImages, localVideos] = await Promise.all([
+    const [retainedImages, localVideos, attachments] = await Promise.all([
       tx.generatedImage.count({ where: { userId } }),
       tx.generatedVideo.findMany({
         where: { userId, videoUrl: { startsWith: '/videos/' } },
         select: { videoUrl: true, storageDir: true },
       }),
+      tx.chatAttachment.findMany({ where: { userId }, select: { id: true, storageDir: true } }),
     ]);
     // Pin each actual directory before committing: a later storage-setting change
     // must not turn a cleanup retry into a successful deletion of the wrong path.
@@ -124,7 +128,8 @@ export async function deleteAccount(userId: string, transferToUserId?: string) {
       videoUrl: video.videoUrl,
       storageDir: await resolveVideoStorageDirectory(video.storageDir, video.videoUrl),
     })));
-    const pending: CleanupManifest = { userId, username: user.username, retainedImages, localVideos: pinnedVideos };
+    const pinnedAttachments = await Promise.all(attachments.filter((entry, index, list) => list.findIndex(other => other.id === entry.id) === index).map(pinAttachmentCleanup));
+    const pending: CleanupManifest = { userId, username: user.username, retainedImages, localVideos: pinnedVideos, attachments: pinnedAttachments };
     // The manifest and cascading database delete either both commit or neither does.
     await tx.siteConfig.upsert({ where: { key }, create: { key, value: JSON.stringify(pending) }, update: { value: JSON.stringify(pending) } });
     await tx.user.delete({ where: { id: userId } });
@@ -142,6 +147,7 @@ export async function deleteAccount(userId: string, transferToUserId?: string) {
     for (const video of manifest.localVideos) {
       if (!await getVideoStorage(video.storageDir).remove(video.videoUrl)) throw new Error('Video cleanup failed');
     }
+    for (const attachment of manifest.attachments || []) await removeAttachmentCleanup(attachment);
     await prisma.siteConfig.deleteMany({ where: { key } });
   } catch {
     logger.warn(`User ${userId} deleted; local video cleanup remains pending`);

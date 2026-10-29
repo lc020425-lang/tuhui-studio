@@ -14,9 +14,16 @@ export type AssistantOptions = {
   configEndpoint?: string;
   lockedEndpoint?: boolean;
   bottomInset?: number;
+  displayName?: string;
 };
 const sizes = { small: 112, normal: 152, large: 192 };
-const greeting = '你好呀，我是大肥鱼。\n等图片生成时，可以问我出图思路、润色提示词，或者陪你歇一会儿。';
+const DEFAULT_NAME = '大肥鱼';
+const MAX_NAME_LENGTH = 20;
+const cleanName = (value: unknown) => typeof value === 'string'
+  ? value.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\s+/g, ' ').trim()
+  : '';
+const normalizeName = (value: unknown) => Array.from(cleanName(value)).slice(0, MAX_NAME_LENGTH).join('') || DEFAULT_NAME;
+const greeting = (name: string) => '你好呀，我是' + name + '。\n等图片生成时，可以问我出图思路、润色提示词，或者陪你歇一会儿。';
 const clamp = (value: number, min: number, max: number) =>
   Math.min(Math.max(value, min), Math.max(min, max));
 export class DafeiyuAssistant extends HTMLElement {
@@ -25,6 +32,7 @@ export class DafeiyuAssistant extends HTMLElement {
     assetsBase: '/pet/',
     storageKey: 'dafeiyu:v1',
     size: 'normal',
+    displayName: DEFAULT_NAME,
     motion: !matchMedia('(prefers-reduced-motion: reduce)').matches,
   };
   private messages: ChatMessage[] = [];
@@ -51,6 +59,7 @@ export class DafeiyuAssistant extends HTMLElement {
     const previousAssets = this.options.assetsBase;
     const previousMotion = this.options.motion;
     this.options = { ...this.options, ...options };
+    this.options.displayName = normalizeName(this.options.displayName);
     this.options.assetsBase = new URL(this.options.assetsBase, document.baseURI).href.replace(
       /\/?$/,
       '/',
@@ -58,6 +67,7 @@ export class DafeiyuAssistant extends HTMLElement {
     if (this.built) {
       if (previousAssets !== this.options.assetsBase) this.player?.setBase(this.options.assetsBase);
       if (previousMotion !== this.options.motion) this.player?.setMotion(this.options.motion);
+      this.updateIdentity();
       this.place();
     }
     return this;
@@ -77,7 +87,7 @@ export class DafeiyuAssistant extends HTMLElement {
     this.player.play('idle');
     this.player.setMotion(this.options.motion);
     this.$<HTMLImageElement>('.pet-poster').src = new URL(
-      'poster.png',
+      'poster.webp',
       this.options.assetsBase,
     ).href;
     this.bind();
@@ -103,6 +113,7 @@ export class DafeiyuAssistant extends HTMLElement {
     try {
       const data = JSON.parse(localStorage.getItem(this.options.storageKey) || 'null');
       if (!data || typeof data !== 'object') return;
+      this.options.displayName = normalizeName(data.displayName);
       if (Array.isArray(data.messages))
         this.messages = data.messages
           .filter(
@@ -136,6 +147,7 @@ export class DafeiyuAssistant extends HTMLElement {
           messages: this.messages.filter((m) => m.content).slice(-30),
           position: this.position,
           size: this.options.size,
+          displayName: this.options.displayName,
           motion: this.options.motion,
           endpoint: this.options.endpoint,
         }),
@@ -154,41 +166,89 @@ export class DafeiyuAssistant extends HTMLElement {
     }
   }
   private render() {
-    this.shadow.innerHTML =
-      '<style>' +
-      styles +
-      '</style>' +
-      '<div class="pet-area"><div class="pet-bubble" role="status"><p class="pet-bubble-text">我在这里，有事叫我呀。</p><div class="pet-bubble-actions" hidden></div></div><button class="pet-button" aria-label="打开大肥鱼聊天，可拖动" title="点击聊天 · 拖动换个位置"><img class="pet-poster" alt=""/><video class="pet-video" muted playsinline preload="metadata" aria-hidden="true"></video></button><button class="pet-label" data-do="open">' +
-      icon('chat', 14) +
-      '<span>找我聊聊</span><i></i></button></div>' +
-      '<section class="panel" role="dialog" aria-label="大肥鱼聊天助手" hidden><header class="panel-header"><span class="avatar">' +
-      icon('fish', 27) +
-      '</span><div class="identity"><strong>大肥鱼</strong><span class="connection">正在连接…</span></div><button class="icon-button" data-do="new" title="新对话" aria-label="新对话">' +
-      icon('refresh', 18) +
-      '</button><button class="icon-button" data-do="settings" title="设置" aria-label="打开助手设置">' +
-      icon('settings', 20) +
-      '</button><button class="icon-button" data-do="close" title="收起聊天" aria-label="收起聊天">' +
-      icon('minus', 20) +
-      '</button></header>' +
-      '<div class="chat-view"><div class="pet-actions" aria-label="桌宠互动"><button type="button" data-pet-action="happy">摸摸</button><button type="button" data-pet-action="eat">投喂</button><button type="button" data-pet-action="sleep">小憩</button><button type="button" data-pet-action="whale">小鲸鱼</button></div><div class="mode-note">正在检查连接状态</div><div class="messages" role="log" aria-label="聊天记录" aria-live="off"></div><div class="completion sr-only" role="status" aria-live="polite"></div><div class="suggestions"><button data-prompt="给我几个优化商品出图提示词的小建议">出图小建议</button><button data-prompt="工作有点累了，陪我休息一下吧">陪我歇一会儿</button></div><div class="error" role="alert" hidden><span></span><button data-do="retry">重试</button></div><div class="context-chip" hidden>' +
-      icon('book', 14) +
-      '<span></span><button data-do="detach" aria-label="移除页面内容">' +
-      icon('close', 14) +
-      '</button></div><form class="composer"><div class="attachment-drafts" aria-label="待发送附件" hidden></div><input class="attachment-input" type="file" multiple hidden accept="' + CHAT_ATTACHMENT_ACCEPT + '"><label class="sr-only" for="message-input">给大肥鱼发消息</label><textarea id="message-input" name="message" rows="2" maxlength="4000" placeholder="有什么想和我说的？"></textarea><div class="composer-bottom"><button class="icon-button" type="button" data-do="attach" aria-label="添加图片或附件" title="' + CHAT_ATTACHMENT_HELP + '">' + icon('paperclip', 18) + '</button><button class="context-button" type="button" data-do="context" title="主动附上当前页面的公开文字">' +
-      icon('book', 15) +
-      '读读这一页</button><span class="typing" hidden>思考中…</span><button class="send-button" type="submit" aria-label="发送消息" title="发送消息">' +
-      icon('send', 18) +
-      '</button></div></form><div class="panel-footnote">支持粘贴图片、拖入文件 · 每个 8 MB</div></div>' +
-      '<form class="settings-view" hidden><div class="settings-heading"><h2>按你的习惯来</h2><p>给大肥鱼安排一个舒服的位置。</p></div><label class="field">角色大小<select name="size"><option value="small">小一点</option><option value="normal">刚刚好</option><option value="large">大一点</option></select></label><label class="switch-row"><span>角色动画<small>关闭后使用静态形象</small></span><input name="motion" type="checkbox" role="switch"/></label><label class="field endpoint-field">聊天代理地址<input name="endpoint" type="text" placeholder="/api/chat" spellcheck="false" required/><small>填写你自己的服务端地址。API 密钥留在服务器。</small></label><p class="settings-error" role="alert" hidden></p><button class="save-settings" type="submit">保存设置</button><button type="button" class="reset-position" data-do="reset">让大肥鱼回到右下角</button><p class="privacy-note">对话保存在当前账号的浏览器里。只有你主动附上的页面文字和附件才会作为上下文发送。</p><button type="button" class="back-chat" data-do="hide">暂时隐藏桌宠</button><button type="button" class="back-chat" data-do="back">返回聊天</button></form></section>';
+    this.shadow.innerHTML = `<style>${styles}</style>
+      <div class="pet-area">
+        <div class="pet-bubble" role="status"><p class="pet-bubble-text">我在这里，有事叫我呀。</p><div class="pet-bubble-actions" hidden></div></div>
+        <button class="pet-button" aria-label="打开大肥鱼聊天，可拖动" title="点击聊天 · 拖动换个位置"><img class="pet-poster" alt=""/><video class="pet-video" muted playsinline preload="metadata" aria-hidden="true"></video></button>
+        <button class="pet-label" data-do="open">${icon('chat', 14)}<span>找我聊聊</span><i></i></button>
+      </div>
+      <section class="panel" role="dialog" aria-label="大肥鱼聊天助手" tabindex="-1" hidden>
+        <header class="panel-header">
+          <span class="avatar">${icon('fish', 21)}</span>
+          <div class="identity"><button class="identity-name" type="button" data-do="rename" title="给我起个名字" aria-label="修改助手名字"><strong class="assistant-name"></strong>${icon('pencil', 12)}</button><span class="connection">正在连接…</span></div>
+          <div class="header-actions">
+            <button class="icon-button" data-do="new" title="新对话" aria-label="新对话">${icon('refresh', 16)}</button>
+            <button class="icon-button" data-do="settings" title="助手设置" aria-label="打开助手设置">${icon('settings', 17)}</button>
+            <button class="icon-button" data-do="close" title="收起聊天 · 点击框外也可收起" aria-label="收起聊天">${icon('minus', 18)}</button>
+          </div>
+        </header>
+        <div class="chat-view">
+          <div class="pet-actions" role="group" aria-label="桌宠互动">
+            <button type="button" data-pet-action="happy">${icon('heart', 13)}<span>摸摸</span></button>
+            <button type="button" data-pet-action="eat">${icon('bowl', 13)}<span>投喂</span></button>
+            <button type="button" data-pet-action="sleep">${icon('moon', 13)}<span>小憩</span></button>
+            <button type="button" data-pet-action="whale">${icon('fish', 14)}<span>小鲸鱼</span></button>
+          </div>
+          <div class="messages" role="log" aria-label="聊天记录" aria-live="off"></div>
+          <div class="completion sr-only" role="status" aria-live="polite"></div>
+          <div class="suggestions"><button data-prompt="给我几个优化商品出图提示词的小建议">出图小建议${icon('arrow', 12)}</button><button data-prompt="工作有点累了，陪我休息一下吧">陪我歇一会儿${icon('arrow', 12)}</button></div>
+          <div class="error" role="alert" hidden><span></span><button data-do="retry">重试</button></div>
+          <div class="context-chip" hidden>${icon('book', 14)}<span></span><button data-do="detach" aria-label="移除页面内容">${icon('close', 14)}</button></div>
+          <form class="composer">
+            <div class="attachment-drafts" aria-label="待发送附件" hidden></div>
+            <input class="attachment-input" type="file" multiple hidden accept="${CHAT_ATTACHMENT_ACCEPT}">
+            <label class="sr-only composer-label" for="message-input">给大肥鱼发消息</label>
+            <textarea id="message-input" name="message" rows="2" maxlength="4000" placeholder="聊聊你的想法…"></textarea>
+            <div class="composer-bottom">
+              <button class="icon-button" type="button" data-do="attach" aria-label="添加图片或附件" title="${CHAT_ATTACHMENT_HELP}">${icon('paperclip', 17)}</button>
+              <button class="context-button" type="button" data-do="context" title="主动附上当前页面的公开文字">${icon('book', 14)}<span>读读这一页</span></button>
+              <span class="typing" hidden>正在回复…</span>
+              <button class="send-button" type="submit" aria-label="发送消息" title="发送消息">${icon('send', 17)}</button>
+            </div>
+          </form>
+          <div class="mode-note" id="companion-mode-note" hidden>正在检查连接状态</div>
+          <div class="panel-footnote"><span>粘贴 / 拖入附件 · 每个 8 MB</span><button type="button" data-do="model-info" aria-controls="companion-mode-note" aria-expanded="false" title="查看模型与连接信息">${icon('info', 12)}<span>模型信息</span></button></div>
+        </div>
+        <form class="settings-view" hidden>
+          <div class="settings-heading"><h2>你的陪伴助手</h2><p>起个名字，调整到你喜欢的样子。</p></div>
+          <label class="field name-field"><span>名字</span><input name="displayName" type="text" maxlength="40" placeholder="大肥鱼" autocomplete="off" aria-describedby="companion-name-help"/><small id="companion-name-help">最多 20 个字，留空恢复“大肥鱼”。称呼仅保存在当前账号的浏览器中。</small></label>
+          <label class="field">角色大小<select name="size"><option value="small">小一点</option><option value="normal">刚刚好</option><option value="large">大一点</option></select></label>
+          <label class="switch-row"><span>角色动画<small>关闭后使用静态形象</small></span><input name="motion" type="checkbox" role="switch"/></label>
+          <label class="field endpoint-field">聊天代理地址<input name="endpoint" type="text" placeholder="/api/chat" spellcheck="false" required/><small>填写你自己的服务端地址。API 密钥留在服务器。</small></label>
+          <p class="settings-error" role="alert" hidden></p>
+          <div class="settings-actions"><button class="save-settings" type="submit">保存设置</button><button type="button" class="back-chat" data-do="back">返回聊天</button></div>
+          <div class="settings-secondary"><button type="button" class="reset-position" data-do="reset">回到右下角</button><button type="button" class="back-chat" data-do="hide">暂时隐藏桌宠</button></div>
+          <p class="privacy-note">对话保存在当前账号的浏览器里。只有你主动附上的页面文字和附件才会作为上下文发送。</p>
+        </form>
+      </section>`;
+    this.updateIdentity();
     if (this.options.lockedEndpoint) {
       this.$('.endpoint-field').hidden = true;
       this.$<HTMLInputElement>('[name="endpoint"]').disabled = true;
       this.$<HTMLInputElement>('[name="endpoint"]').required = false;
     }
   }
+  private updateIdentity() {
+    const name = normalizeName(this.options.displayName);
+    this.$('.assistant-name').textContent = name;
+    this.$('.identity-name').title = '修改' + name + '的名字';
+    this.$('.panel').setAttribute('aria-label', name + '聊天助手');
+    this.$('.pet-button').setAttribute('aria-label', '打开' + name + '聊天，可拖动');
+    this.$('.pet-label span').textContent = name === DEFAULT_NAME ? '找我聊聊' : name;
+    this.$('.pet-label').title = '和' + name + '聊聊';
+    this.$('.composer-label').textContent = '给' + name + '发消息';
+    this.shadow.querySelectorAll('.message.assistant .message-name').forEach(label => { label.textContent = name; });
+    const welcome = this.shadow.querySelector('[data-greeting]');
+    if (welcome) welcome.textContent = greeting(name);
+  }
+
   private bind() {
     const signal = this.events.signal;
     this.bindAttachments(signal);
+    document.addEventListener('pointerdown', event => {
+      // Shadow-root controls are retargeted to the host; composedPath keeps them inside.
+      if (this.opened && event.button === 0 && !event.composedPath().includes(this)) this.close(false);
+    }, { capture: true, signal });
     this.shadow.addEventListener(
       'click',
       (event) => {
@@ -213,10 +273,18 @@ export class DafeiyuAssistant extends HTMLElement {
             this.newConversation();
             break;
           case 'settings':
+          case 'rename':
             this.showSettings();
             break;
+          case 'model-info': {
+            const note = this.$('.mode-note');
+            note.hidden = !note.hidden;
+            target.setAttribute('aria-expanded', String(!note.hidden));
+            break;
+          }
           case 'back':
             this.showChat();
+            this.focusComposer();
             break;
           case 'context':
             this.attachPage();
@@ -271,7 +339,8 @@ export class DafeiyuAssistant extends HTMLElement {
       'keydown',
       (event) => {
         if ((event as KeyboardEvent).key === 'Escape') {
-          if (!this.$('.settings-view').hidden) this.showChat();
+          (event as KeyboardEvent).stopPropagation();
+          if (!this.$('.settings-view').hidden) { this.showChat(); this.focusComposer(); }
           else this.close();
         }
       },
@@ -405,11 +474,12 @@ export class DafeiyuAssistant extends HTMLElement {
     this.hideBubble();
     this.showChat();
     this.place();
-    this.$<HTMLTextAreaElement>('textarea').focus({ preventScroll: true });
+    this.focusComposer();
     this.scrollMessages();
     this.emit('open');
   }
   close(restoreFocus = true) {
+    if (!this.opened) return;
     this.opened = false;
     this.$('.panel').hidden = true;
     this.place();
@@ -635,7 +705,10 @@ export class DafeiyuAssistant extends HTMLElement {
     const list = this.$('.messages');
     this.attachmentViews?.clear();
     list.replaceChildren();
-    if (!this.messages.length) this.appendMessage({ role: 'assistant', content: greeting });
+    if (!this.messages.length) {
+      const welcome = this.appendMessage({ role: 'assistant', content: greeting(normalizeName(this.options.displayName)) });
+      welcome.setAttribute('data-greeting', '');
+    }
     else for (const message of this.messages) this.appendMessage(message);
     this.$('.suggestions').hidden = this.messages.length > 0;
     this.scrollMessages();
@@ -645,7 +718,7 @@ export class DafeiyuAssistant extends HTMLElement {
     wrapper.className = 'message ' + message.role;
     const label = document.createElement('span');
     label.className = 'message-name';
-    label.textContent = message.role === 'user' ? '你' : '大肥鱼';
+    label.textContent = message.role === 'user' ? '你' : normalizeName(this.options.displayName);
     const content = document.createElement('div');
     content.className = 'message-content';
     content.textContent = message.content;
@@ -736,7 +809,7 @@ export class DafeiyuAssistant extends HTMLElement {
         this.updateMode();
       }
       this.detachPage();
-      this.$('.completion').textContent = '大肥鱼回复完毕。' + reply.content;
+      this.$('.completion').textContent = normalizeName(this.options.displayName) + '回复完毕。' + reply.content;
     } catch (error) {
       const aborted = this.request.signal.aborted;
       const timeoutAborted = this.request.signal.reason === 'timeout';
@@ -764,7 +837,7 @@ export class DafeiyuAssistant extends HTMLElement {
       content.classList.remove('pending');
       this.setBusy(false);
       this.save();
-      if (this.opened) this.$<HTMLTextAreaElement>('textarea').focus({ preventScroll: true });
+      if (this.opened && this.$('.settings-view').hidden) this.focusComposer();
     }
   }
   private showError(text: string) {
@@ -833,16 +906,35 @@ export class DafeiyuAssistant extends HTMLElement {
   private showSettings() {
     this.$('.chat-view').hidden = true;
     this.$('.settings-view').hidden = false;
+    this.$<HTMLInputElement>('[name="displayName"]').value = normalizeName(this.options.displayName);
+    this.$<HTMLInputElement>('[name="displayName"]').removeAttribute('aria-invalid');
+    this.$('.settings-error').hidden = true;
     this.$<HTMLInputElement>('[name="endpoint"]').value = this.options.endpoint;
     this.$<HTMLSelectElement>('[name="size"]').value = this.options.size;
     this.$<HTMLInputElement>('[name="motion"]').checked = this.options.motion;
-    this.$('[name="size"]').focus();
+    const nameInput = this.$<HTMLInputElement>('[name="displayName"]');
+    nameInput.focus({ preventScroll: true });
+    nameInput.select();
   }
   private showChat() {
     this.$('.chat-view').hidden = false;
     this.$('.settings-view').hidden = true;
   }
+  private focusComposer() {
+    const input = this.$<HTMLTextAreaElement>('textarea');
+    (input.disabled ? this.$('.panel') : input).focus({ preventScroll: true });
+  }
   private saveSettings() {
+    const nameInput = this.$<HTMLInputElement>('[name="displayName"]');
+    const name = cleanName(nameInput.value);
+    if (Array.from(name).length > MAX_NAME_LENGTH) {
+      this.$('.settings-error').textContent = '名字最多 20 个字，请缩短后保存。';
+      this.$('.settings-error').hidden = false;
+      nameInput.setAttribute('aria-invalid', 'true');
+      nameInput.focus({ preventScroll: true });
+      return;
+    }
+    nameInput.removeAttribute('aria-invalid');
     const endpoint = this.options.lockedEndpoint ? this.options.endpoint : this.$<HTMLInputElement>('[name="endpoint"]').value.trim();
     if (!this.validEndpoint(endpoint)) {
       this.$('.settings-error').textContent = '请填写有效的 http(s) 地址或 /api/chat 路径。';
@@ -850,12 +942,16 @@ export class DafeiyuAssistant extends HTMLElement {
       return;
     }
     this.options.endpoint = endpoint;
+    this.options.displayName = normalizeName(name);
+    this.updateIdentity();
     this.setSize(this.$<HTMLSelectElement>('[name="size"]').value as AssistantOptions['size']);
     this.setMotion(this.$<HTMLInputElement>('[name="motion"]').checked);
     this.$('.settings-error').hidden = true;
     this.save();
     this.detectMode();
     this.showChat();
+    this.focusComposer();
+    this.emit('settings', { displayName: this.options.displayName });
     this.say('设置记住啦。');
   }
 }

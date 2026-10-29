@@ -28,6 +28,8 @@ describe('language model multi-provider selection', () => {
     expect(resolveLanguageModel(config)).toEqual({
       selection: primary, provider: 'custom-primary', model: 'openai/gpt-5', multimodal: true,
       apiKey: 'primary-key', baseUrl: 'https://primary.test/v1', apiProtocol: 'openai-messages',
+      capabilities: undefined,
+      capabilityVerification: { status: 'unverified', verifiedAt: null, checkedActions: [], protocol: 'openai-messages', errorCode: null },
     });
   });
 
@@ -36,6 +38,8 @@ describe('language model multi-provider selection', () => {
     expect(resolveLanguageModel(config, backup)).toEqual({
       selection: backup, provider: 'custom-backup', model: 'anthropic/claude-sonnet', multimodal: false,
       apiKey: 'backup-key', baseUrl: 'https://backup.test/v1', apiProtocol: 'anthropic-messages',
+      capabilities: undefined,
+      capabilityVerification: { status: 'unverified', verifiedAt: null, checkedActions: [], protocol: 'anthropic-messages', errorCode: null },
     });
   });
 

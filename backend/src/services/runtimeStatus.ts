@@ -13,6 +13,8 @@ export interface RuntimeStatus extends AiConcurrencyStatus {
   workers: number;
   failure?: 'redis_unavailable' | 'worker_unavailable';
   limitScope: 'image-queue-global;other-ai-per-api-process';
+  scopes: { image: 'global'; language: 'local-process-only'; video: 'local-process-only'; videoPolling: 'database-shared' };
+  cost: { status: 'unknown'; amount: null; currency: null };
 }
 
 export async function getHealthStatus(): Promise<RuntimeStatus & { database: 'ok' | 'unavailable' }> {
@@ -49,9 +51,12 @@ export async function getRuntimeStatus(): Promise<RuntimeStatus> {
       redis: 'ok', worker: workers > 0 ? 'ok' : 'unavailable', workers,
       ...(workers === 0 ? { failure: 'worker_unavailable' as const } : {}),
       limitScope: 'image-queue-global;other-ai-per-api-process',
+      scopes: { image: 'global', language: 'local-process-only', video: 'local-process-only', videoPolling: 'database-shared' },
+      cost: { status: 'unknown', amount: null, currency: null },
     };
   } catch {
     return { ...local, images: await images, degraded: true, redis: 'unavailable', worker: 'unavailable', workers: 0,
-      failure: 'redis_unavailable', limitScope: 'image-queue-global;other-ai-per-api-process' };
+      failure: 'redis_unavailable', limitScope: 'image-queue-global;other-ai-per-api-process',
+      scopes: { image: 'global', language: 'local-process-only', video: 'local-process-only', videoPolling: 'database-shared' }, cost: { status: 'unknown', amount: null, currency: null } };
   }
 }

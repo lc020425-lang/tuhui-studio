@@ -1,8 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronRight, Eye, EyeOff, Plus, RefreshCw, Save, Trash2, Wifi } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { CustomApiProtocol, IMAGE_ASPECT_RATIOS, ImageAspectRatio, ImageModelPreset, ImageOutputQuality, ImageOutputResolution, testCustomProviderConnection, testNewCustomProviderConnection, testProviderConnection } from '../../api';
+import { CustomApiProtocol, IMAGE_ASPECT_RATIOS, ImageAspectRatio, ImageModelPreset, ImageOutputQuality, ImageOutputResolution, isOpenAIImageModel, testCustomProviderConnection, testNewCustomProviderConnection, testProviderConnection } from '../../api';
 import { RequestFeedback, useAdminRequest } from './adminRequests';
+import type { ModelCapabilities } from '../../api';
+import { ModelCapabilityFields } from './ModelCapabilityFields';
 import { IMAGE_PRESET_QUALITIES, IMAGE_SCALE_OPTIONS, MAX_PROVIDER_MODELS, PROVIDER_GROUP_LABELS, ProviderGroup, ProviderRow, allowedImageAspectRatios, apiProtocolOptions, capabilitiesForProtocol, defaultApiProtocol, defaultImagePreset, imagePresetSummary, imagePresetsForSave, imageScaleFromSizes, imageSizesForScale, inferImageScale, modelNameMatchesGroup, modelSupportsGroup, protocolCapabilityLabels, toggleProviderModel, uniqueModels } from './providerModels';
 
 function ImagePresetFields({ provider, model, onChange }: {
@@ -22,7 +24,7 @@ function ImagePresetFields({ provider, model, onChange }: {
       sizes: selected === previous ? current.sizes : imageSizesForScale(selected, Object.keys(current.sizes) as ImageAspectRatio[]),
     } : {}) };
   });
-  const setQuality = (value: ImageOutputQuality, checked: boolean) => onChange(current => {
+  const setQuality = (value: ImageModelPreset['quality'], checked: boolean) => onChange(current => {
     const enabled = IMAGE_PRESET_QUALITIES.map(option => option.value).filter(item => item === value ? checked : current.qualities?.includes(item));
     return { ...current, qualities: enabled, ...(enabled.length ? { quality: enabled.includes(current.quality) ? current.quality : enabled[0], applyQuality: true } : {}) };
   });
@@ -40,6 +42,9 @@ function ImagePresetFields({ provider, model, onChange }: {
         <div className="flex flex-wrap gap-x-4 gap-y-2">{IMAGE_PRESET_QUALITIES.map(option => <label key={option.value} className="flex min-h-9 items-center gap-1.5">
           <input type="checkbox" aria-label={model + ' 开放画质 ' + option.value} checked={qualities.includes(option.value)} disabled={provider.provider === 'grok' && !model.toLowerCase().includes('2.0') && !qualities.includes(option.value)} onChange={event => setQuality(option.value, event.target.checked)} />{option.label}
         </label>)}</div>
+        {qualities.length
+          ? <p className="field-hint">已收窄为 {qualities.length} 档，用户只能从中选择。<button type="button" className="text-link" onClick={() => onChange(current => ({ ...current, qualities: [] }))}>清空（改为不限制）</button></p>
+          : <p className="field-hint">{isOpenAIImageModel(model) ? '不限制（按模型能力）：用户可选择该模型支持的全部画质。' : '未开放画质：用户只能使用模型默认画质。'}</p>}
       </div>
     </div>
     <div className="image-default-options">
@@ -59,8 +64,7 @@ function ImagePresetFields({ provider, model, onChange }: {
 }
 
 function providerKeyDraft(initial: ProviderRow): ProviderRow {
-  // Older APIs return a mask without metadata; keep that out of the editable field.
-  return { ...initial, apiKey: initial.apiKeyConfigured === undefined ? '' : initial.apiKey, apiKeyConfigured: initial.apiKeyConfigured ?? Boolean(initial.apiKey), apiKeyHint: initial.apiKeyHint ?? initial.apiKey };
+  return { ...initial, apiKey: '', apiKeyConfigured: initial.apiKeyConfigured ?? false, apiKeyHint: initial.apiKeyHint ?? '' };
 }
 
 export function ProviderEditor({ initial, group, onSave, onDelete, onSaved, onClose, onDirtyChange }: {
@@ -109,7 +113,17 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved, onCl
     onDirtyChange?.(false);
   };
   const updateDraft = (patch: Partial<ProviderRow>) => { markDirty(); setProvider(current => ({ ...current, ...patch })); };
-  const updateConnection = (patch: Partial<ProviderRow>) => { updateDraft(patch); resetDiscovery(); };
+  const updateConnection = (patch: Partial<ProviderRow>) => {
+    const capabilityVerification = Object.fromEntries(provider.models.map(model => [model, { status: 'unverified' as const, verifiedAt: null, checkedActions: [], protocol: patch.apiProtocol || protocol, errorCode: null }]));
+    updateDraft({ ...patch, capabilityVerification }); resetDiscovery();
+  };
+  const updateCapability = (model: string, patch: Partial<ModelCapabilities>) => {
+    markDirty();
+    setProvider(current => ({ ...current,
+      capabilities: { ...current.capabilities, [model]: { ...capabilitiesForProtocol(protocol, group), ...current.capabilities?.[model], ...patch } },
+      capabilityVerification: { ...current.capabilityVerification, [model]: { status: 'unverified', verifiedAt: null, checkedActions: [], protocol, errorCode: null } },
+    }));
+  };
   const updateImagePreset = (model: string, update: (preset: ImageModelPreset) => ImageModelPreset) => {
     markDirty();
     setProvider(current => ({ ...current, imagePresets: {
@@ -162,13 +176,16 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved, onCl
       if (provider.isActive && !provider.apiKey.trim() && !provider.provider) throw new Error('启用供应商前请填写 API Key');
       if (provider.isActive && !provider.models.length) throw new Error('启用供应商前请至少选择一个模型，或先将供应商设为禁用');
     }
-    // Capabilities follow the channel protocol; the editor never asks per model.
-    const capabilities = Object.fromEntries(provider.models.map(model => [model, capabilitiesForProtocol(protocol, group)]));
+    const capabilities = Object.fromEntries(provider.models.map(model => {
+      const saved = provider.capabilities?.[model];
+      const flags = group === 'language' ? { ...capabilitiesForProtocol(protocol, group), streaming: false, structuredOutput: false, nativeWebSearch: false, ...saved } : { ...saved, ...capabilitiesForProtocol(protocol, group) };
+      if (flags.maxToolCalls !== undefined && flags.maxToolCalls !== null && (!Number.isSafeInteger(flags.maxToolCalls) || flags.maxToolCalls <= 0)) throw new Error(`${model}：最大工具调用次数必须为正整数或留空`);
+      return [model, flags];
+    }));
+    const capabilityVerification = Object.fromEntries(Object.entries(provider.capabilityVerification || {}).filter(([model]) => provider.models.includes(model)));
     const imagePresets = imagePresetsForSave(provider, group);
-    // Keep a legacy API's masked value until the API is deployed with blank-field preservation.
-    const apiKey = !provider.apiKey && !provider.clearApiKey && initial.apiKeyConfigured === undefined ? initial.apiKey : provider.apiKey;
-    const draft = { ...provider, apiKey, ...(imagePresets === undefined ? {} : { imagePresets }) };
-    await onSave(custom ? { ...draft, capabilities, apiProtocol: protocol } : draft);
+    const draft = { ...provider, capabilities, capabilityVerification, ...(imagePresets === undefined ? {} : { imagePresets }) };
+    await onSave(custom ? { ...draft, apiProtocol: protocol } : draft);
   }, () => { clearDirty(); toast.success(group === 'language' ? '语言供应商已保存' : '已保存'); onSaved(); });
   const remove = () => {
     if (provider.provider && !window.confirm(`确定删除 ${displayName}？`)) return;
@@ -245,9 +262,9 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved, onCl
             <div className="model-import-list max-h-52 overflow-y-auto rounded-md border border-[var(--line)] p-2">{selectable.map(model => <label key={model} className="flex items-center gap-2 px-2 py-2 text-xs"><input type="checkbox" checked={selection.includes(model)} onChange={event => setSelection(current => event.target.checked ? [...current, model] : current.filter(item => item !== model))} disabled={provider.models.length + selection.length >= MAX_PROVIDER_MODELS && !selection.includes(model) && !provider.models.includes(model)} /><span className="min-w-0 flex-1 break-all font-mono">{model}</span>{discovered && !discovered.includes(model) && <span className="admin-model-known">已配置</span>}</label>)}</div>
             <button type="button" disabled={!selection.length} onClick={() => { markDirty(); setProvider(current => selection.reduce((result, model) => toggleProviderModel(result, model, group), current)); setSelection([]); }} className="admin-secondary-action"><Plus size={13} />导入已勾选模型 ({selection.length})</button>
           </div>}
-          <p className="admin-model-protocol-note">{custom
-            ? `能力由 API 协议自动决定${protocolCapabilities.length ? `：${protocolCapabilities.join(' · ')}` : ''}`
-            : '内置通道的能力由服务端固定，不需要在这里配置'}</p>
+          <p className="admin-model-protocol-note">{group === 'language' ? '每个模型独立配置能力；未知与未验证能力不会自动启用联网。' : custom
+            ? `图像与视频动作受 API 协议约束${protocolCapabilities.length ? `：${protocolCapabilities.join(' · ')}` : ''}`
+            : '内置通道的图像与视频动作由服务端固定'}</p>
           {!!selectedModels.length ? <div className="admin-model-list"><p className="admin-model-list-title">已选模型</p>{selectedModels.map(model => {
             const expanded = expandedModels.has(model);
             const presetAvailable = group === 'image';
@@ -260,6 +277,7 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved, onCl
                 {!expanded && presetAvailable && <span className="admin-model-summary">{imagePresetSummary(provider, model)}</span>}
                 <button type="button" onClick={() => toggle(model)} className="admin-model-remove" aria-label={`移除模型 ${model}`}><Trash2 size={13} /></button>
               </div>
+              {group === 'language' && <ModelCapabilityFields model={model} protocol={protocol} capability={{ ...capabilitiesForProtocol(protocol, group), ...provider.capabilities?.[model] }} verification={provider.capabilityVerification?.[model]} onChange={patch => updateCapability(model, patch)} />}
               {expanded && presetAvailable && <ImagePresetFields provider={provider} model={model} onChange={update => updateImagePreset(model, update)} />}
             </div>;
           })}</div> : <p className="admin-model-empty">还没有选择模型。可以手动添加模型 ID，或先测试连接后批量导入。</p>}

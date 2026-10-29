@@ -32,6 +32,7 @@ afterEach(() => { vi.unstubAllGlobals(); });
 describe('production axios session interception', () => {
   it.each([
     ['user', () => api.getCurrentUser(), 'user-old'],
+    ['health', () => api.getServiceHealth(), 'user-old'],
     ['admin', () => api.getDashboard(), 'admin-old'],
   ] as const)('captures the calling %s session before a synchronous account switch', async (_kind, request, expected) => {
     useUserStore.getState().setAuth('user-old', 'alice');

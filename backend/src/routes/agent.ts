@@ -13,6 +13,7 @@ import {
   AGENT_MAX_TEXT_LENGTH,
   cancelAgentMessage,
   createAgentSession,
+  createAgentBranch,
   deleteAgentSession,
   getAgentSession,
   listAgentModels,
@@ -40,6 +41,7 @@ const modelRule = body('model').optional({ values: 'falsy' }).isString().trim().
   .withMessage('model 不合法');
 const imageProviderRule = body('imageProvider').optional().isString().trim().isLength({ min: 1, max: 128 }).withMessage('imageProvider 不合法');
 const imageModelRule = body('imageModel').optional().isString().trim().isLength({ min: 1, max: 300 }).withMessage('imageModel 不合法');
+const webSearchRule = body('webSearch').optional().isIn(['off', 'auto', 'required']).withMessage('webSearch 不合法');
 const providerRule = body('provider').optional({ values: 'falsy' }).isString().trim().isLength({ min: 1, max: 128 })
   .withMessage('provider 不合法');
 
@@ -89,6 +91,27 @@ agentRouter.get(
 
 agentRouter.get('/sessions/:id/events', sessionId, handleValidationErrors, ...signedIn, asyncHandler<UserAuthRequest>(async (req, res) => { await openAgentSessionEvents(req.userId!, req.params.id, res); }));
 
+agentRouter.post(
+  '/sessions/:id/branches',
+  ...signedIn,
+  agentChatRateLimit,
+  sessionId,
+  body('sourceMessageId').isString().bail().isUUID().withMessage('sourceMessageId 必须是 UUID'),
+  body('mode').isString().bail().isIn(['continue', 'retry', 'edit']).withMessage('mode 必须是 continue、retry 或 edit'),
+  body('requestId').isString().bail().isUUID().withMessage('requestId 必须是 UUID'),
+  body('expectedRevision').optional().custom(value => Number.isSafeInteger(value) && value >= 0).withMessage('expectedRevision 必须是非负整数'),
+  handleValidationErrors,
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const detail = await createAgentBranch(req.userId!, req.params.id, {
+      sourceMessageId: req.body.sourceMessageId,
+      mode: req.body.mode,
+      requestId: req.body.requestId,
+      expectedRevision: req.body.expectedRevision,
+    });
+    res.set('Cache-Control', 'no-store').status(201).json(detail);
+  }),
+);
+
 agentRouter.patch(
   '/sessions/:id',
   sessionId, providerRule, modelRule, titleRule,
@@ -127,14 +150,14 @@ agentRouter.post(
   body('content').isString().withMessage('content 必须是字符串').trim()
     .isLength({ min: 0, max: AGENT_MAX_TEXT_LENGTH })
     .withMessage(`content 需要 1-${AGENT_MAX_TEXT_LENGTH} 个字符`),
-  providerRule, modelRule, imageProviderRule, imageModelRule,
+  providerRule, modelRule, imageProviderRule, imageModelRule, webSearchRule,
   handleValidationErrors,
   ...signedIn,
   asyncHandler<UserAuthRequest>(async (req, res: Response) => {
     const plan = await prepareAgentTurn(
       req.userId!,
       req.params.id,
-      { content: req.body.content, attachmentIds: req.body.attachmentIds, provider: req.body.provider, model: req.body.model, imageProvider: req.body.imageProvider, imageModel: req.body.imageModel, requestId: req.body.requestId },
+      { content: req.body.content, attachmentIds: req.body.attachmentIds, provider: req.body.provider, model: req.body.model, imageProvider: req.body.imageProvider, imageModel: req.body.imageModel, requestId: req.body.requestId, webSearch: req.body.webSearch }, 
       req.ip || '',
     );
 
@@ -151,7 +174,7 @@ agentRouter.post(
      * 唯一的中止来源是显式取消：`/sessions/:id/messages/:messageId/cancel`
      * 会 abort `activeRuns` 里登记的同一个 controller。
      */
-    void trackMaintenanceWork(() => runAgentTurn(plan, res, controller)).catch(error => {
+    void trackMaintenanceWork(() => runAgentTurn(plan, res, controller)).catch(() => {
       logger.error('[agent] SSE 轮次异常结束；详情以轮次状态为准');
       if (!res.writableEnded) {
         try { res.end(); } catch { /* socket already gone */ }

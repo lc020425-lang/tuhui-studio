@@ -1,7 +1,10 @@
 import { useChatAttachments } from '../hooks/useChatAttachments';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { FolderOpen, MessageSquare, PencilLine, PanelLeft, PanelRightClose, Plus, Settings2, Trash2, X } from 'lucide-react';
+import { Dialog } from '../components/common/Dialog';
+import type { AgentBranchMode } from '../api/agent';
+import { useUserStore } from '../store';
 import { ImageLightbox } from '../components/common/ImageLightbox';
 import { PageToolbar } from '../components/layout/PageToolbar';
 import { AgentComposer } from '../components/agent/AgentComposer';
@@ -10,7 +13,7 @@ import { AgentMessageList, AGENT_EXAMPLES } from '../components/agent/AgentMessa
 import { AgentFileSpace } from '../components/agent/AgentFileSpace';
 import { ModuleDrawer } from '../components/common/ModuleDrawer';
 import { agentFileLinks } from '../services/agentResources';
-import { useAgentStore } from '../store/agentStore';
+import { useAgentStore, type AgentComposerDraft } from '../store/agentStore';
 
 /**
  * 「AI 助手」页：居中对话、按需展开的会话抽屉和右侧文件空间。
@@ -22,6 +25,7 @@ export function AgentPage() {
   const { queue: attachments } = useChatAttachments();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeSessionId = searchParams.get('session');
+  const location = useLocation();
 
   const sessions = useAgentStore(state => state.sessions);
   const sessionsLoaded = useAgentStore(state => state.sessionsLoaded);
@@ -55,7 +59,28 @@ export function AgentPage() {
 
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
   const modelSettingsButtonRef = useRef<HTMLButtonElement>(null);
-  const [text, setText] = useState('');
+  const identity = useUserStore(state => `${state.userId || ''}:${state.token || ''}`);
+  const drafts = useAgentStore(state => state.drafts);
+  const setDraft = useAgentStore(state => state.setDraft);
+  const recoveryAction = useAgentStore(state => state.recoveryAction);
+  const prepareRecovery = useAgentStore(state => state.prepareRecovery);
+  const confirmRecovery = useAgentStore(state => state.confirmRecovery);
+  const closeRecovery = useAgentStore(state => state.closeRecovery);
+  const applyMessageAction = useAgentStore(state => state.applyMessageAction);
+  const [editing, setEditing] = useState<{ identity: string; sessionId: string | null; messageId: string } | null>(null);
+  const editingMessageId = editing?.identity === identity && editing.sessionId === activeSessionId ? editing.messageId : null;
+  const messageActionPending = useRef(false);
+  const draftKey = activeSessionId || 'new';
+  const draft = drafts[draftKey];
+  const text = draft?.content || '';
+  const recoveryAttachments = draft?.attachments || [];
+  const setText = (content: string) => setDraft(activeSessionId, { ...draft, content, attachments: recoveryAttachments });
+  const currentIdentity = useRef(identity);
+  currentIdentity.current = identity;
+  const previousDraftKey = useRef(draftKey);
+  const previousIdentity = useRef(identity);
+  const branchBusy = Boolean(recoveryAction);
+  const branchCreating = recoveryAction?.phase === 'creating';
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
@@ -65,6 +90,25 @@ export function AgentPage() {
   const filesOpenedForSession = useRef<string | null>(null);
   const resourceCount = useMemo(() => messages.reduce((sum, message) => sum + message.images.length + agentFileLinks(message).length + (message.attachments?.length || 0), 0), [messages]);
   const emptyConversation = messages.length === 0 && !detailLoading;
+
+  useEffect(() => {
+    if (previousIdentity.current !== identity) {
+      previousIdentity.current = identity;
+      previousDraftKey.current = draftKey;
+      attachments.clear();
+      return;
+    }
+    if (previousDraftKey.current === draftKey) return;
+    const previousKey = previousDraftKey.current;
+    const ready = attachments.ready;
+    if (ready.length) {
+      const previous = useAgentStore.getState().drafts[previousKey];
+      const merged = [...new Map([...(previous?.attachments || []), ...ready].map(file => [file.id, file])).values()];
+      setDraft(previousKey === 'new' ? null : previousKey, { ...previous, content: previous?.content || '', attachments: merged });
+    }
+    attachments.clear();
+    previousDraftKey.current = draftKey;
+  }, [draftKey, identity, attachments, setDraft]);
 
   useEffect(() => {
     const query = window.matchMedia?.('(min-width: 1024px)');
@@ -91,6 +135,13 @@ export function AgentPage() {
   useEffect(() => {
     if (filesOpen && resourceMessageId) document.getElementById('agent-resource-' + resourceMessageId)?.scrollIntoView?.({ block: 'nearest' });
   }, [filesOpen, resourceMessageId]);
+  useEffect(() => {
+    const source = (location.state as { sourceTask?: { sourceRef?: { messageId?: string } } } | null)?.sourceTask?.sourceRef;
+    if (!source?.messageId || detailLoading) return;
+    const element = document.getElementById('agent-message-' + source.messageId);
+    element?.scrollIntoView?.({ block: 'center' });
+    if (messages.some(message => message.id === source.messageId && message.images.length)) { setResourceMessageId(source.messageId); setFilesOpen(true); }
+  }, [location.key, location.state, detailLoading, messages]);
   const revealFiles = (messageId?: string) => {
     setSessionsOpen(false);
     setResourceMessageId(messageId || null);
@@ -109,36 +160,89 @@ export function AgentPage() {
   useEffect(() => () => detach(), [detach]);
 
   const openSessionAndClose = useCallback((id: string) => {
-    if (id !== activeSessionId) { attachments.clear(); setText(''); setSearchParams({ session: id }); }
+    if (id !== activeSessionId) {
+      if (attachments.blocked && !window.confirm('尚有未完成的附件上传；切换会停止这些上传，已输入文字和已上传附件会保留。继续切换？')) return;
+      setSearchParams({ session: id });
+    }
     setSessionsOpen(false);
   }, [activeSessionId, setSearchParams, attachments]);
 
   const startNewSession = useCallback(() => {
-    attachments.clear();
+    if (attachments.blocked && !window.confirm('尚有未完成的附件上传；新建对话会停止这些上传，文字和已上传附件会保留。继续？')) return;
     setSearchParams({});
     setModelSettingsOpen(false);
     setSessionsOpen(false);
     setFilesOpen(false);
     setResourceMessageId(null);
     setPreviewUrl(null);
-    setText('');
   }, [setSearchParams, attachments]);
 
   const handleSend = useCallback(() => {
     const content = text.trim();
-    if ((!content && !attachments.ready.length) || attachments.blocked || streamingMessageId) return;
-    const files = attachments.ready;
-    void send(content, id => setSearchParams({ session: id }, { replace: true }), files, () => {
-      setText(current => current.trim() === content ? '' : current);
-      attachments.consume(files.map(file => file.id));
-    }).then(() => {
-      // send() 可能在内部新建了会话；从 store 读当前值，不要用闭包里过期的 activeSessionId。
-      const current = useAgentStore.getState().activeSessionId;
-      if (current) setSearchParams(previous => (
-        previous.get('session') === current ? previous : { session: current }
-      ), { replace: true });
+    const files = [...new Map([...recoveryAttachments, ...attachments.ready].map(file => [file.id, file])).values()];
+    if ((!content && !files.length) || files.length > 4 || attachments.blocked || streamingMessageId || branchBusy) return;
+    const account = identity;
+    let submittedSession = activeSessionId;
+    void send(content, id => {
+      if (currentIdentity.current !== account) return;
+      submittedSession = id;
+      if (!activeSessionId) {
+        const store = useAgentStore.getState();
+        const currentDraft = store.drafts.new;
+        if (!store.drafts[id]) store.setDraft(id, { ...currentDraft, content: currentDraft?.content || text, attachments: files });
+      }
+      setSearchParams({ session: id }, { replace: true });
+    }, files, () => {
+      if (currentIdentity.current !== account) return;
+      const ids = new Set(files.map(file => file.id));
+      const store = useAgentStore.getState();
+      for (const key of new Set([activeSessionId || 'new', submittedSession || 'new'])) {
+        const current = store.drafts[key];
+        if (current) store.setDraft(key === 'new' ? null : key, { ...current, content: current.content.trim() === content ? '' : current.content, attachments: current.attachments.filter(file => !ids.has(file.id)), retry: false });
+      }
+      attachments.consume([...ids]);
     });
-  }, [send, setSearchParams, streamingMessageId, text, attachments]);
+  }, [send, setSearchParams, streamingMessageId, text, attachments, recoveryAttachments, branchBusy, identity, activeSessionId]);
+
+  const startEditing = (messageId: string) => {
+    if (branchBusy || streamingMessageId || !activeSessionId) return;
+    clearError();
+    setEditing({ identity, sessionId: activeSessionId, messageId });
+  };
+  const cancelEditing = () => {
+    if (branchBusy) return;
+    setEditing(null);
+    window.requestAnimationFrame(() => document.getElementById('agent-message-' + editingMessageId)?.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')?.focus({ preventScroll: true }));
+  };
+  const submitEdit = async (messageId: string, editedDraft: AgentComposerDraft) => {
+    if (messageActionPending.current || !modelsLoaded || modelsMissing) throw new Error('当前暂时无法发送，请检查模型配置。');
+    if (attachments.blocked) throw new Error('请先完成或移除输入框中尚未上传成功的附件。');
+    messageActionPending.current = true;
+    const account = identity;
+    try {
+      const id = await applyMessageAction(messageId, 'edit', editedDraft, next => {
+        if (currentIdentity.current === account) setSearchParams({ session: next });
+      });
+      if (!id && currentIdentity.current === account) throw new Error(useAgentStore.getState().error || '未能发送，修改内容已保留，请重试。');
+      if (id && currentIdentity.current === account) setEditing(null);
+    } finally { messageActionPending.current = false; }
+  };
+  const handleRecovery = (messageId: string, mode: AgentBranchMode) => {
+    if (attachments.blocked) { window.alert('请先完成或移除尚未上传成功的附件；当前草稿不会被覆盖。'); return; }
+    if (mode === 'edit') { startEditing(messageId); return; }
+    if (mode === 'retry') { void prepareRecovery(messageId, mode); return; }
+    if (messageActionPending.current || branchBusy || editingMessageId) return;
+    const account = identity;
+    messageActionPending.current = true;
+    void applyMessageAction(messageId, 'continue', undefined, next => {
+      if (currentIdentity.current === account) setSearchParams({ session: next });
+    }).finally(() => { messageActionPending.current = false; });
+  };
+  const createRecoveryBranch = async () => {
+    const account = identity;
+    const id = await confirmRecovery();
+    if (id && currentIdentity.current === account && useAgentStore.getState().activeSessionId === id) setSearchParams({ session: id });
+  };
 
   const handleRemove = useCallback(async (id: string, title: string) => {
     if (!window.confirm(`删除会话「${title || '未命名对话'}」？已生成的图片仍保留在图库中。`)) return;
@@ -254,7 +358,9 @@ export function AgentPage() {
       </ModuleDrawer>
 
       <section className={'agent-chat' + (emptyConversation ? ' is-empty' : '')} aria-label="AI 对话">
-        {error && (
+        {session?.branch && session.id === activeSessionId && <div className="agent-branch-banner" role="status"><div><p>{session.branch.mode === 'edit' ? '已编辑消息，原对话已保留。' : '已从助手回复创建新对话。'}</p>{session.branch.hasSourceImages && <p>历史图片保留在原会话，未重新提交图片任务。</p>}</div><button type="button" className="btn-quiet btn-sm" disabled={branchBusy} onClick={() => openSessionAndClose(session.branch!.sourceSessionId)}>返回原会话</button></div>}
+        {recoveryAction && recoveryAction.mode !== 'edit' && ['checking', 'creating'].includes(recoveryAction.phase) && <p role="status" className="agent-recovery-checking">{recoveryAction.mode === 'retry' ? '正在核对原会话状态，尚未创建分支…' : '正在创建新对话…'}</p>}
+        {error && !editingMessageId && (
           <div className="agent-error">
             <p role="alert" className="min-w-0 flex-1 break-words">{error}</p>
             <button type="button" className="icon-btn icon-btn-sm" onClick={clearError} aria-label="关闭错误提示">
@@ -269,6 +375,13 @@ export function AgentPage() {
             loading={detailLoading}
             modelsMissing={modelsMissing}
             onOpenFiles={revealFiles}
+            onRecover={handleRecovery}
+            editingMessageId={editingMessageId}
+            onEdit={startEditing}
+            onCancelEdit={cancelEditing}
+            onSubmitEdit={submitEdit}
+            recoveryBusy={branchBusy}
+            running={streaming}
           />
         </div>
 
@@ -278,6 +391,10 @@ export function AgentPage() {
           )}
           <AgentComposer
             attachments={attachments}
+            recoveryAttachments={recoveryAttachments}
+            onRemoveRecoveryAttachment={id => setDraft(activeSessionId, { ...draft, content: text, attachments: recoveryAttachments.filter(file => file.id !== id) })}
+            retryDraft={draft?.retry}
+            actionBusy={branchBusy || Boolean(editingMessageId)}
             text={text}
             onTextChange={setText}
             modelsLoading={!modelsLoaded}
@@ -297,6 +414,16 @@ export function AgentPage() {
       <ModuleDrawer open={filesOpen && narrow} onClose={() => setFilesOpen(false)} title="文件空间" id="agent-files" side="right" suspended={Boolean(previewUrl)}>
         <AgentFileSpace messages={messages} onPreview={setPreviewUrl} />
       </ModuleDrawer>
+
+      <Dialog open={Boolean(recoveryAction?.mode === 'retry' && recoveryAction.phase !== 'checking')} onClose={closeRecovery} title="保留原记录并创建重试分支" size="sm" footer={<div className="agent-recovery-dialog-actions"><button type="button" className="btn-quiet" disabled={branchCreating} onClick={closeRecovery}>取消</button>{recoveryAction?.needsRecheck ? <button type="button" className="btn-primary" onClick={() => void prepareRecovery(recoveryAction.messageId, recoveryAction.mode)}>重新核对状态</button> : <button type="button" className="btn-primary" disabled={branchCreating} onClick={() => void createRecoveryBranch()}>{branchCreating ? '正在创建…' : '创建重试分支'}</button>}</div>}>
+        <div className="agent-recovery-confirm">
+          <p>原消息、后续消息和图片全部保留；只在新会话中继续，不会删除或回退原记录。</p>
+          <p className="alert alert-warning">原请求可能已经受理，重新发送可能重复调用/计费；已提交的图片继续在原会话完成。</p>
+          <p>创建后会恢复原消息和附件草稿，你可以先编辑，再点击发送；本次确认不会调用模型。</p>
+          {(text.length > 0 || recoveryAttachments.length > 0 || attachments.items.length > 0) && <p className="alert alert-warning">当前输入框有未发送的文字或附件，将保留在原会话草稿中；返回原会话可继续编辑，不会静默覆盖。</p>}
+          {recoveryAction?.error && <p role="alert" className="alert alert-danger">{recoveryAction.error}</p>}
+        </div>
+      </Dialog>
 
       <ImageLightbox src={previewUrl} alt="大图预览" label="查看大图" downloadName="ai-assistant-image.png" onClose={() => setPreviewUrl(null)} />
     </div>

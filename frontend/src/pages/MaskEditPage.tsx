@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, BookmarkCheck, Brush, ClipboardPaste, Download, ImagePlus, LoaderCircle, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { getCurrentUser, getGenerateStatus, getImageModelProviders, getPublicSiteConfig, keepGeneratedImage, providerModelLabel, type PublicProvider } from '../api';
-import { useUserStore } from '../store';
+import { getCurrentUser, getGenerateStatus, getImageModelProviders, getPublicSiteConfig, imageAdvancedChoices, keepGeneratedImage, providerModelLabel, type PublicProvider } from '../api';
+import { useGenerateStore, useUserStore } from '../store';
 import { ImageMaskEditor, type CanvasImageMaskEditPayload } from '../components/mask/ImageMaskEditor';
 import { isAcceptedReferenceType, toReferenceDataUrl } from '../services/referenceImages';
 import { ImageLightbox } from '../components/common/ImageLightbox';
 import { PageToolbar } from '../components/layout/PageToolbar';
 import { ParamSelect } from '../components/workspace/ParamSelect';
+import { ImageFormatControls } from '../components/workspace/ImageOutputControls';
 import { ProgressiveImage } from '../components/common/ProgressiveImage';
 import { createIdempotencyKey, submitGenerationWithIdempotency } from '../services/generationSubmission';
 import { subscribeProviderCatalogUpdates } from '../providerCatalogEvents';
 import { maskEditingProviders, maskEditAspectRatio, readMaskEditHistory, writeMaskEditHistory, takeMaskEditHandoff, type MaskEditHandoff, type MaskEditTask } from '../services/maskEdit';
+import { nextPollDelay } from '../utils/pollDelay';
+import { useLocation } from 'react-router-dom';
+import { takeAssetDraft } from '../services/assetHandoff';
 
 const pending = (task: Pick<MaskEditTask, 'status'>) => task.status === 'pending' || task.status === 'running';
 const message = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
@@ -27,6 +31,8 @@ export function MaskEditPage() {
 }
 
 function MaskEditWorkspace({ owner }: { owner: string }) {
+  const location = useLocation();
+  const [initialPrompt, setInitialPrompt] = useState('');
   const [source, setSource] = useState<MaskEditHandoff | null>(null);
   const [loadingImage, setLoadingImage] = useState(false);
   const [providers, setProviders] = useState<PublicProvider[]>([]);
@@ -90,6 +96,17 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
     if (incoming.current) void loadSource(incoming.current.dataUrl, incoming.current.title, incoming.current.canvasId);
   }, [owner, loadSource]);
 
+  useEffect(() => {
+    const draft = takeAssetDraft(owner, 'mask');
+    if (draft) { setInitialPrompt(draft.prompt); void loadSource(draft.imageDataUrl, '已有作品'); }
+    const task = (location.state as { sourceTask?: { id: string; safeParams?: { prompt?: string } } } | null)?.sourceTask;
+    if (!task) return;
+    void getGenerateStatus(task.id).then(status => {
+      if (!ownsPage()) return;
+      setTasks(current => [{ id: status.id, prompt: task.safeParams?.prompt || '', sourceName: '任务中心', status: status.status, imageUrl: status.imageUrl || '', error: status.error || '', createdAt: new Date().toISOString() }, ...current.filter(item => item.id !== status.id)]);
+      requestAnimationFrame(() => document.getElementById('mask-task-' + task.id)?.scrollIntoView?.({ block: 'center' }));
+    }).catch(error => toast.error(message(error, '任务定位失败')));
+  }, [location.key, location.state, owner, loadSource, ownsPage]);
   const addFile = (file?: File) => {
     if (!file || busy || loadingImage) return;
     if (!isAcceptedReferenceType(file.type)) { toast.error('请选择 PNG、JPEG 或 WebP 图片'); return; }
@@ -111,6 +128,7 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
     if (!pendingIds) { setPollError(false); return; }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
     const poll = async () => {
       const ids = pendingIds.split(',');
       const results = await Promise.allSettled(ids.map(id => getGenerateStatus(id)));
@@ -120,7 +138,9 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
         const result = results[index];
         return result.status === 'rejected' && isMissingTask(result.reason);
       }));
-      setPollError(results.some(result => result.status === 'rejected' && !isMissingTask(result.reason)));
+      const failed = results.some(result => result.status === 'rejected' && !isMissingTask(result.reason));
+      failures = failed ? failures + 1 : 0;
+      setPollError(failed);
       setTasks(current => current.map(task => {
         if (missingIds.has(task.id)) return { ...task, status: 'failed', error: '该改图任务已失效或被删除，请重新提交。' };
         const status = statuses.find(item => item.id === task.id);
@@ -131,7 +151,7 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
         if (token) void getCurrentUser().then(profile => useUserStore.getState().applyProfile(token, profile)).catch(() => undefined);
       }
       if (results.some(result => result.status === 'rejected' ? !isMissingTask(result.reason) : pending(result.value))) {
-        timer = setTimeout(() => void poll(), 2000);
+        timer = setTimeout(() => void poll(), nextPollDelay({ failures, visibleMs: 2_000, hiddenMs: 5_000 }));
       }
     };
     void poll();
@@ -142,7 +162,14 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
     if (!source || loadingImage || sending.current || busy) return;
     if (!edit.generate) return;
     if (!selected) { setSubmitError('请先选择支持图片编辑的模型'); return; }
-    const signature = JSON.stringify([source.dataUrl, edit.inpaintMaskDataUrl, edit.prompt, selected.value]);
+    // The editor paints the mask on a canvas sized from the source image, so a PNG mask of
+    // positive integer size is guaranteed to match the reference; reject anything else early.
+    if (!/^data:image\/png;base64,/.test(edit.inpaintMaskDataUrl)) { setSubmitError('蒙版必须是 PNG 图片，请重新涂抹选区后再提交'); return; }
+    if (!Number.isSafeInteger(edit.width) || !Number.isSafeInteger(edit.height) || edit.width <= 0 || edit.height <= 0) {
+      setSubmitError('无法读取蒙版与原图尺寸，请重新上传图片后再试'); return;
+    }
+    const advanced = imageAdvancedChoices(useGenerateStore.getState().params);
+    const signature = JSON.stringify([source.dataUrl, edit.inpaintMaskDataUrl, edit.prompt, selected.value, advanced]);
     if (lastRequest.current?.signature !== signature) lastRequest.current = { signature, key: createIdempotencyKey() };
     const version = sourceVersion.current;
     sending.current = true; setSubmitting(true); setSubmitError('');
@@ -152,6 +179,7 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
         prompt: '只修改蒙版指定的区域，保留其余画面的主体、构图和光影，不添加蒙版颜色。修改要求：' + edit.prompt,
         sourceImage: source.dataUrl, mask: edit.inpaintMaskDataUrl, maskMode: 'guided',
         ...maskEditAspectRatio(edit.width, edit.height, selected.ratios),
+        ...advanced,
       }, lastRequest.current.key);
       if (!ownsPage()) return;
       setTasks(current => [{ id: result.id, prompt: edit.prompt, sourceName: source.title,
@@ -186,7 +214,7 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
       </PageToolbar>
       <input type="file" ref={fileInput} hidden accept="image/png,image/jpeg,image/webp" onChange={event => { addFile(event.target.files?.[0]); event.target.value = ''; }} />
       <section className="mask-edit-editor panel" aria-label="局部遮罩编辑器">
-        <ImageMaskEditor allowExport={false} dataUrl={source?.dataUrl || ''} busy={busy || loadingImage} generateDisabled={!selected || loadingModels || Boolean(modelsError)} onConfirm={edit => void confirm(edit)}
+        <ImageMaskEditor initialPrompt={initialPrompt} allowExport={false} dataUrl={source?.dataUrl || ''} busy={busy || loadingImage} generateDisabled={!selected || loadingModels || Boolean(modelsError)} onConfirm={edit => void confirm(edit)}
           emptyState={<button type="button" className="mask-edit-upload-empty" disabled={loadingImage} onClick={() => fileInput.current?.click()}>
             <span className="dropzone-icon">{loadingImage ? <LoaderCircle size={20} className="animate-spin" /> : <ImagePlus size={20} />}</span>
             <strong>{loadingImage ? '正在读取图片…' : '上传一张需要修改的图片'}</strong><small>点击、拖入或粘贴 PNG / JPEG / WebP</small></button>}
@@ -197,6 +225,7 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
               </ParamSelect>
             </label>
             <p className="field-hint">按涂抹区域局部修改，未涂抹区域保留原图，输出尺寸与原图一致。</p>
+            <ImageFormatControls block />
             {source && <p className="mask-edit-source-name" title={source.title}>{source.title}</p>}
             {!loadingModels && !options.length && !modelsError && <p role="status" className="alert alert-warning">请管理员启用支持图片编辑的模型。</p>}
             {modelsError && <p role="alert" className="alert alert-danger">{modelsError} <button type="button" className="text-link" onClick={() => setCatalogRevision(value => value + 1)}>重新加载</button></p>}
@@ -209,7 +238,7 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
           {activeCount > 0 && <span className="badge badge-accent"><LoaderCircle size={12} className="animate-spin" />正在生成</span>}
         </div>
         {pollError && <p role="status" className="alert alert-warning">结果暂时读取失败，正在自动重试；已提交任务会继续执行。</p>}
-        <div className="mask-edit-results-grid">{tasks.map(task => <article key={task.id} className="mask-edit-result">
+        <div className="mask-edit-results-grid">{tasks.map(task => <article key={task.id} id={'mask-task-' + task.id} className="mask-edit-result">
           {task.status === 'completed' && task.imageUrl ? <button type="button" className="mask-edit-result-preview" aria-label={'查看改图结果：' + task.prompt} onClick={() => setPreview(task.imageUrl)}><ProgressiveImage src={task.imageUrl} placeholder={task.thumbnailUrl} alt={task.prompt} /></button>
             : <div className={'mask-edit-result-placeholder' + (pending(task) ? '' : ' is-failed')}>{pending(task) ? <><span className="spinner h-6 w-6" /><span>正在修改图片…</span></> : <><Brush size={20} /><span>{task.error || '这次改图没有完成，请重新提交'}</span></>}</div>}
           <div className="mask-edit-result-body">

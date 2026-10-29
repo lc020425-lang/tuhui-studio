@@ -1,4 +1,7 @@
-if (!new URL(process.env.DATABASE_URL).pathname.startsWith('/tuhui_agent_verify_')) throw new Error('An isolated verification database is required');
+const { verifyDatabase, verifyRedis } = require('./verification-environment.cjs');
+if (process.env.AGENT_VERIFY_ISOLATED !== 'true') throw new Error('必须显式确认隔离验收环境');
+verifyDatabase(process.env.DATABASE_URL);
+verifyRedis(process.env.REDIS_URL);
 const http=require('node:http');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
@@ -18,7 +21,7 @@ const queue=require('../../dist/queue/generationQueue');
 const {startWorkerHeartbeat}=require('../../dist/queue/workerHeartbeat');
 const events=require('../../dist/services/agent/events');
 const {closeAgentStreams}=require('../../dist/services/agent/sse');
-let api,upstream,worker,stopHeartbeat;
+let api,upstream,worker,stopHeartbeat,directory;
 let textCalls=0,imageCalls=0,releaseImage,releaseText,imageFailure=false;
 let marker=false,slowText=false;
 const results=[];
@@ -28,7 +31,7 @@ const wait=async(work,limit=10000)=>{const until=Date.now()+limit;while(Date.now
 (async()=>{
  process.env.GENERATE_RATE_LIMIT='100';
  await prisma.apiConfig.updateMany({where:{displayName:{startsWith:'isolated '}},data:{isActive:false}});
- const directory=await fs.mkdtemp(path.join(os.tmpdir(),'tuhui-agent-workflow-'));setUploadDirectory(directory);
+ directory=await fs.mkdtemp(path.join(os.tmpdir(),'tuhui-agent-workflow-'));setUploadDirectory(directory);
  const image=await sharp({create:{width:64,height:64,channels:3,background:'#336699'}}).png().toBuffer();
  upstream=http.createServer(async(req,res)=>{
   const chunks=[];for await(const chunk of req)chunks.push(chunk);
@@ -85,4 +88,4 @@ const wait=async(work,limit=10000)=>{const until=Date.now()+limit;while(Date.now
   const response=await post('quota exhausted');assert.match(response.text,/quota_exhausted/);assert.equal((await detail()).messages.at(-1).status,'completed');assert.equal(imageCalls,calls);assert.equal(await prisma.generatedImage.count({where:{userId:user.id}}),tasks);
  });
  await fs.writeFile(process.env.AGENT_VERIFY_REPORT.replace('stage-c-integration','stage-d-workflow'),JSON.stringify({postgresql:true,redis:true,bullmqWorker:true,upstream:'isolated HTTP fixture, no paid provider',results},null,2)+'\n');console.log(JSON.stringify({passed:results.length,failed:0,textCalls,imageCalls}));
-})().catch(error=>{console.error(error);process.exitCode=1;}).finally(async()=>{releaseImage?.();releaseText?.();closeAgentStreams();await stopHeartbeat?.();if(worker)await worker.close(true);await queue.closeGenerationQueue();await events.stopAgentEvents();await prisma.$disconnect();for(const server of [api,upstream])if(server){server.closeAllConnections?.();await new Promise(r=>server.close(r));}});
+})().catch(error=>{console.error(error);process.exitCode=1;}).finally(async()=>{releaseImage?.();releaseText?.();closeAgentStreams();await stopHeartbeat?.();if(worker)await worker.close(true);await queue.closeGenerationQueue();await events.stopAgentEvents();await prisma.$disconnect();for(const server of [api,upstream])if(server){server.closeAllConnections?.();await new Promise(r=>server.close(r));}if(directory){const real=await fs.realpath(directory);assert.equal(path.dirname(real).toLowerCase(),(await fs.realpath(os.tmpdir())).toLowerCase());assert.ok(path.basename(real).startsWith('tuhui-agent-workflow-'));assert.equal((await fs.lstat(directory)).isSymbolicLink(),false);await fs.rm(real,{recursive:true});}});

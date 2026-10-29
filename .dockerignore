@@ -1,5 +1,6 @@
 .git
 .github
+.verify-full-20261029
 **/node_modules
 **/dist
 **/coverage

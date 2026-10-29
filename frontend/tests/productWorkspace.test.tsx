@@ -11,6 +11,7 @@ import { productCreationPrompt } from '../src/services/productCreation';
 const permissions = { canUseWorkspace: true, canUseProductTools: true, canUseProductSuite: true, canUseGallery: true, canUseSharedPresets: true };
 beforeEach(() => {
   vi.resetAllMocks();
+  localStorage.clear();
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   useUserStore.getState().setAuth('product-token', 'product-user');
   useUserStore.getState().applyProfile('product-token', { id: 'product-user', username: 'product-user', permissions, quota: { used: 4, limit: 50, remaining: 46 } });
@@ -28,6 +29,22 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); useUserStore.getState().logo
 async function ready() { render(<WorkspacePage />); await waitFor(() => expect(screen.getByRole('button', { name: '生成图片' })).toBeEnabled()); }
 
 describe('product creation workspace', () => {
+  it('直接显示输出格式且忽略历史背景与固定种子', async () => {
+    useGenerateStore.getState().setParams({ outputFormat: 'jpeg', outputCompression: 72 });
+    await ready();
+    expect(screen.getByRole('combobox', { name: '输出格式' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: '高级参数' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: '背景' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('种子')).not.toBeInTheDocument();
+    const saved = { ...useGenerateStore.getState().params, outputBackground: 'transparent', outputSeedRandom: false, outputSeed: 42 };
+    act(() => { useGenerateStore.setState({ params: saved }); });
+    fireEvent.click(screen.getByRole('button', { name: '生成图片' }));
+    await waitFor(() => expect(api.generate).toHaveBeenCalledOnce());
+    expect(api.generate.mock.calls[0][0]).toMatchObject({ outputFormat: 'jpeg', outputCompression: 72 });
+    expect(api.generate.mock.calls[0][0]).not.toHaveProperty('background');
+    expect(api.generate.mock.calls[0][0]).not.toHaveProperty('seed');
+  });
+
   it.each([[47, 3, '今日剩余 3 张'], [1, 49, '今日剩余 46 张'], [50, 0, '全站今日额度已用完']])('shows usable quota when site usage is %s', async (used, remaining, label) => {
     useUserStore.setState({ quota: { used: 4, limit: 50, remaining: 46, site: { used: Number(used), limit: 50, remaining: Number(remaining) } } });
     await ready();

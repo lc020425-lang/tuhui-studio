@@ -20,7 +20,7 @@
     "start": "node dist/server.js",
     "worker": "node dist/worker.js",
     "worker:health": "node dist/scripts/worker-health.js",
-    "test": "vitest run",
+    "test": "node tests/run-safe-tests.cjs backend",
     "test:foundation": "node tests/run-foundation.cjs",
     "test:watch": "vitest",
     "db:generate": "prisma generate",

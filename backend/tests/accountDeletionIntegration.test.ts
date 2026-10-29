@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -64,19 +63,13 @@ describe.skipIf(!directory)('account deletion with real isolated SQLite foreign 
   let images: any[];
 
   beforeAll(async () => {
-    const root = realpathSync(directory!);
-    // Match the foundation runner's private, direct child of /tmp; reject both
-    // symlinked fixture entries and arbitrary directories supplied via the env.
-    if (path.dirname(root) !== '/tmp' || !path.basename(root).startsWith('drawing-schema-check-')) {
-      throw new Error('Refusing non-test account deletion directory');
-    }
-    for (const entry of ['client', 'platform-integration.db']) {
-      const candidate = path.join(root, entry);
-      if (realpathSync(candidate) !== candidate) throw new Error('Unsafe account deletion fixture path');
-    }
     const require = createRequire(import.meta.url);
+    const { fixtureDirectory, fixtureEntry } = require('./fixture-path.cjs');
+    const root = fixtureDirectory(directory!);
+    fixtureEntry(root, 'client');
+    const database = fixtureEntry(root, 'platform-integration.db');
     const { PrismaClient } = require(path.join(root, 'client'));
-    db = new PrismaClient({ datasources: { db: { url: `file:${root}/platform-integration.db` } } });
+    db = new PrismaClient({ datasources: { db: { url: `file:${database.replaceAll('\\', '/')}` } } });
     fixture.db = db;
     const service = await import('../src/services/accountDeletion');
     deleteAccount = service.deleteAccount;

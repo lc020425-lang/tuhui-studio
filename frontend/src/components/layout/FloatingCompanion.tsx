@@ -4,6 +4,7 @@ import { Fish } from 'lucide-react';
 import { getUserScopedStorageKey, useGenerateStore, useUserStore } from '../../store';
 import { useAgentStore } from '../../store/agentStore';
 import { createCompanionFetch } from '../../services/companion';
+import { cancelIdleUpdate, scheduleIdleUpdate } from '../../utils/performance';
 import type { DafeiyuAssistant } from '../../vendor/dafeiyu/widget';
 
 export function FloatingCompanion({ onOpen }: { onOpen?: () => void }) {
@@ -22,6 +23,7 @@ export function FloatingCompanion({ onOpen }: { onOpen?: () => void }) {
   const previousActivity = useRef({ busy, completed });
   activity.current = { busy, completed };
   const [opened, setOpened] = useState(false);
+  const [companionName, setCompanionName] = useState('大肥鱼');
   const [loadError, setLoadError] = useState(false);
   const [ready, setReady] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -38,7 +40,8 @@ export function FloatingCompanion({ onOpen }: { onOpen?: () => void }) {
     setLoadError(false);
     setReady(false);
     setOpened(false);
-    void import('../../vendor/dafeiyu/embed').then(({ mount }) => {
+    setCompanionName('大肥鱼');
+    const loadPet = () => void import('../../vendor/dafeiyu/embed').then(({ mount }) => {
       if (disposed) return;
       const inset = () => {
         const width = window.innerWidth;
@@ -57,6 +60,7 @@ export function FloatingCompanion({ onOpen }: { onOpen?: () => void }) {
       pet = mount({ endpoint: '/api/companion/chat', configEndpoint: '/api/companion/config', assetsBase: '/dafeiyu/pet/', storageKey: key, size: 'small', bottomInset: inset(), motion: !window.matchMedia('(prefers-reduced-motion: reduce)').matches, lockedEndpoint: true, fetcher: createCompanionFetch(userId, token) });
       pet.setAttribute('data-private', '');
       assistant.current = pet;
+      setCompanionName(pet.preferences.displayName || '大肥鱼');
       setReady(true);
       pet.addEventListener('dafeiyu:open', () => setOpened(true));
       pet.addEventListener('dafeiyu:close', () => setOpened(false));
@@ -72,7 +76,10 @@ export function FloatingCompanion({ onOpen }: { onOpen?: () => void }) {
         if (pet.preferences.bottomInset !== bottomInset) pet.configure({ bottomInset });
       };
       window.addEventListener('resize', resize);
-      pet.addEventListener('dafeiyu:settings', () => resize?.());
+      pet.addEventListener('dafeiyu:settings', () => {
+        if (!disposed && pet) setCompanionName(pet.preferences.displayName || '大肥鱼');
+        resize?.();
+      });
       observer = new MutationObserver(() => {
         window.cancelAnimationFrame(observerFrame);
         observerFrame = window.requestAnimationFrame(() => resize?.());
@@ -81,8 +88,11 @@ export function FloatingCompanion({ onOpen }: { onOpen?: () => void }) {
       if (main) observer.observe(main, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
       resize();
     }).catch(() => { if (!disposed) setLoadError(true); });
+    // The companion is decorative: start its media once the page is idle so it does not compete with the first screen.
+    const idle = scheduleIdleUpdate(loadPet, 2000);
     return () => {
       disposed = true;
+      cancelIdleUpdate(idle);
       if (resize) window.removeEventListener('resize', resize);
       observer?.disconnect();
       window.cancelAnimationFrame(observerFrame);
@@ -98,7 +108,7 @@ export function FloatingCompanion({ onOpen }: { onOpen?: () => void }) {
   }, [busy, completed]);
 
   if (!token || !userId || !allowed) return null;
-  return <button type="button" className="nav-item" aria-label={loadError ? '重新加载大肥鱼' : '大肥鱼'} aria-expanded={opened} disabled={!ready && !loadError} title="悬浮提问与桌宠互动" onClick={() => {
+  return <button type="button" className="nav-item" data-companion-toggle aria-label={loadError ? '重新加载' + companionName : companionName} aria-expanded={opened} disabled={!ready && !loadError} title={companionName + ' · 悬浮提问与桌宠互动'} onClick={() => {
     if (loadError) { setRevision(value => value + 1); return; }
     const pet = assistant.current;
     if (!pet) return;
@@ -106,5 +116,5 @@ export function FloatingCompanion({ onOpen }: { onOpen?: () => void }) {
     onOpen?.();
     // Let a closing mobile navigation drawer restore its focus before focusing the chat.
     window.requestAnimationFrame(() => window.requestAnimationFrame(() => { if (assistant.current === pet && pet.isConnected) pet.open(); }));
-  }}><Fish size={16} aria-hidden="true" /><span>{loadError ? '重试大肥鱼' : '大肥鱼'}</span></button>;
+  }}><Fish size={16} aria-hidden="true" /><span className="min-w-0 truncate">{loadError ? '重试' + companionName : companionName}</span></button>;
 }

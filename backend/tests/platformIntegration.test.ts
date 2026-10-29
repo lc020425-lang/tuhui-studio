@@ -1,5 +1,4 @@
 import { createRequire } from 'node:module';
-import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
@@ -20,13 +19,13 @@ describe.skipIf(!directory)('platform HTTP with real isolated SQLite persistence
   afterAll(async () => { await db?.$disconnect(); });
 
   it('creates, edits, filters and rejects a stale HTTP save', async () => {
-    const root = realpathSync(directory!);
-    if (!root.startsWith('/tmp/drawing-schema-check-')) throw new Error('Refusing non-test directory');
-    const database = path.join(root, 'platform-integration.db');
-    if (realpathSync(database) !== database) throw new Error('Refusing linked database');
     const require = createRequire(import.meta.url);
+    const { fixtureDirectory, fixtureEntry } = require('./fixture-path.cjs');
+    const root = fixtureDirectory(directory!);
+    const database = fixtureEntry(root, 'platform-integration.db');
+    fixtureEntry(root, 'client');
     const { PrismaClient } = require(path.join(root, 'client'));
-    db = new PrismaClient({ datasources: { db: { url: `file:${database}` } } });
+    db = new PrismaClient({ datasources: { db: { url: `file:${database.replaceAll('\\', '/')}` } } });
     const app = express();
     app.use(express.json());
     app.use('/platforms', createCommercePlatformsRouter(createPlatformRepository(db)));

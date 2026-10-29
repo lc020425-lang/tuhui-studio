@@ -4,8 +4,9 @@ import { v4 as uuidv4 } from 'uuid';
 import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
 import { HttpError } from '../utils/httpError';
-import { isTransientDatabaseError, withDatabaseRetry } from '../utils/databaseRetry';
-import { localDayBounds, releaseGenerationSlot, reserveGenerationSlot } from './generationQuota';
+import { withDatabaseRetry } from '../utils/databaseRetry';
+import { localDayBounds, releaseGenerationSlot, reserveGenerationSlot, withGenerationQuotaTransaction, type GenerationAction } from './generationQuota';
+import { requestFingerprint } from './requestFingerprint';
 import { galleryTagLabel } from './galleryTags';
 import { getUploadDirectory, storageDirectoryForRecord } from './imageStorage';
 import { recordGenerationFailure } from './usageStats';
@@ -66,7 +67,7 @@ export async function failGeneration(
         error,
         diagnostics: JSON.stringify({ ...generationProgressFromDiagnostics(record.diagnostics), ...diagnostics }),
         // A failed task never runs again; drop its source image instead of keeping it forever.
-        jobPayload: '{}',
+        jobPayload: JSON.stringify({ action: (() => { try { return JSON.parse(record.jobPayload || '{}').action; } catch { return undefined; } })(), agentTurnId }),
       },
     });
     if (!changed.count) return false;
@@ -82,36 +83,6 @@ export async function failGeneration(
   return failed;
 }
 
-function uniqueConstraint(error: unknown): { model: string; target: string[] } | null {
-  if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'P2002') return null;
-  const meta = 'meta' in error ? error.meta as { modelName?: string; target?: string | string[] } : undefined;
-  return { model: meta?.modelName || '', target: Array.isArray(meta?.target) ? meta.target : [meta?.target || ''] };
-}
-
-function isIdempotencyConflict(error: unknown): boolean {
-  const constraint = uniqueConstraint(error);
-  return Boolean(constraint && (!constraint.model || constraint.model === 'GeneratedImage')
-    && (constraint.target.includes('idempotencyKey') || constraint.target.includes('GeneratedImage_userId_idempotencyKey_key')));
-}
-
-function isQuotaConflict(error: unknown): boolean {
-  const constraint = uniqueConstraint(error);
-  if (!constraint) return false;
-  if (constraint.model && !['DailyGenerationQuota', 'UserDailyGenerationQuota'].includes(constraint.model)) return false;
-  return constraint.target.includes('DailyGenerationQuota_date_key')
-    || constraint.target.includes('UserDailyGenerationQuota_userId_date_key')
-    || (constraint.target.includes('date') && constraint.target.every(field => ['date', 'userId'].includes(field)));
-}
-
-function isRetryableQuotaTransactionError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const code = 'code' in error && typeof error.code === 'string' ? error.code : '';
-  if (code === 'P2002') return isQuotaConflict(error);
-  if (isTransientDatabaseError(error)) return true;
-  const message = error instanceof Error ? error.message.toLowerCase() : '';
-  return message.includes('database is locked') || message.includes('transaction already closed');
-}
-
 interface QueuedGenerationInput {
   id: string;
   request: GenerationTaskRequest;
@@ -120,16 +91,17 @@ interface QueuedGenerationInput {
   userId: string;
   storageDir: string;
   idempotencyKey: string | null;
+  requestHash: string;
+  action: GenerationAction;
   schemaVersion: number;
   execution: 'server';
 }
 
 async function createQueuedGeneration(input: QueuedGenerationInput): Promise<void> {
   const { id, request, providerName, idempotencyKey } = input;
-  await withDatabaseRetry('Queue image generation', () => (
-    prisma.$transaction(async tx => {
+  await withGenerationQuotaTransaction('Queue image generation', async tx => {
       const createdAt = new Date();
-      const { allowPublic } = await reserveGenerationSlot(tx, input.userId, createdAt);
+      const { allowPublic } = await reserveGenerationSlot(tx, input.userId, input.action, createdAt);
 
       await tx.generatedImage.create({
         data: {
@@ -154,6 +126,7 @@ async function createQueuedGeneration(input: QueuedGenerationInput): Promise<voi
           storageDir: storageDirectoryForRecord(input.storageDir),
           accessToken: uuidv4(),
           idempotencyKey,
+          requestHash: input.requestHash,
           schemaVersion: input.schemaVersion,
           execution: input.execution,
           jobPayload: JSON.stringify(request),
@@ -166,17 +139,6 @@ async function createQueuedGeneration(input: QueuedGenerationInput): Promise<voi
         });
         if (!linked.count) throw new HttpError(409, '连续改图轮次已结束或已删除，请重新提交');
       }
-    })
-  ), {
-    maxAttempts: 6,
-    initialDelayMs: 250,
-    isRetryable: error => (
-      !(error instanceof HttpError)
-      && isRetryableQuotaTransactionError(error)
-    ),
-    onRetry: ({ attempt, maxAttempts, delayMs }) => {
-      logger.warn(`Generation queue database was busy; retrying in ${delayMs}ms (${attempt}/${maxAttempts})`);
-    },
   });
 }
 
@@ -200,12 +162,13 @@ interface GenerationStatusRecord {
   accessToken: string;
   duration: number;
   execution?: string;
+  requestHash: string | null;
 }
 
 async function findByIdempotencyKey(userId: string, idempotencyKey: string): Promise<GenerationStatusRecord | null> {
   return prisma.generatedImage.findFirst({
     where: { userId, idempotencyKey },
-    select: { id: true, status: true, imageUrl: true, isPublic: true, accessToken: true, duration: true, execution: true },
+    select: { id: true, status: true, imageUrl: true, isPublic: true, accessToken: true, duration: true, execution: true, requestHash: true },
   });
 }
 
@@ -228,9 +191,26 @@ export async function generateImage(
   request: GenerateImageRequest,
   ipAddress: string,
   userId: string,
-  options: { execution?: 'server' } = {},
+  options: { execution?: 'server'; action?: GenerationAction } = {},
 ): Promise<GenerateImageResponse> {
   const execution = options.execution ?? 'server';
+  const action = options.action ?? (request.agentTurnId ? 'agent' : request.mask ? 'mask' : 'workspace');
+  const idempotencyKey = normalizeIdempotencyKey(request.idempotencyKey);
+  const { idempotencyKey: _key, ...businessRequest } = request;
+  const requestHash = requestFingerprint({ ...businessRequest,
+    negPrompt: request.negPrompt || '', style: request.style || 'default',
+    width: request.width ?? 1024, height: request.height ?? 1024, limitFileSize: request.limitFileSize ?? false,
+    sourceImage: request.sourceImage || '', mask: request.mask || '', action, execution });
+  const reuse = (record: GenerationStatusRecord): GenerateImageResponse => {
+    if (!record.requestHash || record.requestHash !== requestHash) {
+      throw new HttpError(409, record.requestHash ? '相同幂等键的生成参数不同' : '历史任务缺少完整请求指纹，请回读原任务；新请求请使用新幂等键');
+    }
+    return idempotentResponse(record);
+  };
+  if (idempotencyKey) {
+    const existing = await findByIdempotencyKey(userId, idempotencyKey);
+    if (existing) return reuse(existing);
+  }
   if (isLogicalProvider(request.provider)) throw new HttpError(400, '模型路由已移除，请重新选择供应商模型');
   // ─── 前置校验（同步，快速失败）──────────────────────────────────────────────
   const { aspectRatio, customAspectRatio, logicalModel: _retiredLogicalModel, ...legacyRequest } = request;
@@ -292,12 +272,6 @@ export async function generateImage(
     if (configured) effective = { ...effective, quality: request.quality ?? configured.quality, ...(configured.applyQuality ? { qualityOverride: true } : {}), ...(configured.qualities?.length ? { qualityPassthrough: true } : {}) };
   }
 
-  const idempotencyKey = normalizeIdempotencyKey(request.idempotencyKey);
-  if (idempotencyKey) {
-    const existing = await findByIdempotencyKey(userId, idempotencyKey);
-    if (existing) return idempotentResponse(existing);
-  }
-
   if (request.maskMode === 'guided') await validateGuidedMaskEditInput(request.sourceImage, request.mask);
 
   // A disconnected Redis or absent worker must not consume daily quota.
@@ -308,6 +282,7 @@ export async function generateImage(
   const storageDir = getUploadDirectory();
   const taskRequest: GenerationTaskRequest = {
     ...effective,
+    action,
     provider: resolved.providerName,
     model: resolved.model,
     seed: resolveGenerationSeed(effective.seed),
@@ -322,13 +297,15 @@ export async function generateImage(
       userId,
       storageDir,
       idempotencyKey,
+      requestHash,
+      action,
       schemaVersion: GENERATION_JOB_SCHEMA_VERSION,
       execution: 'server',
     });
   } catch (error) {
-    if (idempotencyKey && isIdempotencyConflict(error)) {
+    if (idempotencyKey) {
       const existing = await findByIdempotencyKey(userId, idempotencyKey);
-      if (existing) return idempotentResponse(existing);
+      if (existing) return reuse(existing);
     }
     throw error;
   }

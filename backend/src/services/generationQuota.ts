@@ -1,6 +1,26 @@
 import type { Prisma } from '@prisma/client';
 import { HttpError } from '../utils/httpError';
 import { isPersonalEdition } from '../config/applicationEdition';
+import { prisma } from '../utils/prisma';
+import { isTransientDatabaseError, withDatabaseRetry } from '../utils/databaseRetry';
+
+export type GenerationAction = 'workspace' | 'agent' | 'mask' | 'video' | 'product-suite';
+
+export function withGenerationQuotaTransaction<T>(operation: string, action: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  return withDatabaseRetry(operation, () => prisma.$transaction(action, { isolationLevel: 'Serializable' }), {
+    maxAttempts: 6,
+    initialDelayMs: 100,
+    isRetryable: error => {
+      if (error instanceof HttpError) return false;
+      if (isTransientDatabaseError(error)) return true;
+      if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'P2002') return false;
+      const meta = 'meta' in error ? error.meta as { modelName?: string; target?: string | string[] } : {};
+      const target = Array.isArray(meta?.target) ? meta.target : [meta?.target || ''];
+      return ['DailyGenerationQuota', 'UserDailyGenerationQuota'].includes(meta?.modelName || '')
+        || target.some(field => field === 'date' || /^UserDailyGenerationQuota_.*date_key$|^DailyGenerationQuota_date_key$/.test(field));
+    },
+  });
+}
 
 const DEFAULT_MAX_DAILY_GENERATIONS = 50;
 
@@ -68,9 +88,11 @@ export async function releaseGenerationSlot(
 export async function reserveGenerationSlot(
   tx: Prisma.TransactionClient,
   userId: string,
+  actionOrDate: GenerationAction | Date = 'workspace',
   now = new Date(),
 ): Promise<{ allowPublic: boolean }> {
-  const day = localDayBounds(now);
+  const action = actionOrDate instanceof Date ? 'workspace' : actionOrDate;
+  const day = localDayBounds(actionOrDate instanceof Date ? actionOrDate : now);
   const configs = await tx.siteConfig.findMany({
     where: { key: { in: ['allow_public', 'max_daily_gen'] } },
     select: { key: true, value: true },
@@ -83,7 +105,14 @@ export async function reserveGenerationSlot(
   });
   if (!user) throw new HttpError(401, 'Your account is no longer available');
   if (!user.isActive) throw new HttpError(403, '账户已停用');
-  if (!user.canUseWorkspace && !user.canUseProductSuite) throw new HttpError(403, '当前账户没有图像生成模块使用权限');
+  const permitted = action === 'product-suite' ? user.canUseProductSuite : user.canUseWorkspace;
+  if (!permitted) throw new HttpError(403, '当前账户没有此生成操作的使用权限');
+  // 锁住权限记录直到受理事务提交，撤权与受理有明确的数据库先后顺序。
+  const locked = await tx.user.updateMany({
+    where: { id: userId, isActive: true, ...(action === 'product-suite' ? { canUseProductSuite: true } : { canUseWorkspace: true }) },
+    data: { dailyGenerationQuota: { increment: 0 } },
+  });
+  if (locked.count !== 1) throw new HttpError(403, '当前账户没有此生成操作的使用权限');
 
   const existingQuota = await tx.dailyGenerationQuota.findUnique({ where: { date: day.date } });
   if (!existingQuota) {

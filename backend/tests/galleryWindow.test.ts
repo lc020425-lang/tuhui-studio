@@ -76,11 +76,15 @@ function matches(row: Row, where: Row = {}): boolean {
       if ('in' in value) return value.in.includes(row[key]);
       if ('not' in value) return !matches(row, { [key]: value.not });
       if ('contains' in value) return row[key].includes(value.contains);
-      if ('gte' in value) return row[key] >= value.gte;
+      if ('gte' in value && !(row[key] >= value.gte)) return false;
+      if ('gt' in value && !(row[key] > value.gt)) return false;
+      if ('lte' in value && !(row[key] <= value.lte)) return false;
+      if ('lt' in value && !(row[key] < value.lt)) return false;
+      if (['gte', 'gt', 'lte', 'lt'].some(operator => operator in value)) return true;
       if ('some' in value) return row[key].some((entry: Row) => matches(entry, value.some));
       throw new Error(`Unsupported fixture predicate: ${key}`);
     }
-    return row[key] === value;
+    return value instanceof Date && row[key] instanceof Date ? row[key].getTime() === value.getTime() : row[key] === value;
   });
 }
 
@@ -230,20 +234,50 @@ describe('galleryWindowStart', () => {
 describe('GET /api/gallery/assets', () => {
   const ownedKeptWhere = { userId: ownerId, status: 'completed', lifecycle: 'kept' };
 
-  it('pins owned, completed, kept records despite crafted filters, including old and grouped assets', async () => {
-    const response = await dispatch('GET', `/assets?mine=false&favorite=true&userId=${otherId}&lifecycle=active&status=pending&isPublic=true&galleryGroupId=null&page=999`);
+  it('本人kept资产对过滤取交集且保留旧图与分组图', async () => {
+    const filtered = await dispatch('GET', '/assets?lifecycle=active');
+    expect(filtered.body.items).toEqual([]);
+    mocks.db.generatedImage.findMany.mockClear();
+    mocks.db.generatedImage.count.mockClear();
+    const response = await dispatch('GET', `/assets?mine=false&favorite=false&userId=${otherId}&status=pending&isPublic=true&galleryGroupId=null&page=999`);
     expect(response.status).toBe(200);
-    expect(response.body.items.map((item: Row) => item.id)).toEqual([imageId(2), imageId(1), imageId(4)]);
+    expect(response.body.items.map((item: Row) => item.id)).toEqual([imageId(1), imageId(4), imageId(2)]);
     expect(response.body).toMatchObject({ total: 3, nextCursor: null });
     expect(Object.keys(response.body).sort()).toEqual(['items', 'nextCursor', 'total']);
     const args = mocks.db.generatedImage.findMany.mock.calls[0][0];
-    expect(args.where).toEqual(ownedKeptWhere);
-    expect(args.where).not.toHaveProperty('createdAt');
-    expect(args.where).not.toHaveProperty('galleryGroupId');
-    expect(args.where).not.toHaveProperty('isPublic');
-    expect(args).toMatchObject({ take: 20, orderBy: [{ keptAt: 'desc' }, { id: 'desc' }] });
-    expect(mocks.db.generatedImage.count).toHaveBeenCalledWith({ where: ownedKeptWhere });
+    expect(args.where).toEqual({ AND: [{ ...ownedKeptWhere, AND: [{}] }, {}] });
+    expect(args.where.AND[0]).not.toHaveProperty('createdAt');
+    expect(args.where.AND[0]).not.toHaveProperty('galleryGroupId');
+    expect(args.where.AND[0]).not.toHaveProperty('isPublic');
+    expect(args).toMatchObject({ take: 21, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+    expect(mocks.db.generatedImage.count).toHaveBeenCalledWith({ where: { ...ownedKeptWhere, AND: [{}] } });
     expect(mocks.db.generatedImage.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('filters retained assets by the current user favorite relation', async () => {
+    images.push(image(10, { userId: otherId, favorites: [{ id: 'foreign-image-favorite', visitorId: ownerId }] }));
+    const response = await dispatch('GET', '/assets?favorite=true');
+    expect(response.status).toBe(200);
+    expect(response.body.items.map((item: Row) => item.id)).toEqual([imageId(1)]);
+    expect(response.body.total).toBe(1);
+    expect(response.body.items.every((item: Row) => item.isFavorite && item.userId === ownerId)).toBe(true);
+  });
+
+  it('keeps favorite filtering in totals and subsequent pages of retained assets', async () => {
+    images.find(row => row.id === imageId(4))!.favorites = [{ id: 'second-own-favorite', visitorId: ownerId }];
+    const first = await dispatch('GET', '/assets?favorite=true&limit=1');
+    expect(first.body.total).toBe(2);
+    expect(first.body.items.map((item: Row) => item.id)).toEqual([imageId(1)]);
+    const second = await dispatch('GET', '/assets?favorite=true&limit=1&cursor=' + first.body.nextCursor);
+    expect(second.body.items.map((item: Row) => item.id)).toEqual([imageId(4)]);
+    expect(second.body.total).toBe(2);
+    expect(second.body.nextCursor).toBeNull();
+  });
+
+  it('does not filter favorites when false is supplied', async () => {
+    const response = await dispatch('GET', '/assets?favorite=false');
+    expect(response.status).toBe(200);
+    expect(response.body.total).toBe(3);
   });
 
   it('uses the gallery shape and signed URLs without exposing the accessToken field', async () => {
@@ -284,30 +318,30 @@ describe('GET /api/gallery/assets', () => {
     expect(mocks.db.generatedImage.count).not.toHaveBeenCalled();
   });
 
-  it('trims search and paginates by keptAt then id with an owner-scoped cursor and count', async () => {
+  it('提示词过滤与createdAt/id稳定游标分页保持本人范围', async () => {
     const first = await dispatch('GET', '/assets?limit=1&search=%20portrait%20');
     expect(first.status).toBe(200);
-    expect(first.body).toMatchObject({ items: [{ id: imageId(2) }], total: 3, nextCursor: imageId(2) });
+    expect(first.body).toMatchObject({ items: [{ id: imageId(1) }], total: 3 });
+    expect(JSON.parse(Buffer.from(first.body.nextCursor, 'base64url').toString())).toEqual({ id: imageId(1), createdAt: images[0].createdAt.toISOString() });
     const second = await dispatch('GET', `/assets?limit=2&search=portrait&cursor=${first.body.nextCursor}`);
     expect(second.status).toBe(200);
-    expect(second.body.items.map((item: Row) => item.id)).toEqual([imageId(1), imageId(4)]);
-    expect(second.body).toMatchObject({ total: 3, nextCursor: imageId(4) });
-    const where = { ...ownedKeptWhere, prompt: { contains: 'portrait' } };
-    expect(mocks.db.generatedImage.findFirst).toHaveBeenCalledWith({ where: { ...where, id: imageId(2) }, select: { id: true } });
-    expect(mocks.db.generatedImage.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
-      where, cursor: { id: imageId(2) }, skip: 1, take: 2, orderBy: [{ keptAt: 'desc' }, { id: 'desc' }],
-    }));
+    expect(second.body.items.map((item: Row) => item.id)).toEqual([imageId(4), imageId(2)]);
+    expect(second.body).toMatchObject({ total: 3, nextCursor: null });
+    const where = { ...ownedKeptWhere, AND: [{ prompt: { contains: 'portrait' } }] };
+    expect(mocks.db.generatedImage.findFirst).not.toHaveBeenCalled();
+    expect(mocks.db.generatedImage.findMany.mock.calls[1][0].where.AND[0]).toEqual(where);
+    expect(mocks.db.generatedImage.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ take: 3, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] }));
     expect(mocks.db.generatedImage.count).toHaveBeenLastCalledWith({ where });
-    const last = await dispatch('GET', `/assets?limit=2&search=portrait&cursor=${imageId(4)}`);
+    const last = await dispatch('GET', `/assets?limit=2&search=portrait&cursor=${imageId(2)}`);
     expect(last.body).toEqual({ items: [], total: 3, nextCursor: null });
   });
 
   it.each([3, 5, 6, 7, 8, 9, 99])('rejects foreign, unsaved, unfinished, orphaned or missing cursor %i without widening scope', async number => {
     const response = await dispatch('GET', `/assets?mine=false&userId=${otherId}&cursor=${imageId(number)}`);
     expect(response.status).toBe(400);
-    expect(response.body).toEqual({ error: 'Invalid assets cursor' });
+    expect(response.body).toEqual({ error: '无效画廊游标' });
     expect(mocks.db.generatedImage.findFirst).toHaveBeenCalledWith({
-      where: { ...ownedKeptWhere, id: imageId(number) }, select: { id: true },
+      where: { AND: [{ ...ownedKeptWhere, AND: [{}] }, { id: imageId(number) }] }, select: { id: true, createdAt: true },
     });
     expect(mocks.db.generatedImage.findMany).not.toHaveBeenCalled();
     expect(mocks.db.generatedImage.count).not.toHaveBeenCalled();
@@ -319,7 +353,7 @@ describe('GET /api/gallery/assets', () => {
     expect(mocks.db.generatedImage.findMany).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['limit=0', 'limit=101', 'limit=1.5', 'limit=abc', 'cursor=invalid', `search=${'x'.repeat(201)}`])('validates %s before database access', async query => {
+  it.each(['favorite=invalid', 'limit=0', 'limit=101', 'limit=1.5', 'limit=abc', 'cursor=invalid', `search=${'x'.repeat(201)}`])('validates %s before database access', async query => {
     expect((await dispatch('GET', `/assets?${query}`)).status).toBe(400);
     expect(mocks.db.generatedImage.findMany).not.toHaveBeenCalled();
     expect(mocks.db.generatedImage.findFirst).not.toHaveBeenCalled();
@@ -351,14 +385,14 @@ describe('public gallery privacy and existing group management', () => {
     const where = {
       status: 'completed', isPublic: true, lifecycle: { not: 'discarded' },
       createdAt: { gte: galleryWindowStart() }, galleryGroupId: null,
-      prompt: { contains: 'portrait' }, favorites: { some: { visitorId: ownerId } },
+      AND: [{ prompt: { contains: 'portrait' } }], favorites: { some: { visitorId: ownerId } },
     };
-    expect(mocks.db.generatedImage.findMany.mock.calls[0][0].where).toEqual(where);
+    expect(mocks.db.generatedImage.findMany.mock.calls[0][0].where).toEqual({ AND: [where, {}] });
     expect(mocks.db.generatedImage.count).toHaveBeenCalledWith({ where });
     const mine = await dispatch('GET', '/?mine=true');
     expect(mine.body.items).toEqual([]);
     expect(mine.body.total).toBe(0);
-    expect(mocks.db.generatedImage.findMany.mock.calls[1][0].where).toMatchObject({ userId: ownerId, isPublic: true });
+    expect(mocks.db.generatedImage.findMany.mock.calls[1][0].where.AND[0]).toMatchObject({ userId: ownerId, isPublic: true });
   });
 
   it('filters group membership and included images, with no private cover ID or signed URLs', async () => {
@@ -371,7 +405,7 @@ describe('public gallery privacy and existing group management', () => {
     const args = mocks.db.galleryGroup.findMany.mock.calls[0][0];
     expect(args.where.images.some).toEqual({
       status: 'completed', isPublic: true, lifecycle: { not: 'discarded' },
-      createdAt: { gte: galleryWindowStart() }, userId: ownerId, prompt: { contains: 'portrait' },
+      createdAt: { gte: galleryWindowStart() }, userId: ownerId, AND: [{ prompt: { contains: 'portrait' } }],
     });
     expect(args.include.images.where).toEqual(args.where.images.some);
     const payload = JSON.stringify(response.body);
@@ -511,7 +545,7 @@ describe('automatic gallery user folders', () => {
 describe('画廊视频文件夹与私有视频列表', () => {
   const ownedVideoWhere = () => ({
     userId: ownerId, status: 'completed', videoUrl: { not: '' },
-    createdAt: { gte: galleryWindowStart() },
+    createdAt: { gte: galleryWindowStart() }, AND: [{}],
   });
 
   it('按当前用户汇总全部有效视频，包含后续页且保持文件夹返回结构', async () => {
@@ -549,7 +583,7 @@ describe('画廊视频文件夹与私有视频列表', () => {
       { ownerId, ownerName: 'Owner', imageCount: 1, isMine: true },
     ], total: 1 });
     expect(mocks.db.generatedVideo.groupBy.mock.calls[0][0].where).toEqual({
-      ...ownedVideoWhere(), prompt: { contains: 'cat' }, AND: [{ userId: ownerId }],
+      ...ownedVideoWhere(), AND: [{ prompt: { contains: 'cat' } }, { userId: ownerId }],
     });
     for (const mine of ['true', 'false']) {
       for (const selectedOwner of [otherId, 'unassigned']) {
@@ -563,7 +597,7 @@ describe('画廊视频文件夹与私有视频列表', () => {
     expect((await dispatch('GET', '/folders?mediaType=video&favorite=true')).body).toEqual({ folders: [], total: 0 });
     expect((await dispatch('GET', '/videos?favorite=true')).body).toEqual({ items: [], total: 0, nextCursor: null });
     expect(mocks.db.generatedVideo.groupBy.mock.calls[0][0].where).toEqual({
-      ...ownedVideoWhere(), AND: [{ id: { in: [] } }],
+      ...ownedVideoWhere(), AND: [{}, { id: { in: [] } }],
     });
     expect(mocks.db.galleryFavorite.findUnique).not.toHaveBeenCalled();
     expect(mocks.db.galleryFavorite.create).not.toHaveBeenCalled();
@@ -576,7 +610,7 @@ describe('画廊视频文件夹与私有视频列表', () => {
     expect(response.body).toMatchObject({ total: 1, nextCursor: null });
     expect(Object.keys(response.body).sort()).toEqual(['items', 'nextCursor', 'total']);
     expect(mocks.db.generatedVideo.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: ownedVideoWhere(), take: 21, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      where: { AND: [ownedVideoWhere(), {}] }, take: 21, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     }));
     expect(mocks.db.generatedVideo.count).toHaveBeenCalledWith({ where: ownedVideoWhere() });
     expect(mocks.db.generatedImage.findMany).not.toHaveBeenCalled();
@@ -626,8 +660,8 @@ describe('画廊视频文件夹与私有视频列表', () => {
     const response = await dispatch('GET', `/videos?search=%20cat%20&ownerId=${ownerId}&mine=true`);
     expect(response.body.items.map((item: Row) => item.id)).toEqual([videoId(100)]);
     expect(response.body.total).toBe(1);
-    const where = { ...ownedVideoWhere(), prompt: { contains: 'cat' }, AND: [{ userId: ownerId }] };
-    expect(mocks.db.generatedVideo.findMany.mock.calls[0][0].where).toEqual(where);
+    const where = { ...ownedVideoWhere(), AND: [{ prompt: { contains: 'cat' } }, { userId: ownerId }] };
+    expect(mocks.db.generatedVideo.findMany.mock.calls[0][0].where).toEqual({ AND: [where, {}] });
     expect(mocks.db.generatedVideo.count).toHaveBeenCalledWith({ where });
     for (const mine of ['true', 'false']) {
       for (const selectedOwner of [otherId, 'unassigned']) {
@@ -642,17 +676,16 @@ describe('画廊视频文件夹与私有视频列表', () => {
     videos = [video(1, { createdAt: now }), video(2, { createdAt: now }), video(3, { createdAt: new Date(now.getTime() - 1000) })];
     const first = await dispatch('GET', '/videos?limit=2');
     expect(first.body.items.map((item: Row) => item.id)).toEqual([videoId(2), videoId(1)]);
-    expect(first.body).toMatchObject({ total: 3, nextCursor: videoId(1) });
+    expect(first.body.total).toBe(3);
+    expect(JSON.parse(Buffer.from(first.body.nextCursor, 'base64url').toString())).toEqual({ id: videoId(1), createdAt: now.toISOString() });
     expect(mocks.db.generatedVideo.findMany.mock.calls[0][0].take).toBe(3);
     const second = await dispatch('GET', `/videos?limit=2&cursor=${first.body.nextCursor}`);
     expect(second.body.items.map((item: Row) => item.id)).toEqual([videoId(3)]);
     expect(second.body).toMatchObject({ total: 3, nextCursor: null });
-    expect(mocks.db.generatedVideo.findFirst).toHaveBeenCalledWith({
-      where: { ...ownedVideoWhere(), id: videoId(1) }, select: { id: true },
-    });
-    expect(mocks.db.generatedVideo.findMany.mock.calls[1][0]).toMatchObject({
-      cursor: { id: videoId(1) }, skip: 1, take: 3, where: ownedVideoWhere(),
-    });
+    expect(mocks.db.generatedVideo.findFirst).not.toHaveBeenCalled();
+    expect(mocks.db.generatedVideo.findMany.mock.calls[1][0]).toMatchObject({ take: 3 });
+    expect(mocks.db.generatedVideo.findMany.mock.calls[1][0]).not.toHaveProperty('cursor');
+    expect(mocks.db.generatedVideo.findMany.mock.calls[1][0].where.AND[0]).toEqual(ownedVideoWhere());
     const exact = await dispatch('GET', '/videos?limit=3');
     expect(exact.body.items).toHaveLength(3);
     expect(exact.body.nextCursor).toBeNull();
@@ -662,9 +695,9 @@ describe('画廊视频文件夹与私有视频列表', () => {
 
   it.each([2, 3, 4, 5, 6, 7, 99])('拒绝过期、其他用户、未完成、无文件或不存在的视频游标 %i', async number => {
     const response = await dispatch('GET', `/videos?mine=false&userId=${otherId}&cursor=${videoId(number)}`);
-    expect(response).toEqual({ status: 400, body: { error: 'Invalid gallery videos cursor' } });
+    expect(response).toEqual({ status: 400, body: { error: '无效画廊游标' } });
     expect(mocks.db.generatedVideo.findFirst).toHaveBeenCalledWith({
-      where: { ...ownedVideoWhere(), id: videoId(number) }, select: { id: true },
+      where: { AND: [ownedVideoWhere(), { id: videoId(number) }] }, select: { id: true, createdAt: true },
     });
     expect(mocks.db.generatedVideo.findMany).not.toHaveBeenCalled();
     expect(mocks.db.generatedVideo.count).not.toHaveBeenCalled();

@@ -4,6 +4,8 @@ import path from 'path';
 import ts from 'typescript';
 import { parse as parseYaml } from 'yaml';
 
+vi.mock('dotenv/config', () => ({}));
+
 const mocks = vi.hoisted(() => ({
   add: vi.fn(), counts: vi.fn(), ready: vi.fn(), close: vi.fn(), disconnect: vi.fn(),
   local: vi.fn(), zcount: vi.fn(), connect: vi.fn(), publish: vi.fn(), subscribe: vi.fn(),

@@ -516,6 +516,24 @@ header .bg-primary {
   height: 38px;
 }
 
+/* 对话参数行内直接显示格式与可选压缩率。 */
+.image-output-compression {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.image-output-compression .input-field { width: 76px; min-width: 0; min-height: 30px; padding: 4px 8px; font-size: 12.5px; }
+.image-output-compression .field-error { flex-basis: 100%; }
+
+@media (max-width: 767px) {
+  .image-output-compression .input-field { font-size: 16px; }
+}
+
 /* 5. Product Creation Workspace (商品创作)
    -------------------------------------------------------------------------- */
 .product-workspace {

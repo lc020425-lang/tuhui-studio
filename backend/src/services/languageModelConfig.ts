@@ -1,3 +1,5 @@
+import type { CapabilityVerification, ModelCapabilities } from './aiProviders/types';
+import { parseCapabilityVerification, unverifiedCapability } from './languageCapabilities';
 import { prisma } from '../utils/prisma';
 import {
   decryptSiteConfigSecret,
@@ -19,8 +21,7 @@ import {
 } from './aiProviders';
 import { LanguageModelGroup, normalizeLanguageModelGroup } from './modelGroups';
 import { normalizeLanguageApiProtocol } from './languageClient';
-import { LOGICAL_PROVIDER, LOGICAL_PROVIDER_LABEL, logicalLanguageSelection } from './logicalProvider';
-import { logger } from '../utils/logger';
+import { LOGICAL_PROVIDER } from './logicalProvider';
 
 export type LanguageModelKind = LanguageModelGroup | 'text' | 'multimodal';
 
@@ -37,6 +38,8 @@ export interface LanguageModelBinding {
   fallbacks?: LanguageModelBinding[];
   /** Whether the model accepts image input (logical routes report their primary route). */
   multimodal?: boolean;
+  capabilities?: ModelCapabilities;
+  capabilityVerification?: CapabilityVerification;
 }
 
 export interface LanguageModelConfig {
@@ -50,6 +53,8 @@ export interface LanguageModelConfig {
 
 export interface ResolvedLanguageModel {
   multimodal?: boolean;
+  capabilities?: ModelCapabilities;
+  capabilityVerification?: CapabilityVerification;
   selection: string;
   provider: string;
   model: string;
@@ -65,7 +70,6 @@ const LEGACY_KEYS = {
   model: 'doubao_model',
   baseUrl: 'doubao_base_url',
 } as const;
-const DEFAULT_LANGUAGE_PROTOCOL: CustomLanguageApiProtocol = 'openai-messages';
 
 export function canonicalLanguageModelId(model: string): string {
   return model.trim();
@@ -130,6 +134,7 @@ function bindingsFromApiConfigs(configs: Array<{
   baseUrl: string | null;
   models: string;
   capabilities: string | null;
+  capabilityVerification?: string | null;
   apiProtocol: string | null;
   isActive: boolean;
 }>): Record<string, LanguageModelBinding> {
@@ -149,6 +154,8 @@ function bindingsFromApiConfigs(configs: Array<{
         baseUrl,
         apiProtocol: config.apiProtocol,
         multimodal: (capabilities[model] ?? capabilities[LANGUAGE_GROUP_CAPABILITY_KEY])?.multimodal === true,
+        capabilities: capabilities[model] ?? capabilities[LANGUAGE_GROUP_CAPABILITY_KEY],
+        capabilityVerification: parseCapabilityVerification(config.capabilityVerification, models, config.apiProtocol)[model],
       });
     }
   }
@@ -297,6 +304,8 @@ export function resolveLanguageModel(config: LanguageModelConfig, requestedModel
     baseUrl: binding.baseUrl,
     apiProtocol: binding.apiProtocol,
     multimodal: binding.multimodal === true,
+    capabilities: binding.capabilities,
+    capabilityVerification: binding.capabilityVerification ?? unverifiedCapability(binding.apiProtocol),
     ...(binding.fallbacks?.length ? { fallbacks: binding.fallbacks } : {}),
   };
 }

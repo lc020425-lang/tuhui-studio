@@ -1,6 +1,8 @@
+import { readAgentTrace } from './message-state';
 import { ATTACHMENT_META_SELECT, attachmentView, type ChatAttachmentView } from '../chatAttachments';
 import { reconcileAgentTurns } from './runtime';
 import { prisma } from '../../utils/prisma';
+import { requestFingerprint } from '../requestFingerprint';
 import { HttpError } from '../../utils/httpError';
 import { isLogicalProvider } from '../logicalProvider';
 import { logger } from '../../utils/logger';
@@ -8,13 +10,15 @@ import { withDatabaseRetry } from '../../utils/databaseRetry';
 import { languageModelLabel, loadLanguageModelConfig, resolveLanguageModel, type LanguageModelConfig } from '../languageModelConfig';
 import { keepAgentImages, readAgentImageSnapshots } from './image-tool';
 import type { AgentImageStatus } from './tool-parser';
-import { AGENT_MAX_TITLE_LENGTH, AGENT_SESSION_LIST_LIMIT, type AgentLanguageModelOption, type AgentModelCatalog, type AgentChatSessionView, type AgentChatSessionDetail, type AgentChatMessageView, type AgentMessageStatus } from './contracts';
+import { AGENT_MAX_TITLE_LENGTH, AGENT_SESSION_LIST_LIMIT, type AgentLanguageModelOption, type AgentModelCatalog, type AgentChatSessionView, type AgentChatSessionDetail, type AgentChatMessageView, type AgentMessageStatus, type AgentBranchInfo } from './contracts';
 function modelOptions(config: LanguageModelConfig): AgentLanguageModelOption[] {
   return Object.entries(config.bindings).map(([value, binding]) => ({
     value,
     label: languageModelLabel(binding),
     provider: binding.provider,
     model: binding.model,
+    capabilities: binding.capabilities,
+    capabilityVerification: binding.capabilityVerification,
   }));
 }
 
@@ -51,6 +55,8 @@ const SESSION_SELECT = {
   title: true,
   provider: true,
   model: true,
+  branchMeta: true,
+  branchRequestHash: true,
   createdAt: true,
   updatedAt: true,
   _count: { select: { messages: true } },
@@ -66,13 +72,57 @@ interface SessionRecord {
   title: string;
   provider: string;
   model: string;
+  branchMeta?: string;
+  branchRequestHash?: string | null;
   createdAt: Date;
   updatedAt: Date;
   _count: { messages: number };
   messages: Array<{ content: string; role: string }>;
 }
 
-function sessionView(session: SessionRecord): AgentChatSessionView {
+const BRANCH_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function branchInfo(session: SessionRecord, userId: string): Promise<AgentBranchInfo | undefined> {
+  if (!session.branchMeta || !session.branchRequestHash) return undefined;
+  let meta: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(session.branchMeta);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+    meta = parsed as Record<string, unknown>;
+  } catch { return undefined; }
+  if (meta.version !== 1 || meta.ownerId !== userId
+    || typeof meta.sourceSessionId !== 'string' || !BRANCH_UUID.test(meta.sourceSessionId)
+    || typeof meta.sourceMessageId !== 'string' || !BRANCH_UUID.test(meta.sourceMessageId)
+    || typeof meta.mode !== 'string' || !['continue', 'retry', 'edit'].includes(meta.mode)
+    || typeof meta.createdAt !== 'string' || !Number.isFinite(Date.parse(meta.createdAt))
+    || typeof meta.hasSourceImages !== 'boolean'
+    || !Number.isSafeInteger(meta.prefixCount) || Number(meta.prefixCount) < 0 || Number(meta.prefixCount) > 500
+    || (meta.expectedRevision !== undefined && (!Number.isSafeInteger(meta.expectedRevision) || Number(meta.expectedRevision) < 0))) return undefined;
+  // 来源信息必须与创建时的同归属请求指纹一致；源删除不使已建分支失效。
+  if (session.branchRequestHash !== requestFingerprint({ version: 1, userId, sourceSessionId: meta.sourceSessionId, sourceMessageId: meta.sourceMessageId, mode: meta.mode, expectedRevision: meta.expectedRevision })) return undefined;
+  // 来源仍存在时再次确认归属；已删除来源允许保留安全 ID 供前端说明来源已删除。
+  const sourceOwner = await prisma.agentChatSession.findUnique({ where: { id: meta.sourceSessionId }, select: { userId: true } });
+  if (sourceOwner && sourceOwner.userId !== userId) return undefined;
+  const info: AgentBranchInfo = {
+    sourceSessionId: meta.sourceSessionId,
+    sourceMessageId: meta.sourceMessageId,
+    mode: meta.mode as AgentBranchInfo['mode'],
+    createdAt: new Date(meta.createdAt).toISOString(),
+    hasSourceImages: meta.hasSourceImages,
+  };
+  if (session._count.messages !== meta.prefixCount || typeof meta.draftContent !== 'string') return info;
+  if (!Array.isArray(meta.draftAttachmentIds) || meta.draftAttachmentIds.length > 4
+    || meta.draftAttachmentIds.some(id => typeof id !== 'string' || !BRANCH_UUID.test(id))
+    || new Set(meta.draftAttachmentIds).size !== meta.draftAttachmentIds.length) return info;
+  const ids = meta.draftAttachmentIds as string[];
+  const attachments = ids.length ? await prisma.chatAttachment.findMany({ where: { userId, id: { in: ids } }, select: ATTACHMENT_META_SELECT }) : [];
+  const byId = new Map(attachments.map(attachment => [attachment.id, attachment]));
+  if (ids.some(id => !byId.has(id))) return info;
+  info.draft = { content: meta.draftContent, attachments: ids.map(id => attachmentView(byId.get(id)!)) };
+  return info;
+}
+
+function sessionView(session: SessionRecord, branch?: AgentBranchInfo): AgentChatSessionView {
   const last = session.messages[0];
   const preview = last ? last.content.replace(/\s+/g, ' ').trim().slice(0, 60) : '';
   return {
@@ -84,6 +134,7 @@ function sessionView(session: SessionRecord): AgentChatSessionView {
     updatedAt: session.updatedAt.toISOString(),
     messageCount: session._count.messages,
     lastMessagePreview: preview,
+    ...(branch ? { branch } : {}),
   };
 }
 
@@ -103,7 +154,7 @@ export async function listAgentSessions(userId: string, limit = AGENT_SESSION_LI
     take: Math.max(1, Math.min(100, limit)),
     select: SESSION_SELECT,
   }));
-  return sessions.map(sessionView);
+  return Promise.all(sessions.map(async session => sessionView(session, await branchInfo(session, userId))));
 }
 
 export interface CreateAgentSessionInput {
@@ -149,7 +200,7 @@ export async function updateAgentSession(userId: string, sessionId: string, inpu
     },
     select: SESSION_SELECT,
   }));
-  return sessionView(session);
+  return sessionView(session, await branchInfo(session, userId));
 }
 
 /** 删除会话：消息与图片行随外键级联删除，已生成的图片仍留在图库里。 */
@@ -175,6 +226,9 @@ export const MESSAGE_SELECT = {
   completedAt: true,
   updatedAt: true,
   cancelRequestedAt: true,
+  revision: true,
+  textOffset: true,
+  trace: true,
   images: {
     orderBy: { position: 'asc' },
     select: { id: true, position: true, prompt: true, status: true, error: true, generationId: true },
@@ -195,6 +249,9 @@ export interface MessageRecord {
   createdAt: Date;
   completedAt: Date | null;
   updatedAt?: Date;
+  revision?: number;
+  textOffset?: number;
+  trace?: string;
   images: Array<{
     id: string;
     position: number;
@@ -221,8 +278,15 @@ export async function messageViews(messages: MessageRecord[], ownerUserId: strin
   const allImages = messages.flatMap(message => message.images);
   const snapshots = await readAgentImageSnapshots(allImages, ownerUserId);
   const byImageId = new Map(snapshots.map(snapshot => [snapshot.id, snapshot]));
+  // 图片缓存关联可能推进父消息版本，快照必须读取关联后的权威水位。
+  const currentStates = allImages.length ? await prisma.agentChatMessage.findMany({ where: { id: { in: messages.map(message => message.id) }, session: { userId: ownerUserId } }, select: { id: true, revision: true, textOffset: true, content: true, trace: true, status: true, error: true } }) : [];
+  const states = new Map(currentStates.map(state => [state.id, state]));
 
-  return messages.map(message => ({
+  return messages.map(original => {
+    const message = { ...original, ...states.get(original.id) };
+    const trace = readAgentTrace(message.trace);
+    return ({
+
     id: message.id,
     role: message.role === 'user' ? 'user' : 'assistant',
     content: message.content,
@@ -248,7 +312,15 @@ export async function messageViews(messages: MessageRecord[], ownerUserId: strin
     createdAt: message.createdAt.toISOString(),
     completedAt: message.completedAt?.toISOString() ?? null,
     updatedAt: message.updatedAt?.toISOString(),
-  }));
+    revision: message.revision ?? 0,
+    textOffset: message.textOffset ?? 0,
+    offsetUnit: 'utf16',
+    sources: trace.sources,
+    activities: ['pending', 'streaming'].includes(message.status) ? trace.activities : [],
+    publicSummaries: trace.publicSummaries,
+    ...(trace.cancel ? { cancel: trace.cancel } : {}),
+    });
+  });
 }
 
 /**
@@ -280,7 +352,7 @@ export async function getAgentSession(userId: string, sessionId: string): Promis
 
   const { models } = await loadImageToolModelsSafe();
   return {
-    session: sessionView(session),
+    session: sessionView(session, await branchInfo({ ...session, _count: { messages: records.length } }, userId)),
     messages,
     imageModels: models,
   };
@@ -293,7 +365,7 @@ async function loadImageToolModelsSafe(): Promise<{ models: Array<{ provider: st
     const selected = usable.find(model => model.id === catalog.defaultModel) || usable[0];
     const option = (model: typeof usable[number]) => ({ provider: model.provider, model: model.model, label: model.name });
     return { models: usable.map(option), ...(selected ? { defaultModel: option(selected) } : {}) };
-  } catch (error) {
+  } catch {
     logger.warn('[agent] 绘图模型目录暂不可用');
     return { models: [], error: '生图模型列表暂不可用，请重试' };
   }

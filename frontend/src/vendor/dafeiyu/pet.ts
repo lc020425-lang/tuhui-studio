@@ -8,7 +8,7 @@ export class PetPlayer {
   ) {
     video.muted = true;
     video.playsInline = true;
-    video.poster = new URL('poster.png', this.base).href;
+    video.poster = new URL('poster.webp', this.base).href;
     video.addEventListener('ended', () => {
       if (this.current !== 'idle') this.play('idle');
     });
@@ -18,7 +18,7 @@ export class PetPlayer {
   }
   setBase(base: string) {
     this.base = base;
-    this.video.poster = new URL('poster.png', base).href;
+    this.video.poster = new URL('poster.webp', base).href;
     this.play('idle');
   }
   setMotion(enabled: boolean) {

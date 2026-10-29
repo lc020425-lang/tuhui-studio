@@ -45,20 +45,21 @@ export function createProxyConfiguration(backendPort: number) {
   };
 }
 
-export default defineConfig(({ mode }) => {
-  const frontendEnvironment = loadEnv(mode, frontendRoot, '');
+export default defineConfig(({ mode, command }) => {
+  const frontendEnvironment = command === 'serve' ? loadEnv(mode, frontendRoot, '') : {};
+  const readBackendEnvironment = command === 'serve' && process.env.DEV_READ_BACKEND_ENV === 'true';
   const backendPort = port(
     process.env.BACKEND_PORT
       || process.env.PORT
       || frontendEnvironment.BACKEND_PORT
       || frontendEnvironment.VITE_BACKEND_PORT
-      || valueFromEnvironmentFile('PORT'),
+      || (readBackendEnvironment ? valueFromEnvironmentFile('PORT') : undefined),
     3001,
   );
   const frontendPort = port(
     process.env.FRONTEND_PORT
       || frontendEnvironment.FRONTEND_PORT
-      || valueFromEnvironmentFile('FRONTEND_PORT'),
+      || (readBackendEnvironment ? valueFromEnvironmentFile('FRONTEND_PORT') : undefined),
     5173,
   );
   const host = process.env.VITE_HOST || frontendEnvironment.VITE_HOST || '0.0.0.0';
@@ -87,7 +88,6 @@ export default defineConfig(({ mode }) => {
     proxy,
   },
   build: {
-    chunkSizeWarningLimit: 600,
     rollupOptions: {
       output: {
         // 把重型第三方库拆成独立 chunk，利用浏览器缓存 + 并行加载

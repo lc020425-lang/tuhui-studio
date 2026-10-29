@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "test": "vitest run",
+    "test": "node tests/run-safe-tests.cjs",
     "test:watch": "vitest",
     "preview": "vite preview",
     "lint": "eslint .",

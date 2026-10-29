@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -20,6 +20,7 @@ import toast from 'react-hot-toast';
 import { TeamSkillPicker } from '../components/agent/TeamSkillPicker';
 import { PageToolbar } from '../components/layout/PageToolbar';
 import { ParamSelect } from '../components/workspace/ParamSelect';
+import { nextPollDelay } from '../utils/pollDelay';
 import {
   createVideoGeneration,
   getVideoModelProviders,
@@ -32,6 +33,9 @@ import {
   type VideoGenerationMode,
 } from '../api';
 import { subscribeProviderCatalogUpdates } from '../providerCatalogEvents';
+import { UNSAFE_LocationContext } from 'react-router-dom';
+import { useUserStore } from '../store';
+import { takeAssetDraft } from '../services/assetHandoff';
 
 const MAX_VIDEO_IMAGE_BYTES = 5 * 1024 * 1024;
 
@@ -252,6 +256,15 @@ function VideoImageInput({
 }
 
 export function VideoPage() {
+  const owner = useUserStore(state => state.userId);
+  return <VideoWorkspace key={owner || 'anonymous'} />;
+}
+function VideoWorkspace() {
+  const location = useContext(UNSAFE_LocationContext)?.location;
+  const requestKey = useRef<{ signature: string; key: string } | null>(null);
+  const sending = useRef(false);
+  const [unknownSignature, setUnknownSignature] = useState('');
+  const [submitWarning, setSubmitWarning] = useState('');
   const [providers, setProviders] = useState<PublicProvider[]>([]);
   const [videos, setVideos] = useState<VideoGeneration[]>([]);
   const [form, setForm] = useState<FormState>(initialForm);
@@ -272,7 +285,36 @@ export function VideoPage() {
     [providers, form.mode],
   );
   const selectedProvider = availableProviders.find(provider => provider.provider === form.provider);
+  const inherited = (location?.state as { sourceTask?: { id: string; kind: string; safeParams?: { prompt?: string; width?: number; height?: number } } } | null);
+  useEffect(() => {
+    const task = inherited?.sourceTask;
+    const owner = useUserStore.getState().userId;
+    const draft = owner ? takeAssetDraft(owner, 'video') : null;
+    if (task?.kind === 'video') {
+      void getVideoGeneration(task.id).then(video => {
+        if (!requests.current.mounted) return;
+        setVideos(current => [video, ...current.filter(item => item.id !== video.id)]);
+        setSelectedId(video.id);
+      }).catch(error => toast.error(error instanceof Error ? error.message : '任务定位失败'));
+    } else if (draft || task) {
+      const params = draft || task?.safeParams;
+      const size = params?.width && params.height ? VIDEO_SIZES.reduce((best, candidate) => Math.abs(candidate.width / candidate.height - params.width! / params.height!) < Math.abs(best.width / best.height - params.width! / params.height!) ? candidate : best) : null;
+      setForm(previous => ({ ...previous, prompt: params?.prompt || previous.prompt, ...(size ? { width: size.width, height: size.height } : {}), ...(draft ? { mode: 'image' } : {}) }));
+      if (draft) {
+        setUploadingImages(current => new Set([...current, 'handoff']));
+        void uploadVideoImage({ image: draft.imageDataUrl, name: 'asset-reference' }).then(image => {
+          if (requests.current.mounted) setForm(previous => ({ ...previous, sourceImageUrl: image.url }));
+        }).catch(error => toast.error(error instanceof Error ? error.message : '参考图上传失败')).finally(() => {
+          if (requests.current.mounted) setUploadingImages(current => { const next = new Set(current); next.delete('handoff'); return next; });
+        });
+      }
+    }
+  }, [location?.key, inherited?.sourceTask]);
   const selectedVideo = videos.find(video => video.id === selectedId) || videos[0] || null;
+  const matchingUnknown = videos.some(video => video.acceptanceState === 'unknown_acceptance'
+    && video.provider === form.provider && video.model === form.model && video.prompt.trim() === form.prompt.trim()
+    && video.mode === form.mode && video.width === form.width && video.height === form.height
+    && video.numFrames === form.numFrames && video.frameRate === form.frameRate);
 
   const loadVideos = useCallback(async () => {
     const state = requests.current;
@@ -327,19 +369,26 @@ export function VideoPage() {
     }));
   }, [availableProviders, form.model, form.provider]);
 
+  useEffect(() => {
+    if (requestKey.current && requestKey.current.signature !== JSON.stringify(form)) requestKey.current = null;
+  }, [form]);
   const activeVideoIds = JSON.stringify(videos.filter(video => ['queued', 'in_progress'].includes(video.status)).map(video => video.id));
   useEffect(() => {
     const ids = JSON.parse(activeVideoIds) as string[];
     if (ids.length === 0) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
     const poll = async () => {
+      clearTimeout(timer);
       const state = requests.current;
       if (!state.polling) {
         state.polling = true;
         const change = state.change;
         try {
           const updates = await fetchVideoGenerationUpdates(ids);
+          // fetchVideoGenerationUpdates drops failed requests, so an empty answer means every request failed.
+          failures = updates.length ? 0 : failures + 1;
           if (!disposed && state.mounted && state.change === change) {
             const byId = new Map(updates.map(video => [video.id, video]));
             setVideos(current => current.map(video => {
@@ -349,10 +398,16 @@ export function VideoPage() {
           }
         } finally { state.polling = false; }
       }
-      if (!disposed && requests.current.mounted) timer = setTimeout(() => void poll(), 5_000);
+      if (!disposed && requests.current.mounted) timer = setTimeout(() => void poll(), nextPollDelay({ failures, visibleMs: 5_000, hiddenMs: 15_000 }));
     };
+    const pollWhenVisible = () => { if (!document.hidden) void poll(); };
+    document.addEventListener('visibilitychange', pollWhenVisible);
     timer = setTimeout(() => void poll(), 5_000);
-    return () => { disposed = true; clearTimeout(timer); };
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', pollWhenVisible);
+    };
   }, [activeVideoIds]);
 
   const updateForm = <K extends keyof FormState>(key: K, value: FormState[K]) => {
@@ -376,6 +431,11 @@ export function VideoPage() {
   }, []);
 
   const submit = async () => {
+    if (sending.current) return;
+    if (matchingUnknown || unknownSignature === JSON.stringify(form)) {
+      setSubmitWarning('这次提交的受理结果待核对，不会重新发送。请刷新任务记录或联系管理员。');
+      return;
+    }
     if (!form.prompt.trim()) {
       toast.error('请输入视频提示词');
       return;
@@ -398,10 +458,15 @@ export function VideoPage() {
       return;
     }
 
+    const signature = JSON.stringify(form);
+    if (requestKey.current?.signature !== signature) requestKey.current = { signature, key: crypto.randomUUID() };
+    sending.current = true;
     setSubmitting(true);
+    setSubmitWarning('');
     requests.current.change += 1;
     try {
       const video = await createVideoGeneration({
+        requestKey: requestKey.current.key,
         provider: form.provider,
         model: form.model,
         prompt: form.prompt.trim(),
@@ -421,12 +486,24 @@ export function VideoPage() {
       requests.current.change += 1;
       setVideos(current => [video, ...current.filter(item => item.id !== video.id)]);
       setSelectedId(video.id);
-      toast.success('视频任务已提交');
+      if (video.acceptanceState === 'unknown_acceptance') {
+        setUnknownSignature(signature);
+        setSubmitWarning('供应商受理结果未知，任务已保留待核对，不会自动重发或退款。');
+      } else {
+        requestKey.current = null;
+        toast.success('视频任务已提交');
+      }
     } catch (error) {
       if (!requests.current.mounted) return;
+      const response = (error as { response?: { data?: { acceptanceState?: string } } }).response;
+      if (!response || response.data?.acceptanceState === 'unknown_acceptance') {
+        setSubmitWarning('提交结果尚未确认，请先刷新核对。若手动重试同一表单，将复用原请求编号，不会自动重发。');
+        if (response?.data?.acceptanceState === 'unknown_acceptance') setUnknownSignature(signature);
+      }
       toast.error(error instanceof Error ? error.message : '视频任务提交失败');
       await loadVideos().catch(() => {});
     } finally {
+      sending.current = false;
       if (requests.current.mounted) setSubmitting(false);
     }
   };
@@ -454,6 +531,7 @@ export function VideoPage() {
 
       <section className="video-config" aria-label="视频生成设置">
         <div className="video-config-scroll">
+          {Boolean((location?.state as { assetSource?: unknown } | null)?.assetSource) && <p className="mb-3 text-xs text-[var(--fg-muted)]">已从已有作品带入提示词、参考图和画面比例；生成前请核对当前视频模型参数。</p>}
           <div className="segmented segmented-block" role="group" aria-label="视频生成方式">
             {MODES.map(({ id, label, icon: Icon }) => (
               <button key={id} type="button" aria-pressed={form.mode === id} onClick={() => updateForm('mode', id)}>
@@ -615,10 +693,11 @@ export function VideoPage() {
         </div>
 
         <footer className="video-config-footer">
+          {(submitWarning || matchingUnknown) && <p role="status" className="alert alert-warning mb-2 text-xs">{submitWarning || '已有相同参数的视频受理未知，先核对原任务，不能重新提交。'}</p>}
           <button
             type="button"
             onClick={() => void submit()}
-            disabled={submitting || loading || uploadingImages.size > 0 || availableProviders.length === 0}
+            disabled={submitting || loading || uploadingImages.size > 0 || availableProviders.length === 0 || matchingUnknown || unknownSignature === JSON.stringify(form)}
             className="btn-primary btn-lg btn-block"
           >
             {submitting ? <><LoaderCircle size={16} className="animate-spin" />正在提交</> : <><Wand2 size={16} />生成视频</>}
@@ -636,6 +715,8 @@ export function VideoPage() {
             </div>
           ) : selectedVideo.status === 'completed' && selectedVideo.videoUrl ? (
             <video key={selectedVideo.videoUrl} src={selectedVideo.videoUrl} controls playsInline className="video-player" />
+          ) : selectedVideo.acceptanceState === 'unknown_acceptance' ? (
+            <div className="video-stage-message"><AlertCircle size={28} /><p className="font-medium">受理未知 · 待核对</p><p className="max-w-lg text-xs leading-5">供应商可能已经受理。任务已保留，不会自动重新创建或假称取消；暂不能查询时请联系管理员核对。</p></div>
           ) : selectedVideo.status === 'failed' ? (
             <div className="video-stage-message is-failed">
               <AlertCircle size={28} />
@@ -646,8 +727,8 @@ export function VideoPage() {
             <div className="video-stage-message">
               <span className="spinner h-8 w-8" />
               <p className="font-medium">{STATUS_LABELS[selectedVideo.status]}</p>
-              <div className="progress w-full max-w-xs"><span style={{ width: `${Math.max(2, selectedVideo.progress)}%` }} /></div>
-              <p className="tabular text-xs opacity-75">{selectedVideo.progress}%</p>
+              {selectedVideo.progress > 0 ? <><div className="progress w-full max-w-xs"><span style={{ width: `${selectedVideo.progress}%` }} /></div><p className="tabular text-xs opacity-75">{selectedVideo.progress}%</p></> : <p className="text-xs opacity-75">等待供应商返回真实进度，不预估完成百分比。</p>}
+              {selectedVideo.pollWarning && <p role="status" className="text-xs">{selectedVideo.pollWarning}</p>}
             </div>
           )}
           {selectedVideo && <span className={'badge video-stage-status ' + (selectedVideo.status === 'completed' ? 'badge-success' : selectedVideo.status === 'failed' ? 'badge-danger' : 'badge-accent')}>{statusIcon(selectedVideo)}{STATUS_LABELS[selectedVideo.status]}</span>}
@@ -695,7 +776,7 @@ export function VideoPage() {
                     <span className="block truncate text-[13px] font-medium text-[var(--fg)]">{video.prompt}</span>
                     <span className="mt-0.5 flex items-center gap-1 text-[11.5px] text-[var(--fg-subtle)]"><Clock3 size={11} />{formatDate(video.createdAt)} · {video.model}</span>
                   </span>
-                  <span className={'flex-none text-[11.5px] ' + (video.status === 'failed' ? 'text-[var(--status-danger)]' : 'text-[var(--fg-subtle)]')}>{STATUS_LABELS[video.status]}</span>
+                  <span className={'flex-none text-[11.5px] ' + (video.status === 'failed' ? 'text-[var(--status-danger)]' : 'text-[var(--fg-subtle)]')}>{video.acceptanceState === 'unknown_acceptance' ? '受理未知 · 待核对' : STATUS_LABELS[video.status]}</span>
                 </button>
               ))}
             </div>

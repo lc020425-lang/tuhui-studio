@@ -1,11 +1,12 @@
-import { config as loadEnvironment } from 'dotenv';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { randomBytes } from 'node:crypto';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-loadEnvironment({ path: new URL('../.env', import.meta.url), quiet: true });
-// CI has no repo-local .env, so give the credential-redaction assertion a
-// deterministic key instead of depending on the developer machine's file.
-// The material is assembled at runtime so no literal resembles a real secret.
-process.env.API_CONFIG_ENCRYPTION_KEY ||= ['unit', 'test', 'fixture', 'material'].join('-');
+const previousEncryptionKey = process.env.API_CONFIG_ENCRYPTION_KEY;
+process.env.API_CONFIG_ENCRYPTION_KEY = randomBytes(32).toString('hex');
+afterAll(() => {
+  if (previousEncryptionKey === undefined) delete process.env.API_CONFIG_ENCRYPTION_KEY;
+  else process.env.API_CONFIG_ENCRYPTION_KEY = previousEncryptionKey;
+});
 import {
   composeProxyUrl,
   isLoopbackUrl,

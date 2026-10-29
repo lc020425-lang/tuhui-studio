@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGenerateStore, useUserStore } from '../src/store';
 
-const api = vi.hoisted(() => ({ providers: vi.fn(), config: vi.fn(), generate: vi.fn(), status: vi.fn(), viewed: vi.fn() }));
+const api = vi.hoisted(() => ({ providers: vi.fn(), config: vi.fn(), generate: vi.fn(), status: vi.fn(), viewed: vi.fn(), profile: vi.fn() }));
 vi.mock('../src/api', async original => ({
   ...await original<typeof ActualApi>(),
   getImageModelProviders: api.providers,
@@ -11,6 +11,7 @@ vi.mock('../src/api', async original => ({
   generate: api.generate,
   getGenerateStatus: api.status,
   reportGenerationViewed: api.viewed,
+  getCurrentUser: api.profile,
 }));
 vi.mock('react-hot-toast', () => ({ default: { error: vi.fn(), success: vi.fn() } }));
 
@@ -37,6 +38,7 @@ beforeEach(() => {
   api.config.mockResolvedValue({});
   api.generate.mockResolvedValue({ id: 'gen-1', imageUrl: '', duration: 0, pending: true });
   api.viewed.mockResolvedValue({ success: true });
+  api.profile.mockResolvedValue({ id: 'user-1', username: 'alpha', permissions });
 });
 afterEach(() => {
   cleanup();

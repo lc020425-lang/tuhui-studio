@@ -9,6 +9,7 @@ const permissions = { canUseWorkspace: true, canUseProductTools: true, canUsePro
 const pets: any[] = [];
 beforeEach(() => {
   vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
+  vi.stubGlobal('requestIdleCallback', (callback: () => void) => window.setTimeout(callback, 0));
   localStorage.clear(); mocks.mount.mockReset();
   useUserStore.setState({ token: 'token-a', userId: 'owner-a', permissions });
   mocks.mount.mockImplementation(options => {
@@ -18,6 +19,20 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); pets.splice(0).forEach(pet => pet.remove()); useUserStore.getState().logout(); vi.unstubAllGlobals(); });
 describe('floating companion lifecycle', () => {
+  it('uses the saved custom name in the host entry and updates it after renaming', async () => {
+    const original = mocks.mount.getMockImplementation()!;
+    mocks.mount.mockImplementation(options => {
+      const pet = original(options);
+      pet.preferences.displayName = '小蓝';
+      return pet;
+    });
+    render(<MemoryRouter><FloatingCompanion /></MemoryRouter>);
+    expect(await screen.findByRole('button', { name: '小蓝', exact: true })).toBeInTheDocument();
+    pets[0].preferences.displayName = '泡泡';
+    act(() => pets[0].dispatchEvent(new CustomEvent('dafeiyu:settings', { detail: { displayName: '泡泡' } })));
+    expect(screen.getByRole('button', { name: '泡泡', exact: true })).toBeInTheDocument();
+  });
+
   it('mounts one account-scoped instance and removes it on logout', async () => {
     render(<MemoryRouter><FloatingCompanion /></MemoryRouter>);
     await waitFor(() => expect(mocks.mount).toHaveBeenCalledOnce());
@@ -35,5 +50,11 @@ describe('floating companion lifecycle', () => {
     expect(mocks.mount.mock.calls[1][0].storageKey).toBe('tuhui:dafeiyu:v1:account:owner-b');
     act(() => useUserStore.setState({ permissions: { ...permissions, canUseWorkspace: false } }));
     expect(pets[1].remove).toHaveBeenCalled();
+  });
+  it('does not start the companion when it unmounts before the page is idle', async () => {
+    const { unmount } = render(<MemoryRouter><FloatingCompanion /></MemoryRouter>);
+    unmount();
+    await new Promise(resolve => window.setTimeout(resolve, 10));
+    expect(mocks.mount).not.toHaveBeenCalled();
   });
 });

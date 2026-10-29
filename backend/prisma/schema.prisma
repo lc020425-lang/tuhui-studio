@@ -98,6 +98,7 @@ model ApiConfig {
   isActive        Boolean               @default(false)
   models          String // JSON string of available models
   capabilities    String? // JSON object keyed by model for custom OpenAI-compatible providers
+  capabilityVerification String?
   baseUrl         String?
   proxyUrl        String? // encrypted Gemini-only HTTP(S) proxy URL
   createdAt       DateTime              @default(now())
@@ -305,6 +306,7 @@ model GeneratedImage {
   attempts        Int               @default(0) // completed worker attempts, including the current one
   schemaVersion   Int               @default(1) // generation job protocol version used at submit time
   idempotencyKey  String? // optional client-supplied key; scoped to the submitting user
+  requestHash     String?
   jobPayload      String            @default("{}") // durable task payload; the queue only carries the task id
   completedAt     DateTime? // when the stored result became available
   firstViewMs     Int? // client-reported time from submission until the image was first visible
@@ -315,6 +317,7 @@ model GeneratedImage {
   agentChatImages AgentChatImage[]
 
   @@unique([userId, idempotencyKey])
+  @@index([userId, requestHash])
   @@index([createdAt])
   @@index([provider])
   @@index([status])
@@ -343,6 +346,13 @@ model GeneratedVideo {
   keyframeUrls      String    @default("[]")
   remoteTaskId      String    @default("")
   remoteVideoId     String    @default("")
+  requestKey        String?
+  requestHash       String?
+  providerRequestId String?
+  acceptanceState   String    @default("not_submitted")
+  pollOwner         String?
+  pollLeaseUntil    DateTime?
+  pollEpoch         Int       @default(0)
   status            String    @default("queued") // "queued" | "in_progress" | "completed" | "failed"
   progress          Int       @default(0)
   videoUrl          String    @default("")
@@ -359,8 +369,10 @@ model GeneratedVideo {
   updatedAt         DateTime  @updatedAt
   user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@unique([userId, requestKey])
   @@index([userId, createdAt])
   @@index([userId, status])
+  @@index([status, pollLeaseUntil])
   @@index([remoteVideoId])
 }
 
@@ -645,11 +657,15 @@ model AgentChatSession {
   // 最近一次使用的语言模型选择（provider::model），新消息默认沿用
   provider  String             @default("")
   model     String             @default("")
+  branchRequestKey  String?
+  branchRequestHash String?
+  branchMeta        String     @default("{}")
   createdAt DateTime           @default(now())
   updatedAt DateTime           @updatedAt
   user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
   messages  AgentChatMessage[]
 
+  @@unique([userId, branchRequestKey])
   @@index([userId, updatedAt])
 }
 
@@ -672,6 +688,9 @@ model AgentChatMessage {
   createdAt   DateTime         @default(now())
   updatedAt   DateTime         @updatedAt
   requestKey  String?
+  requestHash String?
+  revision    Int              @default(0)
+  textOffset  Int              @default(0)
   cancelRequestedAt DateTime?
   leaseExpiresAt DateTime?
   completedAt DateTime?

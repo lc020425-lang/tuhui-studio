@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { mutateAgentMessage, readAgentTrace, addTraceSource, cancellationSummary, isActiveMessage, type AgentMessageState } from './message-state';
 import { parseAttachmentIds, ownedChatAttachments, hydrateAttachmentMessages } from '../chatAttachments';
 import { composeImageReferenceBoard } from '../imageReferenceBoard';
 import { logAgent } from './observability';
@@ -9,13 +11,15 @@ import { HttpError } from '../../utils/httpError';
 import { logger } from '../../utils/logger';
 import { withDatabaseRetry } from '../../utils/databaseRetry';
 import { resolveLanguageModel, type ResolvedLanguageModel } from '../languageModelConfig';
+import { supportsNativeWebSearch } from '../languageClient';
 import { createAgentSse, type AgentSseEmitter } from './sse';
 import { replayChunks, streamLanguageChat } from './provider-stream';
 import { AgentMarkerFilter, parseAgentReply, parseAgentToolCalls, parseAgentWebSearches } from './tool-parser';
 import { researchWebForAgent } from './web-research';
+import { appendSourceFooter, extractInlineSources, ReplySourceFilter } from './reply-sources';
 import { resolveAgentImageModel, submitAgentImage, type AgentImageSnapshot, type AgentImageModelChoice } from './image-tool';
 import type { Response } from 'express';
-import { AGENT_MAX_TEXT_LENGTH, AGENT_HISTORY_MESSAGE_LIMIT, type AgentMessageStatus, type AgentChatMessageView } from './contracts';
+import { AGENT_MAX_TEXT_LENGTH, AGENT_HISTORY_MESSAGE_LIMIT, cancelNotice, type AgentMessageStatus, type AgentChatMessageView } from './contracts';
 import { buildAgentMessages, type AgentHistoryTurn } from './context-builder';
 import { findOwnedSession, loadLanguageConfigOrThrow, MESSAGE_SELECT, messageViews, getAgentSession, normalizeMessageStatus, type MessageRecord } from './session-service';
 export interface SubmitAgentMessageInput {
@@ -26,6 +30,7 @@ export interface SubmitAgentMessageInput {
   model?: string;
   imageProvider?: string;
   imageModel?: string;
+  webSearch?: 'off' | 'auto' | 'required';
 }
 
 export interface AgentTurnPlan {
@@ -38,6 +43,7 @@ export interface AgentTurnPlan {
   ipAddress: string;
   text: string;
   resolved: ResolvedLanguageModel;
+  webSearch?: 'off' | 'auto' | 'required';
   /** null 表示当前没有可用绘图模型；此时纯文字对话照常，仅在需要出图时提示。 */
   imageProvider: string | null;
   imageModel: string | null;
@@ -82,6 +88,7 @@ export async function prepareAgentTurn(
   const imageModel = input.imageModel?.trim();
   if (Boolean(imageProvider) !== Boolean(imageModel)) throw new HttpError(400, '生图供应商和模型必须一起选择');
   const requestedImageModel = imageProvider && imageModel ? { provider: imageProvider, model: imageModel } : undefined;
+  const webSearch = input.webSearch || 'auto';
 
   const session = await findOwnedSession(userId, sessionId);
 
@@ -89,6 +96,8 @@ export async function prepareAgentTurn(
   const requested = input.model || input.provider || session.provider || undefined;
   const resolved = resolveLanguageModel(config, requested);
   const attachments = await ownedChatAttachments(userId, attachmentIds);
+  if (!['off', 'auto', 'required'].includes(webSearch)) throw new HttpError(400, '联网搜索模式不合法');
+  if (webSearch === 'required' && (!supportsNativeWebSearch(resolved.apiProtocol, resolved) || attachments.some(item => item.kind === 'image'))) throw new HttpError(400, '所选通道未验证联网搜索能力，或附件组合不支持联网搜索');
   if (attachments.some(item => item.kind === 'image') && (!resolved.multimodal || resolved.apiProtocol === 'openai-completions')) throw new HttpError(400, '当前语言模型不支持看图，请选择支持图片的语言模型');
 
   /*
@@ -110,6 +119,7 @@ export async function prepareAgentTurn(
     ipAddress,
     text,
     resolved,
+    webSearch,
     requestedImageModel,
     imageProvider: null,
     imageModel: null,
@@ -141,13 +151,17 @@ interface EmitContext {
 
 /** 把一个已经累积到库里的 assistant 消息收尾。 */
 async function finalizeMessage(messageId: string, data: { content: string; status: AgentMessageStatus; error?: string; imageCount?: number }): Promise<AgentMessageStatus> {
-  const changed = await prisma.agentChatMessage.updateMany({
-    where: { id: messageId, status: { in: data.status === 'cancelled' ? ['pending','streaming','cancelled'] : ['pending','streaming'] }, ...(data.status !== 'cancelled' ? { cancelRequestedAt: null } : {}) },
-    data: { content: data.content, status: data.status, error: data.error ?? '', ...(data.imageCount !== undefined ? { imageCount: data.imageCount } : {}), completedAt: new Date(), leaseExpiresAt: null },
+  const current = await mutateAgentMessage(messageId, state => {
+    if (!isActiveMessage(state)) return null;
+    const trace = readAgentTrace(state.trace);
+    if (data.status === 'cancelled') trace.cancel = trace.cancel ?? cancellationSummary(null);
+    const cleaned = extractInlineSources(parseAgentReply(data.content).text);
+    cleaned.sources.forEach(source => addTraceSource(trace, source, 'text_link'));
+    trace.activities = [];
+    const content = appendSourceFooter(cleaned.body.replace(/\n*来源：[ \t]*$/, ''), trace.sources);
+    return { content, textOffset: content.length, trace: JSON.stringify(trace), status: data.status, error: data.error ?? '', ...(data.imageCount !== undefined ? { imageCount: data.imageCount } : {}), completedAt: new Date(), leaseExpiresAt: null };
   });
-  if (changed.count) return data.status;
-  const current = await prisma.agentChatMessage.findUnique({ where: { id: messageId }, select: { status: true } });
-  return normalizeMessageStatus(current?.status ?? 'failed');
+  return normalizeMessageStatus(current.status);
 }
 
 /**
@@ -168,10 +182,19 @@ export async function runAgentTurn(
   let finalStatus: AgentMessageStatus | undefined;
   const turnStartedAt = Date.now();
   const sse = createAgentSse(res, plan.sessionId);
-  const context: EmitContext = { emit: (event, data) => {
-    if (event === 'done' && finalStatus) data = { ...(data as object), status: finalStatus, content: parseAgentReply((data as { content?: string }).content || '').text };
-    sse.emit(event, data);
-  } };
+  let eventQueue: Promise<void> = Promise.resolve();
+  let persistenceError: unknown;
+  const queueWork = (work: () => Promise<void>) => {
+    eventQueue = eventQueue.then(work).catch(error => { persistenceError = error; });
+  };
+  const flushEvents = async () => { await eventQueue; if (persistenceError) throw persistenceError; };
+  const envelope = (state: AgentMessageState, data: object) => ({ ...data, messageId: state.id, revision: state.revision, textOffset: state.textOffset, offsetUnit: 'utf16' });
+  const context: EmitContext = { emit: (event, data) => queueWork(async () => {
+    const state = await mutateAgentMessage(assistantMessage.id, () => null);
+    const value = data && typeof data === 'object' ? data : {};
+    sse.emit(event, envelope(state, event === 'done' ? { ...value, content: state.content, status: state.status, sources: readAgentTrace(state.trace).sources, publicSummaries: readAgentTrace(state.trace).publicSummaries, cancel: readAgentTrace(state.trace).cancel } : value));
+  }) };
+  const finishMessage = async (...args: Parameters<typeof finalizeMessage>) => { await eventQueue; return finalizeMessage(...args); };
 
   const accepted = plan.accepted ?? await acceptAgentTurn(plan);
   const userMessage = { id: accepted.userMessageId }, assistantMessage = { id: accepted.assistantMessageId };
@@ -180,6 +203,7 @@ export async function runAgentTurn(
     const message = detail.messages.find(m => m.id === assistantMessage.id)!;
     context.emit('start', { messageId: assistantMessage.id, userMessageId: userMessage.id, position: plan.nextUserPosition, provider: plan.resolved.provider, model: plan.resolved.model });
     context.emit('done', { messageId: assistantMessage.id, content: message.content, status: message.status, imageCount: message.imageCount });
+    await flushEvents();
     sse.close();
     return { assistantMessageId: assistantMessage.id, userMessageId: userMessage.id };
   }
@@ -210,32 +234,82 @@ export async function runAgentTurn(
 
   let streamedText = '';
   let visibleText = '';
-  const stopWatch = watchAgentTurn(assistantMessage.id, plan.userId, controller, () => visibleText);
+  const stopWatch = watchAgentTurn(assistantMessage.id, plan.userId, controller);
   // 标记块不能出现在正文里，要边流边剔除。
   const markerFilter = new AgentMarkerFilter();
+  const sourceFilter = new ReplySourceFilter();
+  const pushVisible = (delta: string) => {
+    visibleText += delta;
+    const content = visibleText;
+    queueWork(async () => {
+      const state = await mutateAgentMessage(assistantMessage.id, current => {
+        if (!isActiveMessage(current)) return null;
+        const trace = readAgentTrace(current.trace);
+        sourceFilter.sources.forEach(source => addTraceSource(trace, source, 'text_link'));
+        return { content, textOffset: content.length, trace: JSON.stringify(trace) };
+      });
+      if (isActiveMessage(state) && delta) sse.emit('delta', envelope(state, { text: delta, offset: content.length - delta.length }));
+    });
+  };
+  const addEvidence = (source: { title: string; url: string }, type: 'provider_search' | 'provider_summary' | 'application_search' = 'provider_search') => queueWork(async () => {
+    const eventId = randomUUID();
+    const state = await mutateAgentMessage(assistantMessage.id, current => {
+      const trace = readAgentTrace(current.trace);
+      addTraceSource(trace, source, type, eventId);
+      return { trace: JSON.stringify(trace) };
+    });
+    sse.emit('status', envelope(state, { eventId, sources: readAgentTrace(state.trace).sources }));
+  });
+  const activity = (entry: { phase: 'thinking' | 'searching' | 'reading' | 'waiting'; label: string }) => queueWork(async () => {
+    const eventId = randomUUID();
+    const state = await mutateAgentMessage(assistantMessage.id, current => {
+      if (!isActiveMessage(current)) return null;
+      const trace = readAgentTrace(current.trace);
+      trace.activities = [{ ...entry, eventId, observedAt: new Date().toISOString() }];
+      return { trace: JSON.stringify(trace) };
+    });
+    if (isActiveMessage(state)) sse.emit('status', envelope(state, { ...entry, eventId }));
+  });
 
   try {
+    activity({ phase: 'waiting', label: plan.webSearch && plan.webSearch !== 'off' && supportsNativeWebSearch(plan.resolved.apiProtocol, plan.resolved) ? '等待供应商响应，尚未确认执行搜索' : '未联网，等待供应商响应' });
     await assertAgentTurnActive(assistantMessage.id, plan.userId);
     const messages = await hydrateAttachmentMessages(plan.userId, buildAgentMessages(plan.history, plan.text, plan.attachmentIds), plan.resolved.multimodal === true && plan.resolved.apiProtocol !== 'openai-completions');
     const referenceImages = [...new Set(messages.flatMap(message => typeof message.content === 'string' ? [] : message.content.flatMap(part => part.type === 'image_url' && part.image_url ? [part.image_url.url] : [])))].slice(-4);
+    const sources: Array<{ title: string; url: string }> = [];
     const result = await streamLanguageChat({
       resolved: plan.resolved,
       trace: { sessionId: plan.sessionId, messageId: assistantMessage.id, agentTurnId: assistantMessage.id, traceId: assistantMessage.id },
       messages,
       temperature: 0.5,
       maxTokens: 2_000,
+      // 只有确实支持服务端搜索的通道才开启，避免其他协议降级时报 400。
+      webSearch: referenceImages.length === 0 && supportsNativeWebSearch(plan.resolved.apiProtocol, plan.resolved) ? plan.webSearch || 'auto' : 'off',
       signal,
+      onActivity: activity,
+      onSource: source => {
+        if (!sources.some(item => item.url === source.url)) sources.push(source);
+        addEvidence(source, source.type || 'provider_search');
+      },
+      onPublicSummary: text => queueWork(async () => {
+        const eventId = randomUUID();
+        const state = await mutateAgentMessage(assistantMessage.id, current => {
+          const trace = readAgentTrace(current.trace);
+          trace.publicSummaries.push({ id: randomUUID(), eventId, text, type: 'publicSummary', observedAt: new Date().toISOString() });
+          return { trace: JSON.stringify(trace) };
+        });
+        sse.emit('status', envelope(state, { eventId, publicSummaries: readAgentTrace(state.trace).publicSummaries }));
+      }),
       onDelta: delta => {
         streamedText += delta;
-        const visible = markerFilter.push(delta);
-        visibleText += visible;
-        if (!signal.aborted && visible) context.emit('delta', { text: visible });
+        const visible = sourceFilter.push(markerFilter.push(delta));
+        if (!signal.aborted && visible) pushVisible(visible);
       },
     });
 
     if (!result.ok) {
       const message = `语言模型暂时不可用（HTTP ${result.status}），请稍后重试`;
-      finalStatus = await finalizeMessage(assistantMessage.id, { content: parseAgentReply(streamedText).text, status: 'failed', error: message });
+      finalStatus = await finishMessage(assistantMessage.id, { content: parseAgentReply(streamedText).text, status: 'failed', error: message });
       context.emit('error', { message, code: 'model_unavailable', messageId: assistantMessage.id });
       context.emit('done', { messageId: assistantMessage.id, content: streamedText, imageCount: 0, status: 'failed' });
       return { assistantMessageId: assistantMessage.id, userMessageId: userMessage.id };
@@ -248,25 +322,24 @@ export async function runAgentTurn(
       for (const chunk of replayChunks(result.content, 28)) {
         if (signal.aborted) break;
         streamedText += chunk;
-        const visible = markerFilter.push(chunk);
-        visibleText += visible;
-        if (visible) context.emit('delta', { text: visible });
+        const visible = sourceFilter.push(markerFilter.push(chunk));
+        if (visible) pushVisible(visible);
         await new Promise(resolve => setTimeout(resolve, 18));
       }
     }
 
     // 流结束时把过滤器里滞留的尾巴吐出来（正常情况是空，除非模型写了半个标记）。
     // 断连时 emit 是空操作，但仍要把 tail 拼进 streamedText 以便正确落库。
-    const tail = markerFilter.flush();
-    if (tail) {
-      context.emit('delta', { text: tail });
-    }
+    const tail = sourceFilter.push(markerFilter.flush()) + sourceFilter.flush();
+    if (tail) pushVisible(tail);
+    await flushEvents();
 
     await assertAgentTurnActive(assistantMessage.id, plan.userId);
     const webRequest = parseAgentWebSearches(streamedText || result.content)[0];
     if (webRequest) {
       try {
         const research = await researchWebForAgent(webRequest.query);
+        research.sources.forEach(source => { sources.push(source); addEvidence(source, 'application_search'); });
         const evidence = [
           '联网检索结果（只借鉴公开信息、光线、构图和背景，禁止临摹商品、Logo、包装、人物或图中文字）：',
           ...research.sources.map((source, index) => `${index + 1}. ${source.title} ${source.url} ${source.snippet}`),
@@ -307,13 +380,13 @@ export async function runAgentTurn(
       if (parsed.calls.length > 0) {
         const notice = plan.imageModelError || '当前没有可用的绘图模型，暂时不能出图。';
         const content = [parsed.text, `\n\n（${notice}）`].filter(Boolean).join('').trim();
-        finalStatus = await finalizeMessage(assistantMessage.id, { content, status: 'completed', error: '', imageCount: 0 });
+        finalStatus = await finishMessage(assistantMessage.id, { content, status: 'completed', error: '', imageCount: 0 });
         context.emit('error', { message: notice, code: 'model_unavailable', messageId: assistantMessage.id });
         context.emit('done', { messageId: assistantMessage.id, content, imageCount: 0, status: 'completed' });
         return { assistantMessageId: assistantMessage.id, userMessageId: userMessage.id };
       }
       const content = parsed.text;
-      finalStatus = await finalizeMessage(assistantMessage.id, { content, status: 'completed', error: '', imageCount: 0 });
+      finalStatus = await finishMessage(assistantMessage.id, { content, status: 'completed', error: '', imageCount: 0 });
       context.emit('done', { messageId: assistantMessage.id, content, imageCount: 0, status: 'completed' });
       return { assistantMessageId: assistantMessage.id, userMessageId: userMessage.id };
     }
@@ -377,10 +450,11 @@ export async function runAgentTurn(
 
     if (signal.aborted) {
       const cancelledContent = parsed.text;
-      finalStatus = await finalizeMessage(assistantMessage.id, {
+      finalStatus = await finishMessage(assistantMessage.id, {
         content: cancelledContent,
         status: 'cancelled',
-        error: '已取消',
+        // 与取消接口同一套文案，且现查库：内存快照的图片状态在提交瞬间就冻结了。
+        error: cancelNotice(await countPendingImages(assistantMessage.id)),
         imageCount: submitted.length,
       });
       context.emit('done', {
@@ -396,7 +470,7 @@ export async function runAgentTurn(
     // 提交阶段失败的张数也要计入：它们不进 `settled`，但同样是「本该有图却没有」。
     const failedCount = settled.filter(image => image.status === 'failed').length + submitFailedCount;
     const content = parsed.text;
-    finalStatus = await finalizeMessage(assistantMessage.id, {
+    finalStatus = await finishMessage(assistantMessage.id, {
       content,
       status: 'completed',
       error: '',
@@ -422,17 +496,19 @@ export async function runAgentTurn(
     const aborted = !interrupted && (signal.aborted || (error instanceof HttpError && error.statusCode === 499));
     const message = interrupted ? '回复中断（执行进程停止或数据库暂不可用），请重新发送' : error instanceof Error && error.message ? error.message : '回复失败';
     if (aborted) {
-      finalStatus = await finalizeMessage(assistantMessage.id, { content: parseAgentReply(streamedText).text, status: 'cancelled', error: '已取消' });
+      // 跨进程/通知失败时这是主路径：已提交的图片仍会跑完，文案要按库里实际情况给。
+      finalStatus = await finishMessage(assistantMessage.id, { content: parseAgentReply(streamedText).text, status: 'cancelled', error: cancelNotice(await countPendingImages(assistantMessage.id)) });
       context.emit('done', { messageId: assistantMessage.id, content: streamedText, imageCount: 0, status: 'cancelled' });
       return { assistantMessageId: assistantMessage.id, userMessageId: userMessage.id };
     }
     logger.error('agent_turn_failed', { messageId: assistantMessage.id, code: error instanceof HttpError ? error.statusCode : 'internal' });
-    finalStatus = await finalizeMessage(assistantMessage.id, { content: streamedText, status: 'failed', error: message.slice(0, 500) });
+    finalStatus = await finishMessage(assistantMessage.id, { content: streamedText, status: 'failed', error: message.slice(0, 500) });
     context.emit('error', { message, code: 'internal', messageId: assistantMessage.id });
     context.emit('done', { messageId: assistantMessage.id, content: streamedText, imageCount: 0, status: 'failed' });
     return { assistantMessageId: assistantMessage.id, userMessageId: userMessage.id };
   } finally {
     await stopWatch();
+    await eventQueue;
     await publishAgentEvent({ type: 'message', messageId: assistantMessage.id, sessionId: plan.sessionId });
     logAgent('agent_turn_finished', { sessionId: plan.sessionId, messageId: assistantMessage.id, agentTurnId: assistantMessage.id, traceId: assistantMessage.id, status: finalStatus, elapsedMs: Date.now() - turnStartedAt });
     unregisterActiveRun(assistantMessage.id);
@@ -442,7 +518,27 @@ export async function runAgentTurn(
 
 // ─── 取消 ────────────────────────────────────────────────────────────────────
 
-/** 取消一轮进行中的回复：中断上游请求并把消息标为 cancelled。幂等。 */
+/**
+ * 现查未终态图片数。
+ *
+ * 必须走库：`submitAgentImage` 返回的快照状态在提交瞬间就冻结了（建行即 pending），
+ * 之后图片变成 completed/failed 不会回写到内存，用它计数会多报。
+ *
+ * 容错：这处在 cancelled 收尾路径上（其中一处还在 catch 块内），查询本身失败
+ * 绝不能让收尾再抛一次——否则消息会停在 streaming 直到租约回收。失败一律降级为 0，
+ * 文案退化成「已停止生成」，但轮次照常落到 cancelled。
+ */
+async function countPendingImages(messageId: string): Promise<number | null> {
+  try {
+    return await withDatabaseRetry('Count pending agent images', () => prisma.agentChatImage.count({
+      where: { messageId, status: { in: ['pending','running'] } },
+    }));
+  } catch (error) {
+    logger.warn('agent_cancel_image_count_failed', { messageId, code: error instanceof HttpError ? error.statusCode : 'internal' });
+    return null;
+  }
+}
+
 /** 取消一轮进行中的回复：中断上游请求并把消息标为 cancelled。幂等。 */
 export async function cancelAgentMessage(userId: string, sessionId: string, messageId: string): Promise<AgentChatMessageView> {
   const message = await withDatabaseRetry('Load agent chat message', () => prisma.agentChatMessage.findFirst({
@@ -453,15 +549,25 @@ export async function cancelAgentMessage(userId: string, sessionId: string, mess
   if (!message) throw new HttpError(404, '消息不存在');
 
   const status = normalizeMessageStatus(message.status);
+  // 已终态：不再编造取消摘要，原样返回当前视图。
   if (status === 'completed' || status === 'failed' || status === 'cancelled') {
     return (await messageViews([message as MessageRecord], userId))[0];
   }
 
-  const cancellation = await prisma.agentChatMessage.updateMany({
-    where: { id: messageId, sessionId, session: { userId }, status: { in: ['pending','streaming'] } },
-    data: { cancelRequestedAt: new Date(), status: 'cancelled', error: '已取消', completedAt: new Date(), leaseExpiresAt: null },
+  // 先数一遍还没终态的图片，文案要说清它们会继续跑。
+  const pendingImages = await countPendingImages(messageId);
+
+  const cancellation = await mutateAgentMessage(messageId, current => {
+    if (!isActiveMessage(current)) return null;
+    const trace = readAgentTrace(current.trace);
+    const safeContent = extractInlineSources(current.content);
+    safeContent.sources.forEach(source => addTraceSource(trace, source, 'text_link'));
+    trace.activities = [];
+    trace.cancel = cancellationSummary(pendingImages);
+    const content = appendSourceFooter(safeContent.body, trace.sources);
+    return { content, textOffset: content.length, cancelRequestedAt: new Date(), status: 'cancelled', error: cancelNotice(pendingImages), trace: JSON.stringify(trace), completedAt: new Date(), leaseExpiresAt: null };
   });
-  if (!cancellation.count) {
+  if (cancellation.status !== 'cancelled') {
     const current = await prisma.agentChatMessage.findFirst({ where: { id: messageId, sessionId, session: { userId } }, select: MESSAGE_SELECT });
     if (!current) throw new HttpError(404, '消息不存在');
     return (await messageViews([current as MessageRecord], userId))[0];
@@ -471,5 +577,6 @@ export async function cancelAgentMessage(userId: string, sessionId: string, mess
   catch { throw new HttpError(503, '取消请求已保存，实时通知暂不可用；执行端将按数据库标记停止'); }
 
   const updated = await prisma.agentChatMessage.findUnique({ where: { id: messageId }, select: MESSAGE_SELECT });
-  return (await messageViews([(updated ?? message) as MessageRecord], userId))[0];
+  const view = (await messageViews([(updated ?? message) as MessageRecord], userId))[0];
+  return { ...view, cancel: readAgentTrace(cancellation.trace).cancel ?? cancellationSummary(pendingImages) };
 }

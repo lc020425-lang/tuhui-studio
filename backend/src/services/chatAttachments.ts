@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rm, realpath, lstat } from 'node:fs/promises';
 import type { ChatAttachment } from '@prisma/client';
 import { prisma } from '../utils/prisma';
 import { HttpError } from '../utils/httpError';
@@ -29,6 +29,42 @@ export function attachmentPath(record: Pick<ChatAttachment, 'id' | 'storageDir'>
   if (!/^[a-f0-9-]{36}$/i.test(record.id)) throw new HttpError(404, '附件不存在');
   return path.join(record.storageDir, record.id + (preview ? '.jpg' : '.bin'));
 }
+export interface AttachmentCleanupEntry { id: string; storageDir: string; canonicalRoot?: string }
+
+function configuredAttachmentRoot(): string {
+  return path.resolve(process.env.CHAT_ATTACHMENT_DIR || path.join(getUploadDirectory(), '..', 'chat-attachments'));
+}
+async function canonicalAttachmentRoot(root: string): Promise<string> {
+  const resolved = path.resolve(root);
+  const canonical = await realpath(resolved).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return resolved; throw error; });
+  if (canonical !== resolved) throw new HttpError(503, '附件目录包含符号链接或重定向，请管理员核验');
+  return canonical;
+}
+
+/** 仅当前配置根或管理员显式登记的历史根可清理，清单本身不能授予目录权限。 */
+export async function pinAttachmentCleanup(record: AttachmentCleanupEntry): Promise<AttachmentCleanupEntry> {
+  if (!/^[a-f0-9-]{36}$/i.test(record.id) || !path.isAbsolute(record.storageDir)) throw new HttpError(503, '附件清理路径无效');
+  const trusted = [configuredAttachmentRoot(), ...(process.env.CHAT_ATTACHMENT_TRUSTED_ROOTS || '').split(path.delimiter).filter(Boolean).map(root => path.resolve(root))];
+  const storageDir = await canonicalAttachmentRoot(record.storageDir);
+  const allowed = await Promise.all(trusted.map(canonicalAttachmentRoot));
+  if (!allowed.includes(storageDir) || record.canonicalRoot && record.canonicalRoot !== storageDir) throw new HttpError(503, '附件清理目录不属于受信任根，请管理员登记历史根');
+  const relative = path.relative(path.resolve(getUploadDirectory()), storageDir);
+  if (!relative.startsWith('..') && !path.isAbsolute(relative)) throw new HttpError(503, '附件清理目录不能位于公开上传目录');
+  return { id: record.id, storageDir, canonicalRoot: storageDir };
+}
+
+export async function removeAttachmentCleanup(record: AttachmentCleanupEntry): Promise<void> {
+  const pinned = await pinAttachmentCleanup(record);
+  if (pinned.storageDir !== path.resolve(record.storageDir)) throw new HttpError(503, '附件清理目录已变化');
+  for (const preview of [false, true]) {
+    const target = attachmentPath(pinned, preview);
+    const stat = await lstat(target).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
+    if (!stat) continue;
+    if (!stat.isFile() || stat.isSymbolicLink()) throw new HttpError(503, '附件清理目标不是普通文件');
+    await rm(target, { force: true });
+  }
+}
+
 export async function saveChatAttachment(userId: string, data: Buffer, name: string): Promise<ChatAttachmentView> {
   const parsed = await parseChatAttachment(data, name);
   const id = randomUUID();

@@ -249,10 +249,31 @@ describe('Custom OpenAI images Grok base64 request', () => {
   it('forwards a unique seed so repeated prompts do not collapse', async () => {
     mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=', mime_type: 'image/png' }] }));
     const provider = new CustomOpenAICompatibleProvider(grokCapabilities, 'openai-images');
-    await provider.generate({ model: 'gpt-image-2', prompt: 'a cat', seed: 42 }, credentials);
+    await provider.generate({ model: 'grok-imagine-image-quality', prompt: 'a cat', seed: 42 }, credentials);
     const body = JSON.parse(String(vi.mocked(fetch).mock.calls[0]?.[1]?.body));
     expect(body.seed).toBe(42);
     expect(body.prompt).toBe('a cat');
+  });
+
+  it.each(['gpt-image-2', 'gpt-image-2.5', 'chatgpt-image-latest'])('%s 生图和改图保留 seed，忽略旧 background 和 strength', async model => {
+    const provider = new CustomOpenAICompatibleProvider(grokCapabilities, 'openai-images');
+    for (const editing of [false, true]) {
+      mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=', mime_type: 'image/png' }] }));
+      const legacyOptions = {
+        model, prompt: 'a cat', seed: 42, strength: 0.5, background: 'transparent',
+        ...(editing ? { sourceImage } : {}),
+      };
+      await provider.generate(legacyOptions, credentials);
+      const requestBody = vi.mocked(fetch).mock.calls[0]?.[1]?.body;
+      const body = editing
+        ? Object.fromEntries((requestBody as FormData).entries())
+        : JSON.parse(String(requestBody));
+      expect(body.seed).toBe(editing ? '42' : 42);
+      expect(body).not.toHaveProperty('strength');
+      expect(body).not.toHaveProperty('background');
+      expect(legacyOptions.background).toBe('transparent');
+      expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+    }
   });
 
   it('prefers Grok b64_json even when an xAI URL is also present', async () => {

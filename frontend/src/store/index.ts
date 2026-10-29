@@ -144,7 +144,10 @@ export const useThemeStore = create<ThemeState>()(
 // ─── Generate state ───────────────────────────────────────────────────────────
 export interface GenerateParams {
   outputResolution?: import('../api').ImageOutputResolution;
-  outputQuality?: import('../api').ImageOutputQuality;
+  outputQuality?: import('../api').ImageQualityToken;
+  outputFormat?: import('../api').ImageOutputFormat;
+  /** 0–100，仅用于 JPEG/WebP；未填写时使用模型默认值。 */
+  outputCompression?: number;
   productName?: string;
   creationMode?: ProductCreationMode;
   prompt: string;
@@ -258,6 +261,15 @@ const createTaskId = () => {
   return `task-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 };
 
+/** 仅清理已移除的参数偏好，保留任务、媒体与其余设置。 */
+function sanitizeGenerateParams(params: GenerateParams): GenerateParams {
+  const clean = { ...params };
+  for (const key of ['outputBackground', 'outputSeed', 'outputSeedRandom']) {
+    delete (clean as unknown as Record<string, unknown>)[key];
+  }
+  return clean;
+}
+
 const createTaskRecord = (
   name: string,
   params: GenerateParams = defaultGenerateParams,
@@ -267,7 +279,7 @@ const createTaskRecord = (
     id: createTaskId(),
     name,
     mode: 'txt2img',
-    params: { ...params, productName: undefined, prompt: '', sourceImage: undefined, sourceImages: undefined },
+    params: { ...sanitizeGenerateParams(params), productName: undefined, prompt: '', sourceImage: undefined, sourceImages: undefined },
     results: [],
     status: 'draft',
     createdAt: now,
@@ -294,7 +306,7 @@ type PersistedGenerateState = Pick<GenerateState, 'tasks' | 'activeTaskId'>;
 
 const stripTaskForPersistence = (task: GenerateTask): GenerateTask => ({
   ...task,
-  params: { ...task.params, sourceImage: undefined, sourceImages: undefined },
+  params: { ...sanitizeGenerateParams(task.params), sourceImage: undefined, sourceImages: undefined },
   results: task.results.filter(result => !result.imageUrl.startsWith('data:')).map(result => {
     const { previewImageUrl: _legacyPreview, ...stored } = result as GenerateResult & { previewImageUrl?: string };
     return stored;
@@ -443,7 +455,7 @@ export const useGenerateStore = create<GenerateState>()(
       }),
 
       setParams: (patch) => set(state => {
-        const params = { ...state.params, ...patch };
+        const params = sanitizeGenerateParams({ ...state.params, ...patch });
         const now = new Date().toISOString();
         return {
           params,

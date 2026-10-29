@@ -43,9 +43,50 @@ export interface AgentChatImageView {
   generationId: string | null;
 }
 
-export interface AgentChatMessage {
+export interface AgentVersion {
+  revision?: number;
+  textOffset?: number;
+  offsetUnit?: 'utf16';
+  eventId?: string;
+  occurredAt?: string;
+}
+export interface SourceRecord {
+  id: string; url: string; title: string;
+  type: 'provider_search' | 'provider_summary' | 'application_search' | 'text_link';
+  observedAt: string; eventId: string;
+}
+export interface AgentPublicSummary {
+  id: string; text: string; type: 'publicSummary'; observedAt: string; eventId: string;
+}
+export interface AgentActivity {
+  phase: 'waiting' | 'thinking' | 'searching' | 'reading';
+  label: string;
+  observedAt?: string;
+  eventId?: string;
+}
+
+/**
+ * 取消接口的附加摘要：文本已停，但已提交的图片会继续跑完。
+ * 详情与取消响应均可返回，界面按真实停止结果展示。
+ */
+export interface AgentCancelSummary {
+  textStopped: boolean;
+  pendingImages: number | null;
+  unsubmittedStopped: boolean;
+  acceptedImagesContinue: boolean | 'unknown';
+  reason: string;
+}
+
+export interface AgentChatMessage extends AgentVersion {
+  sources?: SourceRecord[];
+  activities?: AgentActivity[];
+  publicSummaries?: AgentPublicSummary[];
+  needsDetail?: boolean;
   attachments?: ChatAttachment[];
+  activity?: AgentActivity | null;
   updatedAt?: string;
+  /** 取消接口及后续详情返回。 */
+  cancel?: AgentCancelSummary;
   id: string;
   role: AgentMessageRole;
   content: string;
@@ -59,7 +100,24 @@ export interface AgentChatMessage {
   completedAt: string | null;
 }
 
+export type AgentBranchMode = 'continue' | 'retry' | 'edit';
+export interface AgentBranchInfo {
+  sourceSessionId: string;
+  sourceMessageId: string;
+  mode: AgentBranchMode;
+  createdAt: string;
+  hasSourceImages: boolean;
+  draft?: { content: string; attachments: ChatAttachment[] };
+}
+export interface CreateAgentBranchPayload {
+  sourceMessageId: string;
+  mode: AgentBranchMode;
+  requestId: string;
+  expectedRevision?: number;
+}
+
 export interface AgentChatSession {
+  branch?: AgentBranchInfo;
   id: string;
   title: string;
   provider: string;
@@ -120,6 +178,10 @@ export const getAgentSession = (id: string) =>
   apiClient.get<AgentChatSessionDetail>(`${AGENT_API_PREFIX}/sessions/${encodeURIComponent(id)}`, { timeout: 20_000 })
     .then(response => response.data);
 
+export const createAgentBranch = (id: string, payload: CreateAgentBranchPayload) =>
+  apiClient.post<AgentChatSessionDetail>(`${AGENT_API_PREFIX}/sessions/${encodeURIComponent(id)}/branches`, payload)
+    .then(response => response.data);
+
 export const updateAgentSession = (id: string, payload: UpdateAgentSessionPayload) =>
   apiClient.patch<AgentChatSession>(`${AGENT_API_PREFIX}/sessions/${encodeURIComponent(id)}`, payload)
     .then(response => response.data);
@@ -138,35 +200,40 @@ export const cancelAgentMessage = (sessionId: string, messageId: string) =>
 export interface AgentSessionEvent { eventId: string; sessionId: string; type: string; occurredAt: string; payload: { detail?: AgentChatSessionDetail } }
 export interface AgentSseHandlers {
   onUpdate?: (payload: AgentSessionEvent) => void;
-  onStart?: (payload: {
+  onStart?: (payload: AgentVersion & {
     messageId: string;
     userMessageId: string;
     position: number;
     provider?: string;
     model?: string;
   }) => void;
-  onDelta?: (payload: { text: string }) => void;
-  onImage?: (payload: {
+  onDelta?: (payload: AgentVersion & { text: string; offset?: number }) => void;
+  onStatus?: (payload: AgentVersion & { messageId?: string; phase?: 'waiting' | 'thinking' | 'searching' | 'reading'; label?: string; sources?: SourceRecord[]; activities?: AgentActivity[]; publicSummaries?: AgentPublicSummary[]; cancel?: AgentCancelSummary }) => void;
+  onImage?: (payload: AgentVersion & {
     imageId: string;
     generationId: string | null;
     position: number;
     prompt: string;
     status: AgentImageStatus;
   }) => void;
-  onImageUpdate?: (payload: {
+  onImageUpdate?: (payload: AgentVersion & {
     imageId: string;
     status: AgentImageStatus;
     imageUrl?: string;
     thumbnailUrl?: string;
     error?: string;
   }) => void;
-  onDone?: (payload: {
+  onDone?: (payload: AgentVersion & {
+    sources?: SourceRecord[];
+    activities?: AgentActivity[];
+    publicSummaries?: AgentPublicSummary[];
+    cancel?: AgentCancelSummary;
     messageId: string;
     content: string;
     imageCount: number;
     status: AgentMessageStatus;
   }) => void;
-  onError?: (payload: { message: string; code: string; messageId?: string }) => void;
+  onError?: (payload: AgentVersion & { message: string; code: string; messageId?: string }) => void;
 }
 
 interface SseFrame {
@@ -201,6 +268,10 @@ function dispatchFrame(frame: SseFrame, handlers: AgentSseHandlers): void {
     return;
   }
   if (!payload || typeof payload !== 'object') return;
+  const envelope = payload as Record<string, unknown>;
+  if (frame.event !== 'update' && envelope.payload && typeof envelope.payload === 'object') {
+    payload = { ...envelope.payload, ...Object.fromEntries(['messageId', 'revision', 'textOffset', 'offsetUnit', 'eventId', 'occurredAt'].filter(key => envelope[key] !== undefined).map(key => [key, envelope[key]])) };
+  }
   switch (frame.event) {
     case 'update': handlers.onUpdate?.(payload as AgentSessionEvent); break;
     case 'start':
@@ -208,6 +279,9 @@ function dispatchFrame(frame: SseFrame, handlers: AgentSseHandlers): void {
       break;
     case 'delta':
       handlers.onDelta?.(payload as { text: string });
+      break;
+    case 'status':
+      handlers.onStatus?.(payload as Parameters<NonNullable<AgentSseHandlers['onStatus']>>[0]);
       break;
     case 'image':
       handlers.onImage?.(payload as Parameters<NonNullable<AgentSseHandlers['onImage']>>[0]);
@@ -247,8 +321,8 @@ async function readErrorBody(response: Response): Promise<string> {
 /**
  * 发送一条消息并消费 SSE 流。
  *
- * 客户端取消（`signal.abort()`）会断开 fetch，后端据此中止上游请求；
- * 断开后不再派发任何 handler，避免已 unmount 的组件被回调。
+ * 客户端断开只结束本地读取，不表示服务端任务取消；停止必须走取消接口。
+ * 断开后不再派发任何 handler，避免已卸载的组件被回调。
  */
 export async function streamAgentMessage(
   sessionId: string,
@@ -318,7 +392,7 @@ async function readAgentStream(response: Response, handlers: AgentSseHandlers, s
       for (const frame of frames) dispatchOnce(frame);
     }
     buffer += decoder.decode();
-    if (buffer.trim()) {
+    if (!signal?.aborted && buffer.trim()) {
       buffer += '\n\n';
       const { frames } = drainFrames(buffer);
       for (const frame of frames) dispatchOnce(frame);

@@ -25,6 +25,7 @@ const maskOverlayAlpha = 0.4;
 
 type ImageMaskEditorProps = {
     dataUrl: string;
+    initialPrompt?: string;
     active?: boolean;
     busy?: boolean;
     generateDisabled?: boolean;
@@ -58,7 +59,7 @@ export function CanvasNodeMaskEditDialog({ dataUrl, open, onClose, onConfirm }: 
 }
 
 /** Shared by the canvas dialog and the standalone 蒙版改图 workspace. */
-export function ImageMaskEditor({ dataUrl, active: open = true, busy = false, generateDisabled = false, allowExport = true, controls, emptyState, onConfirm }: ImageMaskEditorProps) {
+export function ImageMaskEditor({ dataUrl, initialPrompt = '', active: open = true, busy = false, generateDisabled = false, allowExport = true, controls, emptyState, onConfirm }: ImageMaskEditorProps) {
     const maskCanvasRef = useRef<HTMLCanvasElement>(null);
     const previewCanvasRef = useRef<HTMLCanvasElement>(null);
     const imageRef = useRef<HTMLImageElement>(null);
@@ -78,7 +79,7 @@ export function ImageMaskEditor({ dataUrl, active: open = true, busy = false, ge
 
     useEffect(() => {
         if (!open) return;
-        setPrompt("");
+        setPrompt(initialPrompt);
         setBrushSize(defaultBrushSize);
         setMode("paint");
         setError("");
@@ -97,7 +98,7 @@ export function ImageMaskEditor({ dataUrl, active: open = true, busy = false, ge
         source.onerror = () => { if (!cancelled) setError('图片读取失败，请重新上传'); };
         source.src = dataUrl;
         return () => { cancelled = true; source.onload = null; source.onerror = null; };
-    }, [dataUrl, open]);
+    }, [dataUrl, initialPrompt, open]);
 
     useEffect(() => {
         clearCanvas(maskCanvasRef.current);

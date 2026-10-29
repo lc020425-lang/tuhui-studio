@@ -35,8 +35,9 @@ import {
   VideoProviderError,
   videoProviderClientStatus,
 } from '../services/videoProviderError';
-import { reserveGenerationSlot } from '../services/generationQuota';
-import { failVideoGeneration } from '../services/videoGenerationLifecycle';
+import { acceptVideoSubmission, claimVideoSubmission, findVideoSubmission, queueVideoSubmission } from '../modules/video/videoSubmission.service';
+import { acquireVideoPollLease, failVideoGeneration, markVideoAcceptanceUnknown, releaseVideoPollLease, videoLeaseWhere, type VideoPollLease } from '../services/videoGenerationLifecycle';
+import { requestFingerprint } from '../services/requestFingerprint';
 import { isLogicalProvider } from '../services/logicalProvider';
 import { isPreWorkNetworkError } from '../utils/networkErrors';
 
@@ -122,8 +123,9 @@ function serialiseVideo<T extends {
   updatedAt: Date;
   completedAt: Date | null;
 }>(video: T) {
+  const { pollOwner: _owner, pollLeaseUntil: _lease, pollEpoch: _epoch, requestHash: _hash, ...safeVideo } = video as T & Partial<GeneratedVideo>;
   return {
-    ...video,
+    ...safeVideo,
     videoUrl: videoUrlForAccess(video),
     keyframeUrls: parseKeyframes(video.keyframeUrls),
   };
@@ -187,15 +189,16 @@ async function persistRemoteVideoResult(
   video: GeneratedVideo,
   remote: RemoteVideoResult,
   credentials?: { apiKey: string; baseUrl: string },
+  lease?: VideoPollLease,
 ): Promise<GeneratedVideo> {
   // A provider can report a terminal failure in an otherwise successful HTTP
   // response. It must use the same atomic transition/refund as request errors.
   if (remote.status === 'failed') {
-    const failed = await failVideoGeneration(video.id, remote.error || 'Video generation failed', {
+    const failed = await failVideoGeneration(video.id, '视频供应商报告生成失败，请检查任务参数或联系管理员', {
       remoteTaskId: remote.taskId || video.remoteTaskId,
       remoteVideoId: remote.videoId || video.remoteVideoId,
       progress: remote.progress,
-    });
+    }, { userId: video.userId, lease, definitive: true });
     if (failed) return failed;
     const current = await withDatabaseRetry('Read terminal video generation', () => prisma.generatedVideo.findUnique({ where: { id: video.id } }));
     if (!current) throw new HttpError(404, 'Not found');
@@ -203,17 +206,18 @@ async function persistRemoteVideoResult(
   }
   const remoteUrl = remote.videoUrl || video.videoUrl;
   const persisted = await withSerializedDatabaseWrite('Persist remote video result', async () => {
-    // Polls are coordinated only within one API process. A slower response from
-    // another process must never move a completed/failed task back to running.
+    // 数据库租约与epoch共同裁决跨进程结果，终态永不回退。
     const changed = await prisma.generatedVideo.updateMany({
-      where: { id: video.id, status: { in: ['queued', 'in_progress'] } },
+      where: { id: video.id, userId: video.userId, status: { in: ['queued', 'in_progress'] }, ...(lease ? videoLeaseWhere(lease) : {}) },
       data: {
+        acceptanceState: remote.status === 'completed' ? 'reconciled' : 'accepted',
+        providerRequestId: remote.taskId || remote.videoId || video.providerRequestId,
         remoteTaskId: remote.taskId || video.remoteTaskId,
         remoteVideoId: remote.videoId || video.remoteVideoId,
         status: remote.status,
         progress: remote.progress,
         videoUrl: remoteUrl,
-        error: remote.error || null,
+        error: remote.error ? '视频供应商返回状态警告，请稍后刷新' : null,
         completedAt: remote.status === 'completed' ? new Date() : null,
       },
     });
@@ -226,21 +230,30 @@ async function persistRemoteVideoResult(
   if (persistedRemote.status !== 'completed' || remote.status !== 'completed') return persistedRemote;
   if ((!persisted.changed && video.status !== 'completed') || persistedRemote.videoUrl.startsWith('/videos/')) return persistedRemote;
 
-  const stored = await storeCompletedVideo(video.id, remote.status, remoteUrl, credentials);
+  if (lease) {
+    const owned = await prisma.generatedVideo.updateMany({
+      where: { id: video.id, ...videoLeaseWhere(lease), status: 'completed' },
+      data: { pollLeaseUntil: new Date(Date.now() + 180_000) },
+    });
+    if (!owned.count) return persistedRemote;
+  }
+  const stored = await storeCompletedVideo(lease ? `${video.id}-${lease.pollEpoch}-${lease.pollOwner}` : video.id, remote.status, remoteUrl, credentials);
   if (!stored.storageDir || !stored.storageRoot) return persistedRemote;
 
   try {
     return await withSerializedDatabaseWrite('Persist local video result', () => prisma.generatedVideo.update({
-      where: { id: video.id, status: 'completed', user: { isActive: true } },
+      where: { id: video.id, userId: video.userId, status: 'completed', user: { isActive: true }, ...(lease ? videoLeaseWhere(lease) : {}) },
       data: {
         videoUrl: stored.videoUrl,
         storageDir: stored.storageDir,
       },
     }));
   } catch (error) {
-    await getVideoStorage(stored.storageRoot).remove(stored.videoUrl);
+    // 提交成功但回执丢失时不能删除已被记录引用的媒体；读库失败也先保留待对账。
+    const current = await prisma.generatedVideo.findFirst({ where: { id: video.id, userId: video.userId } }).catch(() => undefined);
+    if (current !== undefined && current?.videoUrl !== stored.videoUrl) await getVideoStorage(stored.storageRoot).remove(stored.videoUrl);
     logger.warn(`Unable to persist local video path for ${video.id}; retaining remote URL: ${String(error)}`);
-    return persistedRemote;
+    return current || persistedRemote;
   }
 }
 
@@ -277,7 +290,7 @@ function videoProviderForProtocol(apiProtocol: CustomVideoApiProtocol, model?: s
 }
 
 function providerErrorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message.slice(0, 1000) : fallback;
+  return error instanceof VideoProviderError && error.statusCode ? `视频供应商暂时无法查询（HTTP ${error.statusCode}）` : fallback;
 }
 
 function applyProviderRetryAfter(res: Response, error: unknown): void {
@@ -292,19 +305,30 @@ function isPermanentPollingError(error: unknown): boolean {
 }
 
 async function refreshRemoteVideo(video: GeneratedVideo): Promise<GeneratedVideo> {
+  const lease = await acquireVideoPollLease(video);
+  if (!lease) return await prisma.generatedVideo.findFirst({ where: { id: video.id, userId: video.userId } }) || video;
   try {
-    const configuredProvider = await loadVideoProvider(video.provider, video.model, video.mode as VideoMode);
-    const remote = await withAiConcurrencyLimit(() => (
-      videoProviderForProtocol(configuredProvider.apiProtocol, video.model).status({
-        videoId: video.remoteVideoId,
-        taskId: video.remoteTaskId,
-      }, configuredProvider.credentials)
-    ));
-    return await persistRemoteVideoResult(video, remote, configuredProvider.credentials);
+    const current = await prisma.generatedVideo.findFirst({ where: { id: video.id, ...videoLeaseWhere(lease) } });
+    if (!current || ['completed', 'failed'].includes(current.status)) return current || video;
+    const configuredProvider = await loadVideoProvider(current.provider, current.model, current.mode as VideoMode);
+    const remote = await withAiConcurrencyLimit(async () => {
+      const owned = await prisma.generatedVideo.updateMany({
+        where: { id: current.id, ...videoLeaseWhere(lease), status: { in: ['queued', 'in_progress'] } },
+        data: { pollLeaseUntil: new Date(Date.now() + 180_000) },
+      });
+      if (!owned.count) throw new HttpError(409, '视频查询已由其他实例接管');
+      return videoProviderForProtocol(configuredProvider.apiProtocol, current.model).status({
+        videoId: current.remoteVideoId,
+        taskId: current.remoteTaskId,
+      }, configuredProvider.credentials);
+    });
+    return await persistRemoteVideoResult(current, remote, configuredProvider.credentials, lease);
   } catch (error) {
+    // 查询鉴权/配置失效不证明生成失败，保留任务与额度等待修复配置后核对。
     if (!isPermanentPollingError(error)) throw error;
-    const message = providerErrorMessage(error, 'Unable to refresh remote video status');
-    return (await failVideoGeneration(video.id, message)) || video;
+    return await prisma.generatedVideo.findFirst({ where: { id: video.id, userId: video.userId } }) || video;
+  } finally {
+    await releaseVideoPollLease(video.id, lease);
   }
 }
 
@@ -312,6 +336,8 @@ async function ensureLocalCompletedVideo(video: GeneratedVideo): Promise<Generat
   if (video.status !== 'completed' || !video.videoUrl || video.videoUrl.startsWith('/videos/')) {
     return video;
   }
+  const lease = await acquireVideoPollLease(video);
+  if (!lease) return video;
   try {
     const configuredProvider = await loadVideoProvider(video.provider, video.model, video.mode as VideoMode);
     return await persistRemoteVideoResult(video, {
@@ -321,10 +347,12 @@ async function ensureLocalCompletedVideo(video: GeneratedVideo): Promise<Generat
       progress: video.progress,
       videoUrl: video.videoUrl,
       error: video.error || '',
-    }, configuredProvider.credentials);
+    }, configuredProvider.credentials, lease);
   } catch (error) {
     logger.warn(`Unable to materialize completed video ${video.id} locally: ${String(error)}`);
     return video;
+  } finally {
+    await releaseVideoPollLease(video.id, lease);
   }
 }
 
@@ -347,13 +375,13 @@ export async function recoverInterruptedVideoGenerations(): Promise<number> {
       remoteTaskId: '',
       remoteVideoId: '',
     },
-    select: { id: true },
+    select: { id: true, userId: true },
   });
   let count = 0;
   for (const video of interrupted) {
-    if (await failVideoGeneration(video.id, 'Video generation was interrupted while the server was restarting')) count += 1;
+    if (await markVideoAcceptanceUnknown(video.id, video.userId)) count += 1;
   }
-  if (count > 0) logger.warn(`Marked ${count} interrupted video generation(s) as failed`);
+  if (count > 0) logger.warn(`Marked ${count} interrupted video generation(s) for acceptance reconciliation`);
   return count;
 }
 
@@ -400,6 +428,7 @@ videoRouter.post(
   body('frameRate').isInt({ min: 1, max: 60 }).toInt().withMessage('frameRate must be an integer from 1 to 60'),
   body('numInferenceSteps').optional().isInt({ min: 1, max: 100 }).toInt().withMessage('numInferenceSteps must be an integer from 1 to 100'),
   body('seed').optional().isInt({ min: 0, max: 2147483647 }).toInt().withMessage('seed must be a 32-bit non-negative integer'),
+  body('requestKey').optional().isString().trim().isLength({ min: 1, max: 128 }).withMessage('requestKey必须为1至128个字符'),
   body().custom((_value, { req }) => VIDEO_SIZES.has(`${req.body.width}x${req.body.height}`)).withMessage('width and height combination is not supported'),
   body().custom((_value, { req }) => {
     if (req.body.mode === 'image') return isPublicHttpUrl(req.body.sourceImageUrl);
@@ -411,6 +440,17 @@ videoRouter.post(
   requireUserPermission('canUseWorkspace'),
   asyncHandler<UserAuthRequest>(async (req, res: Response) => {
     const mode = req.body.mode as VideoMode;
+    const requestKey = typeof req.body.requestKey === 'string' ? req.body.requestKey : null;
+    const requestHash = requestFingerprint({
+      provider: req.body.provider, model: req.body.model, mode,
+      prompt: req.body.prompt, negativePrompt: req.body.negativePrompt || '',
+      sourceImageUrl: req.body.sourceImageUrl || '', keyframeUrls: req.body.keyframeUrls || [],
+      width: req.body.width, height: req.body.height, numFrames: req.body.numFrames,
+      frameRate: req.body.frameRate, numInferenceSteps: req.body.numInferenceSteps, seed: req.body.seed,
+    });
+    const reuse = () => findVideoSubmission(req.userId!, requestKey, requestHash);
+    const existing = await reuse();
+    if (existing) { res.status(202).json(serialiseVideo(existing)); return; }
     const routes = await videoRoutes(req.body.provider, req.body.model, mode);
     const first = await firstLoadableVideoRoute(routes, 0, mode);
     if (!first) throw new HttpError(400, '所选视频模型当前没有可用渠道');
@@ -431,11 +471,12 @@ videoRouter.post(
       seed: req.body.seed,
     };
 
-    const queuedVideo = await withSerializedDatabaseWrite('Queue video generation', () => prisma.$transaction(async tx => {
-      await reserveGenerationSlot(tx, req.userId!);
-      return tx.generatedVideo.create({
-        data: {
+    let queuedVideo: GeneratedVideo;
+    try {
+      queuedVideo = await queueVideoSubmission({
           id,
+          requestKey,
+          requestHash,
           userId: req.userId!,
           provider: route.provider,
           model: options.model,
@@ -450,25 +491,42 @@ videoRouter.post(
           frameRate: options.frameRate,
           numInferenceSteps: options.numInferenceSteps,
           seed: options.seed,
-        },
       });
-    }));
+    } catch (error) {
+      const original = await reuse();
+      if (original) { res.status(202).json(serialiseVideo(original)); return; }
+      throw error;
+    }
+    if (!await claimVideoSubmission(id, req.userId!)) {
+      res.status(202).json(serialiseVideo(await prisma.generatedVideo.findUniqueOrThrow({ where: { id, userId: req.userId! } })));
+      return;
+    }
 
     let remote: RemoteVideoResult;
-    let video = queuedVideo;
+    let video = { ...queuedVideo, acceptanceState: 'submitting' };
+    let upstreamAccepted = false;
     for (;;) {
       try {
         remote = await withAiConcurrencyLimit(() => (
           videoProviderForProtocol(configuredProvider.apiProtocol, options.model)
             .create(options, configuredProvider.credentials)
         ));
-        if (route.logical) {
-          const { recordChannelSuccess } = await import('../services/modelRouting');
-          await recordChannelSuccess(route.provider, route.model);
+        upstreamAccepted = true;
+        if (!await acceptVideoSubmission(id, req.userId!, remote)) {
+          res.status(202).json(serialiseVideo(await prisma.generatedVideo.findUniqueOrThrow({ where: { id, userId: req.userId! } })));
+          return;
         }
+        video = { ...video, acceptanceState: 'accepted', remoteTaskId: remote.taskId, remoteVideoId: remote.videoId };
         break;
       } catch (error) {
-        const message = providerErrorMessage(error, 'Video generation request failed');
+        const definitiveRejection = !upstreamAccepted && (isPreWorkNetworkError(error)
+          || (error instanceof VideoProviderError && error.statusCode !== undefined && error.statusCode >= 400 && error.statusCode < 500 && error.statusCode !== 408));
+        if (!definitiveRejection) {
+          const unknown = await markVideoAcceptanceUnknown(id, req.userId!);
+          res.status(202).json(serialiseVideo(unknown || video));
+          return;
+        }
+        const message = error instanceof VideoProviderError ? `视频供应商拒绝请求（HTTP ${error.statusCode || 'unknown'}）` : '视频请求在提交前被拒绝';
         if (route.logical) {
           const { isChannelHealthSignal, isFailoverEligible, recordChannelFailure } = await import('../services/modelRouting');
           const statusCode = error instanceof VideoProviderError ? error.statusCode : undefined;
@@ -489,18 +547,24 @@ videoRouter.post(
             continue;
           }
         }
-        await failVideoGeneration(id, message);
+        await failVideoGeneration(id, message, {}, { userId: req.userId!, definitive: true });
         applyProviderRetryAfter(res, error);
         throw new HttpError(videoProviderClientStatus(error), message);
       }
     }
 
+    const lease = await acquireVideoPollLease(video);
+    if (!lease) { res.status(202).json(serialiseVideo(await prisma.generatedVideo.findUniqueOrThrow({ where: { id, userId: req.userId! } }))); return; }
     try {
-      const updated = await persistRemoteVideoResult(video, remote, configuredProvider.credentials);
+      const updated = await persistRemoteVideoResult(video, remote, configuredProvider.credentials, lease);
       res.status(202).json(serialiseVideo(updated));
     } catch (error) {
       logger.error(`Video provider accepted ${id}, but its result could not be persisted`, error);
-      throw new HttpError(503, '视频任务已被供应商接受，但本地状态暂时无法保存，请检查服务日志');
+      const current = await prisma.generatedVideo.findFirst({ where: { id, userId: req.userId! } }).catch(() => null);
+      if (current) { res.status(202).json(serialiseVideo(current)); return; }
+      throw new HttpError(503, '视频任务已被供应商接受，请回读原任务，不要重新提交');
+    } finally {
+      await releaseVideoPollLease(id, lease);
     }
   }),
 );

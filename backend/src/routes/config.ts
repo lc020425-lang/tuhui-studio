@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'crypto';
+import { BUILT_IN_LABELS, parseProviderModels as parseModels, serialiseProvider, verificationForSave } from '../services/providerConfiguration';
 import { Router, Request, Response } from 'express';
 import { body, param, ValidationChain } from 'express-validator';
 import { authMiddleware, AuthRequest } from '../middleware/auth';
@@ -14,6 +15,7 @@ import {
 } from '../utils/apiKeyCrypto';
 import { isSupportedProxyUrl } from '../services/aiProviders/proxyFetch';
 import { HttpError } from '../utils/httpError';
+import { redactLogValue } from '../utils/logger';
 import {
   customApiProtocols,
   customLanguageApiProtocols,
@@ -47,10 +49,10 @@ import {
   TEXT_MODEL_KEYS,
 } from '../utils/siteConfigSecret';
 import { normalizeLanguageApiProtocol } from '../services/languageClient';
+import { parseCapabilityVerification } from '../services/languageCapabilities';
 import { loadLanguageModelConfig } from '../services/languageModelConfig';
 import { Sub2ApiCatalogBinding, syncSub2ApiModels } from '../services/sub2apiModelSync';
 import {
-  IMAGE_ASPECT_RATIOS,
   imageAspectRatios,
   imageOutputOptions,
   imageModelPresetsKey,
@@ -64,23 +66,6 @@ import { applicationProfile } from '../config/applicationEdition';
 export const configRouter = Router();
 // Retired before /admin/:provider can treat routing as a provider identifier.
 configRouter.use('/admin/routing', (_req, res) => { res.status(404).json({ error: '模型路由已移除，请直接配置供应商模型' }); });
-
-const BUILT_IN_LABELS: Record<string, string> = {
-  aicat: 'AICAT 988665',
-  doubao: '豆包 Seedream',
-  openai: 'OpenAI',
-  gemini: 'Gemini',
-  grok: 'Grok (xAI)',
-};
-
-function parseModels(value: string): string[] {
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return Array.isArray(parsed) && parsed.every(model => typeof model === 'string') ? parsed : [];
-  } catch {
-    return [];
-  }
-}
 
 function normaliseBaseUrl(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim().replace(/\/+$/, '') : null;
@@ -178,11 +163,12 @@ const capabilitiesValidator = body('capabilities')
         || typeof record.strength !== 'boolean') {
         throw new Error('each model capability must include boolean textToImage, imageToImage and strength values');
       }
-      for (const field of ['maskEditing', 'textToVideo', 'imageToVideo', 'keyframes', 'text', 'multimodal']) {
+      for (const field of ['maskEditing', 'mask', 'textToVideo', 'imageToVideo', 'keyframes', 'text', 'multimodal', 'streaming', 'structuredOutput', 'nativeWebSearch']) {
         if (record[field] !== undefined && typeof record[field] !== 'boolean') {
           throw new Error(`each model capability ${field} value must be a boolean`);
         }
       }
+      if (record.maxToolCalls !== undefined && record.maxToolCalls !== null && (!Number.isInteger(record.maxToolCalls) || Number(record.maxToolCalls) < 1 || Number(record.maxToolCalls) > 100)) throw new Error('maxToolCalls 必须为 1-100 的整数或 null');
     }
     return true;
   });
@@ -220,50 +206,14 @@ function configuredCustomCapabilities(value: unknown, models: string[], apiProto
       keyframes,
       ...(text ? { text: true } : {}),
       ...(multimodal ? { multimodal: true } : {}),
+      ...(typeof capability.mask === 'boolean' ? { mask: capability.mask } : {}),
+      ...(typeof capability.streaming === 'boolean' ? { streaming: capability.streaming } : {}),
+      ...(typeof capability.structuredOutput === 'boolean' ? { structuredOutput: capability.structuredOutput } : {}),
+      ...(typeof capability.nativeWebSearch === 'boolean' ? { nativeWebSearch: capability.nativeWebSearch } : {}),
+      ...(capability.maxToolCalls === undefined ? {} : { maxToolCalls: capability.maxToolCalls }),
     };
   }
   return capabilities;
-}
-
-function serialiseProvider(config: {
-  provider: string;
-  displayName: string | null;
-  apiKey: string;
-  isActive: boolean;
-  models: string;
-  capabilities: string | null;
-  baseUrl: string | null;
-  apiProtocol?: string | null;
-  proxyUrl?: string | null;
-  id?: string;
-  createdAt?: Date;
-  updatedAt?: Date;
-}) {
-  const models = parseModels(config.models);
-  const custom = isCustomProviderName(config.provider);
-  const capabilities = custom
-    ? parseCustomModelCapabilities(config.capabilities)
-    : isSupportedProvider(config.provider) ? Object.fromEntries(models.flatMap(model => {
-      const capability = getProvider(config.provider).getModelCapabilities(model);
-      return capability ? [[model, capability]] : [];
-    })) : {};
-
-  const { proxyUrl, apiProtocol, ...safeConfig } = config;
-  const apiKey = decryptApiKey(config.apiKey, config.provider);
-  return {
-    ...safeConfig,
-    apiKey,
-    apiKeyConfigured: Boolean(apiKey),
-    apiKeyHint: apiKey ? maskApiKey(apiKey) : '',
-    proxyUrl: '',
-    proxyConfigured: (config.provider === 'gemini' || custom)
-      && Boolean(decryptProxyUrl(proxyUrl || '', config.provider)),
-    models,
-    capabilities,
-    kind: custom ? 'custom' as const : 'built-in' as const,
-    displayName: custom ? config.displayName || config.provider : BUILT_IN_LABELS[config.provider] || config.provider,
-    ...(custom ? { apiProtocol: normalizeCustomApiProtocol(apiProtocol) } : {}),
-  };
 }
 
 function publicProvider(config: {
@@ -271,6 +221,7 @@ function publicProvider(config: {
   displayName: string | null;
   models: string;
   capabilities: string | null;
+  capabilityVerification?: string | null;
   apiProtocol?: string;
 }, imagePresets: ImageModelPresets = {}) {
   const models = parseModels(config.models);
@@ -284,6 +235,7 @@ function publicProvider(config: {
   return {
     provider: config.provider,
     label: custom ? config.displayName || config.provider : BUILT_IN_LABELS[config.provider] || config.provider,
+    capabilityVerification: parseCapabilityVerification(config.capabilityVerification, models, config.apiProtocol || 'openai-messages'),
     models,
     aspectRatios: Object.fromEntries(models
       .filter(model => capabilities[model]?.textToImage || capabilities[model]?.imageToImage)
@@ -357,7 +309,7 @@ configRouter.get('/providers', asyncHandler(async (_req: Request, res: Response)
         { provider: { startsWith: 'custom-' } },
       ],
     },
-    select: { provider: true, displayName: true, models: true, capabilities: true, apiProtocol: true },
+    select: { provider: true, displayName: true, models: true, capabilities: true, apiProtocol: true, capabilityVerification: true },
   });
   const presets = await loadProviderImagePresets(configs.map(config => ({ provider: config.provider, models: parseModels(config.models) })));
   res.json(configs.map(config => publicProvider(config, presets.get(config.provider))));
@@ -377,7 +329,7 @@ configRouter.get(
           { provider: { startsWith: 'custom-' } },
         ],
       },
-      select: { provider: true, displayName: true, models: true, capabilities: true, apiProtocol: true },
+      select: { provider: true, displayName: true, models: true, capabilities: true, apiProtocol: true, capabilityVerification: true },
     });
     const presets = await loadProviderImagePresets(configs.map(config => ({ provider: config.provider, models: parseModels(config.models) })));
     const channelProviders = configs.flatMap(config => {
@@ -405,7 +357,8 @@ const languageGroupValidator = param('group')
   .isIn(['language', 'text', 'multimodal'])
   .withMessage('group must be language');
 
-function languageKeys(_group?: LanguageModelGroup | 'text' | 'multimodal') {
+function languageKeys(group?: LanguageModelGroup | 'text' | 'multimodal') {
+  normalizeLanguageModelGroup(group);
   return TEXT_MODEL_KEYS;
 }
 
@@ -483,7 +436,7 @@ configRouter.post(
       result = await syncSub2ApiModels(baseUrl, adminKey, userId);
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'Unknown Sub2API error';
-      throw new HttpError(502, `Sub2API model sync failed: ${detail.slice(0, 500)}`);
+      throw new HttpError(502, `Sub2API model sync failed: ${String(redactLogValue(detail)).slice(0, 500)}`);
     }
 
     const encryptedBindings = encryptSiteConfigSecret(JSON.stringify(result.bindings), keys.bindings);
@@ -526,7 +479,7 @@ configRouter.post(
       activeKeyCount: result.activeKeyCount,
       failedKeyCount: result.failedKeyCount,
       warnings: result.warnings,
-      catalog: result.catalog.map(({ apiKey: _apiKey, ...item }) => item),
+      catalog: result.catalog.map(item => ({ id: item.id, keyName: item.keyName, model: item.model, suggestedGroup: item.suggestedGroup })),
     });
   }),
 );
@@ -886,7 +839,7 @@ configRouter.post(
       res.json({ success: true, models });
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'Unknown provider error';
-      throw new HttpError(502, `Connection test failed: ${detail.slice(0, 500)}`);
+      throw new HttpError(502, `Connection test failed: ${String(redactLogValue(detail)).slice(0, 500)}`);
     }
   }),
 );
@@ -961,7 +914,7 @@ configRouter.put(
 
 async function saveCustomProvider(
   provider: string,
-  existing: { apiKey: string; apiProtocol?: string | null; proxyUrl?: string | null } | null,
+  existing: { apiKey: string; apiProtocol?: string | null; proxyUrl?: string | null; baseUrl?: string | null; capabilities?: string | null; capabilityVerification?: string | null } | null,
   bodyValue: Record<string, unknown>,
 ) {
   const displayName = typeof bodyValue.displayName === 'string' ? bodyValue.displayName.trim() : '';
@@ -1004,6 +957,7 @@ async function saveCustomProvider(
     isActive,
     models: JSON.stringify(models),
     capabilities: JSON.stringify(capabilities),
+    capabilityVerification: JSON.stringify(verificationForSave({ existing, models, protocol: apiProtocol, capabilities, baseUrl, credentialChanged: bodyValue.clearApiKey === true || Boolean(submittedApiKey && submittedApiKey !== maskApiKey(existing ? decryptApiKey(existing.apiKey, provider) : '')) || proxy.encrypted !== (existing?.proxyUrl || null), submitted: bodyValue.capabilityVerification })),
     baseUrl,
     apiProtocol,
     proxyUrl: proxy.encrypted,
@@ -1036,7 +990,7 @@ async function listCustomProviderModels(
     return await new CustomOpenAICompatibleProvider({}, apiProtocol).listModels({ apiKey, baseUrl });
   } catch (error) {
     const detail = error instanceof Error ? error.message : 'Unknown provider error';
-    throw new HttpError(502, `Connection test failed: ${detail.slice(0, 500)}`);
+    throw new HttpError(502, `Connection test failed: ${String(redactLogValue(detail)).slice(0, 500)}`);
   }
 }
 

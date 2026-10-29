@@ -32,6 +32,8 @@ describe('custom ratio generation request', () => {
     expect(JSON.parse(config.data)).toEqual({
       prompt: 'A panorama', negPrompt: '', provider: 'test-provider', model: 'test-image',
       style: 'default', customAspectRatio: ratio, quality: 'hd',
+      // 底层 API 保留显式 seed 兼容调用；常规界面不提交固定种子。
+      seed: 123,
     });
   });
 

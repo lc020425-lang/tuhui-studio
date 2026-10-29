@@ -44,6 +44,7 @@ import { isPreWorkNetworkError } from '../utils/networkErrors';
  * task survives API restarts, worker restarts and queue loss.
  */
 export interface GenerationTaskRequest {
+  action?: import('./generationQuota').GenerationAction;
   resolution?: '1k' | '2k' | '4k';
   qualityOverride?: boolean;
   qualityPassthrough?: boolean;
@@ -56,6 +57,11 @@ export interface GenerationTaskRequest {
   width: number;
   height: number;
   quality: string;
+  /** OpenAI Images output format; also the mime hint when the upstream omits one. */
+  outputFormat?: 'png' | 'jpeg' | 'webp';
+  /** 0–100, only forwarded for jpeg/webp output. */
+  outputCompression?: number;
+  responseFormat?: 'b64_json' | 'url';
   /** Compress the archived output to strictly less than 5,000,000 bytes. */
   limitFileSize?: boolean;
   /** Base64 data URI of the source image (img2img mode) */
@@ -291,6 +297,9 @@ export function taskRequestFromRecord(record: StoredGenerationRecord): Generatio
     ...(payload.resolution && ['1k', '2k', '4k'].includes(payload.resolution) ? { resolution: payload.resolution } : {}),
     ...(payload.qualityOverride === true ? { qualityOverride: true } : {}),
     ...(payload.qualityPassthrough === true ? { qualityPassthrough: true } : {}),
+    ...(payload.outputFormat ? { outputFormat: payload.outputFormat } : {}),
+    ...(typeof payload.outputCompression === 'number' ? { outputCompression: payload.outputCompression } : {}),
+    ...(payload.responseFormat ? { responseFormat: payload.responseFormat } : {}),
     sourceImage: payload.sourceImage,
     mask: payload.mask,
     maskMode: payload.maskMode,
@@ -314,6 +323,9 @@ function storedGenerationOptions(request: GenerationTaskRequest, jobId: string):
     ...(request.resolution ? { resolution: request.resolution, imageSize: request.resolution.toUpperCase() as '1K' | '2K' | '4K' } : {}),
     ...(request.qualityOverride ? { qualityOverride: true } : {}),
     ...(request.qualityPassthrough ? { qualityPassthrough: true } : {}),
+    ...(request.outputFormat ? { outputFormat: request.outputFormat } : {}),
+    ...(typeof request.outputCompression === 'number' ? { outputCompression: request.outputCompression } : {}),
+    ...(request.responseFormat ? { responseFormat: request.responseFormat } : {}),
     sourceImage: request.sourceImage,
     mask: request.mask,
     strength: request.strength,
@@ -585,6 +597,8 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
             completedAt: new Date(),
             // Drop the original payload, but keep a small learning record. The source image itself is no longer replayable.
             jobPayload: JSON.stringify({
+              action: request.action,
+              agentTurnId: request.agentTurnId,
               study: {
                 prompt: request.prompt,
                 negPrompt: request.negPrompt || '',

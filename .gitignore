@@ -46,6 +46,7 @@ change-backups/
 /backend/scripts/
 
 # Tooling and test artifacts
+/.verify-full-20261029/
 .yanagent/
 coverage/
 .vite/

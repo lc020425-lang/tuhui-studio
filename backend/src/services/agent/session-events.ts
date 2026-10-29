@@ -2,7 +2,6 @@ import { logAgent } from './observability';
 import type { Response } from 'express';
 import { randomUUID } from 'crypto';
 import { prisma } from '../../utils/prisma';
-import { logger } from '../../utils/logger';
 import { findOwnedSession, getAgentSession } from './session-service';
 import { onAgentEvent, startAgentEvents } from './events';
 import { createAgentSse } from './sse';

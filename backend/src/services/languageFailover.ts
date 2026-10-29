@@ -12,7 +12,7 @@ export interface LanguageRouteResult extends LanguageChatResult {
   model: string;
 }
 
-type Route = Pick<LanguageModelBinding, 'provider' | 'model' | 'apiKey' | 'baseUrl' | 'apiProtocol'> & { providerLabel?: string };
+type Route = Pick<LanguageModelBinding, 'provider' | 'model' | 'apiKey' | 'baseUrl' | 'apiProtocol' | 'capabilities' | 'capabilityVerification'> & { providerLabel?: string };
 
 /**
  * Text requests for a 推荐模型 walk its routes until one answers. A text call is
@@ -30,7 +30,7 @@ export async function requestLanguageChatWithFailover(
   let lastError: unknown;
   for (const route of routes) {
     if (request.signal?.aborted) throw new HttpError(499,'请求已取消');
-    const call = () => requestLanguageChat({ ...request, model: route.model, apiKey: route.apiKey, baseUrl: route.baseUrl, apiProtocol: route.apiProtocol });
+    const call = () => requestLanguageChat({ ...request, model: route.model, apiKey: route.apiKey, baseUrl: route.baseUrl, apiProtocol: route.apiProtocol, capabilities: route.capabilities, capabilityVerification: route.capabilityVerification });
     try {
       const result = options.concurrency === false ? await call() : await withAiConcurrencyLimit(call);
       if (result.ok && result.content.trim()) {
@@ -44,8 +44,9 @@ export async function requestLanguageChatWithFailover(
         await health.recordChannelFailure(route.provider, route.model, message);
       }
       lastError = new HttpError(result.ok ? 502 : result.status >= 500 || result.status === 429 ? 502 : 400, message);
+      if (request.webSearch && request.webSearch !== 'off') throw lastError;
     } catch (error) {
-      if (request.signal?.aborted || error instanceof HttpError && error.statusCode===499) throw error;
+      if (request.signal?.aborted || error instanceof HttpError && error.statusCode===499 || request.webSearch && request.webSearch !== 'off') throw error;
       if (!(error instanceof HttpError)) throw error;
       if (health && (error.statusCode === 502 || error.statusCode === 504)) {
         await health.recordChannelFailure(route.provider, route.model, error.message);

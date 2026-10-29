@@ -96,7 +96,14 @@ generateRouter.post(
   body('width').if((_value, { req }) => req.body.aspectRatio === undefined && req.body.customAspectRatio === undefined).optional().isInt().withMessage('width must be an integer').toInt(),
   body('height').if((_value, { req }) => req.body.aspectRatio === undefined && req.body.customAspectRatio === undefined).optional().isInt().withMessage('height must be an integer').toInt(),
   body('resolution').optional().isIn(['1k', '2k', '4k']).withMessage('resolution must be 1k, 2k or 4k'),
-  body('quality').optional().isIn(['low', 'medium', 'high', 'standard', 'hd']).withMessage('quality must be low, medium, high, standard or hd'),
+  body('quality').optional().isIn(['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'standard', 'hd'])
+    .withMessage('quality must be auto, low, medium, high, xhigh, max, standard or hd'),
+  body('outputFormat').optional().isIn(['png', 'jpeg', 'webp'])
+    .withMessage('outputFormat must be png, jpeg or webp'),
+  body('outputCompression').optional().isInt({ min: 0, max: 100 })
+    .withMessage('outputCompression must be an integer from 0 to 100').toInt(),
+  body('responseFormat').optional().isIn(['b64_json', 'url'])
+    .withMessage('responseFormat must be b64_json or url'),
   body('sourceImage')
     .optional()
     .isString().withMessage('sourceImage must be a string')
@@ -163,6 +170,9 @@ generateRouter.post(
       width:       req.body.width  ?? 1024,
       height:      req.body.height ?? 1024,
       quality:     req.body.quality,
+      outputFormat: req.body.outputFormat,
+      outputCompression: req.body.outputCompression,
+      responseFormat: req.body.responseFormat,
       resolution:  req.body.resolution,
       limitFileSize: req.body.limitFileSize,
       sourceImage: req.body.sourceImage,

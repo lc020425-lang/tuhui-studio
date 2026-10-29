@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { AIProvider, GenerateOptions, GenerateResult, ModelCapabilities, ProviderCredentials, ProviderGenerationError } from './types';
 import { applyImageStyle } from './imageStyles';
 import { modelListEndpoint, requestAvailableModels } from './modelDiscovery';
@@ -11,6 +12,7 @@ export const customVideoApiProtocols = ['agnes-video', 'grok-video'] as const;
 export const customLanguageApiProtocols = [
   'openai-completions',
   'openai-messages',
+  'openai-responses',
   'anthropic-messages',
   'google-gemini',
 ] as const;
@@ -63,11 +65,16 @@ export function parseCustomModelCapabilities(value: string | null | undefined): 
         imageToImage: entry.imageToImage === true,
         strength: entry.strength === true,
         ...(typeof entry.maskEditing === 'boolean' ? { maskEditing: entry.maskEditing } : {}),
+        ...(typeof entry.mask === 'boolean' ? { mask: entry.mask } : {}),
         textToVideo: entry.textToVideo === true,
         imageToVideo: entry.imageToVideo === true,
         keyframes: entry.keyframes === true,
         ...(entry.text === true ? { text: true } : {}),
         ...(entry.multimodal === true ? { multimodal: true } : {}),
+        ...(typeof entry.streaming === 'boolean' ? { streaming: entry.streaming } : {}),
+        ...(typeof entry.structuredOutput === 'boolean' ? { structuredOutput: entry.structuredOutput } : {}),
+        ...(typeof entry.nativeWebSearch === 'boolean' ? { nativeWebSearch: entry.nativeWebSearch } : {}),
+        ...(entry.maxToolCalls === null || (Number.isInteger(entry.maxToolCalls) && Number(entry.maxToolCalls) > 0 && Number(entry.maxToolCalls) <= 100) ? { maxToolCalls: entry.maxToolCalls as number | null } : {}),
       };
       return [[model, parsedCapability]];
     }));
@@ -116,10 +123,14 @@ function imageQuality(options: GenerateOptions): string | undefined {
   const model = (options.model || '').trim().toLowerCase();
   if (model === 'dall-e-2') return undefined;
   if (shouldRequestGrokBase64Image(model)) return options.qualityOverride ? options.quality : undefined;
-  const quality = options.quality;
-  if (/^gpt-image(?:-|$)/.test(model) || model === 'chatgpt-image-latest') {
-    if (quality === 'high' || quality === 'hd') return 'high';
-    return quality === 'low' ? 'low' : 'medium';
+  const quality = typeof options.quality === 'string' ? options.quality.trim().toLowerCase() : undefined;
+  if (isGptImageModel(model)) {
+    // gpt-image accepts the full enum (auto/low/medium/high, plus xhigh/max on 2.5).
+    // The legacy OpenAI names survive only as aliases: standard/hd are not valid values.
+    if (!quality) return undefined;
+    if (quality === 'hd') return 'high';
+    if (quality === 'standard') return 'medium';
+    return quality;
   }
   if (model === 'dall-e-3') return quality === 'high' || quality === 'hd' ? 'hd' : 'standard';
   // Explicit administrator-approved tokens must survive custom model aliases.
@@ -130,9 +141,108 @@ function imageQuality(options: GenerateOptions): string | undefined {
   return quality;
 }
 
-/** Shared by the worker and browser transport so model tuning stays identical. */
+/** gpt-image-2 / gpt-image-2.5 / chatgpt-image-latest share the OpenAI Images generation contract. */
+export function isGptImageModel(model: string | undefined): boolean {
+  const normalized = (model || '').trim().toLowerCase();
+  return /^gpt-image(?:-|$)/.test(normalized) || normalized === 'chatgpt-image-latest';
+}
+
+/** Only gpt-image-2.5 (and its aliases) accept the extended quality enum. */
+function isGptImage25(model: string | undefined): boolean {
+  return /^gpt-image-2\.5(?:-|$)/.test((model || '').trim().toLowerCase());
+}
+
+const GPT_IMAGE_QUALITIES = ['auto', 'low', 'medium', 'high'];
+const GPT_IMAGE_25_QUALITIES = [...GPT_IMAGE_QUALITIES, 'xhigh', 'max'];
+/** Legacy OpenAI names we map locally, so they never reach the upstream as-is. */
+const LEGACY_QUALITY_ALIASES = ['standard', 'hd'];
+const OUTPUT_FORMATS = ['png', 'jpeg', 'webp'];
+
+/** Size is either `auto` or `widthxheight`; anything else is rejected upstream with a 400. */
+const IMAGE_SIZE_PATTERN = /^\d{1,5}x\d{1,5}$/;
+const MAX_GPT_IMAGE_PROMPT_LENGTH = 32_000;
+
+/**
+ * Rejects the parameters the upstream would answer with a 400 (or silently ignore),
+ * before any billable request is sent. Non-gpt-image models keep their own conventions.
+ */
+export async function validateGptImageOptions(options: GenerateOptions): Promise<void> {
+  if (!isGptImageModel(options.model)) return;
+
+  const prompt = typeof options.prompt === 'string' ? options.prompt.trim() : '';
+  if (!prompt) throw new Error('提示词不能为空');
+  if (prompt.length > MAX_GPT_IMAGE_PROMPT_LENGTH) {
+    throw new Error(`提示词不能超过 ${MAX_GPT_IMAGE_PROMPT_LENGTH} 个字符`);
+  }
+
+  const size = imageSize(options);
+  if (size !== 'auto' && !IMAGE_SIZE_PATTERN.test(size)) {
+    throw new Error(`尺寸格式不合法（${size}），必须是 auto 或 宽x高`);
+  }
+
+  const quality = typeof options.quality === 'string' ? options.quality.trim().toLowerCase() : undefined;
+  if (quality !== undefined) {
+    const supported = isGptImage25(options.model) ? GPT_IMAGE_25_QUALITIES : GPT_IMAGE_QUALITIES;
+    const allowed = [...supported, ...LEGACY_QUALITY_ALIASES];
+    if (!allowed.includes(quality)) {
+      // Distinguishable from "参数本身非法": the token is valid, this model just cannot send it.
+      throw new Error(`模型 ${options.model} 不支持画质 ${quality}（可用：${supported.join('、')}）`);
+    }
+  }
+
+  if (options.outputFormat !== undefined && !OUTPUT_FORMATS.includes(options.outputFormat)) {
+    throw new Error('outputFormat 只能是 png、jpeg 或 webp');
+  }
+  if (options.outputCompression !== undefined
+    && (!Number.isInteger(options.outputCompression) || options.outputCompression < 0 || options.outputCompression > 100)) {
+    throw new Error('outputCompression 必须是 0 到 100 之间的整数');
+  }
+  if (options.responseFormat !== undefined && !['b64_json', 'url'].includes(options.responseFormat)) {
+    throw new Error('responseFormat 只能是 b64_json 或 url');
+  }
+  // seed only diversifies a batch; an out-of-range value would be rejected upstream.
+  if (options.seed !== undefined && (!Number.isInteger(options.seed) || options.seed < 0 || options.seed > 2_147_483_647)) {
+    throw new Error('seed 必须是 0 到 2147483647 之间的整数');
+  }
+
+  if (options.mask && options.sourceImage) await assertMaskMatchesSource(options.sourceImage, options.mask);
+}
+
+/** The upstream only accepts a PNG mask that has exactly the first reference image's size. */
+async function assertMaskMatchesSource(sourceImage: string, mask: string): Promise<void> {
+  const [source, masked] = await Promise.all([imageDimensions(sourceImage), imageDimensions(mask)]);
+  // Undecodable payloads (a compatible proxy may accept them) are left to the upstream.
+  if (!source || !masked) return;
+  if (source.width !== masked.width || source.height !== masked.height) {
+    throw new Error(
+      `蒙版尺寸（${masked.width}x${masked.height}）必须与参考图（${source.width}x${source.height}）一致`,
+    );
+  }
+}
+
+async function imageDimensions(dataUri: string): Promise<{ width: number; height: number } | null> {
+  const match = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/=\r\n]+)$/i.exec(dataUri);
+  if (!match) return null;
+  try {
+    const metadata = await sharp(Buffer.from(match[1].replace(/[\r\n]/g, ''), 'base64')).metadata();
+    return metadata.width && metadata.height ? { width: metadata.width, height: metadata.height } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Shared by the worker and browser transport so model tuning stays identical.
+ *
+ * `seed` is sent to every model that accepts it, gpt-image included, but only for
+ * batch diversity: this project assigns a fresh random seed per task (see
+ * `resolveGenerationSeed`) so repeated prompts do not collapse into one style.
+ * The upstream does not guarantee that the same seed reproduces the same image,
+ * so it must never be used as a reproducibility control.
+ */
 export function openAIImageRequestValues(options: GenerateOptions): Record<string, string | number> {
   const quality = imageQuality(options);
+  const gptImage = isGptImageModel(options.model);
   return {
     model: options.model,
     prompt: promptWithStyle(options),
@@ -140,9 +250,20 @@ export function openAIImageRequestValues(options: GenerateOptions): Record<strin
     size: imageSize(options),
     ...(shouldRequestGrokBase64Image(options.model) && options.resolution ? { resolution: options.resolution, aspect_ratio: aspectRatio(options) } : {}),
     ...(quality ? { quality } : {}),
-    ...(options.strength !== undefined ? { strength: options.strength } : {}),
+    // gpt-image ignores strength, and img2img strength is not a field of this endpoint.
+    ...(!gptImage && options.strength !== undefined ? { strength: options.strength } : {}),
     ...(options.seed !== undefined ? { seed: options.seed } : {}),
     ...(shouldRequestGrokBase64Image(options.model) ? { response_format: 'b64_json' } : {}),
+    ...(gptImage ? gptImageOutputValues(options) : {}),
+  };
+}
+
+function gptImageOutputValues(options: GenerateOptions): Record<string, string | number> {
+  const compressionApplies = options.outputFormat === 'jpeg' || options.outputFormat === 'webp';
+  return {
+    ...(options.outputFormat ? { output_format: options.outputFormat } : {}),
+    ...(compressionApplies && options.outputCompression !== undefined ? { output_compression: options.outputCompression } : {}),
+    ...(options.responseFormat ? { response_format: options.responseFormat } : {}),
   };
 }
 
@@ -293,7 +414,14 @@ function resultFromImageUrl(value: unknown, startedAt: number): GenerateResult |
   }
 }
 
-function resultFromBase64(value: unknown, mimeType: unknown, startedAt: number): GenerateResult | null {
+/** The requested output format is the only mime hint when the upstream omits one. */
+function mimeTypeForOutputFormat(format: GenerateOptions['outputFormat']): string {
+  if (format === 'jpeg') return 'image/jpeg';
+  if (format === 'webp') return 'image/webp';
+  return 'image/png';
+}
+
+function resultFromBase64(value: unknown, mimeType: unknown, startedAt: number, fallbackMimeType = 'image/png'): GenerateResult | null {
   if (typeof value !== 'string' || !value.trim()) return null;
   const compact = value.replace(/[\r\n]/g, '');
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(compact) || compact.length % 4 !== 0) return null;
@@ -301,7 +429,7 @@ function resultFromBase64(value: unknown, mimeType: unknown, startedAt: number):
   if (!decoded.length || decoded.toString('base64').replace(/=+$/, '') !== compact.replace(/=+$/, '')) return null;
   const resolvedMimeType = typeof mimeType === 'string' && /^image\/(?:png|jpeg|webp)$/i.test(mimeType)
     ? mimeType.toLowerCase()
-    : 'image/png';
+    : fallbackMimeType;
   return {
     imageUrl: `data:${resolvedMimeType};base64,${value.replace(/[\r\n]/g, '')}`,
     mimeType: resolvedMimeType,
@@ -322,6 +450,7 @@ function resultFromImageObject(
   value: unknown,
   startedAt: number,
   preferBase64 = false,
+  fallbackMimeType = 'image/png',
 ): GenerateResult | null {
   if (typeof value === 'string') return resultFromImageUrl(value, startedAt);
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -330,6 +459,7 @@ function resultFromImageObject(
     record.b64_json ?? record.b64 ?? record.base64,
     record.mime_type ?? record.mimeType,
     startedAt,
+    fallbackMimeType,
   );
   const fromUrl = resultFromImageUrl(record.url, startedAt);
   const direct = preferBase64 ? (fromBase64 || fromUrl) : (fromUrl || fromBase64);
@@ -348,6 +478,7 @@ function resultFromImageObject(
         nestedRecord.data ?? nestedRecord.b64_json ?? nestedRecord.b64 ?? nestedRecord.base64,
         nestedRecord.mimeType ?? nestedRecord.mime_type,
         startedAt,
+        fallbackMimeType,
       );
       const nestedUrl = resultFromImageUrl(nestedRecord.url, startedAt);
       const result = preferBase64 ? (nestedBase64 || nestedUrl) : (nestedUrl || nestedBase64);
@@ -374,21 +505,36 @@ function resultFromText(value: unknown, startedAt: number): GenerateResult | nul
   return resultFromImageUrl(likelyImageUrl, startedAt);
 }
 
-function openAIImageResult(payload: unknown, startedAt: number, preferBase64 = false): GenerateResult {
+function openAIImageResult(
+  payload: unknown,
+  startedAt: number,
+  preferBase64 = false,
+  fallbackMimeType = 'image/png',
+): GenerateResult {
   if (Array.isArray(payload)) {
     for (const event of payload) {
-      try { return openAIImageResult(event, startedAt, preferBase64); } catch { /* inspect remaining events */ }
+      try { return openAIImageResult(event, startedAt, preferBase64, fallbackMimeType); } catch { /* inspect remaining events */ }
     }
     throw new Error('Custom provider returned no image data');
   }
-  const body = payload as { data?: unknown; images?: unknown; output?: unknown };
-  const candidates = [
-    ...(Array.isArray(body?.data) ? body.data : []),
-    ...(Array.isArray(body?.images) ? body.images : []),
-    ...(Array.isArray(body?.output) ? body.output : []),
+  if (!payload || typeof payload !== 'object') throw new Error('Custom provider returned no image data');
+  const body = payload as Record<string, unknown>;
+  const candidates: unknown[] = [
+    ...(Array.isArray(body.data) ? body.data : []),
+    ...(Array.isArray(body.images) ? body.images : []),
+    ...(Array.isArray(body.output) ? body.output : []),
   ];
+  // A single object under `data` is as common as an array.
+  if (body.data && typeof body.data === 'object' && !Array.isArray(body.data)) candidates.push(body.data);
+  // Streaming events carry the image on the event itself: {type:'image_edit.completed', b64_json}.
+  const eventType = typeof body.type === 'string' ? body.type : '';
+  const isImageEvent = /^image_(?:generation|edit)\.completed$/.test(eventType);
+  const isImageStreamEvent = /^image_(?:generation|edit)\./.test(eventType);
+  // A `*.partial_image` event is a low-quality preview, never the final result.
+  const carriesImage = !isImageStreamEvent && ['b64_json', 'b64', 'base64', 'url', 'image_url'].some(field => body[field] !== undefined);
+  if (isImageEvent || carriesImage) candidates.push(body);
   for (const candidate of candidates.slice(0, 1)) {
-    const result = resultFromImageObject(candidate, startedAt, preferBase64);
+    const result = resultFromImageObject(candidate, startedAt, preferBase64, fallbackMimeType);
     if (result) return result;
   }
   throw new Error('Custom provider returned no image data');
@@ -602,6 +748,9 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
     options: GenerateOptions,
     credentials: ProviderCredentials,
   ): Promise<GenerateResult> {
+    // Reject impossible parameters locally: the upstream answers them with a 400 after
+    // the request has already been queued and possibly billed.
+    await validateGptImageOptions(options);
     const startedAt = Date.now();
     const common = openAIImageRequestValues(options);
     const headers = {
@@ -617,7 +766,7 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
         body: JSON.stringify(common),
       }, credentials.proxyUrl, options.onPhase);
     const grok = shouldRequestGrokBase64Image(options.model);
-    const result = openAIImageResult(payload, startedAt, grok);
+    const result = openAIImageResult(payload, startedAt, grok, mimeTypeForOutputFormat(options.outputFormat));
     return grok ? hydrateGrokImageResult(result, credentials, startedAt) : result;
   }
 

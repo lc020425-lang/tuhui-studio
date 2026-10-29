@@ -9,6 +9,12 @@ export interface GenerateOptions {
   width?: number;
   height?: number;
   quality?: string;
+  /** OpenAI Images output format. `jpg` and `gif` are rejected by the upstream. */
+  outputFormat?: 'png' | 'jpeg' | 'webp';
+  /** 0–100; only meaningful for jpeg/webp output. */
+  outputCompression?: number;
+  /** `b64_json` is the only reliable choice because the queue has to store the bytes. */
+  responseFormat?: 'b64_json' | 'url';
   steps?: number;
   /** Base64 data URI of the source image for img2img mode */
   sourceImage?: string;
@@ -104,11 +110,25 @@ export interface ModelCapabilities {
   imageToImage: boolean;
   strength: boolean;
   maskEditing?: boolean;
+  mask?: boolean;
   textToVideo?: boolean;
   imageToVideo?: boolean;
   keyframes?: boolean;
   text?: boolean;
   multimodal?: boolean;
+  streaming?: boolean;
+  structuredOutput?: boolean;
+  nativeWebSearch?: boolean;
+  maxToolCalls?: number | null;
+}
+
+export interface CapabilityVerification {
+  status: 'verified' | 'unsupported' | 'unverified';
+  verifiedAt: string | null;
+  checkedActions: string[];
+  protocol: string;
+  errorCode: string | null;
+  source?: 'manual';
 }
 
 export function maskEditingSupported(

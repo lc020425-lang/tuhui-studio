@@ -4,7 +4,11 @@ import { HttpError } from '../utils/httpError';
 
 export const IMAGE_ASPECT_RATIOS = ['1:1', '4:5', '3:4', '2:3', '9:16', '4:3', '3:2', '16:9'] as const;
 export type ImageAspectRatio = typeof IMAGE_ASPECT_RATIOS[number];
-export type ImageQuality = 'low' | 'medium' | 'high' | 'standard' | 'hd';
+/**
+ * `auto` / `xhigh` / `max` are the OpenAI Images native tokens (xhigh and max are
+ * gpt-image-2.5 only); `standard` / `hd` stay as legacy aliases mapped per model.
+ */
+export type ImageQuality = 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'standard' | 'hd';
 export const IMAGE_SCALES = ['1k', '2k', '4k'] as const;
 export type ImageScale = typeof IMAGE_SCALES[number];
 export interface ImageModelPreset {
@@ -19,7 +23,45 @@ export interface ImageModelPreset {
 export type ImageModelPresets = Record<string, ImageModelPreset>;
 
 const PRESET_PREFIX = 'image_model_presets:';
-const QUALITIES: readonly string[] = ['low', 'medium', 'high', 'standard', 'hd'];
+const QUALITIES: readonly string[] = ['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'standard', 'hd'];
+
+/**
+ * Quality levels a model family can actually send. Support is a property of the
+ * model, not of an administrator list: the admin can only narrow this set.
+ * `null` means "not constrained", so unrelated vendors (dall-e, grok, 豆包 …) keep
+ * their historical behaviour instead of inheriting OpenAI-only tokens.
+ *
+ * The provider keeps its own enum check as the last line of defence; that duplicate
+ * is intentional so the preset module never depends on a provider transport.
+ */
+const GPT_IMAGE_25_QUALITIES: ImageQuality[] = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'];
+const GPT_IMAGE_QUALITIES: ImageQuality[] = ['auto', 'low', 'medium', 'high'];
+
+export function modelQualityCapability(model: string): ImageQuality[] | null {
+  const normalized = model.trim().toLowerCase();
+  if (/^gpt-image-2\.5(?:-|$)/.test(normalized)) return [...GPT_IMAGE_25_QUALITIES];
+  if (/^gpt-image(?:-|$)/.test(normalized) || normalized === 'chatgpt-image-latest') return [...GPT_IMAGE_QUALITIES];
+  return null;
+}
+
+/**
+ * `standard` / `hd` are legacy aliases mapped locally before the request is sent,
+ * so they stay acceptable even though no capability list mentions them.
+ */
+const LEGACY_QUALITY_ALIASES: readonly string[] = ['standard', 'hd'];
+/** The capability a legacy alias actually requests, so old configs keep working. */
+const QUALITY_ALIAS_TARGET: Record<string, ImageQuality> = { standard: 'medium', hd: 'high' };
+
+function qualitySelectionKey(quality: string): string {
+  return QUALITY_ALIAS_TARGET[quality] ?? quality;
+}
+
+/** False only for a token this model family cannot send at all. */
+export function modelSupportsQuality(model: string, quality: string): boolean {
+  if (LEGACY_QUALITY_ALIASES.includes(quality)) return true;
+  const capability = modelQualityCapability(model);
+  return capability ? capability.includes(quality as ImageQuality) : true;
+}
 const DEFAULT_SIZES = {
   '1:1': { width: 1024, height: 1024 },
   '4:5': { width: 1024, height: 1280 },
@@ -142,6 +184,11 @@ export function validateImageModelPresets(value: unknown, models: readonly strin
     };
     const resolutions = choices('resolutions', IMAGE_SCALES) as ImageScale[] | undefined;
     const qualities = choices('qualities', QUALITIES) as ImageQuality[] | undefined;
+    for (const quality of [...(qualities ?? []), preset.quality as ImageQuality]) {
+      if (!modelSupportsQuality(model, quality)) {
+        throw new HttpError(400, `模型 ${model} 不支持画质 ${quality}`);
+      }
+    }
     const resolution = preset.resolution as ImageScale | undefined ?? resolutions?.[0];
     if (resolutions?.length && !resolutions.includes(resolution!)) throw new HttpError(400, `${path}.resolution must be one of the enabled resolutions`);
     if (qualities?.length && !qualities.includes(preset.quality as ImageQuality)) throw new HttpError(400, `${path}.quality must be one of the enabled qualities`);
@@ -160,7 +207,7 @@ export function validateImageModelPresets(value: unknown, models: readonly strin
       return [ratio, { width: size.width as number, height: size.height as number }];
     }));
     if (typeof preset.quality !== 'string' || !QUALITIES.includes(preset.quality)) {
-      throw new HttpError(400, `${path}.quality must be low, medium, high, standard or hd`);
+      throw new HttpError(400, `${path}.quality must be auto, low, medium, high, xhigh, max, standard or hd`);
     }
     if (Object.prototype.hasOwnProperty.call(preset, 'strength')
       && (typeof preset.strength !== 'number' || !Number.isFinite(preset.strength) || preset.strength < 0.01 || preset.strength > 1)) {
@@ -294,18 +341,51 @@ export function resolveCustomImageModelPreset(
   return { width, height, quality: preset?.quality ?? inferImageQuality(model), strength: preset?.strength };
 }
 
-/** Only administrator-published lists are offered as user overrides. Legacy defaults remain usable. */
+/**
+ * User-selectable output options. Quality follows the model capability, narrowed by
+ * an explicit administrator list (never widened by it); an empty list means "no
+ * narrowing". Resolutions keep their old meaning: an empty list offers no scale
+ * choice at all, which is what protects models that must not be asked for 4K.
+ */
 export function imageOutputOptions(model: string, presets: ImageModelPresets) {
   const preset = modelPreset(presets, model);
-  return { resolutions: preset?.resolutions ?? [], qualities: preset?.qualities ?? [] };
+  return { resolutions: preset?.resolutions ?? [], qualities: selectableQualities(model, preset) };
+}
+
+function selectableQualities(model: string, preset: ImageModelPreset | undefined): ImageQuality[] {
+  const capability = modelQualityCapability(model);
+  const configured = preset?.qualities ?? [];
+  if (configured.length === 0) return capability ?? [];
+  if (!capability) return [...configured];
+  // Legacy aliases count as their target level, so an old list never narrows to nothing.
+  const configuredKeys = new Set(configured.map(qualitySelectionKey));
+  const narrowed = capability.filter(quality => configuredKeys.has(quality));
+  // An empty intersection would leave the model with no selectable quality at all.
+  return narrowed.length > 0 ? narrowed : capability;
 }
 
 export function validateUserImageOutputChoices(model: string, presets: ImageModelPresets, choices: { resolution?: ImageScale; quality?: string }): void {
   if (choices.resolution !== undefined && !IMAGE_SCALES.includes(choices.resolution)) throw new HttpError(400, 'resolution must be 1k, 2k or 4k');
-  if (choices.quality !== undefined && !QUALITIES.includes(choices.quality)) throw new HttpError(400, 'Unsupported image quality');
+  // 三种错误必须能区分：参数本身非法 / 该模型不支持 / 管理员显式收窄掉了。
+  if (choices.quality !== undefined) {
+    const quality = choices.quality;
+    if (!QUALITIES.includes(quality)) throw new HttpError(400, `Unsupported image quality: ${quality}`);
+    const capability = modelQualityCapability(model);
+    // `standard` / `hd` are legacy aliases mapped locally, so they survive here even
+    // though no capability list mentions them; only genuinely impossible tokens fail.
+    if (capability && !modelSupportsQuality(model, quality)) {
+      throw new HttpError(400, `模型 ${model} 不支持画质 ${quality}（可用：${capability.join('、')}）`);
+    }
+    const narrowed = modelPreset(presets, model)?.qualities ?? [];
+    if (narrowed.length > 0) {
+      const selectable = selectableQualities(model, modelPreset(presets, model));
+      if (!selectable.includes(qualitySelectionKey(quality) as ImageQuality)) {
+        throw new HttpError(400, `该模型的此画质未被启用（可用：${selectable.join('、')}）`);
+      }
+    }
+  }
   const allowed = imageOutputOptions(model, presets);
   if (choices.resolution !== undefined && !allowed.resolutions.includes(choices.resolution)) throw new HttpError(400, '管理员未开放该模型的此清晰度，请选择已开放的参数或模型默认');
-  if (choices.quality !== undefined && !allowed.qualities.includes(choices.quality as ImageQuality)) throw new HttpError(400, '管理员未开放该模型的此画质，请选择已开放的参数或模型默认');
 }
 
 /** Legacy pixel requests must use a configured default or an explicitly enabled output size. */

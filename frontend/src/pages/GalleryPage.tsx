@@ -1,7 +1,7 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, useId } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Search, Heart, X, Download, Grid3X3, LayoutGrid, Check, Copy, BookOpen,
+  Search, Heart, X, Download, Grid3X3, LayoutGrid, Check, Copy, BookOpen, RotateCcw, SlidersHorizontal, ChevronDown, Info,
   FolderPlus, Folder, FolderOpen, ArrowLeft, ChevronRight, Pencil, Images, Trash2, Film, Play, LoaderCircle,
 } from 'lucide-react';
 import {
@@ -15,6 +15,7 @@ import {
   getGalleryVideos,
   getGalleryFolders,
   getGallery,
+  getMyAssets,
   getGalleryStudy,
   getGalleryGroups,
   toggleFavorite,
@@ -28,6 +29,7 @@ import { PageToolbar } from '../components/layout/PageToolbar';
 import { useApplicationProfile } from '../contexts/ApplicationProfile';
 import { DIALOG_DURATION_SECONDS, EASE_OUT_STRONG, ENTER_DURATION_SECONDS } from '../utils/motion';
 import { downloadGalleryMedia, type GalleryDownload } from '../services/galleryDownloads';
+import { AssetActions } from '../components/workspace/AssetActions';
 
 function localDateKey(value: Date | string): string {
   const date = typeof value === 'string' ? new Date(value) : value;
@@ -82,9 +84,17 @@ export function GalleryPage() {
   const [total, setTotal] = useState(0);
   const [cursor, setCursor] = useState<string | null>(null);
   const [searchInput, setSearchInput] = useState('');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersId = useId();
   const [search, setSearch] = useState('');
   const [mineOnly, setMineOnly] = useState(false);
   const [favOnly, setFavOnly] = useState(false);
+  const [assetsOnly, setAssetsOnly] = useState(false);
+  const [tag, setTag] = useState('');
+  const [model, setModel] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [lifecycle, setLifecycle] = useState<'active' | 'discarded' | ''>('');
   const [loading, setLoading] = useState(false);
   const [lightbox, setLightbox] = useState<GalleryImage | null>(null);
   const [referencePreview, setReferencePreview] = useState('');
@@ -124,6 +134,20 @@ export function GalleryPage() {
     catch { toast.error('复制失败，请手动选择提示词'); }
   }, [study]);
 
+  const advancedFilterCount = [tag.trim(), model.trim(), dateFrom, dateTo, !isVideo && lifecycle].filter(Boolean).length;
+  const filterCount = [searchInput.trim() || search, mineOnly, favOnly, tag.trim(), model.trim(), dateFrom, dateTo, !isVideo && lifecycle].filter(Boolean).length;
+  const resetFilters = () => {
+    setSearchInput('');
+    setSearch('');
+    setMineOnly(false);
+    setFavOnly(false);
+    setTag('');
+    setModel('');
+    setDateFrom('');
+    setDateTo('');
+    setLifecycle('');
+  };
+
   const viewVersion = useRef(0);
   const requestVersion = useRef(0);
   const groupRequestVersion = useRef(0);
@@ -137,15 +161,21 @@ export function GalleryPage() {
     search: search || undefined,
     favorite: !isVideo && favOnly || undefined,
     mine: mineOnly || undefined,
-    ownerId: activeOwnerId,
-  }), [search, favOnly, mineOnly, activeOwnerId, isVideo]);
+    ownerId: assetsOnly ? undefined : activeOwnerId,
+    tag: tag.trim() || undefined,
+    model: model.trim() || undefined,
+    prompt: search || undefined,
+    createdFrom: dateFrom || undefined,
+    createdTo: dateTo || undefined,
+    lifecycle: !isVideo && lifecycle || undefined,
+  }), [search, favOnly, mineOnly, activeOwnerId, isVideo, tag, model, dateFrom, dateTo, assetsOnly, lifecycle]);
 
   const loadFolders = useCallback(async () => {
     const requestId = ++folderRequestVersion.current;
     setFoldersLoading(true);
     setFoldersError('');
     try {
-      const data = await getGalleryFolders({ mediaType, search: search || undefined, favorite: !isVideo && favOnly || undefined, mine: mineOnly || undefined });
+      const data = await getGalleryFolders({ ...galleryQuery, ownerId: undefined, mediaType });
       if (requestId !== folderRequestVersion.current) return;
       setFolders(data.folders);
       setFolderTotal(data.total);
@@ -154,10 +184,10 @@ export function GalleryPage() {
     } finally {
       if (requestId === folderRequestVersion.current) setFoldersLoading(false);
     }
-  }, [mineOnly, search, favOnly, mediaType, isVideo]);
+  }, [galleryQuery, mediaType]);
 
   const loadGroups = useCallback(async () => {
-    if (!activeOwnerId || isVideo) return;
+    if (!activeOwnerId || isVideo || assetsOnly) return;
     setGroupsLoading(true);
     setGroupsError('');
     const requestId = ++groupRequestVersion.current;
@@ -171,10 +201,10 @@ export function GalleryPage() {
     } finally {
       if (requestId === groupRequestVersion.current) setGroupsLoading(false);
     }
-  }, [galleryQuery, activeOwnerId, isVideo]);
+  }, [galleryQuery, activeOwnerId, isVideo, assetsOnly]);
 
   const load = useCallback(async (reset = false, nextCursor?: string | null) => {
-    if (!activeOwnerId) return;
+    if (!activeOwnerId && !assetsOnly) return;
     setImagesError('');
     const requestId = ++requestVersion.current;
     setLoading(true);
@@ -188,13 +218,13 @@ export function GalleryPage() {
       if (isVideo) {
         const data = await getGalleryVideos(query);
         if (requestId !== requestVersion.current) return;
-        setVideos(previous => reset ? data.items : [...previous, ...data.items]);
+        setVideos(previous => reset ? data.items : [...new Map([...previous, ...data.items].map(item => [item.id, item])).values()]);
         setTotal(data.total);
         setCursor(data.nextCursor);
       } else {
-        const data = await getGallery(query);
+        const data = await (assetsOnly ? getMyAssets(query) : getGallery(query));
         if (requestId !== requestVersion.current) return;
-        setItems(previous => reset ? data.items : [...previous, ...data.items]);
+        setItems(previous => reset ? data.items : [...new Map([...previous, ...data.items].map(item => [item.id, item])).values()]);
         setTotal(data.total);
         setCursor(data.nextCursor);
       }
@@ -205,7 +235,7 @@ export function GalleryPage() {
     } finally {
       if (requestId === requestVersion.current) setLoading(false);
     }
-  }, [galleryQuery, activeOwnerId, isVideo, favOnly]);
+  }, [galleryQuery, activeOwnerId, isVideo, favOnly, assetsOnly]);
 
   const refreshGallery = useCallback(async () => {
     setCursor(null);
@@ -433,7 +463,7 @@ export function GalleryPage() {
     return sections;
   }, [videos]);
   const hasContent = isVideo ? videos.length > 0 : groups.length > 0 || items.length > 0;
-  const currentFolder = activeFolder ? folders.find(folder => folder.ownerId === activeFolder.ownerId) || activeFolder : null;
+  const currentFolder = assetsOnly ? { ownerId: 'self', ownerName: '本人保留资产', imageCount: total, isMine: true } : activeFolder ? folders.find(folder => folder.ownerId === activeFolder.ownerId) || activeFolder : null;
   const folderImageCount = currentFolder ? total + groups.reduce((sum, group) => sum + group.imageCount, 0) : folderTotal;
   const dense = cols === 8;
   const gridClass = 'gallery-grid' + (dense ? ' is-dense' : '');
@@ -487,52 +517,56 @@ export function GalleryPage() {
   return (
     <div className="page gallery-page">
       <PageToolbar>
-        <span className="toolbar-note">近 7 天 {folderImageCount} {isVideo ? '个视频' : '张图片'}{currentFolder ? ' · ' + currentFolder.ownerName : personal ? ' · 个人画廊' : ' · ' + folders.length + ' 个用户'}</span>
+        <span className="toolbar-note">{assetsOnly ? '本人保留资产' : '公共近 7 天'} {folderImageCount} {isVideo ? '个视频' : '张图片'}{currentFolder ? ' · ' + currentFolder.ownerName : personal ? ' · 个人画廊' : ' · ' + folders.length + ' 个用户'}</span>
       </PageToolbar>
-      {personal && <p className="mb-4 text-xs text-[var(--fg-muted)]">这里仅展示你的近 7 天作品。个人版新作品默认不进入团队公开画廊；带访问凭据的图片链接仍可供持有链接者查看，请谨慎分享。</p>}
+      <div className="gallery-intro"><Info size={15} aria-hidden="true" /><p>{isVideo ? '视频仅本人可见，展示近 7 天已完成作品。' : '公共画廊仅展示近 7 天作品。已保存的图片可在「本人保留」中查看，不受 7 天限制。'}</p></div>
+      {personal && !assetsOnly && <p className="gallery-privacy-note">这里仅展示你的近 7 天作品。个人版新作品默认不进入团队公开画廊；带访问凭据的图片链接仍可供持有链接者查看，请谨慎分享。</p>}
 
       {currentFolder && (
         <nav className="gallery-folder-breadcrumb" aria-label="画廊位置">
-          <button type="button" className="btn-quiet btn-sm" onClick={() => setActiveFolder(null)}><ArrowLeft size={15} />{personal ? '我的文件夹' : '全部用户'}</button>
+          <button type="button" className="btn-quiet btn-sm" onClick={() => { setActiveFolder(null); setAssetsOnly(false); }}><ArrowLeft size={15} />{personal ? '我的文件夹' : '全部用户'}</button>
           <ChevronRight size={14} aria-hidden="true" />
           <FolderOpen size={17} aria-hidden="true" />
           <h1 title={currentFolder.ownerName}>{currentFolder.ownerName}</h1>
           {currentFolder.isMine && <span className="badge">我</span>}
         </nav>
       )}
-      <div className="gallery-filters">
-        <div className="segmented segmented-sm" role="group" aria-label="作品类型">
-          <button type="button" aria-pressed={!isVideo} onClick={() => { setMediaType('image'); setActiveFolder(null); }}><Images size={14} />图片</button>
-          <button type="button" aria-pressed={isVideo} onClick={() => { setMediaType('video'); setFavOnly(false); setActiveFolder(null); }}><Film size={14} />视频</button>
+      <div className="gallery-controls">
+        <div className="gallery-filters">
+          <div className="segmented segmented-sm" role="group" aria-label="作品类型">
+            <button type="button" aria-pressed={!isVideo} onClick={() => { setMediaType('image'); setAssetsOnly(false); setActiveFolder(null); }}><Images size={15} />图片</button>
+            <button type="button" aria-pressed={isVideo} onClick={() => { setMediaType('video'); setAssetsOnly(false); setFavOnly(false); setActiveFolder(null); }}><Film size={15} />视频</button>
+          </div>
+          <div className="gallery-search">
+            <Search size={16} aria-hidden="true" />
+            <input className="input-field" placeholder="搜索作品提示词…" aria-label="搜索提示词" value={searchInput} onChange={event => setSearchInput(event.target.value)} />
+            {searchInput && <button type="button" className="gallery-search-clear" aria-label="清除搜索" onClick={() => { setSearchInput(''); setSearch(''); }}><X size={15} /></button>}
+          </div>
+          <button type="button" className="gallery-filter-toggle" aria-expanded={filtersOpen} aria-controls={filtersId} onClick={() => setFiltersOpen(value => !value)}>
+            <SlidersHorizontal size={15} aria-hidden="true" /><span>筛选</span>{advancedFilterCount > 0 && <span className="gallery-filter-count" aria-label={advancedFilterCount + ' 项高级筛选'}>{advancedFilterCount}</span>}<ChevronDown size={14} className="gallery-filter-chevron" aria-hidden="true" />
+          </button>
+          {currentFolder && <div className="segmented segmented-sm gallery-density" role="group" aria-label="网格密度">
+            <button type="button" onClick={() => setCols(4)} aria-pressed={cols === 4} aria-label="四列并排" title="宽松"><LayoutGrid size={15} /></button>
+            <button type="button" onClick={() => setCols(8)} aria-pressed={cols === 8} aria-label="八列并排" title="紧凑"><Grid3X3 size={15} /></button>
+          </div>}
         </div>
-        <label className="gallery-search">
-          <Search size={15} aria-hidden="true" />
-          <input className="input-field" placeholder="搜索提示词…" aria-label="搜索提示词" value={searchInput} onChange={event => setSearchInput(event.target.value)} />
-        </label>
-        <div className="gallery-filter-chips">
-          {!personal && !isVideo && <button type="button" className="chip" aria-pressed={mineOnly} onClick={() => setMineOnly(value => !value)}>仅看我的</button>}
-          {!isVideo && <button type="button" className="chip" aria-pressed={favOnly} onClick={() => setFavOnly(value => !value)}>
-            <Heart size={13} className={favOnly ? 'fill-current' : ''} />仅看收藏
-          </button>}
-          {currentFolder && <button
-            type="button"
-            className="chip"
-            aria-pressed={selectionMode}
-            onClick={() => {
-              setSelectionMode(value => !value);
-              setSelectedIds(new Set());
-            }}
-          >
-            <Check size={13} />{selectionMode ? '结束选择' : '选择作品'}
-          </button>}
+        <div className="gallery-scope-row">
+          <div className="gallery-filter-chips">
+            {!isVideo && <button type="button" className="chip" aria-pressed={assetsOnly} onClick={() => { setAssetsOnly(value => !value); setActiveFolder(null); }}><BookOpen size={13} aria-hidden="true" />本人保留</button>}
+            {!personal && !isVideo && <button type="button" className="chip" aria-pressed={mineOnly} onClick={() => setMineOnly(value => !value)}>仅看我的</button>}
+            {!isVideo && <button type="button" className="chip" aria-pressed={favOnly} onClick={() => setFavOnly(value => !value)}><Heart size={13} aria-hidden="true" className={favOnly ? 'fill-current' : ''} />仅看收藏</button>}
+            {currentFolder && <button type="button" className="chip" aria-pressed={selectionMode} onClick={() => { setSelectionMode(value => !value); setSelectedIds(new Set()); }}><Check size={13} />{selectionMode ? '结束选择' : '选择作品'}</button>}
+          </div>
+          {filterCount > 0 && <div className="gallery-applied-filters"><span role="status" aria-live="polite">已应用 {filterCount} 项筛选</span><button type="button" className="gallery-reset" onClick={resetFilters}><RotateCcw size={13} aria-hidden="true" />清除筛选</button></div>}
         </div>
-        {currentFolder && <div className="segmented segmented-sm gallery-density" role="group" aria-label="网格密度">
-          <button type="button" onClick={() => setCols(4)} aria-pressed={cols === 4} aria-label="四列并排" title="宽松"><LayoutGrid size={14} /></button>
-          <button type="button" onClick={() => setCols(8)} aria-pressed={cols === 8} aria-label="八列并排" title="紧凑"><Grid3X3 size={14} /></button>
-        </div>}
+        <div className="gallery-advanced" id={filtersId} hidden={!filtersOpen} aria-label="资产组合筛选">
+          <label className="field"><span className="field-label">标签</span><input className="input-field" aria-label="标签筛选" value={tag} onChange={event => setTag(event.target.value)} maxLength={100} placeholder="输入标签" /></label>
+          <label className="field"><span className="field-label">模型</span><input className="input-field" aria-label="模型筛选" value={model} onChange={event => setModel(event.target.value)} maxLength={128} placeholder="模型 ID" /></label>
+          <label className="field"><span className="field-label">开始日期</span><input type="date" className="input-field" aria-label="开始日期" value={dateFrom} max={dateTo || undefined} onChange={event => setDateFrom(event.target.value)} /></label>
+          <label className="field"><span className="field-label">结束日期</span><input type="date" className="input-field" aria-label="结束日期" value={dateTo} min={dateFrom || undefined} onChange={event => setDateTo(event.target.value)} /></label>
+          {!isVideo && <label className="field"><span className="field-label">资产状态</span><select className="input-field" aria-label="资产状态" value={lifecycle} onChange={event => setLifecycle(event.target.value as typeof lifecycle)}><option value="">全部可见状态</option><option value="active">有效</option><option value="discarded">已丢弃</option></select></label>}
+        </div>
       </div>
-
-      {isVideo && <p className="mb-4 text-xs text-[var(--fg-muted)]">视频仅本人可见，展示近 7 天已完成作品。</p>}
       {downloading && <div className="gallery-download-status" role="status"><LoaderCircle size={14} className="animate-spin" /><span>{downloadProgress}</span><button type="button" className="btn-quiet btn-sm" onClick={() => downloadController.current?.abort()}>取消下载</button></div>}
       {!currentFolder && (
         <section aria-label="用户文件夹">
@@ -546,7 +580,7 @@ export function GalleryPage() {
                   {folder.isMine && <span className="badge">我</span>}<ChevronRight size={16} className="gallery-folder-chevron" aria-hidden="true" />
                 </button>
               ))}</div>
-                : <div className="empty-state py-20"><span className="empty-state-icon"><Folder size={24} /></span><h2 className="empty-state-title">暂无用户作品</h2><p className="empty-state-text">当前筛选条件下，近 7 天还没有可查看的作品。</p></div>}
+                : <div className="empty-state py-20"><span className="empty-state-icon"><Folder size={24} /></span><h2 className="empty-state-title">暂无用户作品</h2><p className="empty-state-text">{filterCount ? '试试减少筛选条件，查看其他作品。' : '近 7 天还没有可查看的作品。'}</p>{filterCount > 0 && <button type="button" className="btn-ghost btn-sm" onClick={resetFilters}>清除筛选并重试</button>}</div>}
         </section>
       )}
 
@@ -558,7 +592,7 @@ export function GalleryPage() {
           <span>已选择 <strong className="tabular">{selectedMedia.length}</strong> 个作品<span className="ml-2 text-xs text-[var(--fg-muted)]">多选打包 ZIP · 每次最多 50 个 / 200 MB</span></span>
           <div className="gallery-selection-actions">
             <button type="button" className="btn-ghost btn-sm" disabled={!selectableMedia.length} onClick={() => setSelectedIds(allSelected ? new Set() : new Set(selectableMedia.map(item => item.id)))}>{allSelected ? '取消全选' : '全选已加载作品'}</button>
-            {!isVideo && currentFolder.isMine && <button type="button" onClick={openCreateGroup} disabled={!canCreateGroup} className="btn-ghost btn-sm" title="选择 2 至 50 张本人未分组图片"><FolderPlus size={14} />创建图组</button>}
+            {!isVideo && !assetsOnly && currentFolder.isMine && <button type="button" onClick={openCreateGroup} disabled={!canCreateGroup} className="btn-ghost btn-sm" title="选择 2 至 50 张本人未分组图片"><FolderPlus size={14} />创建图组</button>}
             <button type="button" className="btn-primary btn-sm" disabled={!selectedMedia.length || downloading} onClick={() => void handleDownload(selectedMedia)}><Download size={14} />{downloading ? '下载中…' : `下载选中（${selectedMedia.length}）`}</button>
           </div>
         </div>
@@ -569,6 +603,7 @@ export function GalleryPage() {
           <span className="empty-state-icon"><Images size={20} /></span>
           <p className="empty-state-title">暂无作品</p>
           <p className="empty-state-text">{isVideo ? '当前筛选条件下还没有已完成的视频' : '当前筛选条件下还没有公开或收藏的作品'}</p>
+          {filterCount > 0 && <button type="button" className="btn-ghost btn-sm" onClick={resetFilters}>清除筛选并重试</button>}
         </div>
       ) : (
         <div className="grid gap-8">
@@ -733,7 +768,9 @@ export function GalleryPage() {
                 </>
               ))}
             </section>
+            {lightbox.isMine && <AssetActions imageUrl={lightbox.imageUrl} prompt={lightbox.prompt} width={lightbox.width} height={lightbox.height} sourceRef={{ page: '/gallery', messageId: lightbox.id }} />}
             <dl className="account-facts">
+              <div><dt>保留状态</dt><dd>{lightbox.kept ? '本人已保存' : lightbox.lifecycle === 'discarded' ? '已丢弃' : lightbox.lifecycle === 'active' ? '有效' : '状态待确认'}</dd></div>
               <div><dt>作者</dt><dd>{lightbox.ownerName || '未知用户'}{lightbox.isMine ? '（我）' : ''}</dd></div>
               <div><dt>尺寸</dt><dd className="tabular">{lightbox.width} × {lightbox.height}</dd></div>
               <div><dt>创建时间</dt><dd>{new Date(lightbox.createdAt).toLocaleString()}</dd></div>

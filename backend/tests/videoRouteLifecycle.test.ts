@@ -9,16 +9,24 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../src/utils/prisma', () => {
   const generatedVideo = {
-    findFirst: vi.fn(async () => mocks.firstRead || mocks.record),
+    findFirst: vi.fn(async ({ where }: { where: Record<string, any> }) => {
+      const row = mocks.record;
+      if (!row || (where.id && row.id !== where.id) || (where.userId && row.userId !== where.userId) || (where.pollOwner && row.pollOwner !== where.pollOwner) || (where.pollEpoch && row.pollEpoch !== where.pollEpoch)) return null;
+      if (where.pollLeaseUntil?.gt && !(row.pollLeaseUntil > where.pollLeaseUntil.gt)) return null;
+      return { ...row };
+    }),
     findUnique: vi.fn(async () => mocks.record ? { ...mocks.record } : null),
     create: vi.fn(async ({ data }: { data: Record<string, any> }) => {
       mocks.record = {
-        ...data, status: 'queued', remoteTaskId: '', remoteVideoId: '', videoUrl: '',
+        ...data, status: 'queued', acceptanceState: 'not_submitted', pollOwner: null, pollEpoch: 0, pollLeaseUntil: null, remoteTaskId: '', remoteVideoId: '', videoUrl: '',
         progress: 0, error: null, storageDir: '', completedAt: null,
         createdAt: new Date('2026-10-26T01:00:00Z'), updatedAt: new Date('2026-10-26T01:00:00Z'),
       };
       return { ...mocks.record };
     }),
+    findUniqueOrThrow: vi.fn(async () => ({ ...mocks.record })),
+    update: vi.fn(async ({ data }: { data: Record<string, any> }) => { Object.assign(mocks.record!, data); return { ...mocks.record }; }),
+    findMany: vi.fn(async () => []),
     updateMany: mocks.updateMany,
   };
   const prisma = {
@@ -58,7 +66,13 @@ vi.mock('../src/services/grokVideo', () => ({
   resolveGrokVideoAssetUrl: (url: string) => url,
 }));
 vi.mock('../src/services/aiConcurrency', () => ({ withAiConcurrencyLimit: (action: () => unknown) => action() }));
-vi.mock('../src/services/generationQuota', () => ({ reserveGenerationSlot: mocks.reserve, releaseGenerationSlot: mocks.release }));
+vi.mock('../src/services/generationQuota', () => ({
+  reserveGenerationSlot: mocks.reserve, releaseGenerationSlot: mocks.release,
+  withGenerationQuotaTransaction: async (_operation: string, action: (tx: unknown) => Promise<unknown>) => {
+    const { prisma } = await import('../src/utils/prisma');
+    return prisma.$transaction(action as never);
+  },
+}));
 vi.mock('../src/services/videoStorage', () => ({
   getVideoUploadDirectory: () => '/test-videos', videoStorageDirectoryForRecord: (value: string) => value,
   getVideoStorage: () => ({ save: mocks.saveVideo, remove: vi.fn() }),
@@ -92,15 +106,20 @@ beforeEach(() => {
   mocks.firstRead = null;
   mocks.record = {
     id, userId: 'user-1', provider: 'custom-video', model: 'wan2.1', mode: 'text',
-    status: 'in_progress', remoteTaskId: 'remote-task', remoteVideoId: 'remote-video',
+    status: 'in_progress', acceptanceState: 'accepted', pollOwner: null, pollLeaseUntil: null, pollEpoch: 0, remoteTaskId: 'remote-task', remoteVideoId: 'remote-video',
     videoUrl: '', keyframeUrls: '[]', progress: 0, error: null, storageDir: '',
     createdAt, updatedAt: createdAt, completedAt: null,
   };
   mocks.updateMany.mockImplementation(async ({ where, data }: { where: any; data: any }) => {
     if (!mocks.record || mocks.record.id !== where.id) return { count: 0 };
-    const allowed = typeof where.status === 'string' ? [where.status] : where.status.in;
-    if (!allowed.includes(mocks.record.status)) return { count: 0 };
-    Object.assign(mocks.record, data);
+    const allowed = typeof where.status === 'string' ? [where.status] : where.status?.in;
+    if (allowed && !allowed.includes(mocks.record.status)) return { count: 0 };
+    if (where.userId && where.userId !== mocks.record.userId) return { count: 0 };
+    if (where.pollOwner && where.pollOwner !== mocks.record.pollOwner) return { count: 0 };
+    if (where.pollEpoch && where.pollEpoch !== mocks.record.pollEpoch) return { count: 0 };
+    if (where.OR && mocks.record.pollLeaseUntil && mocks.record.pollLeaseUntil > new Date()) return { count: 0 };
+    if (where.acceptanceState && (typeof where.acceptanceState === 'string' ? where.acceptanceState !== mocks.record.acceptanceState : !where.acceptanceState.in.includes(mocks.record.acceptanceState))) return { count: 0 };
+    for (const [key, value] of Object.entries(data) as Array<[string, any]>) mocks.record[key] = value && typeof value === 'object' && 'increment' in value ? mocks.record[key] + value.increment : value;
     return { count: 1 };
   });
   mocks.statusRemote.mockResolvedValue({ ...remoteFailure });
@@ -123,7 +142,7 @@ describe('video route terminal result lifecycle', () => {
     mocks.saveVideo.mockResolvedValueOnce({ videoUrl: '/videos/saved.mp4' });
     const response = await dispatch('GET', `/${id}`);
     expect(response.status).toBe(200);
-    expect(mocks.saveVideo).toHaveBeenCalledExactlyOnceWith(id, 'https://video.example.invalid/v1/content/video.mp4', {
+    expect(mocks.saveVideo).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(new RegExp('^' + id + '-[0-9]+-[0-9a-f-]+$')), 'https://video.example.invalid/v1/content/video.mp4', {
       headers: { Authorization: 'Bearer test-fixture-key' }, trustedOrigin: 'https://video.example.invalid/v1', allowPrivateHosts: true,
     });
     expect(response.body.status).toBe('completed');
@@ -135,7 +154,7 @@ describe('video route terminal result lifecycle', () => {
       width: 1152, height: 768, numFrames: 121, frameRate: 24,
     });
     expect(response.status).toBe(202);
-    expect(response.body).toMatchObject({ status: 'failed', error: remoteFailure.error, remoteTaskId: 'remote-task', remoteVideoId: 'remote-video', progress: 37 });
+    expect(response.body).toMatchObject({ status: 'failed', error: '视频供应商报告生成失败，请检查任务参数或联系管理员', remoteTaskId: 'remote-task', remoteVideoId: 'remote-video', progress: 37 });
     expect(mocks.reserve).toHaveBeenCalledTimes(1);
     expect(mocks.release).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'user-1', createdAt);
   });
@@ -143,7 +162,7 @@ describe('video route terminal result lifecycle', () => {
   it('refunds a polled terminal failure exactly once, including repeated stale polls', async () => {
     mocks.firstRead = { ...mocks.record };
     const first = await dispatch('GET', `/${id}`);
-    expect(first.body).toMatchObject({ status: 'failed', error: remoteFailure.error, progress: 37 });
+    expect(first.body).toMatchObject({ status: 'failed', error: '视频供应商报告生成失败，请检查任务参数或联系管理员', progress: 37 });
     const repeated = await dispatch('GET', `/${id}`);
     expect(repeated.body.status).toBe('failed');
     expect(mocks.release).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'user-1', createdAt);
@@ -152,7 +171,7 @@ describe('video route terminal result lifecycle', () => {
   it('uses a useful fallback when the provider failure has no message', async () => {
     mocks.statusRemote.mockResolvedValue({ ...remoteFailure, error: '' });
     const response = await dispatch('GET', `/${id}`);
-    expect(response.body).toMatchObject({ status: 'failed', error: 'Video generation failed' });
+    expect(response.body).toMatchObject({ status: 'failed', error: '视频供应商报告生成失败，请检查任务参数或联系管理员' });
     expect(mocks.release).toHaveBeenCalledTimes(1);
   });
 

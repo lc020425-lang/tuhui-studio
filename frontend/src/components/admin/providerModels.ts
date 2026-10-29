@@ -1,19 +1,22 @@
 import { IMAGE_ASPECT_RATIOS } from '../../api';
-import type { CustomApiProtocol, ImageAspectRatio, ImageModelPreset, LanguageApiProtocol, ModelCapabilities } from '../../api';
+import type { CustomApiProtocol, ImageAspectRatio, ImageModelPreset, LanguageApiProtocol, ModelCapabilities, CapabilityVerification } from '../../api';
 
 export interface ProviderRow {
   provider: string; apiKey: string; apiKeyConfigured?: boolean; apiKeyHint?: string; clearApiKey?: boolean; isActive: boolean; models: string[]; baseUrl?: string;
   apiProtocol?: CustomApiProtocol; proxyUrl?: string; proxyConfigured?: boolean; clearProxyUrl?: boolean;
   displayName?: string; kind?: 'built-in' | 'custom'; capabilities?: Record<string, ModelCapabilities>;
   imagePresets?: Record<string, ImageModelPreset>;
+  capabilityVerification?: Record<string, CapabilityVerification>;
 }
 export type MediaModelGroup = 'image' | 'video';
 export type ProviderGroup = MediaModelGroup | 'language';
 export const MAX_PROVIDER_MODELS = 20;
 export const uniqueModels = (models: string[]) => [...new Set(models)];
 export const IMAGE_PRESET_QUALITIES: Array<{ value: ImageModelPreset['quality']; label: string }> = [
+  { value: 'auto', label: '自动（auto）' },
   { value: 'low', label: '低（low）' }, { value: 'medium', label: '中（medium）' },
-  { value: 'high', label: '高（high）' }, { value: 'standard', label: '标准（standard）' },
+  { value: 'high', label: '高（high）' }, { value: 'xhigh', label: '超高（xhigh）' },
+  { value: 'max', label: '最高（max）' }, { value: 'standard', label: '标准（standard）' },
   { value: 'hd', label: '高清（hd）' },
 ];
 export const IMAGE_SCALES = ['1k', '2k', '4k'] as const;
@@ -129,6 +132,7 @@ export function imagePresetsForSave(provider: ProviderRow, group: ProviderGroup)
 }
 export const LANGUAGE_API_PROTOCOL_OPTIONS: Array<{ value: LanguageApiProtocol; label: string }> = [
   { value: 'openai-messages', label: 'OpenAI Chat Completions' },
+  { value: 'openai-responses', label: 'OpenAI Responses' },
   { value: 'openai-completions', label: 'OpenAI Completions' },
   { value: 'anthropic-messages', label: 'Anthropic Messages' },
   { value: 'google-gemini', label: 'Gemini generateContent' },
@@ -168,10 +172,7 @@ export const defaultCapabilities = (group: ProviderGroup): ModelCapabilities => 
     ? { textToImage: true, imageToImage: false, strength: false, maskEditing: false, textToVideo: false, imageToVideo: false, keyframes: false }
     : { textToImage: false, imageToImage: false, strength: false, textToVideo: true, imageToVideo: true, keyframes: false };
 
-/**
- * Capabilities are a property of the wire protocol, not a per-model choice.
- * Admins pick the protocol once; every model on that channel inherits these flags.
- */
+/** 协议只提供基础动作默认值；语言模型的附加能力与验证记录按模型配置。 */
 export function capabilitiesForProtocol(protocol: string | undefined, group: ProviderGroup): ModelCapabilities {
   if (group === 'language') {
     return { textToImage: false, imageToImage: false, strength: false, text: true, multimodal: true };

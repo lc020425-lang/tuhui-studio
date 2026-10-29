@@ -1,4 +1,7 @@
-if (!new URL(process.env.DATABASE_URL).pathname.startsWith('/tuhui_agent_verify_')) throw new Error('An isolated verification database is required');
+const { verifyDatabase, verifyRedis } = require('./verification-environment.cjs');
+if (process.env.AGENT_VERIFY_ISOLATED !== 'true') throw new Error('必须显式确认隔离验收环境');
+verifyDatabase(process.env.DATABASE_URL);
+verifyRedis(process.env.REDIS_URL);
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');

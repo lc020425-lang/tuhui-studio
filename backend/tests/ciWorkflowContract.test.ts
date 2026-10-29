@@ -42,6 +42,27 @@ describe('CI workflow contract', () => {
     expect(runs).toContain('npm test');
   });
 
+  it('为质量门禁增加隔离 Redis、双库迁移、lint 和运行时集成且不删旧步骤', () => {
+    const jobs = workflowJobs('quality.yml');
+    for (const side of ['backend', 'frontend']) {
+      expect(jobs[side].steps.some((step: { run?: string }) => step.run === 'npm run lint')).toBe(true);
+    }
+    expect(jobs.backend.services.redis.image).toBe('redis:7-alpine');
+    expect(jobs.backend.services.postgres.ports).toEqual(['5432/tcp']);
+    expect(jobs.backend.services.redis.ports).toEqual(['6379/tcp']);
+    expect(jobs.backend.env.AGENT_VERIFY_ISOLATED).toBe('true');
+    expect(jobs.backend.env.DATABASE_URL).toContain('/tuhui_agent_verify_full');
+    const runs = jobs.backend.steps.map((step: { run?: string }) => step.run).filter(Boolean);
+    expect(runs).toContain('node tests/integration/verify-migrations.cjs fresh');
+    expect(runs).toContain('node tests/integration/verify-migrations.cjs upgrade');
+    expect(runs).toContain('node tests/integration/run-isolated.cjs');
+    expect(runs).toContain('npm run test:foundation');
+    expect(jobs['updater-smoke'].steps.some((step: { run?: string }) => String(step.run).includes('updater/smoke_docker.py'))).toBe(true);
+    for (const job of [jobs.backend, jobs.frontend]) {
+      for (const step of job.steps) expect(step['continue-on-error']).not.toBe(true);
+    }
+  });
+
   it.each(['quality.yml', 'docker-image.yml'])('keeps secret scanning and private-repository static analysis enabled in %s', file => {
     const steps = workflowJobs(file).security.steps;
     const scan = steps.find((step: any) => step.name === 'Scan committed secrets');
@@ -107,7 +128,7 @@ describe('CI workflow contract', () => {
     expect(guide).toContain(lock.rules_commit);
     expect(guide).toContain(lock.archive_sha256);
     expect(guide).toContain(lock.engine_version);
-    expect(readFileSync(path.join(root, 'security/requirements.txt'), 'utf8')).toBe(`semgrep==${lock.engine_version}\n`);
+    expect(readFileSync(path.join(root, 'security/requirements.txt'), 'utf8').replaceAll('\r\n', '\n')).toBe(`semgrep==${lock.engine_version}\n`);
     const runner = readFileSync(path.join(root, 'security/run_semgrep.py'), 'utf8');
     for (const flag of ['--oss-only', '--strict', '--error', '--disable-nosem', '--metrics=off', '--disable-version-check']) expect(runner).toContain(flag);
     expect(runner).not.toContain('upload-sarif');

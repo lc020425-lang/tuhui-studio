@@ -1,3 +1,4 @@
+import { verifiedNativeWebSearch, type LanguageRouteCapabilities } from './languageCapabilities';
 import { HttpError } from '../utils/httpError';
 import {
   CustomLanguageApiProtocol,
@@ -15,7 +16,9 @@ export interface LanguageChatMessage {
   }>;
 }
 
-export interface LanguageChatRequest {
+export type NativeWebSearchMode = 'off' | 'auto' | 'required';
+
+export interface LanguageChatRequest extends LanguageRouteCapabilities {
   model: string;
   apiKey: string;
   baseUrl: string;
@@ -26,6 +29,11 @@ export interface LanguageChatRequest {
   jsonMode?: boolean;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /**
+   * Server-side web search. The model decides when to search in auto mode.
+   * Only the OpenAI-compatible chat protocol is routed through Responses.
+   */
+  webSearch?: NativeWebSearchMode;
 }
 
 export interface LanguageChatResult {
@@ -87,6 +95,7 @@ function contentFromUnknown(value: unknown): string {
       if (typeof part === 'string') return [part];
       if (!part || typeof part !== 'object') return [];
       const record = part as Record<string, unknown>;
+      if (record.thought === true || ['thinking', 'redacted_thinking', 'reasoning', 'reasoning_text'].includes(String(record.type))) return [];
       if (typeof record.text === 'string') return [record.text];
       return [];
     }).join('').trim();
@@ -95,6 +104,8 @@ function contentFromUnknown(value: unknown): string {
 }
 
 export function languageChatContent(payload: LanguageChatPayload): string {
+  const responseText = responsesOutputText(payload);
+  if (responseText) return responseText;
   const chat = payload.choices?.[0]?.message?.content;
   if (chat !== undefined) {
     const text = contentFromUnknown(chat);
@@ -134,6 +145,52 @@ export function languageChatErrorMessage(payload: LanguageChatPayload, status: n
   return sanitized || `${fallback} (HTTP ${status})`;
 }
 
+function responsesOutputText(payload: LanguageChatPayload): string {
+  const record = payload as LanguageChatPayload & { output_text?: unknown; output?: unknown };
+  if (typeof record.output_text === 'string' && record.output_text.trim()) return record.output_text.trim();
+  if (!Array.isArray(record.output)) return '';
+  return record.output.flatMap(item => {
+    if (!item || typeof item !== 'object') return [];
+    const output = item as { type?: unknown; content?: unknown };
+    if (output.type !== 'message' || !Array.isArray(output.content)) return [];
+    return output.content.flatMap(part => {
+      if (!part || typeof part !== 'object') return [];
+      const text = (part as { text?: unknown; type?: unknown }).text;
+      const type = (part as { type?: unknown }).type;
+      return (type === 'output_text' || type === 'text') && typeof text === 'string' ? [text] : [];
+    });
+  }).join('').trim();
+}
+
+/**
+ * Only OpenAI-compatible chat channels routed to /responses can use server-side search.
+ * Other protocols (Completions, Anthropic, Gemini) must not receive the tool.
+ */
+export function supportsNativeWebSearch(protocol: string, route: LanguageRouteCapabilities | string): boolean {
+  return typeof route !== 'string' && verifiedNativeWebSearch(protocol, route);
+}
+
+export function buildNativeWebSearchBody(
+  input: LanguageChatRequest,
+  mode: Exclude<NativeWebSearchMode, 'off'>,
+): Record<string, unknown> {
+  const system = input.messages.filter(message => message.role === 'system').map(messageText).filter(Boolean).join('\n\n');
+  const inputItems = input.messages.filter(message => message.role !== 'system').map(message => ({
+    role: message.role,
+    content: messageText(message),
+  }));
+  return {
+    model: input.model,
+    ...(system ? { instructions: system } : {}),
+    input: inputItems.length > 0 ? inputItems : flattenPrompt(input.messages),
+    tools: [{ type: 'web_search' }],
+    tool_choice: mode === 'required' ? 'required' : 'auto',
+    include: ['web_search_call.action.sources'],
+    max_output_tokens: input.maxTokens ?? 1_024,
+    ...(typeof input.capabilities?.maxToolCalls === 'number' ? { max_tool_calls: input.capabilities.maxToolCalls } : {}),
+  };
+}
+
 function shouldRetryWithoutJsonMode(result: LanguageChatResult): boolean {
   if (result.ok || result.status !== 400) return false;
   const message = languageChatErrorMessage(result.payload, result.status, '');
@@ -150,6 +207,31 @@ function openaiHeaders(apiKey: string): Record<string, string> {
 
 function buildRequest(input: LanguageChatRequest, jsonMode: boolean): { url: string; headers: Record<string, string>; body: unknown } {
   const protocol = normalizeLanguageApiProtocol(input.apiProtocol);
+  const requestedSearch = input.webSearch || 'off';
+  const supportsSearch = supportsNativeWebSearch(protocol, input);
+  if (requestedSearch === 'required' && !supportsSearch) throw new HttpError(400, '所选通道的联网搜索能力未验证或不支持');
+  const webSearch = supportsSearch ? requestedSearch : 'off';
+  if (webSearch !== 'off' || protocol === 'openai-responses') {
+    if (!['openai-messages', 'openai-responses'].includes(protocol)) {
+      throw new HttpError(400, 'Native web search currently requires the OpenAI Chat Completions protocol');
+    }
+    if (jsonMode) {
+      throw new HttpError(400, 'Native web search cannot be combined with JSON mode');
+    }
+    if (hasImageParts(input.messages)) {
+      throw new HttpError(400, 'Native web search does not support image inputs');
+    }
+    return {
+      url: endpoint(input.baseUrl, 'responses'),
+      headers: openaiHeaders(input.apiKey),
+      body: webSearch !== 'off' ? buildNativeWebSearchBody(input, webSearch) : {
+        model: input.model,
+        instructions: input.messages.filter(message => message.role === 'system').map(messageText).join('\n\n'),
+        input: input.messages.filter(message => message.role !== 'system').map(message => ({ role: message.role, content: messageText(message) })),
+        max_output_tokens: input.maxTokens ?? 1_024,
+      },
+    };
+  }
   const temperature = input.temperature ?? 0.2;
   const maxTokens = input.maxTokens ?? 1_024;
 

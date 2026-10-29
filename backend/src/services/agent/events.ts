@@ -1,7 +1,6 @@
 import { logAgent } from './observability';
 import { randomUUID } from 'crypto';
 import { subscribeQueueChannel, withControlRedis } from '../../queue/redis';
-import { logger } from '../../utils/logger';
 
 export type AgentNotice =
   | { type: 'cancel'; messageId: string; sessionId: string }

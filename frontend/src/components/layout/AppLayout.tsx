@@ -22,7 +22,7 @@ import { BrandLogo } from '../common/BrandLogo';
 import { AnnouncementSheet } from './AnnouncementSheet';
 import { QueueBarTools } from './QueueBarTools';
 import { announcementSeen, markAnnouncementSeen, readAnnouncement } from './announcement';
-import type { UserPermissions } from '../../api';
+import { getServiceHealth, type UserPermissions } from '../../api';
 import {
   useAdminStore,
   useGenerateStore,
@@ -36,6 +36,7 @@ import { GlobalImageGenerationStatus } from './GlobalImageGenerationStatus';
 import { useRuntimeStatus } from '../../hooks/useRuntimeStatus';
 import { PageToolbarSlotProvider } from './PageToolbar';
 import { FloatingCompanion } from './FloatingCompanion';
+import { TaskDrawer } from '../../features/tasks/TaskDrawer';
 
 const PromptLibraryDialog = lazy(() => import('../workspace/PromptLibraryDialog').then(module => ({ default: module.PromptLibraryDialog })));
 const navItems = [
@@ -75,9 +76,11 @@ export function AppLayout() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [releaseVersion, setReleaseVersion] = useState('');
   const [promptLibraryOpen, setPromptLibraryOpen] = useState(false);
+  const [tasksOpen, setTasksOpen] = useState(false);
   const [toolbarSlot, setToolbarSlot] = useState<HTMLDivElement | null>(null);
   const toolbarSlotValue = useMemo(() => ({ element: toolbarSlot }), [toolbarSlot]);
   const mode = useThemeStore(state => state.mode);
+  const token = useUserStore(state => state.token);
   const isAdmin = useAdminStore(state => Boolean(state.token));
   const permissions = useUserStore(state => state.permissions);
   const siteName = platformName(siteConfig.site_name);
@@ -109,15 +112,17 @@ export function AppLayout() {
     setMobileNavOpen(false);
   }, [location.pathname]);
   useEffect(() => {
+    if (!token) return;
     const controller = new AbortController();
-    void fetch('/api/health', { signal: controller.signal })
-      .then(response => response.ok ? response.json() : null)
-      .then((health: { version?: unknown } | null) => {
-        if (typeof health?.version === 'string' && /^\d+\.\d+\.\d+$/.test(health.version)) setReleaseVersion(health.version);
+    void getServiceHealth(controller.signal)
+      .then(health => {
+        if (!controller.signal.aborted && typeof health.version === 'string' && /^\d+\.\d+\.\d+$/.test(health.version)) {
+          setReleaseVersion(health.version);
+        }
       })
       .catch(() => undefined);
     return () => controller.abort();
-  }, []);
+  }, [token]);
 
   const navLink = (item: typeof navItems[number]) => {
     const { to, icon: Icon } = item;
@@ -213,8 +218,9 @@ export function AppLayout() {
           <h1 className="topbar-title">{currentTitle}</h1>
           <div ref={setToolbarSlot} className="topbar-slot" />
           <div className="topbar-actions">
-            {quotaLabel && <span className="topbar-chip">{quotaLabel}</span>}
-            <span className="md:hidden"><GlobalImageGenerationStatus status={runtimeStatus} compact /></span>
+            {quotaLabel && <span className="topbar-chip hidden lg:inline-flex">{quotaLabel}</span>}
+            <button type="button" className="btn-ghost btn-sm shrink-0" onClick={() => setTasksOpen(true)} aria-haspopup="dialog" aria-expanded={tasksOpen}>我的任务</button>
+            <span className="hidden min-[390px]:inline-flex md:hidden"><GlobalImageGenerationStatus status={runtimeStatus} compact /></span>
             <span className="hidden md:inline-flex"><GlobalImageGenerationStatus status={runtimeStatus} /></span>
             <QueueBarTools announcement={replayAnnouncement} onOpenAnnouncement={() => setAnnouncementOpen(true)} />
             <span className="divider-v hidden md:block" aria-hidden="true" />
@@ -234,6 +240,7 @@ export function AppLayout() {
           ))}
         </nav>
       </main>
+      <TaskDrawer open={tasksOpen} onClose={() => setTasksOpen(false)} />
       {announcementOpen && replayAnnouncement && (
         <AnnouncementSheet title={replayAnnouncement.title} content={replayAnnouncement.content} onClose={closeAnnouncement} />
       )}

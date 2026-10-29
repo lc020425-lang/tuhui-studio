@@ -1,6 +1,6 @@
 export const PLATFORM_NAME = '图绘';
 export const PLATFORM_ENGLISH_NAME = 'TUHUI';
-export const PLATFORM_ICON = '/brand/tuhui-icon.png';
+export const PLATFORM_ICON = '/brand/tuhui-icon.webp';
 
 const LEGACY_NAMES = new Set(['AI 绘图平台', 'AI Drawing Platform', 'ChatGPT2API', 'AI 绘图']);
 

@@ -17,6 +17,7 @@ import {
 import { BatchSelectionBar, ResultCard } from '../components/workspace/ResultCard';
 import { ParamSelect } from '../components/workspace/ParamSelect';
 import { ImageLightbox } from '../components/common/ImageLightbox';
+import { nextPollDelay } from '../utils/pollDelay';
 import toast from 'react-hot-toast';
 import {
   useGenerateStore,
@@ -53,6 +54,7 @@ import { PromptLibraryDialog } from '../components/workspace/PromptLibraryDialog
 import { subscribeProviderCatalogUpdates } from '../providerCatalogEvents';
 import { Dialog } from '../components/common/Dialog';
 import { AppleHelloOverlay } from '../components/auth/AppleHelloOverlay';
+import { useTaskLocation } from '../hooks/useTaskLocation';
 
 const MAX_IMG2IMG_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_REFERENCE_IMAGES = 10;
@@ -144,6 +146,7 @@ ${suffix}`;
 }
 
 export function ProductImagePage() {
+  useTaskLocation();
   const userId = useUserStore(state => state.userId);
   const {
     tasks, activeTaskId, params, mode, isGenerating, results,
@@ -410,7 +413,7 @@ export function ProductImagePage() {
       if (current()) {
         // Background tabs keep a short interval (browsers throttle it anyway) so a result
         // is ready the moment the user returns; returning also polls at once.
-        const delay = Math.min(30_000, failures ? 2000 * 2 ** Math.min(failures, 4) : document.hidden ? 5_000 : 2_000);
+        const delay = nextPollDelay({ failures, visibleMs: 2_000, hiddenMs: 5_000 });
         timer = setTimeout(() => void poll(), delay);
       }
     };

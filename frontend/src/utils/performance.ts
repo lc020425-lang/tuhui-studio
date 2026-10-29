@@ -108,8 +108,8 @@ export function scheduleIdleUpdate(callback: () => void, timeout = 1000) {
   if (idleWindow.requestIdleCallback) {
     return idleWindow.requestIdleCallback(callback, { timeout });
   } else {
-    // 降级方案
-    return window.setTimeout(callback, 0);
+    // 降级方案：不支持 requestIdleCallback 的浏览器（如 Safari）按 timeout 延后执行
+    return window.setTimeout(callback, timeout);
   }
 }
 

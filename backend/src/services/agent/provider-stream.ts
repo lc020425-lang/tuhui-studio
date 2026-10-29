@@ -5,7 +5,9 @@ import { logger } from '../../utils/logger';
 import { outboundFetch } from '../aiProviders/proxyFetch';
 import {
   normalizeLanguageApiProtocol,
+  languageChatContent,
   requestLanguageChat,
+  supportsNativeWebSearch,
   type LanguageChatMessage,
   type LanguageChatPayload,
   type LanguageChatResult,
@@ -20,6 +22,11 @@ export interface StreamLanguageChatInput {
   /** 客户端断开时中断上游请求。 */
   signal?: AbortSignal;
   onDelta: (text: string) => void;
+  onActivity?: (activity: { phase: 'thinking' | 'searching' | 'reading'; label: string }) => void;
+  onSource?: (source: { title: string; url: string; type?: 'provider_search' | 'provider_summary' }) => void;
+  onPublicSummary?: (text: string) => void;
+  /** Off by default. Auto lets the model decide; required forces one search. */
+  webSearch?: 'off' | 'auto' | 'required';
   trace?: { sessionId: string; messageId: string; agentTurnId: string; traceId: string };
   /** 超过这个时间没有任何增量就回退到一次性请求。 */
   firstTokenTimeoutMs?: number;
@@ -44,22 +51,37 @@ type StreamOutcome =
   | { kind: 'ok'; content: string }
   | { kind: 'degraded'; reason: string; status: number };
 
+interface StreamState {
+  /** 已收到正文增量。 */
+  firstDelta: boolean;
+  /** 已收到任何有效上游活动（搜索、阅读、来源、思考摘要）。 */
+  firstActivity: boolean;
+  firstTokenTimer: NodeJS.Timeout | undefined;
+  /** 上游明确报告失败或未完成时记录原因。 */
+  failureReason: string;
+}
+
 async function readStream(
   response: globalThis.Response,
   protocol: string,
   onDelta: (text: string) => void,
   controller: AbortController,
-  state: { firstDelta: boolean; firstTokenTimer: NodeJS.Timeout | undefined },
+  state: StreamState,
+  hooks: Pick<StreamLanguageChatInput, 'onActivity' | 'onSource' | 'onPublicSummary'> = {},
+  /** Responses 协议必须显式收到 completed 才算成功。 */
+  requiresCompletion = false,
 ): Promise<StreamOutcome> {
   const body = response.body;
   if (!body) return { kind: 'degraded', reason: '上游没有返回响应体', status: response.status };
 
   const adapter = agentProviderAdapter(protocol);
+  let responsesFrameSeen = protocol === 'openai-responses';
   let completed = false;
   const decoder = new TextDecoder();
   const reader = body.getReader();
   let buffer = '';
   let content = '';
+  let terminalFailure = false;
   // 半开连接守卫：首字之后若长时间没有新数据就主动 abort，
   // 否则 `reader.read()` 会一直挂着，整轮对话永远不结束。
   let idleTimer: NodeJS.Timeout | undefined;
@@ -80,10 +102,37 @@ async function readStream(
         .filter(line => line.startsWith('data:'))
         .map(line => line.slice(5).trimStart());
       if (dataLines.length === 0) continue;
-      for (const part of adapter.parse(dataLines.join('\n'))) {
+      const raw = dataLines.join('\n');
+      if (/"type"\s*:\s*"response\./.test(raw)) responsesFrameSeen = true;
+      if (responsesFrameSeen && raw === '[DONE]') continue;
+      for (const part of adapter.parse(raw)) {
         if (part.type === 'completed') { completed = true; continue; }
+        if (part.type === 'failed') { state.failureReason = part.message; terminalFailure = true; continue; }
+        if (part.type === 'activity') {
+          state.firstActivity = true;
+          if (state.firstTokenTimer) { clearTimeout(state.firstTokenTimer); state.firstTokenTimer = undefined; }
+          hooks.onActivity?.(part);
+          continue;
+        }
+        if (part.type === 'source') {
+          state.firstActivity = true;
+          if (state.firstTokenTimer) { clearTimeout(state.firstTokenTimer); state.firstTokenTimer = undefined; }
+          hooks.onSource?.(part.source);
+          continue;
+        }
+        if (part.type === 'summary') {
+          state.firstActivity = true;
+          if (state.firstTokenTimer) { clearTimeout(state.firstTokenTimer); state.firstTokenTimer = undefined; }
+          hooks.onPublicSummary?.(part.text);
+          continue;
+        }
         const delta = part.text;
-        if (!state.firstDelta) { state.firstDelta = true; if (state.firstTokenTimer) clearTimeout(state.firstTokenTimer); }
+        if (!delta) continue;
+        if (!state.firstDelta) {
+          state.firstDelta = true;
+          state.firstActivity = true;
+          if (state.firstTokenTimer) { clearTimeout(state.firstTokenTimer); state.firstTokenTimer = undefined; }
+        }
         content += delta; onDelta(delta);
       }
     }
@@ -99,10 +148,10 @@ async function readStream(
       refreshIdleTimer();
       if (value) buffer += decoder.decode(value, { stream: true });
       flushBuffered();
-      if (completed) { await reader.cancel(); break; }
+      if (completed || terminalFailure) { await reader.cancel(); break; }
     }
     buffer += decoder.decode();
-    if (buffer.trim()) {
+    if (buffer.trim() && !terminalFailure) {
       buffer += '\n\n';
       flushBuffered();
     }
@@ -110,7 +159,7 @@ async function readStream(
     try { await reader.cancel(); } catch { /* already closed */ }
     const aborted = controller.signal.aborted;
     const reason = aborted
-      ? state.firstDelta ? '上游流式响应中断或长时间无新数据' : '上游在 3 秒内没有返回内容'
+      ? state.firstDelta || state.firstActivity ? '上游流式响应中断或长时间无新数据' : '上游在 3 秒内没有返回内容'
       : error instanceof Error ? error.message : '读取上游流时出错';
     return { kind: 'degraded', reason, status: response.status };
   } finally {
@@ -119,21 +168,32 @@ async function readStream(
     reader.releaseLock();
   }
 
+  // 上游明确报错优先于正文是否为空：即使已输出部分内容也不能当成功。
+  if (state.failureReason) return { kind: 'degraded', reason: state.failureReason, status: response.status };
+  // Responses 必须显式 completed；只收到半截正文就 EOF 视为未完成。
+  if (requiresCompletion && !completed) {
+    return { kind: 'degraded', reason: '联网响应未正常结束（缺少完成事件）', status: response.status };
+  }
+
   return { kind: 'ok', content };
 }
 
 /** 回退：一次性拿到完整文本，由上层分块推给前端。 */
 async function fallbackComplete(
   input: StreamLanguageChatInput,
-  reason: string,
 ): Promise<LanguageChatResult & { degraded: true }> {
   logger.warn('agent_model_fallback', { ...input.trace, reason: 'stream_unavailable', protocol: input.resolved.apiProtocol });
+  // 降级只对支持的协议携带搜索工具，否则上游会直接 400。
+  const webSearch = input.webSearch && supportsNativeWebSearch(input.resolved.apiProtocol, input.resolved)
+    ? input.webSearch
+    : undefined;
   const request = {
     signal: input.signal,
     messages: input.messages,
     temperature: input.temperature ?? 0.4,
     maxTokens: input.maxTokens ?? 2_000,
     timeoutMs: input.timeoutMs ?? DEFAULT_STREAM_TIMEOUT_MS,
+    webSearch,
   };
   const result = input.resolved.fallbacks?.length
     ? await requestLanguageChatWithFailover(input.resolved, request)
@@ -143,7 +203,12 @@ async function fallbackComplete(
       apiKey: input.resolved.apiKey,
       baseUrl: input.resolved.baseUrl,
       apiProtocol: input.resolved.apiProtocol,
+      capabilities: input.resolved.capabilities,
+      capabilityVerification: input.resolved.capabilityVerification,
     });
+  collectNonStreamEvidence(result.payload, input);
+  const payload = result.payload as LanguageChatPayload & { status?: string };
+  if (payload.error || ['failed', 'incomplete', 'cancelled'].includes(payload.status || '') || (input.resolved.apiProtocol === 'openai-responses' || webSearch && webSearch !== 'off') && payload.status !== 'completed') throw new HttpError(502, '语言模型响应未完成');
   return { ...result, degraded: true };
 }
 
@@ -156,8 +221,11 @@ async function fallbackComplete(
 export async function streamLanguageChat(input: StreamLanguageChatInput): Promise<StreamLanguageChatResult> {
   if (input.signal?.aborted) throw new HttpError(499,'请求已取消');
   const protocol = normalizeLanguageApiProtocol(input.resolved.apiProtocol);
-  if (!supportsNativeStream(protocol)) {
-    const result = await fallbackComplete(input, `协议 ${protocol} 未实现流式`);
+  const canSearch = supportsNativeWebSearch(protocol, input.resolved);
+  if (input.webSearch === 'required' && !canSearch) throw new HttpError(400, '所选通道的联网搜索能力未验证或不支持');
+  input = { ...input, webSearch: canSearch ? input.webSearch : 'off' };
+  if (!supportsNativeStream(protocol) || input.resolved.capabilities?.streaming === false) {
+    const result = await fallbackComplete(input);
     return { ok: result.ok, status: result.status, content: result.content, degraded: true };
   }
   if (input.signal?.aborted) throw new HttpError(499, '请求已取消');
@@ -171,16 +239,21 @@ export async function streamLanguageChat(input: StreamLanguageChatInput): Promis
   }
 
   const controller = new AbortController();
-  const state: { firstDelta: boolean; firstTokenTimer: NodeJS.Timeout | undefined } = {
+  const state: StreamState = {
     firstDelta: false,
+    firstActivity: false,
     firstTokenTimer: undefined,
+    failureReason: '',
   };
   const onClientAbort = () => controller.abort();
   input.signal?.addEventListener('abort', onClientAbort, { once: true });
 
+  const isResponsesSearch = protocol === 'openai-responses' || protocol === 'openai-messages' && Boolean(input.webSearch && input.webSearch !== 'off');
+
   state.firstTokenTimer = setTimeout(() => {
-    if (!state.firstDelta) controller.abort();
-  }, input.firstTokenTimeoutMs ?? DEFAULT_FIRST_TOKEN_TIMEOUT_MS);
+    // 已有搜索/阅读等活动说明上游正在工作，不能按“无响应”中断并重发。
+    if (!state.firstDelta && !state.firstActivity) controller.abort();
+  }, input.firstTokenTimeoutMs ?? (isResponsesSearch ? READ_IDLE_TIMEOUT_MS : DEFAULT_FIRST_TOKEN_TIMEOUT_MS));
   const totalTimer = setTimeout(() => controller.abort(), input.timeoutMs ?? DEFAULT_STREAM_TIMEOUT_MS);
 
   const cleanup = () => {
@@ -197,89 +270,93 @@ export async function streamLanguageChat(input: StreamLanguageChatInput): Promis
       body: JSON.stringify(request.body),
       signal: controller.signal,
     });
-  } catch (error) {
+  } catch {
     cleanup();
     if (input.signal?.aborted) throw new HttpError(499, '请求已取消');
-    const result = await fallbackComplete(input, error instanceof Error ? error.message : '连接上游失败');
-    if (input.signal?.aborted) throw new HttpError(499, '请求已取消');
-    return { ok: result.ok, status: result.status, content: result.content, degraded: true };
+    // 请求已经发出，受理结果未知，不能通过第二次 POST 猜测恢复。
+    throw new HttpError(controller.signal.aborted ? 504 : 502, '语言模型连接中断，受理结果未知，请显式重试');
   }
 
   if (!response.ok) {
-    const payload = (await response.json().catch(() => ({}))) as LanguageChatPayload;
+    await response.body?.cancel().catch(() => undefined);
     cleanup();
-    const message = `语言模型返回 HTTP ${response.status}`;
-    const result = await fallbackComplete(input, message);
     if (input.signal?.aborted) throw new HttpError(499, '请求已取消');
-    return {
-      ok: result.ok,
-      status: result.status,
-      content: result.content,
-      degraded: true,
-    };
+    return { ok: false, status: response.status, content: '', degraded: false };
   }
 
   const contentType = response.headers.get('content-type') || '';
   if (!contentType.toLowerCase().includes('text/event-stream')) {
     // 上游忽略了 stream:true，直接返回完整 JSON。
-    const payload = await response.json().catch(() => ({}));
-    cleanup();
-    const content = extractNonStreamContent(payload);
-    if (content) return { ok: true, status: response.status, content, degraded: true };
-    const result = await fallbackComplete(input, '上游返回了非流式响应且内容为空');
-    return { ok: result.ok, status: result.status, content: result.content, degraded: true };
+    try {
+      const payload: unknown = await response.json();
+      if (input.signal?.aborted) throw new HttpError(499, '请求已取消');
+      if (!payload || typeof payload !== 'object') throw new HttpError(502, '语言模型响应无效');
+      const record = payload as LanguageChatPayload & { status?: string; response?: { status?: string } };
+      collectNonStreamEvidence(payload, input);
+      if (record.error || ['failed', 'incomplete', 'cancelled'].includes(record.status || record.response?.status || '')) {
+        throw new HttpError(502, '语言模型响应未完成');
+      }
+      if (isResponsesSearch && record.status !== 'completed') throw new HttpError(502, '联网响应缺少完成状态');
+      const content = languageChatContent(record);
+      if (!content.trim()) throw new HttpError(502, '语言模型没有返回正文');
+      return { ok: true, status: response.status, content, degraded: true };
+    } catch (error) {
+      if (input.signal?.aborted) throw new HttpError(499, '请求已取消');
+      if (error instanceof HttpError) throw error;
+      throw new HttpError(502, '语言模型响应读取中断');
+    } finally { cleanup(); }
   }
 
   const waitingSince = Date.now();
   let receivedFirst = false;
   const downstreamDelta = input.onDelta;
   const onDelta = (text: string) => { if (!receivedFirst) { receivedFirst = true; logAgent('agent_first_token', { ...input.trace, elapsedMs: Date.now() - waitingSince }); } downstreamDelta(text); };
-  const outcome = await readStream(response, protocol, onDelta, controller, state);
-  cleanup();
+  let outcome: StreamOutcome;
+  try { outcome = await readStream(response, protocol, onDelta, controller, state, input, true); }
+  finally { cleanup(); }
 
   if (input.signal?.aborted) throw new HttpError(499, '请求已取消');
 
-  if (controller.signal.aborted && state.firstDelta) throw new HttpError(502,'语言模型输出中断，请重试');
-  if (controller.signal.aborted && !state.firstDelta) { const result=await fallbackComplete(input,'stream_timeout');return {ok:result.ok,status:result.status,content:result.content,degraded:true}; }
+  // 上游已经产出正文或执行过搜索/阅读，重发会产生重复内容与重复计费。
+  const upstreamStarted = state.firstDelta || state.firstActivity;
+
+  if (controller.signal.aborted && upstreamStarted) throw new HttpError(502,'语言模型输出中断，请重试');
+  if (controller.signal.aborted && !upstreamStarted) throw new HttpError(504, '等待供应商响应超时，受理结果未知');
   if (outcome.kind === 'degraded') {
-    // 部分内容已经推给前端时不再补发，避免正文重复。
-    if (state.firstDelta) {
-      throw new HttpError(502, `语言模型输出中断（${outcome.reason}）`);
+    // 部分内容或搜索活动已经产生时不再补发，避免正文重复和重复付费。
+    if (upstreamStarted) {
+      throw new HttpError(502, '语言模型输出中断，已保留部分内容，请显式重试');
     }
-    const result = await fallbackComplete(input, outcome.reason);
-    return {
-      ok: result.ok,
-      status: result.ok ? response.status : result.status,
-      content: result.content,
-      degraded: true,
-    };
+    throw new HttpError(502, '语言模型响应未完成，请显式重试');
   }
 
   if (!outcome.content.trim()) {
-    const result = await fallbackComplete(input, '流式响应没有正文');
-    return { ok: result.ok, status: result.status, content: result.content, degraded: true };
+    // 搜索已经执行但没有正文时，重发只会再花一次钱；直接报可读错误。
+    if (state.firstActivity) throw new HttpError(502, '联网搜索已完成，但模型没有返回正文，请重试');
+    throw new HttpError(502, '语言模型没有返回正文，请显式重试');
   }
 
   return { ok: true, status: response.status, content: outcome.content, degraded: false };
 }
 
-/** 上游返回完整 JSON 时按 OpenAI / Gemini 两种形状取正文。 */
-function extractNonStreamContent(payload: unknown): string {
-  if (!payload || typeof payload !== 'object') return '';
-  const record = payload as {
-    content?: Array<{ type?: string; text?: string }>; 
-    choices?: Array<{ message?: { content?: unknown }; text?: unknown }>;
-    candidates?: Array<{ content?: { parts?: Array<{ text?: unknown }> } }>;
+/** 非流式响应与 SSE 共用来源/公开摘要边界，不把原始 reasoning 暴露出去。 */
+function collectNonStreamEvidence(payload: unknown, input: StreamLanguageChatInput): void {
+  const visit = (value: unknown): void => {
+    if (!value || typeof value !== 'object') return;
+    if (Array.isArray(value)) { value.forEach(visit); return; }
+    const record = value as Record<string, unknown>;
+    if (typeof record.url === 'string' && ['url_citation', 'open_page', 'url'].includes(String(record.type))) {
+      input.onSource?.({ url: record.url, title: typeof record.title === 'string' ? record.title : record.url, type: record.type === 'url_citation' ? 'provider_summary' : 'provider_search' });
+    }
+    if (record.type === 'web_search_call' && record.action && typeof record.action === 'object') {
+      const action = record.action as { type?: string; url?: string; sources?: Array<{ url?: string; title?: string }> };
+      if (action.type === 'open_page' && action.url) input.onSource?.({ url: action.url, title: action.url });
+      action.sources?.forEach(source => { if (source.url) input.onSource?.({ url: source.url, title: source.title || source.url }); });
+    }
+    if (record.type === 'summary_text' && typeof record.text === 'string') input.onPublicSummary?.(record.text);
+    Object.entries(record).forEach(([key, child]) => { if (key !== 'reasoning_text') visit(child); });
   };
-  if (Array.isArray(record.content)) return record.content.filter(p=>p.type==='text').map(p=>p.text||'').join('');
-  const choice = record.choices?.[0];
-  if (typeof choice?.message?.content === 'string') return choice.message.content.trim();
-  if (typeof choice?.text === 'string') return choice.text.trim();
-  const parts = record.candidates?.[0]?.content?.parts;
-  if (Array.isArray(parts)) {
-    return parts.map(part => (typeof part.text === 'string' ? part.text : '')).join('').trim();
-  }
-  return '';
+  visit(payload);
 }
 
 /**

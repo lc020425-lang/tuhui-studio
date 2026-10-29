@@ -60,7 +60,8 @@ vi.mock('../src/services/imageChatHistory', async importOriginal => ({
   storedImageBytes: mocks.chatImageBytes,
   saveImageChatImage: mocks.saveChatImage,
 }));
-vi.mock('../src/services/generationQuota', () => ({
+vi.mock('../src/services/generationQuota', async importOriginal => ({
+  ...await importOriginal<typeof ActualGenerationQuota>(),
   reserveGenerationSlot: mocks.reserveGenerationSlot,
   releaseGenerationSlot: mocks.releaseGenerationSlot,
   localDayBounds: () => ({ date: '2026-09-18' }),
@@ -98,6 +99,8 @@ vi.mock('../src/services/imageLifecycle', () => ({ setImagesKept: vi.fn() }));
 
 import { generateImage, GenerateImageRequest } from '../src/services/generation';
 import { HttpError } from '../src/utils/httpError';
+import { requestFingerprint } from '../src/services/requestFingerprint';
+const fixtureRequestHash = () => requestFingerprint({ ...request, negPrompt: request.negPrompt || '', style: request.style || 'default', width: request.width ?? 1024, height: request.height ?? 1024, limitFileSize: false, sourceImage: '', mask: '', action: 'workspace', execution: 'server' });
 import { runGenerationAttempt } from '../src/services/generationRunner';
 import { generateRouter } from '../src/routes/generate';
 
@@ -276,6 +279,25 @@ describe('generation submission', () => {
     expect(mocks.generate.mock.calls[0][0]).not.toHaveProperty('limitFileSize');
   });
 
+  it.each(['transparent', 'obsolete-background'])('路由忽略旧 background=%s，保留输出选项并仅在受理时生成 seed', async background => {
+    const response = await dispatchGenerate({
+      ...request, background, outputFormat: 'jpeg', outputCompression: 0, responseFormat: 'b64_json',
+    });
+    expect(response.status).toBe(200);
+    const payload = JSON.parse(mocks.create.mock.calls[0][0].data.jobPayload);
+    expect(payload).not.toHaveProperty('background');
+    expect(payload).toMatchObject({ outputFormat: 'jpeg', outputCompression: 0, responseFormat: 'b64_json', seed: 4242 });
+    expect(mocks.resolveGenerationSeed).toHaveBeenCalledExactlyOnceWith(undefined);
+  });
+
+  it('路由继续兼容显式 seed，移除背景参数不会改变它', async () => {
+    mocks.resolveGenerationSeed.mockImplementation((seed: number) => seed);
+    const response = await dispatchGenerate({ ...request, background: 'transparent', seed: 12_345 });
+    expect(response.status).toBe(200);
+    expect(JSON.parse(mocks.create.mock.calls[0][0].data.jobPayload)).toMatchObject({ seed: 12_345 });
+    expect(mocks.resolveGenerationSeed).toHaveBeenCalledExactlyOnceWith(12_345);
+  });
+
   it('rejects a malformed byte limit before creating or charging a task', async () => {
     const response = await dispatchGenerate({ ...request, limitFileSize: 'yes' });
     expect(response.status).toBe(400);
@@ -301,11 +323,13 @@ describe('generation submission', () => {
     });
     expect(mocks.enqueue).toHaveBeenCalledWith(result.id, 1);
     expect(mocks.enqueue.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.create.mock.invocationCallOrder[0]);
+    expect(mocks.resolveGenerationSeed).toHaveBeenCalledExactlyOnceWith(undefined);
   });
 
   it('returns the original task for a repeated idempotency key', async () => {
     mocks.findFirst.mockResolvedValue({
       id: 'existing-task',
+      requestHash: fixtureRequestHash(),
       status: 'completed',
       imageUrl: '/uploads/existing.png',
       isPublic: true,
@@ -318,6 +342,7 @@ describe('generation submission', () => {
     expect(result).toEqual({ id: 'existing-task', imageUrl: '/uploads/existing.png', duration: 512, pending: false });
     expect(mocks.create).not.toHaveBeenCalled();
     expect(mocks.enqueue).not.toHaveBeenCalled();
+    expect(mocks.resolveGenerationSeed).not.toHaveBeenCalled();
   });
 
   it('snapshots user quality with admin dimensions and safe strength before enqueue', async () => {
@@ -490,7 +515,7 @@ describe('generation submission', () => {
 
   it.each([
     [{ isActive: false, canUseWorkspace: true, canUseProductSuite: true }, '账户已停用'],
-    [{ isActive: true, canUseWorkspace: false, canUseProductSuite: false }, '当前账户没有图像生成模块使用权限'],
+    [{ isActive: true, canUseWorkspace: false, canUseProductSuite: false }, '当前账户没有此生成操作的使用权限'],
   ])('rejects unauthorized accounts through real quota admission before task creation: %j', async (account, message) => {
     const actual = await vi.importActual<typeof ActualGenerationQuota>('../src/services/generationQuota');
     mocks.reserveGenerationSlot.mockImplementation(actual.reserveGenerationSlot);
@@ -549,11 +574,12 @@ describe('generation submission', () => {
     mocks.create.mockRejectedValue(error);
     await expect(generateImage({ ...request, idempotencyKey: 'other-race' }, '127.0.0.1', 'user-1')).rejects.toBe(error);
     expect(mocks.create).toHaveBeenCalledTimes(1);
-    expect(mocks.findFirst).toHaveBeenCalledTimes(1);
+    expect(mocks.findFirst).toHaveBeenCalledTimes(2);
+    expect(mocks.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({ where: { userId: 'user-1', idempotencyKey: 'other-race' } }));
   });
   it('returns the winning task only for the actual idempotency constraint', async () => {
     mocks.create.mockRejectedValue({ code: 'P2002', meta: { modelName: 'GeneratedImage', target: ['userId', 'idempotencyKey'] } });
-    mocks.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'winner', status: 'pending', duration: 0 });
+    mocks.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'winner', status: 'pending', duration: 0, requestHash: fixtureRequestHash() });
     expect(await generateImage({ ...request, idempotencyKey: 'same-key' }, '127.0.0.1', 'user-1'))
       .toMatchObject({ id: 'winner', pending: true });
     expect(mocks.create).toHaveBeenCalledTimes(1);

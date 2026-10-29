@@ -22,6 +22,102 @@ beforeEach(() => {
   request.mockImplementation(async (_url, init) => new Response(JSON.stringify(init?.method === 'POST' ? { reply: '收到你的问题', mode: 'ai' } : { mode: 'ai', message: '使用推荐模型' }), { headers: { 'Content-Type': 'application/json' } }));
 });
 afterEach(() => { widgets.forEach(widget => widget.remove()); widgets = []; document.querySelectorAll('main').forEach(node => node.remove()); window.getSelection()?.removeAllRanges(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+describe('Dafeiyu compact conversation', () => {
+  it('folds on an outside pointer without stealing focus or discarding the draft', () => {
+    const widget = mount(); widget.open();
+    const input = widget.shadowRoot!.querySelector<HTMLTextAreaElement>('textarea')!;
+    input.value = '还没有发送的草稿';
+    const outside = document.createElement('main'); const button = document.createElement('button');
+    outside.append(button); document.body.append(outside); button.focus();
+    button.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true, button: 0 }));
+    expect(widget.shadowRoot!.querySelector<HTMLElement>('.panel')!.hidden).toBe(true);
+    expect(document.activeElement).toBe(button);
+    widget.open(); expect(input.value).toBe('还没有发送的草稿');
+    expect(request.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
+  });
+  it('keeps the dialog open for pointer events from controls inside the shadow root', () => {
+    const widget = mount(); widget.open();
+    const button = widget.shadowRoot!.querySelector('[data-pet-action="eat"]')!;
+    button.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true, button: 0 }));
+    click(widget, '[data-pet-action="eat"]');
+    expect(widget.shadowRoot!.querySelector<HTMLElement>('.panel')!.hidden).toBe(false);
+  });
+  it('continues an accepted reply while folded and shows it when reopened', async () => {
+    let finish!: (response: Response) => void;
+    let replySignal: AbortSignal | undefined;
+    request.mockImplementation(async (_url, init) => {
+      if (init?.method !== 'POST') return new Response(JSON.stringify({ mode: 'ai' }));
+      replySignal = init.signal;
+      return new Promise<Response>(resolve => { finish = resolve; });
+    });
+    const widget = mount(); widget.open();
+    widget.shadowRoot!.querySelector<HTMLTextAreaElement>('textarea')!.value = '正在发送的问题';
+    widget.shadowRoot!.querySelector('form.composer')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true, button: 0 }));
+    expect(widget.shadowRoot!.querySelector<HTMLElement>('.panel')!.hidden).toBe(true);
+    expect(replySignal!.aborted).toBe(false);
+    finish(new Response(JSON.stringify({ reply: '折叠后完成的回复', mode: 'ai' }), { headers: { 'Content-Type': 'application/json' } }));
+    await vi.waitFor(() => expect(widget.shadowRoot!.querySelector('.messages')!.textContent).toContain('折叠后完成的回复'));
+    expect(widget.shadowRoot!.querySelector<HTMLElement>('.panel')!.hidden).toBe(true);
+    widget.open(); expect(widget.shadowRoot!.querySelector('.messages')!.textContent).toContain('折叠后完成的回复');
+    expect(request.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+  });
+  it('cleans up outside-event handling when removed', () => {
+    const widget = mount(); widget.open();
+    const close = vi.spyOn(widget, 'close'); widget.remove();
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true, button: 0 }));
+    expect(close).not.toHaveBeenCalled();
+  });
+  it('saves a custom name in the account storage and updates all identity labels', () => {
+    const widget = mount('fish-name:owner-a'); widget.open(); click(widget, '[data-do="rename"]');
+    const name = widget.shadowRoot!.querySelector<HTMLInputElement>('[name="displayName"]')!;
+    expect(widget.shadowRoot!.activeElement).toBe(name);
+    name.value = '  小蓝  ';
+    widget.shadowRoot!.querySelector('form.settings-view')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(widget.preferences.displayName).toBe('小蓝');
+    expect(widget.shadowRoot!.querySelector('.assistant-name')!.textContent).toBe('小蓝');
+    expect(widget.shadowRoot!.querySelector('.panel')).toHaveAttribute('aria-label', '小蓝聊天助手');
+    expect(widget.shadowRoot!.querySelector('.pet-button')).toHaveAttribute('aria-label', '打开小蓝聊天，可拖动');
+    expect(widget.shadowRoot!.querySelector('.pet-label span')!.textContent).toBe('小蓝');
+    expect(widget.shadowRoot!.querySelector('.messages')!.textContent).toContain('你好呀，我是小蓝');
+    expect(JSON.parse(localStorage.getItem('fish-name:owner-a')!).displayName).toBe('小蓝');
+    widget.remove();
+    expect(mount('fish-name:owner-a').preferences.displayName).toBe('小蓝');
+    expect(mount('fish-name:owner-b').preferences.displayName).toBe('大肥鱼');
+  });
+  it('renders a stored name as plain text and bounds its length', () => {
+    localStorage.setItem('fish-name:unsafe', JSON.stringify({ displayName: '<img src=x>' }));
+    const widget = mount('fish-name:unsafe');
+    expect(widget.shadowRoot!.querySelector('.assistant-name')!.textContent).toBe('<img src=x>');
+    expect(widget.shadowRoot!.querySelector('.assistant-name img')).toBeNull();
+    localStorage.setItem('fish-name:long', JSON.stringify({ displayName: '鱼'.repeat(80) }));
+    expect(mount('fish-name:long').preferences.displayName).toBe('鱼'.repeat(20));
+  });
+  it('rejects oversized names and allows clearing a name to restore the default', () => {
+    const widget = mount(); widget.open(); click(widget, '[data-do="settings"]');
+    const name = widget.shadowRoot!.querySelector<HTMLInputElement>('[name="displayName"]')!;
+    name.value = '鱼'.repeat(21);
+    widget.shadowRoot!.querySelector('form.settings-view')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(widget.shadowRoot!.querySelector('.settings-error')!.textContent).toContain('20');
+    expect(widget.preferences.displayName).toBe('大肥鱼');
+    name.value = '小蓝'; widget.shadowRoot!.querySelector('form.settings-view')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    click(widget, '[data-do="settings"]'); name.value = '   ';
+    widget.shadowRoot!.querySelector('form.settings-view')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(widget.preferences.displayName).toBe('大肥鱼');
+  });
+  it('discloses model information without leaving the conversation', async () => {
+    const widget = mount(); widget.open();
+    await vi.waitFor(() => expect(widget.shadowRoot!.querySelector('.mode-note')!.textContent).toContain('使用推荐模型'));
+    expect(widget.shadowRoot!.querySelector<HTMLElement>('.mode-note')!.hidden).toBe(true);
+    click(widget, '[data-do="model-info"]');
+    expect(widget.shadowRoot!.querySelector<HTMLElement>('.mode-note')!.hidden).toBe(false);
+    expect(widget.shadowRoot!.querySelector('[data-do="model-info"]')).toHaveAttribute('aria-expanded', 'true');
+    click(widget, '[data-do="model-info"]');
+    expect(widget.shadowRoot!.querySelector<HTMLElement>('.mode-note')!.hidden).toBe(true);
+  });
+});
+
 describe('Dafeiyu host integration', () => {
   it('uses local animations for interactions without sending chat requests', () => {
     const widget = mount(); widget.open();

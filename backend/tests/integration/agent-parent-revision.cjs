@@ -1,0 +1,38 @@
+'use strict';
+const { verifyDatabase, verifyRedis } = require('./verification-environment.cjs');
+if (process.env.AGENT_VERIFY_ISOLATED !== 'true') throw new Error('必须显式确认隔离验收环境');
+verifyDatabase(process.env.DATABASE_URL); verifyRedis(process.env.REDIS_URL);
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { prisma } = require('../../dist/utils/prisma');
+const { synchronizeAgentGeneration } = require('../../dist/services/agent/message-state');
+const { publishGenerationState } = require('../../dist/queue/generationEvents');
+const { stopAgentEvents } = require('../../dist/services/agent/events');
+async function main() {
+  const user = await prisma.user.create({ data: { username: 'parent-revision-' + randomUUID(), password: 'non-login-fixture' } });
+  const other = await prisma.user.create({ data: { username: 'parent-revision-other-' + randomUUID(), password: 'non-login-fixture' } });
+  const session = await prisma.agentChatSession.create({ data: { userId: user.id } });
+  const message = await prisma.agentChatMessage.create({ data: { sessionId: session.id, role: 'assistant', position: 0, content: '父文本😀', textOffset: '父文本😀'.length, revision: 10, status: 'completed', imageCount: 1 } });
+  const generation = await prisma.generatedImage.create({ data: { userId: user.id, provider: 'fixture', model: 'fixture', prompt: 'parent revision fixture', status: 'completed', imageUrl: '/uploads/parent-revision-' + randomUUID() + '.png' } });
+  const image = await prisma.agentChatImage.create({ data: { messageId: message.id, position: 0, generationId: generation.id, status: 'running' } });
+  const results = [];
+  await Promise.all(Array.from({ length: 20 }, () => synchronizeAgentGeneration(message.id, generation.id)));
+  const after = await prisma.agentChatMessage.findUnique({ where: { id: message.id } });
+  assert.equal(after.revision, 11, '并发同态通知只推进父版本一次');
+  assert.equal(after.content, message.content); assert.equal(after.textOffset, message.textOffset);
+  assert.equal((await prisma.agentChatImage.findUnique({ where: { id: image.id } })).status, 'completed');
+  results.push({ name: '20并发同态同步父revision仅加1且正文offset不变', passed: true });
+  await publishGenerationState(generation.id, 'running', message.id);
+  const late = await prisma.agentChatMessage.findUnique({ where: { id: message.id } });
+  assert.equal(late.revision, 11);
+  assert.equal((await prisma.agentChatImage.findUnique({ where: { id: image.id } })).status, 'completed');
+  results.push({ name: '迟到running提示按真实completed读取不回退不重复增版', passed: true });
+  const foreign = await prisma.generatedImage.create({ data: { userId: other.id, provider: 'fixture', model: 'fixture', prompt: 'foreign revision fixture', status: 'completed', imageUrl: '/uploads/parent-foreign-' + randomUUID() + '.png' } });
+  const wrongLink = await prisma.agentChatImage.create({ data: { messageId: message.id, position: 1, generationId: foreign.id, status: 'running' } });
+  assert.equal(await synchronizeAgentGeneration(message.id, foreign.id), null);
+  assert.equal((await prisma.agentChatMessage.findUnique({ where: { id: message.id } })).revision, 11);
+  assert.equal((await prisma.agentChatImage.findUnique({ where: { id: wrongLink.id } })).status, 'running');
+  results.push({ name: '跨用户错误关联不更新子状态或父版本', passed: true });
+  console.log(JSON.stringify({ postgresql: true, redis: true, paidProvider: false, passed: results.length, failed: 0, results }));
+}
+main().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => { await stopAgentEvents(); await prisma.$disconnect(); });

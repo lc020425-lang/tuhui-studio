@@ -26,6 +26,11 @@ interface MessageRow {
   model: string;
   createdAt: Date;
   completedAt: Date | null;
+  cancelRequestedAt: Date | null;
+  leaseExpiresAt: Date | null;
+  revision: number;
+  textOffset: number;
+  trace: string;
 }
 
 const messages = new Map<string, MessageRow>();
@@ -53,8 +58,18 @@ const prismaMock = {
         model: data.model ?? '',
         createdAt: new Date(),
         completedAt: data.completedAt ?? null,
+        cancelRequestedAt: null, leaseExpiresAt: null,
+        revision: data.revision ?? 1, textOffset: data.textOffset ?? 0, trace: data.trace ?? '[]',
       });
       return { id };
+    }),
+    update: vi.fn(async ({ where, data }: { where: { id: string; revision: number; status: string; cancelRequestedAt: Date | null }; data: Partial<Omit<MessageRow, 'revision'>> & { revision?: { increment: number } } }) => {
+      const row = messages.get(where.id);
+      if (!row || row.revision !== where.revision || row.status !== where.status || row.cancelRequestedAt !== where.cancelRequestedAt) throw Object.assign(new Error('CAS conflict'), { code: 'P2025' });
+      const { revision, ...patch } = data;
+      const saved = { ...row, ...patch, revision: row.revision + (revision?.increment ?? 0) };
+      messages.set(where.id, saved);
+      return saved;
     }),
     updateMany: vi.fn(async ({ where, data }: { where: { id: string }; data: Partial<MessageRow> }) => {
       const row = messages.get(where.id);
@@ -74,6 +89,8 @@ const prismaMock = {
     create: vi.fn(async () => ({ id: nextId('img'), generationId: null, position: 1, prompt: '', status: 'pending' })),
     update: vi.fn(async () => ({ id: 'img', generationId: null, position: 1, prompt: '', status: 'pending' })),
     updateMany: vi.fn(async () => ({ count: 0 })),
+    // 取消收尾会现查未终态图片数（文案里要带张数），默认没有在跑的任务。
+    count: vi.fn(async () => 0),
   },
   $transaction: vi.fn(async (ops: Array<Promise<unknown>>) => Promise.all(ops)),
 };

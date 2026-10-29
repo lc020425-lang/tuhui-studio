@@ -7,6 +7,9 @@ import { useUserStore } from './index';
 import {
   cancelAgentMessage,
   createAgentSession,
+  createAgentBranch,
+  type AgentBranchMode,
+  type AgentChatSessionDetail,
   deleteAgentSession,
   getAgentModels,
   getAgentSession,
@@ -34,7 +37,31 @@ export interface AgentStreamState {
   streamingMessageId: string | null;
 }
 
+export interface AgentComposerDraft {
+  content: string;
+  attachments: ChatAttachment[];
+  retry?: boolean;
+}
+export interface AgentRecoveryAction {
+  sessionId: string;
+  messageId: string;
+  mode: AgentBranchMode;
+  requestId: string;
+  expectedRevision?: number;
+  phase: 'checking' | 'confirm' | 'creating';
+  error: string;
+  needsRecheck?: boolean;
+}
+
 interface AgentState extends AgentStreamState {
+  drafts: Record<string, AgentComposerDraft>;
+  recoveryAction: AgentRecoveryAction | null;
+  branchRequests: Record<string, string>;
+  setDraft: (sessionId: string | null, draft: AgentComposerDraft) => void;
+  prepareRecovery: (messageId: string, mode: AgentBranchMode) => Promise<void>;
+  confirmRecovery: () => Promise<string | null>;
+  applyMessageAction: (messageId: string, mode: 'edit' | 'continue', draft?: AgentComposerDraft, onSession?: (id: string) => void) => Promise<string | null>;
+  closeRecovery: () => void;
   models: AgentLanguageModelOption[];
   defaultModel: string;
   modelsLoaded: boolean;
@@ -89,8 +116,27 @@ const currentAccount = () => {
   return () => accountEpoch === epoch;
 };
 
+function draftsWithBranch(drafts: Record<string, AgentComposerDraft>, detail: AgentChatSessionDetail) {
+  if (drafts[detail.session.id] || !detail.session.branch?.draft) return drafts;
+  const draft = detail.session.branch.draft;
+  return { ...drafts, [detail.session.id]: { content: draft.content, attachments: draft.attachments, retry: detail.session.branch.mode === 'retry' } };
+}
+
+function recoveryProblem(detail: AgentChatSessionDetail, messageId: string, mode: AgentBranchMode): string {
+  if (detail.messages.some(message => message.status === 'pending' || message.status === 'streaming')) return '原会话仍在运行，请等待完成或核对停止结果后再创建分支。';
+  const message = detail.messages.find(item => item.id === messageId);
+  if (!message) return '原消息已不可用，请重新选择历史节点。';
+  if (mode === 'retry' && (message.role !== 'assistant' || !['failed', 'cancelled'].includes(message.status))) return '这条回复已不再是失败或停止状态，已更新原会话，请查看最新结果。';
+  if (mode === 'edit' && message.role !== 'user') return '只能编辑用户发送的消息。';
+  if (mode === 'continue' && message.role !== 'assistant') return '请从助手回复创建分支。';
+  return '';
+}
+
 function emptyAgentState() {
   return {
+    drafts: {} as Record<string, AgentComposerDraft>,
+    recoveryAction: null as AgentRecoveryAction | null,
+    branchRequests: {} as Record<string, string>,
     streamingMessageId: null,
 
     models: [] as AgentLanguageModelOption[],
@@ -117,6 +163,112 @@ function emptyAgentState() {
 
 export const useAgentStore = create<AgentState>()((set, get) => ({
   ...emptyAgentState(),
+
+  setDraft: (sessionId, draft) => set(state => ({ drafts: { ...state.drafts, [sessionId || 'new']: draft } })),
+
+  prepareRecovery: async (messageId, mode) => {
+    const state = get();
+    const sessionId = state.activeSessionId;
+    if (!sessionId || state.streamingMessageId || state.recoveryAction?.phase === 'checking' || state.recoveryAction?.phase === 'creating') return;
+    const current = currentAccount();
+    const action: AgentRecoveryAction = { sessionId, messageId, mode, requestId: '', phase: 'checking', error: '' };
+    set({ recoveryAction: action, error: '' });
+    const valid = () => current() && get().activeSessionId === sessionId && get().recoveryAction === action;
+    try {
+      const detail = await getAgentSession(sessionId);
+      if (!valid()) return;
+      const reconciled = reconcileAgentMessageState(get().messages, detail.messages, false, true);
+      set({ session: detail.session, ...reconciled, imageModels: detail.imageModels, drafts: draftsWithBranch(get().drafts, detail) });
+      const problem = recoveryProblem(detail, messageId, mode) || recoveryProblem({ ...detail, messages: reconciled.messages }, messageId, mode) || (reconciled.streamingMessageId ? '原会话仍在运行，请先核对最新状态。' : '');
+      if (problem) { set({ recoveryAction: null, error: problem }); return; }
+      const expectedRevision = detail.messages.find(message => message.id === messageId)?.revision;
+      const signature = JSON.stringify([sessionId, messageId, mode, expectedRevision ?? null]);
+      const requestId = get().branchRequests[signature] || crypto.randomUUID();
+      set(state => ({ branchRequests: { ...state.branchRequests, [signature]: requestId }, recoveryAction: { ...action, expectedRevision, requestId, phase: 'confirm' } }));
+    } catch (error) {
+      if (valid()) set({ recoveryAction: null, error: errorText(error, '无法核对原会话，请稍后重试；未创建分支。') });
+    }
+  },
+
+  confirmRecovery: async () => {
+    const action = get().recoveryAction;
+    if (!action || action.phase !== 'confirm' || action.needsRecheck || get().activeSessionId !== action.sessionId) return null;
+    if (get().streamingMessageId) { set({ recoveryAction: { ...action, error: '原会话仍在运行，请重新核对状态。', needsRecheck: true } }); return null; }
+    const target = get().messages.find(message => message.id === action.messageId);
+    if (!target || (action.mode === 'retry' && !['failed', 'cancelled'].includes(target.status)) || target.revision !== action.expectedRevision) {
+      set({ recoveryAction: { ...action, error: '原消息状态或版本已变化，请重新核对最新结果。', needsRecheck: true } });
+      return null;
+    }
+    const current = currentAccount();
+    const creating = { ...action, phase: 'creating' as const, error: '' };
+    set({ recoveryAction: creating });
+    const valid = () => current() && get().activeSessionId === action.sessionId && get().recoveryAction === creating;
+    try {
+      const detail = await createAgentBranch(action.sessionId, {
+        sourceMessageId: action.messageId, mode: action.mode, requestId: action.requestId,
+        ...(action.expectedRevision !== undefined ? { expectedRevision: action.expectedRevision } : {}),
+      });
+      if (!valid()) return null;
+      set(state => ({
+        activeSessionId: detail.session.id, session: detail.session, messages: detail.messages,
+        imageModels: detail.imageModels, streamingMessageId: null, detailLoading: false,
+        selectedModel: agentLanguageSelection(state.models, detail.session, state.selectedModel || state.defaultModel),
+        sessions: [detail.session, ...state.sessions.filter(item => item.id !== detail.session.id)],
+        drafts: draftsWithBranch(state.drafts, detail), recoveryAction: null, error: '',
+        branchRequests: Object.fromEntries(Object.entries(state.branchRequests).filter(([, key]) => key !== action.requestId)),
+      }));
+      return detail.session.id;
+    } catch (error) {
+      if (!valid()) return null;
+      const conflict = (error as { response?: { status?: number } })?.response?.status === 409;
+      set({ recoveryAction: { ...action, phase: 'confirm', needsRecheck: conflict, error: conflict ? '原会话状态或版本已变化，请重新核对后再确认；未自动重建分支。' : errorText(error, '分支创建结果未确认，请重试；将复用本次请求标识。') } });
+      return null;
+    }
+  },
+
+  applyMessageAction: async (messageId, mode, draft, onSession) => {
+    const state = get();
+    const sessionId = state.activeSessionId;
+    if (!sessionId || state.streamingMessageId || state.recoveryAction?.phase === 'checking' || state.recoveryAction?.phase === 'creating') return null;
+    if (mode === 'edit' && (!draft || (!draft.content.trim() && !draft.attachments.length) || draft.attachments.length > 4)) return null;
+    const current = currentAccount();
+    await get().prepareRecovery(messageId, mode);
+    if (!current() || get().activeSessionId !== sessionId) return null;
+    const action = get().recoveryAction;
+    if (!action || action.sessionId !== sessionId || action.messageId !== messageId || action.mode !== mode || action.phase !== 'confirm') return null;
+    const id = await get().confirmRecovery();
+    if (!current()) return null;
+    if (!id) {
+      const failure = get().recoveryAction;
+      if (get().activeSessionId === sessionId && failure?.requestId === action.requestId) {
+        set({ error: failure.error || '暂时无法创建对话，请重试。', recoveryAction: null });
+      }
+      return null;
+    }
+    if (get().activeSessionId !== id) return null;
+    if (mode === 'edit' && draft) {
+      const content = draft.content.trim();
+      const attachments = [...draft.attachments];
+      get().setDraft(id, { content, attachments, retry: false });
+      // This method is called only by the inline editor's explicit Send action.
+      // Keep the replacement draft until the service acknowledges the new turn.
+      onSession?.(id);
+      if (!current() || get().activeSessionId !== id) return id;
+      void get().send(content, undefined, attachments, () => {
+        if (!current()) return;
+        const saved = get().drafts[id];
+        if (!saved) return;
+        const sentIds = new Set(attachments.map(file => file.id));
+        get().setDraft(id, { ...saved, content: saved.content.trim() === content ? '' : saved.content,
+          attachments: saved.attachments.filter(file => !sentIds.has(file.id)), retry: false });
+      });
+    } else {
+      onSession?.(id);
+    }
+    return id;
+  },
+
+  closeRecovery: () => { if (get().recoveryAction?.phase !== 'creating') set({ recoveryAction: null }); },
 
   loadModels: async () => {
     const current = currentAccount();
@@ -154,18 +306,19 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
   openSession: async sessionId => {
     const current = currentAccount();
     if (!sessionId) {
-      set({ activeSessionId: null, session: null, messages: [], detailLoading: false, streamingMessageId: null, error: '' });
+      set({ activeSessionId: null, session: null, messages: [], detailLoading: false, streamingMessageId: null, recoveryAction: null, error: '' });
       return;
     }
     if (get().activeSessionId === sessionId && get().session) { await refreshDetail(sessionId); return; }
-    set({ activeSessionId: sessionId, detailLoading: true, session: null, messages: [], error: '' });
+    set({ activeSessionId: sessionId, detailLoading: true, session: null, messages: [], streamingMessageId: null, recoveryAction: null, error: '' });
     try {
       const detail = await getAgentSession(sessionId);
       // 期间用户可能已经切到别的会话，晚到的响应要丢掉。
       if (!current() || get().activeSessionId !== sessionId) return;
       set({
         session: detail.session,
-        ...reconcileAgentMessageState(get().messages,detail.messages,get().streamingMessageId==='pending'),
+        drafts: draftsWithBranch(get().drafts, detail),
+        ...reconcileAgentMessageState(get().messages,detail.messages,get().streamingMessageId==='pending',true),
         imageModels: detail.imageModels,
         selectedModel: agentLanguageSelection(get().models, detail.session, get().selectedModel || get().defaultModel),
         detailLoading: false,
@@ -273,7 +426,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
     const text = content.trim() || (attachments.length ? '请查看我上传的附件' : '');
     if (!text) return;
     const state = get();
-    if (state.streamingMessageId) return;
+    if (state.streamingMessageId || state.recoveryAction) return;
     const languageModel = state.selectedModel;
     const imageModel = agentImageModelChoice(state.selectedImageModel);
     set({streamingMessageId:'pending'});
@@ -311,10 +464,13 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
     const controller = startAgentMessageTransport(sessionId);
     const requestId = crypto.randomUUID();
     let messageId = '';
+    let accepted = false;
     let offset = 0;
     const currentSession = () => currentAccountActive() && get().activeSessionId === sessionId;
     const apply = (event: AgentMessageEvent) => {
-      if (currentSession()) set(current => ({ messages: reduceAgentMessages(current.messages,event) }));
+      if (!currentSession()) return;
+      set(current => ({ messages: reduceAgentMessages(current.messages, event) }));
+      if (get().messages.some(message => message.needsDetail)) void refreshDetail(sessionId);
     };
 
     try {
@@ -331,13 +487,17 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
           onStart: payload => {
             if (!currentAccountActive()) return;
             messageId = payload.messageId;
-            onAccepted?.();
+            if (!accepted) { accepted = true; onAccepted?.(); }
             apply({ type:'start',...payload,optimisticUserId });
             if(currentSession())set({streamingMessageId:payload.messageId});
           },
-          onDelta: payload => { apply({type:'delta',messageId,text:payload.text,offset});offset+=payload.text.length; },
-          onImage: payload => apply({type:'image',messageId,image:{id:payload.imageId,position:payload.position,prompt:payload.prompt,status:payload.status,generationId:payload.generationId,imageUrl:null,thumbnailUrl:null,error:''}}),
-          onImageUpdate: payload => { const image=get().messages.flatMap(m=>m.images).find(i=>i.id===payload.imageId);if(image)apply({type:'image',messageId,image:{...image,...payload}}); },
+          onDelta: payload => {
+            apply({ type: 'delta', ...payload, messageId, offset: payload.offset ?? offset });
+            if (payload.textOffset === undefined) offset += payload.text.length;
+          },
+          onStatus: payload => { if (messageId || payload.messageId) apply({ ...payload, type: 'status', messageId: payload.messageId || messageId }); },
+          onImage: payload => apply({...payload,type:'image',messageId,image:{id:payload.imageId,position:payload.position,prompt:payload.prompt,status:payload.status,generationId:payload.generationId,imageUrl:null,thumbnailUrl:null,error:''}}),
+          onImageUpdate: payload => { const image=get().messages.flatMap(m=>m.images).find(i=>i.id===payload.imageId);if(image)apply({...payload,type:'image',messageId,image:{...image,...payload}}); },
           onDone: payload => {apply({type:'done',...payload});if(currentSession())set({streamingMessageId:isAgentTerminal(payload.status)?null:payload.messageId});},
           onError: payload => {apply({type:'error',...payload});if(currentSession())set({error:payload.message});},
         },
@@ -359,7 +519,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
     if(!messageId||messageId==='pending'||!sessionId)return;
     try {
       const message=await cancelAgentMessage(sessionId,messageId);
-      if(currentAccountActive() && get().activeSessionId===sessionId)set(current=>({messages:mergeAgentMessages(current.messages,[message]),streamingMessageId:isAgentTerminal(message.status)?null:message.id}));
+      if(currentAccountActive() && get().activeSessionId===sessionId)set(current=>({messages:mergeAgentMessages(current.messages,[message],true),streamingMessageId:isAgentTerminal(message.status)?null:message.id}));
     } catch(error) { if(currentAccountActive() && get().activeSessionId===sessionId) {set({error:errorText(error,'取消未确认，正在核对服务端状态')});await refreshDetail(sessionId);} }
   },
   observeSession: id => {
@@ -368,7 +528,8 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
     const disconnect = connectAgentSession(id,event=>{
       if(!current()||get().activeSessionId!==id||event.sessionId!==id||!event.payload.detail)return;
       const detail=event.payload.detail;
-      set(state=>({session:detail.session,...reconcileAgentMessageState(state.messages,detail.messages,state.streamingMessageId==='pending'),imageModels:detail.imageModels}));
+      set(state=>({session:detail.session,drafts:draftsWithBranch(state.drafts,detail),...reconcileAgentMessageState(state.messages,detail.messages,state.streamingMessageId==='pending'),imageModels:detail.imageModels}));
+      if (get().messages.some(message => message.needsDetail)) void refreshDetail(id);
     },()=>current() ? refreshDetail(id) : Promise.resolve());
     let closed = false;
     const stop = () => {
@@ -395,7 +556,16 @@ useUserStore.subscribe((state, previous) => {
   useAgentStore.setState(emptyAgentState());
 });
 
+const detailReads = new Map<string, Promise<void>>();
 async function refreshDetail(sessionId: string): Promise<void> {
+  const key = accountEpoch + ':' + sessionId;
+  const existing = detailReads.get(key);
+  if (existing) return existing;
+  const read = readDetail(sessionId).finally(() => detailReads.delete(key));
+  detailReads.set(key, read);
+  return read;
+}
+async function readDetail(sessionId: string): Promise<void> {
   const current = currentAccount();
   const store = useAgentStore.getState();
   if (store.activeSessionId !== sessionId) return;
@@ -404,7 +574,8 @@ async function refreshDetail(sessionId: string): Promise<void> {
     if (!current() || useAgentStore.getState().activeSessionId !== sessionId) return;
     useAgentStore.setState({
       session: detail.session,
-      ...reconcileAgentMessageState(useAgentStore.getState().messages,detail.messages,useAgentStore.getState().streamingMessageId==='pending'),
+      drafts: draftsWithBranch(useAgentStore.getState().drafts, detail),
+      ...reconcileAgentMessageState(useAgentStore.getState().messages,detail.messages,useAgentStore.getState().streamingMessageId==='pending',true),
       imageModels: detail.imageModels,
       sessions: useAgentStore.getState().sessions.map(item => (
         item.id === detail.session.id ? detail.session : item
