@@ -51,7 +51,14 @@ describe('CI workflow contract', () => {
     expect(jobs.backend.services.postgres.ports).toEqual(['5432/tcp']);
     expect(jobs.backend.services.redis.ports).toEqual(['6379/tcp']);
     expect(jobs.backend.env.AGENT_VERIFY_ISOLATED).toBe('true');
-    expect(jobs.backend.env.DATABASE_URL).toContain('/tuhui_agent_verify_full');
+    expect(jobs.backend.env.DATABASE_URL).toBeUndefined();
+    expect(jobs.backend.env.REDIS_URL).toBeUndefined();
+    const endpoints = jobs.backend.steps.find((step: { name?: string }) => step.name === 'Configure isolated service endpoints');
+    expect(endpoints.env.VERIFY_DATABASE_URL).toContain("job.services.postgres.ports['5432']");
+    expect(endpoints.env.VERIFY_DATABASE_URL).toContain('/tuhui_agent_verify_full');
+    expect(endpoints.env.VERIFY_REDIS_URL).toContain("job.services.redis.ports['6379']");
+    expect(endpoints.run).toContain('GITHUB_ENV');
+    expect(jobs.backend.steps.indexOf(endpoints)).toBeLessThan(jobs.backend.steps.findIndex((step: { run?: string }) => step.run === 'npx prisma migrate deploy'));
     const runs = jobs.backend.steps.map((step: { run?: string }) => step.run).filter(Boolean);
     expect(runs).toContain('node tests/integration/verify-migrations.cjs fresh');
     expect(runs).toContain('node tests/integration/verify-migrations.cjs upgrade');

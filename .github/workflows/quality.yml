@@ -56,8 +56,6 @@ jobs:
           --health-retries 20
     env:
       AGENT_VERIFY_ISOLATED: "true"
-      DATABASE_URL: postgresql://verify@127.0.0.1:${{ job.services.postgres.ports[5432] }}/tuhui_agent_verify_full?schema=public
-      REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports[6379] }}/0
       LOG_TO_FILES: "false"
       TZ: Asia/Shanghai
     defaults:
@@ -66,6 +64,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Configure isolated service endpoints
+        env:
+          VERIFY_DATABASE_URL: postgresql://verify@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/tuhui_agent_verify_full?schema=public
+          VERIFY_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
+        run: printf '%s\n' "DATABASE_URL=$VERIFY_DATABASE_URL" "REDIS_URL=$VERIFY_REDIS_URL" >> "$GITHUB_ENV"
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -84,17 +87,17 @@ jobs:
           psql -v ON_ERROR_STOP=1 -c 'CREATE DATABASE tuhui_agent_verify_upgrade'
         env:
           PGHOST: 127.0.0.1
-          PGPORT: ${{ job.services.postgres.ports[5432] }}
+          PGPORT: ${{ job.services.postgres.ports['5432'] }}
           PGUSER: verify
           PGDATABASE: tuhui_agent_verify_full
       - name: Verify expand-only migration from empty database
         run: node tests/integration/verify-migrations.cjs fresh
         env:
-          DATABASE_URL: postgresql://verify@127.0.0.1:${{ job.services.postgres.ports[5432] }}/tuhui_agent_verify_fresh?schema=public
+          DATABASE_URL: postgresql://verify@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/tuhui_agent_verify_fresh?schema=public
       - name: Verify old-schema upgrade with synthetic data
         run: node tests/integration/verify-migrations.cjs upgrade
         env:
-          DATABASE_URL: postgresql://verify@127.0.0.1:${{ job.services.postgres.ports[5432] }}/tuhui_agent_verify_upgrade?schema=public
+          DATABASE_URL: postgresql://verify@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/tuhui_agent_verify_upgrade?schema=public
       - name: Lint
         run: npm run lint
       - name: Build

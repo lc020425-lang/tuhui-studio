@@ -150,9 +150,7 @@ jobs:
           fi
           node scripts/release-metadata.cjs --revision "$GITHUB_SHA" --built-at "$built_at" --build-type "$build_type" "${tag_args[@]}" --output "$RUNNER_TEMP/release-build.json"
           version="$(node -p 'require(process.argv[1]).version' "$RUNNER_TEMP/release-build.json")"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "built_at=$built_at" >> "$GITHUB_OUTPUT"
-          echo "build_type=$build_type" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "version=$version" "built_at=$built_at" "build_type=$build_type" >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
