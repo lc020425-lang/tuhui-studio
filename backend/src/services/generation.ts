@@ -11,11 +11,11 @@ import { galleryTagLabel } from './galleryTags';
 import { getUploadDirectory, storageDirectoryForRecord } from './imageStorage';
 import { recordGenerationFailure } from './usageStats';
 import { imageUrlForAccess } from './imageAccess';
-import { generationProgressFromDiagnostics, resolveGenerationSeed, resolveImageProvider, resolveLogicalImageRoute, validateImageProviderMode, type GenerationTaskRequest, type ResolvedImageProvider } from './generationRunner';
+import { generationProgressFromDiagnostics, resolveGenerationSeed, resolveImageProvider, validateImageProviderMode, type GenerationTaskRequest, type ResolvedImageProvider } from './generationRunner';
 import * as generationQueue from '../queue/generationQueue';
 import { assertGenerationAvailable, enqueueGenerationJob, GENERATION_JOB_SCHEMA_VERSION } from '../queue/generationQueue';
 import { isLogicalProvider } from './logicalProvider';
-import { IMAGE_SCALES, validateLegacyImageOutputChoices, resolveUserImageModelPreset, ImageAspectRatio, aspectRatioError, customAspectRatioError, isCustomImageAspectRatio, isImageAspectRatio, loadImageModelPresets, resolveCustomImageModelPreset, resolveImageModelPreset } from './imageModelPresets';
+import { IMAGE_SCALES, validateLegacyImageOutputChoices, resolveUserImageModelPreset, ImageAspectRatio, aspectRatioError, customAspectRatioError, isCustomImageAspectRatio, isImageAspectRatio, loadImageModelPresets } from './imageModelPresets';
 
 export interface GenerateImageRequest extends Omit<GenerationTaskRequest, 'width' | 'height' | 'quality'> {
   aspectRatio?: ImageAspectRatio;

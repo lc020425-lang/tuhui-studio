@@ -157,7 +157,7 @@ describe('视频下载与文件清理的安全边界', () => {
     } finally { environment.maxVideoBytes = previous; }
   });
 
-  it('删除拒绝编码穿越、同前缀旁路及畸形URL，只移除本地软链接本身', async () => {
+  it('删除拒绝编码穿越、同前缀旁路及畸形URL，只移除本地软链接本身', async context => {
     const outside = await mkdtemp(path.join(tmpdir(), 'drawing-video-outside-'));
     try {
       const sentinel = path.join(outside, 'sentinel.mp4');
@@ -166,7 +166,15 @@ describe('视频下载与文件清理的安全边界', () => {
       for (const url of ['/videos/../sentinel.mp4', '/videos/%2e%2e%2fsentinel.mp4', '/videos/%ZZ', '/videos-other/sentinel.mp4', '/videos/']) {
         expect(await storage.remove(url)).toBe(false);
       }
-      await symlink(sentinel, path.join(root, 'link.mp4'));
+      try {
+        await symlink(sentinel, path.join(root, 'link.mp4'));
+      } catch (error) {
+        // Windows file symlinks require Developer Mode or elevated privileges; Linux CI covers the link boundary.
+        if (process.platform === 'win32' && ['EPERM', 'EACCES'].includes((error as NodeJS.ErrnoException).code || '')) {
+          context.skip('Windows file symlink privilege unavailable; exercised in Linux verification');
+        }
+        throw error;
+      }
       expect(await storage.remove('/videos/link.mp4')).toBe(true);
       expect(await readFile(sentinel, 'utf8')).toBe('保留外部文件');
       expect(await readdir(root)).toEqual([]);

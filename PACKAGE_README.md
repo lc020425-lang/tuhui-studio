@@ -16,3 +16,7 @@
 环境变量请根据 `.env.example` 为目标环境单独配置。`maintenance/` 原为本机部署目录的独立挂载脚本，项目根目录 Compose 模板没有启用该服务。
 
 可在解压后的项目根目录执行 `sha256sum -c SOURCE_FILES.sha256` 校验文件。
+
+## 2026-10-30 · 1.1.1 源码同步
+
+上文保留原始源码包的历史信息；当前版本与变更以根 VERSION 和 CHANGELOG.md 为准。SOURCE_FILES.sha256 已更新为当前Git源码树（不含清单自身）的规范化内容摘要，适用于Linux检出与Git源码归档。Windows自动CRLF检出可能与LF归档字节不同，可先使用 git archive 导出后再校验。真实环境文件、凭据、数据库和生成媒体仍不纳入源码。

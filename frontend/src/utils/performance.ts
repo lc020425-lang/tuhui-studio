@@ -1,98 +1,39 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useMemo, useRef } from 'react';
 
-/**
- * 性能监控装饰器 - 用于测量组件渲染性能
- * 仅在开发环境启用
- */
-export function measureComponentRender<P extends object>(
-  componentName: string,
-  Component: React.ComponentType<P>
-): React.ComponentType<P> {
-  if (!import.meta.env.DEV) {
-    return Component;
-  }
-
+/** Dev-only React Profiler: measure render work rather than time between renders. */
+export function measureComponentRender<P extends object>(componentName: string, Component: React.ComponentType<P>): React.ComponentType<P> {
+  if (!import.meta.env.DEV) return Component;
   return React.memo((props: P) => {
-    const renderCountRef = useRef(0);
-    const mountTimeRef = useRef(performance.now());
-    const lastRenderTimeRef = useRef(performance.now());
-
-    useEffect(() => {
-      renderCountRef.current++;
-      const now = performance.now();
-      const renderTime = now - lastRenderTimeRef.current;
-      const timeSinceMount = now - mountTimeRef.current;
-
-      lastRenderTimeRef.current = now;
-
-      // 超过一帧时间（16.67ms @60fps）时警告
-      if (renderTime > 16.67) {
-        console.warn(
-          `[Performance] ${componentName} 渲染 #${renderCountRef.current} 耗时 ${renderTime.toFixed(2)}ms`,
-          `(挂载后 ${(timeSinceMount / 1000).toFixed(2)}s)`
-        );
-      }
-
-      // 如果组件渲染次数过多也警告
-      if (renderCountRef.current > 50 && renderCountRef.current % 10 === 0) {
-        console.warn(
-          `[Performance] ${componentName} 已渲染 ${renderCountRef.current} 次`,
-          '考虑使用 React.memo 或优化状态管理'
-        );
-      }
-    });
-
-    return React.createElement(Component, props);
+    const count = useRef(0);
+    const onRender: React.ProfilerOnRenderCallback = (_id, _phase, duration) => {
+      count.current += 1;
+      if (duration > 16.67) console.warn('[Performance] slow render', { componentName, duration, count: count.current });
+      if (count.current > 50 && count.current % 10 === 0) console.warn('[Performance] frequent renders', { componentName, count: count.current });
+    };
+    return React.createElement(React.Profiler, { id: componentName, onRender }, React.createElement(Component, props));
   }) as unknown as React.ComponentType<P>;
 }
 
-/**
- * Hook用于监控异步操作性能
- */
 export function usePerformanceMonitor(operationName: string) {
-  return useRef({
-    start: () => {
-      const startTime = performance.now();
-      return {
-        end: () => {
-          const duration = performance.now() - startTime;
-          if (import.meta.env.DEV && duration > 100) {
-            console.warn(
-              `[Performance] ${operationName} 耗时 ${duration.toFixed(2)}ms`
-            );
-          }
-          return duration;
-        },
-      };
-    },
-  }).current;
+  return useMemo(() => ({ start: () => {
+    const start = performance.now();
+    return { end: () => {
+      const duration = performance.now() - start;
+      if (import.meta.env.DEV && duration > 100) console.warn('[Performance] slow operation', { operationName, duration });
+      return duration;
+    } };
+  } }), [operationName]);
 }
 
-/**
- * 测量API调用性能
- */
-export async function measureApiCall<T>(
-  apiName: string,
-  apiCall: () => Promise<T>
-): Promise<T> {
-  const startTime = performance.now();
-
+export async function measureApiCall<T>(apiName: string, apiCall: () => Promise<T>): Promise<T> {
+  const start = performance.now();
   try {
     const result = await apiCall();
-    const duration = performance.now() - startTime;
-
-    if (import.meta.env.DEV) {
-      if (duration > 1000) {
-        console.warn(`[API] ${apiName} 耗时 ${duration.toFixed(0)}ms (慢)`);
-      } else if (duration > 500) {
-        console.info(`[API] ${apiName} 耗时 ${duration.toFixed(0)}ms`);
-      }
-    }
-
+    const duration = performance.now() - start;
+    if (import.meta.env.DEV && duration > 500) console.warn('[API] slow request', { apiName, duration });
     return result;
   } catch (error) {
-    const duration = performance.now() - startTime;
-    console.error(`[API] ${apiName} 失败 (${duration.toFixed(0)}ms)`, error);
+    console.error('[API] request failed', { apiName, duration: performance.now() - start }, error);
     throw error;
   }
 }
@@ -128,13 +69,13 @@ export function cancelIdleUpdate(id: number) {
 /**
  * 防抖函数 - 用于优化频繁触发的事件
  */
-export function debounce<T extends (...args: any[]) => any>(
-  func: T,
+export function debounce<T extends unknown[]>(
+  func: (...args: T) => unknown,
   wait: number
-): (...args: Parameters<T>) => void {
+): (...args: T) => void {
   let timeout: ReturnType<typeof setTimeout> | null = null;
 
-  return function executedFunction(...args: Parameters<T>) {
+  return function executedFunction(...args: T) {
     const later = () => {
       timeout = null;
       func(...args);
@@ -150,13 +91,13 @@ export function debounce<T extends (...args: any[]) => any>(
 /**
  * 节流函数 - 确保函数在指定时间内只执行一次
  */
-export function throttle<T extends (...args: any[]) => any>(
-  func: T,
+export function throttle<T extends unknown[]>(
+  func: (...args: T) => unknown,
   limit: number
-): (...args: Parameters<T>) => void {
+): (...args: T) => void {
   let inThrottle: boolean;
 
-  return function executedFunction(...args: Parameters<T>) {
+  return function executedFunction(...args: T) {
     if (!inThrottle) {
       func(...args);
       inThrottle = true;

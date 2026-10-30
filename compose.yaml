@@ -36,6 +36,12 @@ x-backend-environment: &backend-environment
   GEMINI_API_KEY: ${GEMINI_API_KEY:-}
   STABILITY_API_KEY: ${STABILITY_API_KEY:-}
 
+x-app-build-args: &app-build-args
+  APP_VERSION: ${APP_VERSION:-}
+  APP_REVISION: ${APP_REVISION:-unknown}
+  APP_BUILD_TIME: ${APP_BUILD_TIME:-}
+  APP_BUILD_TYPE: ${APP_BUILD_TYPE:-source}
+
 services:
   postgres:
     image: ${POSTGRES_IMAGE:-postgres:16-alpine}
@@ -79,6 +85,7 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
+        <<: *app-build-args
         NODE_IMAGE: ${NODE_IMAGE:-node:22-bookworm-slim}
         DEBIAN_MIRROR: ${DEBIAN_MIRROR:-}
         DEBIAN_SECURITY_MIRROR: ${DEBIAN_SECURITY_MIRROR:-}
@@ -101,6 +108,7 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
+        <<: *app-build-args
         NODE_IMAGE: ${NODE_IMAGE:-node:22-bookworm-slim}
         DEBIAN_MIRROR: ${DEBIAN_MIRROR:-}
         DEBIAN_SECURITY_MIRROR: ${DEBIAN_SECURITY_MIRROR:-}
@@ -133,6 +141,7 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
+        <<: *app-build-args
         NODE_IMAGE: ${NODE_IMAGE:-node:22-bookworm-slim}
         DEBIAN_MIRROR: ${DEBIAN_MIRROR:-}
         DEBIAN_SECURITY_MIRROR: ${DEBIAN_SECURITY_MIRROR:-}

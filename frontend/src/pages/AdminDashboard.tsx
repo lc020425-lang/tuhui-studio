@@ -6,7 +6,7 @@ import { BrandLogo } from '../components/common/BrandLogo';
 import { platformName } from '../branding';
 import { ApplicationProfileContext } from '../contexts/ApplicationProfile';
 import { usePublicSiteConfig } from '../hooks/usePublicSiteConfig';
-import { ApplicationEditionBadge } from '../components/common/ApplicationEditionBadge';
+import '../components/common/ApplicationEditionBadge';
 import { ThemeModeControl } from '../components/layout/ThemeModeControl';
 import { UserAccountPanel } from '../components/layout/UserAccountPanel';
 import { AccountsTab } from '../components/admin/AccountsTab';

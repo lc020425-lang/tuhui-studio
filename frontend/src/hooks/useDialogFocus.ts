@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useEffect, useRef } from 'react';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -12,7 +12,7 @@ const FOCUSABLE_SELECTOR = [
 export function useDialogFocus<T extends HTMLElement>(open: boolean, onClose: () => void) {
   const containerRef = useRef<T>(null);
   const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  useLayoutEffect(() => { closeRef.current = onClose; }, [onClose]);
 
   useEffect(() => {
     if (!open) return undefined;

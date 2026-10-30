@@ -300,7 +300,7 @@ adminRouter.get(
       keepRate: globalKeepRate,
       providers,
       recentImages: recentImages.map(image => {
-        const { isPublic, accessToken, ...item } = image;
+        const { isPublic: _isPublic, accessToken: _accessToken, ...item } = image;
         return { ...item, providerLabel: readableProviderName(image.provider, providerLabels.get(image.provider)), imageUrl: imageUrlForAccess(image), thumbnailUrl: thumbnailUrlForAccess(image) };
       }),
     });
@@ -515,7 +515,7 @@ adminRouter.get(
 
     // Collect providers used by these users to enrich labels
     const usedProviders = new Set<string>();
-    for (const row of [...(imageModelTotals as any[]), ...(videoModelTotals as any[]), ...(imageModelStatusTotals as any[]), ...(videoModelStatusTotals as any[])]) {
+    for (const row of [...imageModelTotals, ...videoModelTotals, ...imageModelStatusTotals, ...videoModelStatusTotals]) {
       if (row.provider) usedProviders.add(row.provider);
     }
     const providerLabelMapForUsers = new Map<string, string>();
@@ -532,13 +532,13 @@ adminRouter.get(
     }
 
     // totals (no status)
-    for (const row of [...(imageModelTotals as any[]), ...(videoModelTotals as any[])]) {
+    for (const row of [...imageModelTotals, ...videoModelTotals]) {
       if (!row.userId) continue;
       const label = readableProviderName(row.provider, providerLabelMapForUsers.get(row.provider));
       addModelRow(row.userId, row.provider, row.model, row._count?._all || 0, undefined, label);
     }
     // status breakdown
-    for (const row of [...(imageModelStatusTotals as any[]), ...(videoModelStatusTotals as any[])]) {
+    for (const row of [...imageModelStatusTotals, ...videoModelStatusTotals]) {
       if (!row.userId) continue;
       const label = readableProviderName(row.provider, providerLabelMapForUsers.get(row.provider));
       addModelRow(row.userId, row.provider, row.model, row._count?._all || 0, row.status, label);

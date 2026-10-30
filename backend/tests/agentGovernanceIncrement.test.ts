@@ -38,6 +38,17 @@ describe('Agent增量治理离线fixture', () => {
     }
   });
 
+  it('原生搜索的双括号引用跨分块后不留下空链接', () => {
+    const text = '来源 [[1]](https://www.w3.org/about/)。';
+    for (const width of [1, 2, 7, text.length]) {
+      const filter = new ReplySourceFilter(); let body = '';
+      for (let i = 0; i < text.length; i += width) body += filter.push(text.slice(i, i + width));
+      body += filter.flush();
+      expect(body).not.toContain(']()');
+      expect(body).not.toContain('http');
+      expect(filter.sources.map(source => source.url)).toEqual(['https://www.w3.org/about/']);
+    }
+  });
   it('无换行普通正文立即产生增量', () => {
     const filter = new ReplySourceFilter();
     expect(filter.push('这是一段没有换行的普通正文')).toBe('这是一段没有换行的普通正文');

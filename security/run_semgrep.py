@@ -234,6 +234,10 @@ def run_scan(binary: str, rules: Path, cwd: Path, output: Path) -> tuple[int, Pa
         result = subprocess.run(command, cwd=cwd, env=environment, text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
     except subprocess.TimeoutExpired as error:
+        partial = error.stdout or ''
+        if isinstance(partial, bytes):
+            partial = partial.decode('utf-8', errors='replace')
+        (output / 'scan.log').write_text(partial + '\nScan timed out after 600 seconds.\n')
         raise ScanFailure('Semgrep exceeded the 10 minute timeout') from error
     (output / 'scan.log').write_text(result.stdout)
     print(result.stdout, end='')

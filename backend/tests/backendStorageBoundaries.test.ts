@@ -68,11 +68,19 @@ describe('管理员根目录和服务器生成文件名的边界回归', () => {
     expect(localStoragePath(active, url)).toBeNull();
   });
 
-  it('删除拒绝穿越和同前缀旁路，叶子软链接只删除链接而非外部目标', async () => {
+  it('删除拒绝穿越和同前缀旁路，叶子软链接只删除链接而非外部目标', async context => {
     const sentinel = path.join(parent, 'outside.png');
     await writeFile(sentinel, '必须保留');
     await writeFile(path.join(active, 'inside.png'), '可删除');
-    await symlink(sentinel, path.join(active, 'link.png'));
+    try {
+      await symlink(sentinel, path.join(active, 'link.png'));
+    } catch (error) {
+      // Windows file symlinks require Developer Mode or elevated privileges; Linux CI covers the link boundary.
+      if (process.platform === 'win32' && ['EPERM', 'EACCES'].includes((error as NodeJS.ErrnoException).code || '')) {
+        context.skip('Windows file symlink privilege unavailable; exercised in Linux verification');
+      }
+      throw error;
+    }
     const storage = new LocalImageStorage(active);
     expect(await storage.remove(['/uploads/../outside.png', '/uploads/%2e%2e%2foutside.png', '/uploads/%ZZ', '/uploads-other/outside.png', '/uploads/link.png', '/uploads/inside.png']))
       .toEqual({ failedPaths: [] });

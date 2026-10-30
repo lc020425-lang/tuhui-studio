@@ -83,6 +83,7 @@ export function parseAgentReply(content: string, maxImages = AGENT_MAX_IMAGES_PE
   keptSegments.push(source.slice(cursor));
   const text = keptSegments
     .join('')
+    .replace(WEB_BLOCK, block => isUsableMarkerBlock(block) ? '' : block)
     // 标记块被移除后常留下多余空行，收敛成最多一个空行。
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -91,13 +92,13 @@ export function parseAgentReply(content: string, maxImages = AGENT_MAX_IMAGES_PE
 }
 
 /**
- * 流式增量过滤器：把「会被解析成图片」的标记块从推送文本里剔掉。
+ * 流式增量过滤器：从推送文本中移除有效的图片和联网工具标记。
  *
  * 问题：标记块随 token 一点点到达，原样推给前端会先出现
  * `<<<IMAGE_GEN {"prompt":...` 再消失。做法是攒着可能是标记开头的尾巴，
  * 直到能确定它不是标记，或整个块收完。
  *
- * 关键：**只有能解析出有效 prompt 的块才丢弃**。解析失败或 prompt 为空的块
+ * 关键：**只有能解析出有效 prompt 或 query 的块才丢弃**。解析失败或 prompt 为空的块
  * 要原样保留 —— 这与 `parseAgentReply` 的行为一致，否则流式过程中块会先消失
  * 再在 `done` 里重新出现。
  */
@@ -110,7 +111,7 @@ export class AgentMarkerFilter {
     let output = '';
 
     for (;;) {
-      const start = this.pending.indexOf('<<<IMAGE_GEN');
+      const start = this.pending.search(/<<<(?:IMAGE_GEN|WEB_SEARCH)/);
       if (start < 0) {
         // 没有完整标记：只保留末尾可能是标记开头的部分，其余直接输出。
         const keep = trailingMarkerPrefix(this.pending);
@@ -141,28 +142,30 @@ export class AgentMarkerFilter {
   }
 }
 
-/** 与 `parseAgentReply` 同一判据：能 JSON.parse 且 prompt 非空。 */
+/** 与最终解析同一判据：能 JSON.parse 且对应 prompt 或 query 非空。 */
 function isUsableMarkerBlock(block: string): boolean {
-  const match = /^<<<IMAGE_GEN\s*([\s\S]*?)>>>$/.exec(block);
+  const match = /^<<<(IMAGE_GEN|WEB_SEARCH)\s*([\s\S]*?)>>>$/.exec(block);
   if (!match) return false;
   try {
-    const parsed: unknown = JSON.parse(match[1].trim());
+    const parsed: unknown = JSON.parse(match[2].trim());
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
-    const prompt = (parsed as { prompt?: unknown }).prompt;
-    return typeof prompt === 'string' && prompt.trim().length > 0;
+    const value = match[1] === 'WEB_SEARCH' ? (parsed as { query?: unknown }).query : (parsed as { prompt?: unknown }).prompt;
+    return typeof value === 'string' && value.trim().length > 0;
   } catch {
     return false;
   }
 }
 
-/** 末尾可能是 `<<<IMAGE_GEN` 前缀的最长长度。 */
+/** 末尾可能属于图片或联网标记前缀的最长部分。 */
 function trailingMarkerPrefix(value: string): string {
-  const marker = '<<<IMAGE_GEN';
-  const maxLength = Math.min(marker.length - 1, value.length);
-  for (let length = maxLength; length > 0; length -= 1) {
-    if (value.endsWith(marker.slice(0, length))) return value.slice(value.length - length);
+  let prefix = '';
+  for (const marker of ['<<<IMAGE_GEN', '<<<WEB_SEARCH']) {
+    const maxLength = Math.min(marker.length - 1, value.length);
+    for (let length = maxLength; length > prefix.length; length -= 1) {
+      if (value.endsWith(marker.slice(0, length))) { prefix = value.slice(value.length - length); break; }
+    }
   }
-  return '';
+  return prefix;
 }
 
 export interface AgentWebSearchRequest { type: 'web_search'; query: string; position: number }

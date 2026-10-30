@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import type { AgentChatMessage, AgentChatSessionDetail } from '../src/api/agent';
 const api = vi.hoisted(() => ({ detail: vi.fn(), branch: vi.fn(), stream: vi.fn(), models: vi.fn(), sessions: vi.fn(), create: vi.fn(), update: vi.fn(), cancel: vi.fn(), remove: vi.fn() }));
-vi.mock('../src/api/agent', async original => ({ ...await original<typeof import('../src/api/agent')>(), getAgentSession: api.detail, createAgentBranch: api.branch, streamAgentMessage: api.stream, getAgentModels: api.models, getAgentSessions: api.sessions, createAgentSession: api.create, updateAgentSession: api.update, cancelAgentMessage: api.cancel, deleteAgentSession: api.remove }));
+vi.mock(import('../src/api/agent'), async original => ({ ...(await original()), getAgentSession: api.detail, createAgentBranch: api.branch, streamAgentMessage: api.stream, getAgentModels: api.models, getAgentSessions: api.sessions, createAgentSession: api.create, updateAgentSession: api.update, cancelAgentMessage: api.cancel, deleteAgentSession: api.remove }));
 vi.mock('../src/store/agentTurnController', () => ({ connectAgentSession: vi.fn(() => () => {}), detachAgentMessageTransports: vi.fn(), startAgentMessageTransport: vi.fn(() => new AbortController()), finishAgentMessageTransport: vi.fn() }));
 import { AgentPage } from '../src/pages/AgentPage';
 import { AgentMessageList } from '../src/components/agent/AgentMessageList';

@@ -513,7 +513,13 @@ class ReviewedFindingTests(TemporaryInputs):
         outside = self.directory / 'outside.js'
         outside.write_bytes(self.source.read_bytes())
         self.source.unlink()
-        self.source.symlink_to(outside)
+        try:
+            self.source.symlink_to(outside)
+        except OSError as error:
+            # Windows file symlinks require Developer Mode or elevated privileges; CI/Linux covers this boundary.
+            if getattr(error, 'winerror', None) == 1314:
+                self.skipTest('file symlinks are unavailable without Windows symlink privileges')
+            raise
         self.assert_unreviewed()
 
     def test_guard_change_or_removal_invalidates_a_review(self) -> None:
@@ -735,6 +741,14 @@ class ScannerProcessTests(TemporaryInputs):
         self.assertEqual(code, 2)
         self.assertFalse(report.exists())
         self.assertEqual((output / 'scan.log').read_text(), 'scanner failed')
+
+    def test_timeout_preserves_partial_log_without_accepting_an_old_report(self) -> None:
+        output = self.directory / 'timeout-scan'
+        with mock.patch.object(scanner.subprocess, 'run', side_effect=scanner.subprocess.TimeoutExpired('semgrep', 600, output=b'partial diagnostic')):
+            with self.assertRaisesRegex(scanner.ScanFailure, 'timeout'):
+                scanner.run_scan('semgrep', self.directory / 'rules', self.directory, output)
+        self.assertIn('partial diagnostic', (output / 'scan.log').read_text())
+        self.assertFalse((output / 'semgrep.json').exists())
 
     def test_version_command_uses_trusted_operator_binary_as_single_argv(self) -> None:
         security = self.directory / 'security'

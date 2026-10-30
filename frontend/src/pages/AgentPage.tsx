@@ -1,5 +1,5 @@
 import { useChatAttachments } from '../hooks/useChatAttachments';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { FolderOpen, MessageSquare, PencilLine, PanelLeft, PanelRightClose, Plus, Settings2, Trash2, X } from 'lucide-react';
 import { Dialog } from '../components/common/Dialog';
@@ -76,7 +76,7 @@ export function AgentPage() {
   const recoveryAttachments = draft?.attachments || [];
   const setText = (content: string) => setDraft(activeSessionId, { ...draft, content, attachments: recoveryAttachments });
   const currentIdentity = useRef(identity);
-  currentIdentity.current = identity;
+  useLayoutEffect(() => { currentIdentity.current = identity; }, [identity]);
   const previousDraftKey = useRef(draftKey);
   const previousIdentity = useRef(identity);
   const branchBusy = Boolean(recoveryAction);

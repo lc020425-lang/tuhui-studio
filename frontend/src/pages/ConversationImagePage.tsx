@@ -16,31 +16,9 @@ import { ParamSelect } from '../components/workspace/ParamSelect';
 import { ImageLightbox } from '../components/common/ImageLightbox';
 import { nextPollDelay } from '../utils/pollDelay';
 import toast from 'react-hot-toast';
-import {
-  useGenerateStore,
-  useUserStore,
-  type GenerateResult,
-  type GenerateTaskStatus,
-} from '../store';
+import { useGenerateStore, useUserStore, type GenerateResult } from '../store';
 import { noticeGenerationFinished, requestCompletionNotices } from '../services/completionNotice';
-import {
-  generate,
-  imageOutputChoices,
-  getGenerateStatus,
-  getGenerationByIdempotencyKey,
-  getCurrentUser,
-  providerModelLabel,
-  keepGeneratedImage,
-  keepGeneratedImages,
-  reportGenerationViewed,
-  getImageModelProviders,
-  getPublicSiteConfig,
-  IMAGE_ASPECT_RATIOS,
-  isCustomImageAspectRatio,
-  type ImageAspectRatio,
-  type GeneratePayload,
-  type PublicProvider,
-} from '../api';
+import { imageOutputChoices, getGenerateStatus, getGenerationByIdempotencyKey, getCurrentUser, providerModelLabel, keepGeneratedImage, keepGeneratedImages, reportGenerationViewed, getImageModelProviders, getPublicSiteConfig, IMAGE_ASPECT_RATIOS, isCustomImageAspectRatio, type ImageAspectRatio, type GeneratePayload, type PublicProvider } from '../api';
 import { createIdempotencyKey, isAmbiguousGenerationError, submitGenerationWithIdempotency } from '../services/generationSubmission';
 import { PromptLibraryDialog } from '../components/workspace/PromptLibraryDialog';
 import { subscribeProviderCatalogUpdates } from '../providerCatalogEvents';

@@ -1,6 +1,6 @@
 {
   "rules_commit": "16b9e6d45f10649f6a531ec4838ed9924372c3bc",
-  "reviewed_at": "2026-10-29",
+  "reviewed_at": "2026-10-30",
   "review_policy": "Exact rule/path/location, entire-source SHA-256 and supporting-source/test guards; no wildcard or severity exclusions.",
   "original_findings": 98,
   "eliminated_findings": [
@@ -36,12 +36,16 @@
       "path": "backend/src/routes/admin.ts",
       "start_line": 1258,
       "end_line": 1258,
-      "source_sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035",
-      "reason": "WEB_SEARCH_KEYS.provider 是服务端固定常量；请求体在进入更新逻辑前经过 SITE_CONFIG_KEYS 允许列表、字符串长度校验和管理员 authMiddleware，攻击者不能控制对象属性名或原型路径。",
+      "source_sha256": "0e30b4e6b137a2ad973e495f2159756ee1aabb337fc417a782b47f01780d3174",
+      "reason": "已重新核查管理员配置入口：authMiddleware 先于处理器，SITE_CONFIG_KEYS、固定 WEB_SEARCH_KEYS 和 secretConfigs 限定属性名；存储根目录来自已鉴权管理员的明确运维配置，普通用户不能传入。此次统计类型和字段剔除调整没有扩大配置键或路径权限。",
       "guards": [
         {
           "path": "backend/src/middleware/auth.ts",
           "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
+        },
+        {
+          "path": "backend/tests/accountRegression.test.ts",
+          "sha256": "c8202cf07f2c411552dabec1fe6d57e98fa20dd29b9cbbe3eaaba864826711b2"
         }
       ],
       "audit_ids": [
@@ -54,16 +58,16 @@
       "path": "backend/src/routes/admin.ts",
       "start_line": 1267,
       "end_line": 1267,
-      "source_sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035",
-      "reason": "secretConfigs 的 key 和 clearKey 均由服务端固定数组提供；每次更新只处理允许的密钥配置键，提交值仅作为密钥明文进入加密函数，不作为属性名或代码执行。",
+      "source_sha256": "0e30b4e6b137a2ad973e495f2159756ee1aabb337fc417a782b47f01780d3174",
+      "reason": "已重新核查管理员配置入口：authMiddleware 先于处理器，SITE_CONFIG_KEYS、固定 WEB_SEARCH_KEYS 和 secretConfigs 限定属性名；存储根目录来自已鉴权管理员的明确运维配置，普通用户不能传入。此次统计类型和字段剔除调整没有扩大配置键或路径权限。",
       "guards": [
         {
           "path": "backend/src/middleware/auth.ts",
           "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
         },
         {
-          "path": "backend/src/utils/siteConfigSecret.ts",
-          "sha256": "7d60846086d9b25c47690ac7215ad6be2dbddef64e15659f1ef5507dfec0d1d8"
+          "path": "backend/tests/accountRegression.test.ts",
+          "sha256": "c8202cf07f2c411552dabec1fe6d57e98fa20dd29b9cbbe3eaaba864826711b2"
         }
       ],
       "audit_ids": [
@@ -76,20 +80,16 @@
       "path": "backend/src/routes/admin.ts",
       "start_line": 1278,
       "end_line": 1278,
-      "source_sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035",
-      "reason": "upload_dir 和 video_upload_dir 是管理员明确选择的媒体存储根目录，入口受管理员鉴权并限制为允许键及绝对路径或 ./ 格式；path.resolve 后仅执行目录创建和访问检查，不是普通用户文件名拼接写入。任意根目录是产品运维能力而非未授权路径穿越。",
+      "source_sha256": "0e30b4e6b137a2ad973e495f2159756ee1aabb337fc417a782b47f01780d3174",
+      "reason": "已重新核查管理员配置入口：authMiddleware 先于处理器，SITE_CONFIG_KEYS、固定 WEB_SEARCH_KEYS 和 secretConfigs 限定属性名；存储根目录来自已鉴权管理员的明确运维配置，普通用户不能传入。此次统计类型和字段剔除调整没有扩大配置键或路径权限。",
       "guards": [
         {
           "path": "backend/src/middleware/auth.ts",
           "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
         },
         {
-          "path": "backend/src/services/imageStorage.ts",
-          "sha256": "e79760c81f4d1f166ec0819432705ddf301178500264bdcfa7075c3ea7555f94"
-        },
-        {
-          "path": "backend/src/services/videoStorage.ts",
-          "sha256": "58e920f8230a99b49cf6cdb26136f0d170a6a1061e55751eee6170e6443b9a13"
+          "path": "backend/tests/accountRegression.test.ts",
+          "sha256": "c8202cf07f2c411552dabec1fe6d57e98fa20dd29b9cbbe3eaaba864826711b2"
         }
       ],
       "audit_ids": [
@@ -102,20 +102,16 @@
       "path": "backend/src/routes/admin.ts",
       "start_line": 1278,
       "end_line": 1278,
-      "source_sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035",
-      "reason": "同 ID6：该路径由已鉴权管理员配置媒体存储根目录，经过允许键及绝对路径或 ./ 格式校验后用于初始化存储；系统没有把普通用户可控文件名、相对片段拼入受保护根目录的执行上下文。",
+      "source_sha256": "0e30b4e6b137a2ad973e495f2159756ee1aabb337fc417a782b47f01780d3174",
+      "reason": "已重新核查管理员配置入口：authMiddleware 先于处理器，SITE_CONFIG_KEYS、固定 WEB_SEARCH_KEYS 和 secretConfigs 限定属性名；存储根目录来自已鉴权管理员的明确运维配置，普通用户不能传入。此次统计类型和字段剔除调整没有扩大配置键或路径权限。",
       "guards": [
         {
           "path": "backend/src/middleware/auth.ts",
           "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
         },
         {
-          "path": "backend/src/services/imageStorage.ts",
-          "sha256": "e79760c81f4d1f166ec0819432705ddf301178500264bdcfa7075c3ea7555f94"
-        },
-        {
-          "path": "backend/src/services/videoStorage.ts",
-          "sha256": "58e920f8230a99b49cf6cdb26136f0d170a6a1061e55751eee6170e6443b9a13"
+          "path": "backend/tests/accountRegression.test.ts",
+          "sha256": "c8202cf07f2c411552dabec1fe6d57e98fa20dd29b9cbbe3eaaba864826711b2"
         }
       ],
       "audit_ids": [
@@ -141,7 +137,7 @@
         },
         {
           "path": "backend/src/services/agent/turn-service.ts",
-          "sha256": "6da38d985b7b1013d9c4d9a1263f2e78a815b2c3fbeb23c94d2b9db7cbb8004f"
+          "sha256": "a3e3ee6d9652f51436d1d2062cddd9f7246742c937e655513439494301490a9b"
         },
         {
           "path": "backend/src/services/agent/provider-stream.ts",
@@ -167,15 +163,15 @@
       "start_line": 106,
       "end_line": 106,
       "source_sha256": "7f5bead7d65a2e9292119bf4853f6b4bdda1d0b5e7827c61e8c9158de5b4162f",
-      "reason": "agnesVideo.progressValue的replace只为解析供应商进度百分比，随后parseFloat、Number.isFinite及Math.min/Math.max将结果变为0至100的有限数字；它不是HTML、命令或路径的净化器，重复百分号没有进入可执行sink的链路。新增异常进度测试覆盖重复百分号、负数、Infinity及脚本样式文本。",
+      "reason": "该 replace 仅把供应商百分比字符串交给 parseFloat，结果经 Number.isFinite 及 0..100 截断成为数值；不用于文件路径、HTML、SQL 或权限判定，并非依赖一次字符替换实施安全净化。",
       "guards": [
         {
           "path": "backend/src/routes/video.ts",
           "sha256": "9bea6b5e5d931fb6e513d53967466379e9ee9d4b2dedbd8927c779c361f2ab76"
         },
         {
-          "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
+          "path": "backend/tests/videoRouteLifecycle.test.ts",
+          "sha256": "37f585c718c369ad3dd006e0b754acaa3f8cf5a3c54546243842a600c07e881c"
         }
       ],
       "audit_ids": [
@@ -189,19 +185,19 @@
       "start_line": 84,
       "end_line": 84,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "runProcess调用spawn(executable,args)，未开启shell；唯一生产调用runBootstrap的executable来自本机Python运行时解析，-c代码是源码常量PYTHON_BOOTSTRAP，script/input/result作为独立argv。用户prompt/sourceImage写入私有任务JSON，不拼成命令。新增测试验证恶意提示词不进入bootstrap和argv代码，任务ID不能改变临时目录位置。部署操作员有意选择Python/脚本属于独立受信任运行时权限。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
       "guards": [
-        {
-          "path": "backend/src/services/aiProviders/aicat.ts",
-          "sha256": "e1d0b2701b93af8742e66c82ce155b9afb831e8f9c803f2bf8b5eec21be22c58"
-        },
-        {
-          "path": "backend/src/services/generationRunner.ts",
-          "sha256": "8d0b96353ac345d448045fa690082e4de1b3bea1e9fbb1784a917d1fa1534d16"
-        },
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
           "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+        },
+        {
+          "path": "backend/python/test_image_to_image_dual_security.py",
+          "sha256": "599f01d535246b974c0a3b81ecbf55f7051c84749f853c6666a5a8595ff27395"
+        },
+        {
+          "path": "backend/src/services/generation.ts",
+          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
         }
       ],
       "audit_ids": [
@@ -215,19 +211,19 @@
       "start_line": 139,
       "end_line": 139,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "uniquePaths只规范化resolveScriptPath/resolvePython传入的部署环境变量、固定项目路径及本机运行时候选目录；HTTP请求不能提供这些值。允许本机操作员通过AICAT_IMAGE_SCRIPT_PATH/AICAT_PYTHON_EXECUTABLE等选择受信任脚本或解释器是既有部署能力，不提供对恶意部署配置的文件系统沙箱。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
       "guards": [
-        {
-          "path": "backend/src/services/aiProviders/aicat.ts",
-          "sha256": "e1d0b2701b93af8742e66c82ce155b9afb831e8f9c803f2bf8b5eec21be22c58"
-        },
-        {
-          "path": "backend/src/services/generationRunner.ts",
-          "sha256": "8d0b96353ac345d448045fa690082e4de1b3bea1e9fbb1784a917d1fa1534d16"
-        },
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
           "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+        },
+        {
+          "path": "backend/python/test_image_to_image_dual_security.py",
+          "sha256": "599f01d535246b974c0a3b81ecbf55f7051c84749f853c6666a5a8595ff27395"
+        },
+        {
+          "path": "backend/src/services/generation.ts",
+          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
         }
       ],
       "audit_ids": [
@@ -241,15 +237,19 @@
       "start_line": 168,
       "end_line": 168,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "pathPythonCandidates的directory来自服务进程PATH，name来自源码固定python/python3/py.exe名单；不接受用户请求指定可执行路径。服务部署者对PATH和运行时完整性负责，不能将运维对PATH的控制等同普通用户目录穿越。\n与ID12同一path.resolve调用的另一匹配：两个参数分别是本机进程PATH条目及固定解释器文件名，不是HTTP用户输入；isFile检查存在的部署解释器后才选择。保留运维配置运行时的权限边界，不声明PATH目录被沙箱化。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
       "guards": [
-        {
-          "path": "backend/src/services/aiProviders/aicat.ts",
-          "sha256": "e1d0b2701b93af8742e66c82ce155b9afb831e8f9c803f2bf8b5eec21be22c58"
-        },
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
           "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+        },
+        {
+          "path": "backend/python/test_image_to_image_dual_security.py",
+          "sha256": "599f01d535246b974c0a3b81ecbf55f7051c84749f853c6666a5a8595ff27395"
+        },
+        {
+          "path": "backend/src/services/generation.ts",
+          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
         }
       ],
       "audit_ids": [
@@ -264,15 +264,19 @@
       "start_line": 182,
       "end_line": 182,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "scriptDirectory来自已部署脚本路径，../venv/Scripts/python.exe是源码固定候选后缀，随后isFile验证；请求prompt和jobId均不能修改脚本目录。这里有意支持操作员布置的相邻虚拟环境，不对恶意部署文件或本机写权限提供沙箱。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
       "guards": [
-        {
-          "path": "backend/src/services/aiProviders/aicat.ts",
-          "sha256": "e1d0b2701b93af8742e66c82ce155b9afb831e8f9c803f2bf8b5eec21be22c58"
-        },
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
           "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+        },
+        {
+          "path": "backend/python/test_image_to_image_dual_security.py",
+          "sha256": "599f01d535246b974c0a3b81ecbf55f7051c84749f853c6666a5a8595ff27395"
+        },
+        {
+          "path": "backend/src/services/generation.ts",
+          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
         }
       ],
       "audit_ids": [
@@ -286,15 +290,19 @@
       "start_line": 183,
       "end_line": 183,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "../../venv/Scripts/python.exe同样是从可信脚本安装目录定位本机解释器的固定后缀，候选需isFile成立；此调用没有普通用户可控制的文件名输入。保留部署操作员的运行时目录选择能力。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
       "guards": [
-        {
-          "path": "backend/src/services/aiProviders/aicat.ts",
-          "sha256": "e1d0b2701b93af8742e66c82ce155b9afb831e8f9c803f2bf8b5eec21be22c58"
-        },
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
           "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+        },
+        {
+          "path": "backend/python/test_image_to_image_dual_security.py",
+          "sha256": "599f01d535246b974c0a3b81ecbf55f7051c84749f853c6666a5a8595ff27395"
+        },
+        {
+          "path": "backend/src/services/generation.ts",
+          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
         }
       ],
       "audit_ids": [
@@ -308,19 +316,19 @@
       "start_line": 311,
       "end_line": 311,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "file_path来自受信任本机Python的结构化结果，读取前检查版本/进程隔离标志、Python文件存在、path.relative结果必须严格位于本次mkdtemp的output内且目标isFile；用户不能提交结果JSON或创建该私有临时目录内的链接。新增回归证明output外路径拒绝且任务目录清理。现有校验是词法包含关系而非realpath沙箱：拥有本机任务目录写权限者的symlink/竞态攻击不在此信任模型内，不伪称已有对任意恶意Python输出的沙箱。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
       "guards": [
-        {
-          "path": "backend/src/services/aiProviders/aicat.ts",
-          "sha256": "e1d0b2701b93af8742e66c82ce155b9afb831e8f9c803f2bf8b5eec21be22c58"
-        },
-        {
-          "path": "backend/src/services/generationRunner.ts",
-          "sha256": "8d0b96353ac345d448045fa690082e4de1b3bea1e9fbb1784a917d1fa1534d16"
-        },
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
           "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+        },
+        {
+          "path": "backend/python/test_image_to_image_dual_security.py",
+          "sha256": "599f01d535246b974c0a3b81ecbf55f7051c84749f853c6666a5a8595ff27395"
+        },
+        {
+          "path": "backend/src/services/generation.ts",
+          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
         }
       ],
       "audit_ids": [
@@ -334,15 +342,19 @@
       "start_line": 363,
       "end_line": 363,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "jobRoot仅来自部署环境或依赖注入；jobId经过safeJobPrefix删除所有非字母数字下划线连字符并截断64字符，随后mkdtemp随机创建独占目录。即使jobId包含../、反斜线及shell元字符也不能逃出jobRoot；新增恶意ID测试验证父目录和清理行为。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
       "guards": [
-        {
-          "path": "backend/src/services/generationRunner.ts",
-          "sha256": "8d0b96353ac345d448045fa690082e4de1b3bea1e9fbb1784a917d1fa1534d16"
-        },
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
           "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+        },
+        {
+          "path": "backend/python/test_image_to_image_dual_security.py",
+          "sha256": "599f01d535246b974c0a3b81ecbf55f7051c84749f853c6666a5a8595ff27395"
+        },
+        {
+          "path": "backend/src/services/generation.ts",
+          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
         }
       ],
       "audit_ids": [
@@ -356,11 +368,19 @@
       "start_line": 364,
       "end_line": 364,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "inputDirectory仅为服务端mkdtemp返回路径拼接固定input字面量；没有用户相对路径输入，参考图片不能选择子目录。新增测试验证参考文件只能处于该任务input下。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
           "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+        },
+        {
+          "path": "backend/python/test_image_to_image_dual_security.py",
+          "sha256": "599f01d535246b974c0a3b81ecbf55f7051c84749f853c6666a5a8595ff27395"
+        },
+        {
+          "path": "backend/src/services/generation.ts",
+          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
         }
       ],
       "audit_ids": [
@@ -374,15 +394,19 @@
       "start_line": 365,
       "end_line": 365,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "outputDirectory仅为mkdtemp返回的独占任务目录拼接固定output字面量，save_dir由此服务端生成；外部请求没有任意输出目录字段被透传。新增测试验证payload.save_dir和最终读取边界。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
       "guards": [
-        {
-          "path": "backend/src/services/generationRunner.ts",
-          "sha256": "8d0b96353ac345d448045fa690082e4de1b3bea1e9fbb1784a917d1fa1534d16"
-        },
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
           "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+        },
+        {
+          "path": "backend/python/test_image_to_image_dual_security.py",
+          "sha256": "599f01d535246b974c0a3b81ecbf55f7051c84749f853c6666a5a8595ff27395"
+        },
+        {
+          "path": "backend/src/services/generation.ts",
+          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
         }
       ],
       "audit_ids": [
@@ -396,11 +420,19 @@
       "start_line": 374,
       "end_line": 374,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "referencePath父目录为本次私有input目录，文件名固定reference_01加decodeSourceImage的枚举扩展名；data URI MIME只接受png/jpeg/webp/gif且jpeg映射jpg，不接受路径字符，writeFile使用wx。新增测试覆盖恶意MIME/本地文件URL并确认不启动子进程。\n这是ID20同一path.join的另一参数匹配；source.extension只能来自完整data URI正则的png/jpeg/webp/gif捕获组，不能携带../、分隔符或绝对路径。输入图以固定reference_01文件名和wx写入本次私有目录。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
           "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+        },
+        {
+          "path": "backend/python/test_image_to_image_dual_security.py",
+          "sha256": "599f01d535246b974c0a3b81ecbf55f7051c84749f853c6666a5a8595ff27395"
+        },
+        {
+          "path": "backend/src/services/generation.ts",
+          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
         }
       ],
       "audit_ids": [
@@ -415,11 +447,19 @@
       "start_line": 376,
       "end_line": 376,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "此path.resolve仅将前一行服务端生成的reference_01枚举扩展名路径绝对化后放入JSON；源字符串不是客户端路径，data URI内容只解码成字节。新增测试核实实际写入和传入Python的路径一致且留在input目录。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
           "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+        },
+        {
+          "path": "backend/python/test_image_to_image_dual_security.py",
+          "sha256": "599f01d535246b974c0a3b81ecbf55f7051c84749f853c6666a5a8595ff27395"
+        },
+        {
+          "path": "backend/src/services/generation.ts",
+          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
         }
       ],
       "audit_ids": [
@@ -433,15 +473,19 @@
       "start_line": 383,
       "end_line": 383,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "save_dir由本次mkdtemp任务目录拼接固定output构造，只作为JSON数据交给可信本机Python；客户端没有任意save_dir透传。新增测试校验相对任务目录仅为output，最终输出名固定generated.png。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
       "guards": [
-        {
-          "path": "backend/src/services/generationRunner.ts",
-          "sha256": "8d0b96353ac345d448045fa690082e4de1b3bea1e9fbb1784a917d1fa1534d16"
-        },
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
           "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+        },
+        {
+          "path": "backend/python/test_image_to_image_dual_security.py",
+          "sha256": "599f01d535246b974c0a3b81ecbf55f7051c84749f853c6666a5a8595ff27395"
+        },
+        {
+          "path": "backend/src/services/generation.ts",
+          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
         }
       ],
       "audit_ids": [
@@ -455,15 +499,19 @@
       "start_line": 448,
       "end_line": 448,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "runBootstrap只有内部generate/probe调用；独立任务分支对jobId应用safeJobPrefix后mkdtemp，probe的jobId由randomUUID产生。jobRoot不来自HTTP字段，无用户路径分隔符能进入临时目录前缀。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
       "guards": [
-        {
-          "path": "backend/src/services/aiProviders/aicat.ts",
-          "sha256": "e1d0b2701b93af8742e66c82ce155b9afb831e8f9c803f2bf8b5eec21be22c58"
-        },
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
           "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+        },
+        {
+          "path": "backend/python/test_image_to_image_dual_security.py",
+          "sha256": "599f01d535246b974c0a3b81ecbf55f7051c84749f853c6666a5a8595ff27395"
+        },
+        {
+          "path": "backend/src/services/generation.ts",
+          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
         }
       ],
       "audit_ids": [
@@ -477,11 +525,19 @@
       "start_line": 450,
       "end_line": 450,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "inputPath只由已创建的私有任务目录加固定job.json组成，writeFile采用wx；prompt/sourceImage不成为文件名而是JSON数据。新增恶意ID和提示词测试验证固定basename及任务结束清理。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
           "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+        },
+        {
+          "path": "backend/python/test_image_to_image_dual_security.py",
+          "sha256": "599f01d535246b974c0a3b81ecbf55f7051c84749f853c6666a5a8595ff27395"
+        },
+        {
+          "path": "backend/src/services/generation.ts",
+          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
         }
       ],
       "audit_ids": [
@@ -495,11 +551,19 @@
       "start_line": 451,
       "end_line": 451,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "resultPath只由同一mkdtemp目录拼接固定result.json组成，并以独立argv传给固定bootstrap；读取时不信任stdout替代结果。新增测试证明只有stdout中的伪造成功JSON不能触发文件读取且私有目录被清理。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
           "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+        },
+        {
+          "path": "backend/python/test_image_to_image_dual_security.py",
+          "sha256": "599f01d535246b974c0a3b81ecbf55f7051c84749f853c6666a5a8595ff27395"
+        },
+        {
+          "path": "backend/src/services/generation.ts",
+          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
         }
       ],
       "audit_ids": [
@@ -513,51 +577,19 @@
       "start_line": 61,
       "end_line": 61,
       "source_sha256": "462e632efbe64208d2587b47b809974e46032b1f8a3f7390cc57e813ad7acf3d",
-      "reason": "getBuildInfo从源码固定backend/prisma/migrations目录readdir(withFileTypes)枚举真实目录项，只给isDirectory项拼固定migration.sql并计算哈希；没有HTTP路径输入，release元数据另有迁移名白名单和指纹验证。源码回退视部署文件为可信，不声称源码哈希读取是恶意部署目录沙箱；buildInfoSecurity验证目录枚举和元数据路径名拒绝。app守卫同时包含独立真实修复：原study-reference的jobPayload contains授权混淆已改为canonical UUID路径按所属ID及精确study.referenceUrl取记录，再沿用原公开/个人token判定；该缺口不是本读取告警的误报，新增helper和HTTP负例全文件守卫绑定实际修复。",
+      "reason": "migrationRoot 是由 __dirname 定位的固定部署目录；x.name 只来自 readdirSync withFileTypes 返回的 isDirectory 目录项，不能含分隔符，目录符号链接不是 isDirectory，不接收 HTTP 输入。读取的是固定 migration.sql 并计算摘要；打包元数据另由 validateBuildInfo 检查名称和迁移指纹。",
       "guards": [
-        {
-          "path": "backend/src/app.ts",
-          "sha256": "37b4f37569780589f7ca093af33099adcce695b5639e4086b93aaca648d96e1c"
-        },
-        {
-          "path": "backend/src/services/studyReferenceAccess.ts",
-          "sha256": "a2ee52bb5daf320bf4a3889b8eff12bbe91a2b3d5ccbe3e0c5a09074f5ee8e72"
-        },
-        {
-          "path": "backend/src/services/imageAccess.ts",
-          "sha256": "757b8af07c3f48a8707dff4b2168a42863f323579b9839a8ffd957b5fb4b09a2"
-        },
-        {
-          "path": "backend/tests/studyReferenceAccess.test.ts",
-          "sha256": "70415abeca9afc10745ebeb829dd324769021aca8d9ea1264d10ece905b42382"
-        },
-        {
-          "path": "backend/tests/personalImageAccess.test.ts",
-          "sha256": "cdce664443a179161ec12529079fd6dd4f1cd7b8fe9bbd3537334d949a99f70b"
-        },
-        {
-          "path": "backend/src/routes/updates.ts",
-          "sha256": "8f3f3defbf38372bc0d2d943a97bd2dfb0f1bf346e5310fe0fbdaa2f0df257d9"
-        },
-        {
-          "path": "backend/src/services/releaseCatalogue.ts",
-          "sha256": "61ac55df0faacb72610b1e92eeada45a706dd1a270dde71de8558b26ee53749e"
-        },
         {
           "path": "backend/tests/buildInfoSecurity.test.ts",
           "sha256": "613d25082f99cf002d8607c384bb71fb03e86dff2e1a0350a5728e4af56834ef"
         },
         {
-          "path": "backend/tests/releaseCatalogue.test.ts",
-          "sha256": "c52b7568296beebbf0f749c039e0ecb26cc4704933b4aad05bc682218a93d55c"
+          "path": "scripts/release-metadata.cjs",
+          "sha256": "901498875265de35a4a37a50be8d9055f7ec52453e20f92c4931fac116f31d4f"
         },
         {
           "path": "backend/tests/releaseMetadata.test.ts",
-          "sha256": "43d6937a114a35c680e246eaafcf445201ee3ad01af174f5428be857783a1624"
-        },
-        {
-          "path": "scripts/release-metadata.cjs",
-          "sha256": "c4ab66a4847d630a4272879b6cb57f76e1a9d1c1908ce4da25baab3e8a7efb13"
+          "sha256": "9aba9fae618a7cddbfa3011e50caa9a9daa6181e219a51c6bbc3e364af54970d"
         }
       ],
       "audit_ids": [
@@ -571,51 +603,19 @@
       "start_line": 61,
       "end_line": 61,
       "source_sha256": "462e632efbe64208d2587b47b809974e46032b1f8a3f7390cc57e813ad7acf3d",
-      "reason": "这是ID27同一本地迁移读取的path.join匹配：x.name来自固定迁移目录readdir的单目录项，不是请求、数据库或release JSON路径，migration.sql为固定后缀；读取受信任安装目录属于运维边界。app守卫更新前已独立复核真实study授权修复：不再用含用户prompt的jobPayload contains选授权记录，改canonical UUID所属ID与实际study.referenceUrl精确一致再检查原token；新增helper及HTTP负例守卫绑定该修复，不把真实授权缺口归类成本路径误报。",
+      "reason": "migrationRoot 是由 __dirname 定位的固定部署目录；x.name 只来自 readdirSync withFileTypes 返回的 isDirectory 目录项，不能含分隔符，目录符号链接不是 isDirectory，不接收 HTTP 输入。读取的是固定 migration.sql 并计算摘要；打包元数据另由 validateBuildInfo 检查名称和迁移指纹。",
       "guards": [
-        {
-          "path": "backend/src/app.ts",
-          "sha256": "37b4f37569780589f7ca093af33099adcce695b5639e4086b93aaca648d96e1c"
-        },
-        {
-          "path": "backend/src/services/studyReferenceAccess.ts",
-          "sha256": "a2ee52bb5daf320bf4a3889b8eff12bbe91a2b3d5ccbe3e0c5a09074f5ee8e72"
-        },
-        {
-          "path": "backend/src/services/imageAccess.ts",
-          "sha256": "757b8af07c3f48a8707dff4b2168a42863f323579b9839a8ffd957b5fb4b09a2"
-        },
-        {
-          "path": "backend/tests/studyReferenceAccess.test.ts",
-          "sha256": "70415abeca9afc10745ebeb829dd324769021aca8d9ea1264d10ece905b42382"
-        },
-        {
-          "path": "backend/tests/personalImageAccess.test.ts",
-          "sha256": "cdce664443a179161ec12529079fd6dd4f1cd7b8fe9bbd3537334d949a99f70b"
-        },
-        {
-          "path": "backend/src/routes/updates.ts",
-          "sha256": "8f3f3defbf38372bc0d2d943a97bd2dfb0f1bf346e5310fe0fbdaa2f0df257d9"
-        },
-        {
-          "path": "backend/src/services/releaseCatalogue.ts",
-          "sha256": "61ac55df0faacb72610b1e92eeada45a706dd1a270dde71de8558b26ee53749e"
-        },
         {
           "path": "backend/tests/buildInfoSecurity.test.ts",
           "sha256": "613d25082f99cf002d8607c384bb71fb03e86dff2e1a0350a5728e4af56834ef"
         },
         {
-          "path": "backend/tests/releaseCatalogue.test.ts",
-          "sha256": "c52b7568296beebbf0f749c039e0ecb26cc4704933b4aad05bc682218a93d55c"
+          "path": "scripts/release-metadata.cjs",
+          "sha256": "901498875265de35a4a37a50be8d9055f7ec52453e20f92c4931fac116f31d4f"
         },
         {
           "path": "backend/tests/releaseMetadata.test.ts",
-          "sha256": "43d6937a114a35c680e246eaafcf445201ee3ad01af174f5428be857783a1624"
-        },
-        {
-          "path": "scripts/release-metadata.cjs",
-          "sha256": "c4ab66a4847d630a4272879b6cb57f76e1a9d1c1908ce4da25baab3e8a7efb13"
+          "sha256": "9aba9fae618a7cddbfa3011e50caa9a9daa6181e219a51c6bbc3e364af54970d"
         }
       ],
       "audit_ids": [
@@ -628,20 +628,12 @@
       "path": "backend/src/services/grokVideo.ts",
       "start_line": 119,
       "end_line": 119,
-      "source_sha256": "c1bbbd9338978db44d591197505777f1b3228778f7f55dbba4d622de04c5824c",
-      "reason": "Grok progressValue仅将供应商进度字符串解析成有限并钳制0至100的数字；单次replace('%','')不承担HTML、命令或路径安全净化，重复百分号不进入执行sink。新增测试对Grok与Agnes同时验证异常百分比、Infinity及脚本样式文本。",
+      "source_sha256": "78392e58e5fcc5fa08525661aecab0a370580c690bcd968b2b02f100973ea2c4",
+      "reason": "供应商进度仅经 parseFloat、Number.isFinite 和 0..100 数值截断后显示，不进入 HTML/命令/路径；百分号替换不是安全净化边界。本次分辨率修改只在两个固定档位间映射。",
       "guards": [
         {
-          "path": "backend/src/routes/video.ts",
-          "sha256": "9bea6b5e5d931fb6e513d53967466379e9ee9d4b2dedbd8927c779c361f2ab76"
-        },
-        {
-          "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
-        },
-        {
           "path": "backend/tests/grokVideo.test.ts",
-          "sha256": "f30a2d4fcea575494ee390c8096f3deb498ca9b41eaa8817ab245c64f6947753"
+          "sha256": "5f190cf00c6e4f03033c4e85142c15cc5490bc1d868c890751fc99e9b2633a25"
         }
       ],
       "audit_ids": [
@@ -652,38 +644,22 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 42,
-      "end_line": 42,
-      "source_sha256": "e79760c81f4d1f166ec0819432705ddf301178500264bdcfa7075c3ea7555f94",
-      "reason": "setUploadDirectory由server/worker加载管理员siteConfig或adminRouter保存upload_dir后调用；adminRouter整体authMiddleware验证管理员JWT、tokenVersion及Admin记录，site-config逐键允许名单和路径格式校验。允许管理员选择可写存储根目录是显式部署功能，不是普通用户文件名穿越，且不提供对恶意管理员的目录沙箱。",
+      "start_line": 43,
+      "end_line": 43,
+      "source_sha256": "256b5f58038ce7947e326ebcb5f1be33e227e2edf91a5541c11a5fb223621773",
+      "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
-          "path": "backend/src/middleware/auth.ts",
-          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
         },
         {
-          "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
-        },
-        {
-          "path": "backend/src/server.ts",
-          "sha256": "9e8243ffcd455ae14e246b85c477959d91d881e4281c3be2e81b90fc0565d32a"
-        },
-        {
-          "path": "backend/src/services/generation.ts",
-          "sha256": "392377f4b0f04c420fb29821f0091e09b78667a8962a74de38025c3143f65da2"
-        },
-        {
-          "path": "backend/src/services/generationRunner.ts",
-          "sha256": "8d0b96353ac345d448045fa690082e4de1b3bea1e9fbb1784a917d1fa1534d16"
-        },
-        {
-          "path": "backend/src/worker.ts",
-          "sha256": "c7b179e1cc1c8424b55772482aa36a9bbe735e39188c65ed3c0eb70bed3b261e"
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
         },
         {
           "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
+          "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
@@ -698,26 +674,22 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 52,
-      "end_line": 52,
-      "source_sha256": "e79760c81f4d1f166ec0819432705ddf301178500264bdcfa7075c3ea7555f94",
-      "reason": "storageDirectoryForRecord只将内部已选存储根转换为项目相对路径或保留管理员绝对路径，用于历史媒体记录；generation创建时目录来自getUploadDirectory，预设写入同样取管理员目录。此函数不接收上传文件名，也不声称强制所有历史根位于项目内。新增迁移回归验证历史根可保留和迁移到当前根的行为。",
+      "start_line": 53,
+      "end_line": 53,
+      "source_sha256": "256b5f58038ce7947e326ebcb5f1be33e227e2edf91a5541c11a5fb223621773",
+      "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
-          "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
         },
         {
-          "path": "backend/src/services/generation.ts",
-          "sha256": "392377f4b0f04c420fb29821f0091e09b78667a8962a74de38025c3143f65da2"
-        },
-        {
-          "path": "backend/src/services/generationRunner.ts",
-          "sha256": "8d0b96353ac345d448045fa690082e4de1b3bea1e9fbb1784a917d1fa1534d16"
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
         },
         {
           "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
+          "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
@@ -732,97 +704,22 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 72,
-      "end_line": 72,
-      "source_sha256": "e79760c81f4d1f166ec0819432705ddf301178500264bdcfa7075c3ea7555f94",
-      "reason": "本行localStoragePath只规范化管理员配置或服务器历史storageDir根；/uploads/URL解码后target仍须通过root加分隔符的词法包含检查，backendStorageBoundaries覆盖编码/畸形/同前缀负例，不承诺本机中间symlink沙箱。另行发现的app学习参考图jobPayload contains授权混淆是真实缺口，已实际改为原始canonical UUID.webp路径按所属生成ID及非discarded取记录、study.referenceUrl精确相等后检查原canReadGeneratedImage；studyReferenceAccess和personalImageAccess的合成HTTP/token负例绑定该修复。路径误报结论不替代归属鉴权，也不将原授权缺口写成误报。",
-      "guards": [
-        {
-          "path": "backend/src/app.ts",
-          "sha256": "37b4f37569780589f7ca093af33099adcce695b5639e4086b93aaca648d96e1c"
-        },
-        {
-          "path": "backend/src/services/studyReferenceAccess.ts",
-          "sha256": "a2ee52bb5daf320bf4a3889b8eff12bbe91a2b3d5ccbe3e0c5a09074f5ee8e72"
-        },
-        {
-          "path": "backend/src/services/imageAccess.ts",
-          "sha256": "757b8af07c3f48a8707dff4b2168a42863f323579b9839a8ffd957b5fb4b09a2"
-        },
-        {
-          "path": "backend/tests/studyReferenceAccess.test.ts",
-          "sha256": "70415abeca9afc10745ebeb829dd324769021aca8d9ea1264d10ece905b42382"
-        },
-        {
-          "path": "backend/tests/personalImageAccess.test.ts",
-          "sha256": "cdce664443a179161ec12529079fd6dd4f1cd7b8fe9bbd3537334d949a99f70b"
-        },
-        {
-          "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
-        },
-        {
-          "path": "backend/src/services/generation.ts",
-          "sha256": "392377f4b0f04c420fb29821f0091e09b78667a8962a74de38025c3143f65da2"
-        },
-        {
-          "path": "backend/src/services/generationRunner.ts",
-          "sha256": "8d0b96353ac345d448045fa690082e4de1b3bea1e9fbb1784a917d1fa1534d16"
-        },
-        {
-          "path": "backend/src/services/imageChatHistory.ts",
-          "sha256": "16c87c37d1e5d0b073e9374a6e37ad18e203200b835b1cd73d5ff0ba8f792174"
-        },
-        {
-          "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
-        },
-        {
-          "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "b821ccf82ac0b14d54bf437322deae8165ad4ca334469945b290256029509a58"
-        }
-      ],
-      "audit_ids": [
-        33,
-        34
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
-      "path": "backend/src/services/imageStorage.ts",
       "start_line": 73,
       "end_line": 73,
-      "source_sha256": "e79760c81f4d1f166ec0819432705ddf301178500264bdcfa7075c3ea7555f94",
-      "reason": "localStoragePath对/uploads/URL剥离查询并decodeURIComponent，异常即拒绝；本行path.resolve之后必须target.startsWith(resolvedRoot加path.sep)才返回，因此编码穿越、根外绝对路径和同前缀根旁路不能改变词法目标。此条同时约束该调用的root与relativePath两个Semgrep命中，backendStorageBoundaries有对应负例。不把词法包含检查当作记录归属鉴权，也不声称抵抗可写存储树者的中间symlink。",
+      "source_sha256": "256b5f58038ce7947e326ebcb5f1be33e227e2edf91a5541c11a5fb223621773",
+      "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
-          "path": "backend/src/middleware/auth.ts",
-          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
         },
         {
-          "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
-        },
-        {
-          "path": "backend/src/server.ts",
-          "sha256": "9e8243ffcd455ae14e246b85c477959d91d881e4281c3be2e81b90fc0565d32a"
-        },
-        {
-          "path": "backend/src/services/generation.ts",
-          "sha256": "392377f4b0f04c420fb29821f0091e09b78667a8962a74de38025c3143f65da2"
-        },
-        {
-          "path": "backend/src/services/generationRunner.ts",
-          "sha256": "8d0b96353ac345d448045fa690082e4de1b3bea1e9fbb1784a917d1fa1534d16"
-        },
-        {
-          "path": "backend/src/worker.ts",
-          "sha256": "c7b179e1cc1c8424b55772482aa36a9bbe735e39188c65ed3c0eb70bed3b261e"
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
         },
         {
           "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
+          "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
@@ -837,50 +734,52 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 102,
-      "end_line": 102,
-      "source_sha256": "e79760c81f4d1f166ec0819432705ddf301178500264bdcfa7075c3ea7555f94",
-      "reason": "recordedDirectory来自服务器写入媒体/预设DB的storageDir，当前根由管理员配置；仅探测经localStoragePath词法包含检查的已知文件以兼容搬迁，普通请求不传历史根。保留项目外历史根属运维权限设计，不是目录沙箱。上游学习参考图曾用jobPayload contains混淆授权记录的真实缺口已实际修复：严格canonical UUID.webp、按同ID非discarded记录及精确study.referenceUrl选归属，复用原公开/个人token判定；helper与跨记录伪引用/编码别名HTTP负例守卫绑定该修复，不以本路径告警误报掩盖授权问题。",
+      "start_line": 74,
+      "end_line": 74,
+      "source_sha256": "256b5f58038ce7947e326ebcb5f1be33e227e2edf91a5541c11a5fb223621773",
+      "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
-          "path": "backend/src/app.ts",
-          "sha256": "37b4f37569780589f7ca093af33099adcce695b5639e4086b93aaca648d96e1c"
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
         },
         {
-          "path": "backend/src/services/studyReferenceAccess.ts",
-          "sha256": "a2ee52bb5daf320bf4a3889b8eff12bbe91a2b3d5ccbe3e0c5a09074f5ee8e72"
-        },
-        {
-          "path": "backend/src/services/imageAccess.ts",
-          "sha256": "757b8af07c3f48a8707dff4b2168a42863f323579b9839a8ffd957b5fb4b09a2"
-        },
-        {
-          "path": "backend/tests/studyReferenceAccess.test.ts",
-          "sha256": "70415abeca9afc10745ebeb829dd324769021aca8d9ea1264d10ece905b42382"
-        },
-        {
-          "path": "backend/tests/personalImageAccess.test.ts",
-          "sha256": "cdce664443a179161ec12529079fd6dd4f1cd7b8fe9bbd3537334d949a99f70b"
-        },
-        {
-          "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
-        },
-        {
-          "path": "backend/src/services/generation.ts",
-          "sha256": "392377f4b0f04c420fb29821f0091e09b78667a8962a74de38025c3143f65da2"
-        },
-        {
-          "path": "backend/src/services/generationRunner.ts",
-          "sha256": "8d0b96353ac345d448045fa690082e4de1b3bea1e9fbb1784a917d1fa1534d16"
-        },
-        {
-          "path": "backend/src/services/imageLifecycle.ts",
-          "sha256": "b8222ecb8bba26bfcd223e756a2711c7f0011e272bb33ae96498555ed7f262a3"
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
         },
         {
           "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
+          "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
+        },
+        {
+          "path": "backend/tests/imageStorageResolution.test.ts",
+          "sha256": "b821ccf82ac0b14d54bf437322deae8165ad4ca334469945b290256029509a58"
+        }
+      ],
+      "audit_ids": [
+        99
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
+      "path": "backend/src/services/imageStorage.ts",
+      "start_line": 103,
+      "end_line": 103,
+      "source_sha256": "256b5f58038ce7947e326ebcb5f1be33e227e2edf91a5541c11a5fb223621773",
+      "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
+      "guards": [
+        {
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
+        },
+        {
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
+        },
+        {
+          "path": "backend/tests/backendStorageBoundaries.test.ts",
+          "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
@@ -895,72 +794,22 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 341,
-      "end_line": 341,
-      "source_sha256": "e79760c81f4d1f166ec0819432705ddf301178500264bdcfa7075c3ea7555f94",
-      "reason": "LocalImageStorage构造函数在本行只将root绝对化；root来自getUploadDirectory的管理员/部署配置，或generationRunner从服务器写入的storageDir取得，不接受HTTP目录字段。允许管理员指定项目外存储根是既有设计，不提供针对恶意管理员或可写存储树的本机中间symlink者的沙箱。backendStorageBoundaries回归验证当前根、历史根和存储实例定位。",
-      "guards": [
-        {
-          "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
-        },
-        {
-          "path": "backend/src/services/generation.ts",
-          "sha256": "392377f4b0f04c420fb29821f0091e09b78667a8962a74de38025c3143f65da2"
-        },
-        {
-          "path": "backend/src/services/generationRunner.ts",
-          "sha256": "8d0b96353ac345d448045fa690082e4de1b3bea1e9fbb1784a917d1fa1534d16"
-        },
-        {
-          "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
-        },
-        {
-          "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "b821ccf82ac0b14d54bf437322deae8165ad4ca334469945b290256029509a58"
-        }
-      ],
-      "audit_ids": [
-        37
-      ],
-      "classification": "design_constraint"
-    },
-    {
-      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
-      "path": "backend/src/services/imageStorage.ts",
       "start_line": 342,
       "end_line": 342,
-      "source_sha256": "e79760c81f4d1f166ec0819432705ddf301178500264bdcfa7075c3ea7555f94",
-      "reason": "此path.join只在已解析可信root下拼接源码固定thumbnails目录名，客户端文件名和远端URL均不参与。root由管理员配置或服务器历史storageDir选择；backendStorageBoundaries正常保存回归核对固定缩略图目录。不宣称对拥有本机存储目录写权限者提供中间symlink防护。",
+      "source_sha256": "256b5f58038ce7947e326ebcb5f1be33e227e2edf91a5541c11a5fb223621773",
+      "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
-          "path": "backend/src/middleware/auth.ts",
-          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
         },
         {
-          "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
-        },
-        {
-          "path": "backend/src/server.ts",
-          "sha256": "9e8243ffcd455ae14e246b85c477959d91d881e4281c3be2e81b90fc0565d32a"
-        },
-        {
-          "path": "backend/src/services/generation.ts",
-          "sha256": "392377f4b0f04c420fb29821f0091e09b78667a8962a74de38025c3143f65da2"
-        },
-        {
-          "path": "backend/src/services/generationRunner.ts",
-          "sha256": "8d0b96353ac345d448045fa690082e4de1b3bea1e9fbb1784a917d1fa1534d16"
-        },
-        {
-          "path": "backend/src/worker.ts",
-          "sha256": "c7b179e1cc1c8424b55772482aa36a9bbe735e39188c65ed3c0eb70bed3b261e"
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
         },
         {
           "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
+          "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
@@ -975,26 +824,22 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 375,
-      "end_line": 375,
-      "source_sha256": "e79760c81f4d1f166ec0819432705ddf301178500264bdcfa7075c3ea7555f94",
-      "reason": "本行拼接原图originalPath：basename来自generationRunner的record UUID加本次randomUUID形成的attemptId，以及Sharp识别后限定png/jpeg/webp的扩展名映射，不使用远端URL文件名或客户端路径。backendStorageBoundaries验证内部ID和格式白名单生成原图名称；词法文件名约束不构成本机可写存储树的symlink沙箱。",
+      "start_line": 343,
+      "end_line": 343,
+      "source_sha256": "256b5f58038ce7947e326ebcb5f1be33e227e2edf91a5541c11a5fb223621773",
+      "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
-          "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
         },
         {
-          "path": "backend/src/services/generation.ts",
-          "sha256": "392377f4b0f04c420fb29821f0091e09b78667a8962a74de38025c3143f65da2"
-        },
-        {
-          "path": "backend/src/services/generationRunner.ts",
-          "sha256": "8d0b96353ac345d448045fa690082e4de1b3bea1e9fbb1784a917d1fa1534d16"
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
         },
         {
           "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
+          "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
@@ -1002,7 +847,7 @@
         }
       ],
       "audit_ids": [
-        39
+        100
       ],
       "classification": "false_positive"
     },
@@ -1011,36 +856,20 @@
       "path": "backend/src/services/imageStorage.ts",
       "start_line": 376,
       "end_line": 376,
-      "source_sha256": "e79760c81f4d1f166ec0819432705ddf301178500264bdcfa7075c3ea7555f94",
-      "reason": "本行拼接thumbnailPath：父目录为固定thumbnailRoot，thumbnailName为内部attemptId加固定.webp；generationRunner的attemptId仅由服务器record UUID与randomUUID组成。HTTP id、图片正文或远端文件名不进入该basename；backendStorageBoundaries回归核对缩略图固定目录及名称。",
+      "source_sha256": "256b5f58038ce7947e326ebcb5f1be33e227e2edf91a5541c11a5fb223621773",
+      "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
-          "path": "backend/src/middleware/auth.ts",
-          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
         },
         {
-          "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
-        },
-        {
-          "path": "backend/src/server.ts",
-          "sha256": "9e8243ffcd455ae14e246b85c477959d91d881e4281c3be2e81b90fc0565d32a"
-        },
-        {
-          "path": "backend/src/services/generation.ts",
-          "sha256": "392377f4b0f04c420fb29821f0091e09b78667a8962a74de38025c3143f65da2"
-        },
-        {
-          "path": "backend/src/services/generationRunner.ts",
-          "sha256": "8d0b96353ac345d448045fa690082e4de1b3bea1e9fbb1784a917d1fa1534d16"
-        },
-        {
-          "path": "backend/src/worker.ts",
-          "sha256": "c7b179e1cc1c8424b55772482aa36a9bbe735e39188c65ed3c0eb70bed3b261e"
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
         },
         {
           "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
+          "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
@@ -1055,38 +884,52 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 435,
-      "end_line": 435,
-      "source_sha256": "e79760c81f4d1f166ec0819432705ddf301178500264bdcfa7075c3ea7555f94",
-      "reason": "saveStudyReference 的目录固定为 root/study-references，文件名由数据库中的生成记录 id 与固定 .webp 组成；来源图仅作为文件内容写入，不参与路径拼接。",
+      "start_line": 377,
+      "end_line": 377,
+      "source_sha256": "256b5f58038ce7947e326ebcb5f1be33e227e2edf91a5541c11a5fb223621773",
+      "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
-          "path": "backend/src/middleware/auth.ts",
-          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
         },
         {
-          "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
-        },
-        {
-          "path": "backend/src/server.ts",
-          "sha256": "9e8243ffcd455ae14e246b85c477959d91d881e4281c3be2e81b90fc0565d32a"
-        },
-        {
-          "path": "backend/src/services/generation.ts",
-          "sha256": "392377f4b0f04c420fb29821f0091e09b78667a8962a74de38025c3143f65da2"
-        },
-        {
-          "path": "backend/src/services/generationRunner.ts",
-          "sha256": "8d0b96353ac345d448045fa690082e4de1b3bea1e9fbb1784a917d1fa1534d16"
-        },
-        {
-          "path": "backend/src/worker.ts",
-          "sha256": "c7b179e1cc1c8424b55772482aa36a9bbe735e39188c65ed3c0eb70bed3b261e"
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
         },
         {
           "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
+          "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
+        },
+        {
+          "path": "backend/tests/imageStorageResolution.test.ts",
+          "sha256": "b821ccf82ac0b14d54bf437322deae8165ad4ca334469945b290256029509a58"
+        }
+      ],
+      "audit_ids": [
+        101
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
+      "path": "backend/src/services/imageStorage.ts",
+      "start_line": 436,
+      "end_line": 436,
+      "source_sha256": "256b5f58038ce7947e326ebcb5f1be33e227e2edf91a5541c11a5fb223621773",
+      "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
+      "guards": [
+        {
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
+        },
+        {
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
+        },
+        {
+          "path": "backend/tests/backendStorageBoundaries.test.ts",
+          "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
@@ -1101,30 +944,22 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 461,
-      "end_line": 461,
-      "source_sha256": "e79760c81f4d1f166ec0819432705ddf301178500264bdcfa7075c3ea7555f94",
-      "reason": "本行属于LocalImageStorage.remove：仅对/uploads/前缀URL解码，异常即跳过；path.resolve后target必须以this.root加路径分隔符开头才加入删除集合，拒绝编码穿越、绝对根外路径及同前缀旁路。fs.rm未启用recursive；backendStorageBoundaries验证外部哨兵保留和叶子symlink仅删链接。该检查只限制词法路径，不保证本机中间目录symlink不能逃逸，也不替代上游记录归属授权。",
+      "start_line": 462,
+      "end_line": 462,
+      "source_sha256": "256b5f58038ce7947e326ebcb5f1be33e227e2edf91a5541c11a5fb223621773",
+      "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
-          "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
         },
         {
-          "path": "backend/src/services/generation.ts",
-          "sha256": "392377f4b0f04c420fb29821f0091e09b78667a8962a74de38025c3143f65da2"
-        },
-        {
-          "path": "backend/src/services/generationRunner.ts",
-          "sha256": "8d0b96353ac345d448045fa690082e4de1b3bea1e9fbb1784a917d1fa1534d16"
-        },
-        {
-          "path": "backend/src/services/imageLifecycle.ts",
-          "sha256": "b8222ecb8bba26bfcd223e756a2711c7f0011e272bb33ae96498555ed7f262a3"
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
         },
         {
           "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
+          "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
@@ -1139,38 +974,22 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 484,
-      "end_line": 484,
-      "source_sha256": "e79760c81f4d1f166ec0819432705ddf301178500264bdcfa7075c3ea7555f94",
-      "reason": "getImageStorage 的 rootOverride 只由服务端调用方传入（记录的 storageDir 或管理员配置的上传目录），不来自 HTTP 请求；解析结果仅用于单例缓存。",
+      "start_line": 487,
+      "end_line": 487,
+      "source_sha256": "256b5f58038ce7947e326ebcb5f1be33e227e2edf91a5541c11a5fb223621773",
+      "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
-          "path": "backend/src/middleware/auth.ts",
-          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
         },
         {
-          "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
-        },
-        {
-          "path": "backend/src/server.ts",
-          "sha256": "9e8243ffcd455ae14e246b85c477959d91d881e4281c3be2e81b90fc0565d32a"
-        },
-        {
-          "path": "backend/src/services/generation.ts",
-          "sha256": "392377f4b0f04c420fb29821f0091e09b78667a8962a74de38025c3143f65da2"
-        },
-        {
-          "path": "backend/src/services/generationRunner.ts",
-          "sha256": "8d0b96353ac345d448045fa690082e4de1b3bea1e9fbb1784a917d1fa1534d16"
-        },
-        {
-          "path": "backend/src/worker.ts",
-          "sha256": "c7b179e1cc1c8424b55772482aa36a9bbe735e39188c65ed3c0eb70bed3b261e"
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
         },
         {
           "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
+          "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
@@ -1188,23 +1007,15 @@
       "start_line": 183,
       "end_line": 183,
       "source_sha256": "d7859b1924148accf03d9cb480d925a0aeba6eadc2ead5849844298eb014cf28",
-      "reason": "presetDirectory的root由管理员存储配置/历史DB目录提供，PRESET_FOLDER固定suite-presets，presetId在新增时randomUUID生成；管理端更新/删除/生成模板路由均param('id').isUUID后handleValidationErrors，用户读预设入口body('presetId').isUUID并从DB取得preset.id。没有未校验HTTP路径片段可流入该join。\n这是ID42同一path.join的presetId参数匹配；新建ID服务端randomUUID，已有ID在所有HTTP调用点isUUID验证且执行数据库存在性查询，不能含../或分隔符。根目录来自可信管理员配置，未把管理员选择根的能力误判为预设ID遍历。",
+      "reason": "presetId 在创建入口由 randomUUID 生成、更新/删除入口由管理员路由的 UUID 参数校验提供；root 是管理端存储配置。参考图文件名由服务端 randomUUID+'.jpg' 生成；复用 URL 必须符合当前 preset 的固定前缀和仅十六进制/连字符的 jpg 文件名正则。没有把普通请求的任意路径片段写入存储。",
       "guards": [
         {
-          "path": "backend/src/middleware/validation.ts",
-          "sha256": "f35a6fbf01986adf91408a7b2f6e9ee3a881dce5f45d6460494515efe51ffbd4"
-        },
-        {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
-        },
-        {
-          "path": "backend/src/routes/prompt.ts",
-          "sha256": "9f00b03346ed5fa79e01f7eded823d04ed48d4ea66ec55e557ce2670ef1733ad"
+          "sha256": "0e30b4e6b137a2ad973e495f2159756ee1aabb337fc417a782b47f01780d3174"
         },
         {
           "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
+          "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
         }
       ],
       "audit_ids": [
@@ -1219,19 +1030,15 @@
       "start_line": 191,
       "end_line": 191,
       "source_sha256": "d7859b1924148accf03d9cb480d925a0aeba6eadc2ead5849844298eb014cf28",
-      "reason": "publicUrlToPath先要求精确/uploads/suite-presets/{presetId}/前缀，再要求剩余filename完整匹配[0-9a-f-]+.jpg；不解码百分号路径，../、斜线、反斜线及跨预设URL都不通过。presetId另由路由UUID/DB来源限定。新增测试覆盖复用合法文件、编码路径和跨ID引用拒绝。\n与ID44同一path.join的文件名参数匹配；filename只在严格十六进制/连字符加.jpg整串白名单成功后用于读取/删除，不能通过编码或目录分隔符改变目标。新增读写/删除回归确认非法filename被拒绝且外部哨兵不受影响。",
+      "reason": "presetId 在创建入口由 randomUUID 生成、更新/删除入口由管理员路由的 UUID 参数校验提供；root 是管理端存储配置。参考图文件名由服务端 randomUUID+'.jpg' 生成；复用 URL 必须符合当前 preset 的固定前缀和仅十六进制/连字符的 jpg 文件名正则。没有把普通请求的任意路径片段写入存储。",
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
-        },
-        {
-          "path": "backend/src/routes/prompt.ts",
-          "sha256": "9f00b03346ed5fa79e01f7eded823d04ed48d4ea66ec55e557ce2670ef1733ad"
+          "sha256": "0e30b4e6b137a2ad973e495f2159756ee1aabb337fc417a782b47f01780d3174"
         },
         {
           "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
+          "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
         }
       ],
       "audit_ids": [
@@ -1246,23 +1053,15 @@
       "start_line": 222,
       "end_line": 222,
       "source_sha256": "d7859b1924148accf03d9cb480d925a0aeba6eadc2ead5849844298eb014cf28",
-      "reason": "写入directory由可信根、固定suite-presets及已校验preset UUID组成，filename在循环内由randomUUID生成并加固定.jpg；客户端input经normalizeVisionImage限制data URI真实图片格式/大小并重编码JPEG，不能选择落盘文件名。新增路径回归验证随机basename与同预设引用，图片校验实现另在visionPrompt。",
+      "reason": "presetId 在创建入口由 randomUUID 生成、更新/删除入口由管理员路由的 UUID 参数校验提供；root 是管理端存储配置。参考图文件名由服务端 randomUUID+'.jpg' 生成；复用 URL 必须符合当前 preset 的固定前缀和仅十六进制/连字符的 jpg 文件名正则。没有把普通请求的任意路径片段写入存储。",
       "guards": [
         {
-          "path": "backend/src/middleware/auth.ts",
-          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
-        },
-        {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
-        },
-        {
-          "path": "backend/src/services/visionPrompt.ts",
-          "sha256": "f576028428d58f5984bb17acc2d37147c47741bf6f7a1b19d3f7a9e12dd1f73d"
+          "sha256": "0e30b4e6b137a2ad973e495f2159756ee1aabb337fc417a782b47f01780d3174"
         },
         {
           "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
+          "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
         }
       ],
       "audit_ids": [
@@ -1295,30 +1094,26 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/videoStorage.ts",
-      "start_line": 21,
-      "end_line": 21,
-      "source_sha256": "58e920f8230a99b49cf6cdb26136f0d170a6a1061e55751eee6170e6443b9a13",
-      "reason": "setVideoUploadDirectory只由server启动加载siteConfig或管理员保存video_upload_dir调用；adminRouter全局管理员JWT/DB鉴权，配置键允许名单与路径格式验证。管理员选择项目外视频存储根是明确功能，不是普通用户提交任意路径，不声明恶意管理员目录沙箱。",
+      "start_line": 22,
+      "end_line": 22,
+      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
+      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
       "guards": [
         {
-          "path": "backend/src/middleware/auth.ts",
-          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
         },
         {
-          "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
         },
         {
-          "path": "backend/src/routes/video.ts",
-          "sha256": "9bea6b5e5d931fb6e513d53967466379e9ee9d4b2dedbd8927c779c361f2ab76"
+          "path": "backend/tests/videoStorageSecurity.test.ts",
+          "sha256": "0db79d38e5da6ed0a0ded60e15f9124066c487ac15f0db16734ce2b7ebeda097"
         },
         {
-          "path": "backend/src/server.ts",
-          "sha256": "9e8243ffcd455ae14e246b85c477959d91d881e4281c3be2e81b90fc0565d32a"
-        },
-        {
-          "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
+          "path": "backend/tests/videoRouteLifecycle.test.ts",
+          "sha256": "37f585c718c369ad3dd006e0b754acaa3f8cf5a3c54546243842a600c07e881c"
         }
       ],
       "audit_ids": [
@@ -1329,22 +1124,26 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/videoStorage.ts",
-      "start_line": 30,
-      "end_line": 30,
-      "source_sha256": "58e920f8230a99b49cf6cdb26136f0d170a6a1061e55751eee6170e6443b9a13",
-      "reason": "videoStorageDirectoryForRecord仅序列化服务端当前视频根或内部给定根，项目内改相对路径、项目外保留管理员绝对路径，供历史搬迁使用。routes/video创建存储记录时根来自getVideoUploadDirectory，不从请求体接受storageDir。",
+      "start_line": 31,
+      "end_line": 31,
+      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
+      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
       "guards": [
         {
-          "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
         },
         {
-          "path": "backend/src/routes/video.ts",
-          "sha256": "9bea6b5e5d931fb6e513d53967466379e9ee9d4b2dedbd8927c779c361f2ab76"
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
         },
         {
-          "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
+          "path": "backend/tests/videoStorageSecurity.test.ts",
+          "sha256": "0db79d38e5da6ed0a0ded60e15f9124066c487ac15f0db16734ce2b7ebeda097"
+        },
+        {
+          "path": "backend/tests/videoRouteLifecycle.test.ts",
+          "sha256": "37f585c718c369ad3dd006e0b754acaa3f8cf5a3c54546243842a600c07e881c"
         }
       ],
       "audit_ids": [
@@ -1355,100 +1154,26 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/videoStorage.ts",
-      "start_line": 46,
-      "end_line": 46,
-      "source_sha256": "58e920f8230a99b49cf6cdb26136f0d170a6a1061e55751eee6170e6443b9a13",
-      "reason": "localVideoPath的root为管理员配置或服务器DB历史根，本行只规范化可信根；URL剥离查询并解码后仍须root加path.sep词法包含检查。历史绝对根搬迁是设计权限，videoStorageSecurity覆盖越界拒绝但不替代归属/token鉴权。app另一学习参考图入口的jobPayload contains授权混淆已作为真实缺口实际修复并独立复核：canonical UUID所属记录+精确study.referenceUrl+原公开/个人token；新增helper/HTTP负例守卫绑定该修复，不能把它说成本视频路径误报。",
-      "guards": [
-        {
-          "path": "backend/src/app.ts",
-          "sha256": "37b4f37569780589f7ca093af33099adcce695b5639e4086b93aaca648d96e1c"
-        },
-        {
-          "path": "backend/src/services/studyReferenceAccess.ts",
-          "sha256": "a2ee52bb5daf320bf4a3889b8eff12bbe91a2b3d5ccbe3e0c5a09074f5ee8e72"
-        },
-        {
-          "path": "backend/src/services/imageAccess.ts",
-          "sha256": "757b8af07c3f48a8707dff4b2168a42863f323579b9839a8ffd957b5fb4b09a2"
-        },
-        {
-          "path": "backend/tests/studyReferenceAccess.test.ts",
-          "sha256": "70415abeca9afc10745ebeb829dd324769021aca8d9ea1264d10ece905b42382"
-        },
-        {
-          "path": "backend/tests/personalImageAccess.test.ts",
-          "sha256": "cdce664443a179161ec12529079fd6dd4f1cd7b8fe9bbd3537334d949a99f70b"
-        },
-        {
-          "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
-        },
-        {
-          "path": "backend/src/routes/video.ts",
-          "sha256": "9bea6b5e5d931fb6e513d53967466379e9ee9d4b2dedbd8927c779c361f2ab76"
-        },
-        {
-          "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
-        },
-        {
-          "path": "backend/tests/videoStorageSecurity.test.ts",
-          "sha256": "08db0b17e5d6defdf39fdf1d7eba85b3d07a342fb5b2a8ac31acc88eb4aa8adc"
-        }
-      ],
-      "audit_ids": [
-        50
-      ],
-      "classification": "design_constraint"
-    },
-    {
-      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
-      "path": "backend/src/services/videoStorage.ts",
       "start_line": 47,
       "end_line": 47,
-      "source_sha256": "58e920f8230a99b49cf6cdb26136f0d170a6a1061e55751eee6170e6443b9a13",
-      "reason": "localVideoPath仅/videos/前缀、剥离查询并成功解码后解析路径，target须root加分隔符严格前缀，拒绝编码穿越、根外绝对路径及同前缀旁路；同一调用两个Semgrep匹配共用该精确条目。remove非recursive且叶子链接删除回归不损外部哨兵，不承诺本机中间symlink沙箱；视频静态出口另按DB videoUrl和token鉴权。app另一study媒体jobPayload contains真实授权混淆已实际修复为canonical UUID按所属ID及精确reference取记录再原token检查，helper及HTTP负例已绑定；本路径误报不豁免该实际缺口。",
+      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
+      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
       "guards": [
         {
-          "path": "backend/src/app.ts",
-          "sha256": "37b4f37569780589f7ca093af33099adcce695b5639e4086b93aaca648d96e1c"
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
         },
         {
-          "path": "backend/src/services/studyReferenceAccess.ts",
-          "sha256": "a2ee52bb5daf320bf4a3889b8eff12bbe91a2b3d5ccbe3e0c5a09074f5ee8e72"
-        },
-        {
-          "path": "backend/src/services/imageAccess.ts",
-          "sha256": "757b8af07c3f48a8707dff4b2168a42863f323579b9839a8ffd957b5fb4b09a2"
-        },
-        {
-          "path": "backend/tests/studyReferenceAccess.test.ts",
-          "sha256": "70415abeca9afc10745ebeb829dd324769021aca8d9ea1264d10ece905b42382"
-        },
-        {
-          "path": "backend/tests/personalImageAccess.test.ts",
-          "sha256": "cdce664443a179161ec12529079fd6dd4f1cd7b8fe9bbd3537334d949a99f70b"
-        },
-        {
-          "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
-        },
-        {
-          "path": "backend/src/routes/video.ts",
-          "sha256": "9bea6b5e5d931fb6e513d53967466379e9ee9d4b2dedbd8927c779c361f2ab76"
-        },
-        {
-          "path": "backend/src/services/videoAccess.ts",
-          "sha256": "dccb57f803fecfc09935302cb52f60bbe48f8c7a54503e0443d4611905bc3873"
-        },
-        {
-          "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
         },
         {
           "path": "backend/tests/videoStorageSecurity.test.ts",
-          "sha256": "08db0b17e5d6defdf39fdf1d7eba85b3d07a342fb5b2a8ac31acc88eb4aa8adc"
+          "sha256": "0db79d38e5da6ed0a0ded60e15f9124066c487ac15f0db16734ce2b7ebeda097"
+        },
+        {
+          "path": "backend/tests/videoRouteLifecycle.test.ts",
+          "sha256": "37f585c718c369ad3dd006e0b754acaa3f8cf5a3c54546243842a600c07e881c"
         }
       ],
       "audit_ids": [
@@ -1460,46 +1185,57 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/videoStorage.ts",
-      "start_line": 68,
-      "end_line": 68,
-      "source_sha256": "58e920f8230a99b49cf6cdb26136f0d170a6a1061e55751eee6170e6443b9a13",
-      "reason": "recordedDirectory是服务器写DB的历史视频根，当前根由管理员配置；仅探测经localVideoPath词法包含检查的已知videoUrl并回退当前根，客户端不提交storageDir覆盖。accountDeletion在事务内按账号DB记录钉住清理根，保留项目外历史根属迁移设计。app另一学习参考图contains授权混淆是独立真实缺口，已改canonical UUID所属记录及精确study.referenceUrl后原token授权并经HTTP负例验证；新增helper和私有/个人token测试守卫绑定该修复，不将其归类成此根路径误报。",
+      "start_line": 48,
+      "end_line": 48,
+      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
+      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
       "guards": [
         {
-          "path": "backend/src/app.ts",
-          "sha256": "37b4f37569780589f7ca093af33099adcce695b5639e4086b93aaca648d96e1c"
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
         },
         {
-          "path": "backend/src/services/studyReferenceAccess.ts",
-          "sha256": "a2ee52bb5daf320bf4a3889b8eff12bbe91a2b3d5ccbe3e0c5a09074f5ee8e72"
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
         },
         {
-          "path": "backend/src/services/imageAccess.ts",
-          "sha256": "757b8af07c3f48a8707dff4b2168a42863f323579b9839a8ffd957b5fb4b09a2"
+          "path": "backend/tests/videoStorageSecurity.test.ts",
+          "sha256": "0db79d38e5da6ed0a0ded60e15f9124066c487ac15f0db16734ce2b7ebeda097"
         },
         {
-          "path": "backend/tests/studyReferenceAccess.test.ts",
-          "sha256": "70415abeca9afc10745ebeb829dd324769021aca8d9ea1264d10ece905b42382"
+          "path": "backend/tests/videoRouteLifecycle.test.ts",
+          "sha256": "37f585c718c369ad3dd006e0b754acaa3f8cf5a3c54546243842a600c07e881c"
+        }
+      ],
+      "audit_ids": [
+        51,
+        52
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
+      "path": "backend/src/services/videoStorage.ts",
+      "start_line": 69,
+      "end_line": 69,
+      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
+      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
+      "guards": [
+        {
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
         },
         {
-          "path": "backend/tests/personalImageAccess.test.ts",
-          "sha256": "cdce664443a179161ec12529079fd6dd4f1cd7b8fe9bbd3537334d949a99f70b"
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
         },
         {
-          "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
+          "path": "backend/tests/videoStorageSecurity.test.ts",
+          "sha256": "0db79d38e5da6ed0a0ded60e15f9124066c487ac15f0db16734ce2b7ebeda097"
         },
         {
-          "path": "backend/src/routes/video.ts",
-          "sha256": "9bea6b5e5d931fb6e513d53967466379e9ee9d4b2dedbd8927c779c361f2ab76"
-        },
-        {
-          "path": "backend/src/services/accountDeletion.ts",
-          "sha256": "15e1a1af2128a59c5b3ded26222c73bf19d93643fd134d6495b83ee15db65dbe"
-        },
-        {
-          "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
+          "path": "backend/tests/videoRouteLifecycle.test.ts",
+          "sha256": "37f585c718c369ad3dd006e0b754acaa3f8cf5a3c54546243842a600c07e881c"
         }
       ],
       "audit_ids": [
@@ -1510,30 +1246,26 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/videoStorage.ts",
-      "start_line": 228,
-      "end_line": 228,
-      "source_sha256": "58e920f8230a99b49cf6cdb26136f0d170a6a1061e55751eee6170e6443b9a13",
-      "reason": "LocalVideoStorage构造根取getVideoUploadDirectory或服务器记录的历史根，不是上传文件名/远端URL路径；允许管理员选择可写绝对根是既有设计。后续save只将服务器UUID与枚举扩展名作为子文件名。",
+      "start_line": 229,
+      "end_line": 229,
+      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
+      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
       "guards": [
         {
-          "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
         },
         {
-          "path": "backend/src/routes/video.ts",
-          "sha256": "9bea6b5e5d931fb6e513d53967466379e9ee9d4b2dedbd8927c779c361f2ab76"
-        },
-        {
-          "path": "backend/src/services/accountDeletion.ts",
-          "sha256": "15e1a1af2128a59c5b3ded26222c73bf19d93643fd134d6495b83ee15db65dbe"
-        },
-        {
-          "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
         },
         {
           "path": "backend/tests/videoStorageSecurity.test.ts",
-          "sha256": "08db0b17e5d6defdf39fdf1d7eba85b3d07a342fb5b2a8ac31acc88eb4aa8adc"
+          "sha256": "0db79d38e5da6ed0a0ded60e15f9124066c487ac15f0db16734ce2b7ebeda097"
+        },
+        {
+          "path": "backend/tests/videoRouteLifecycle.test.ts",
+          "sha256": "37f585c718c369ad3dd006e0b754acaa3f8cf5a3c54546243842a600c07e881c"
         }
       ],
       "audit_ids": [
@@ -1544,34 +1276,22 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/videoStorage.ts",
-      "start_line": 244,
-      "end_line": 244,
-      "source_sha256": "58e920f8230a99b49cf6cdb26136f0d170a6a1061e55751eee6170e6443b9a13",
-      "reason": "save唯一生产调用storeCompletedVideo的basename来自视频创建路由randomUUID生成的generatedVideo.id；持有DB轮询租约时另加服务端自增pollEpoch和randomUUID生成的pollOwner，均无路径分隔符。body.id/storageDir不进入建行参数，根仅getVideoUploadDirectory；扩展名限定mp4/webm/mov，远端文件名不能提供目录。临时文件加随机UUID并用wx创建后rename。videoRouteLifecycle断言租约attempt命名，videoStorageSecurity覆盖落盘和删除边界；跨源下载凭据与记录授权问题不得冒充本路径告警已修。",
+      "start_line": 245,
+      "end_line": 245,
+      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
+      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
       "guards": [
         {
-          "path": "backend/src/routes/admin.ts",
-          "sha256": "304e13bc0d0099b10654749474ce7b3b6f1f4e6211bb04d94a3bde85e6d48035"
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
         },
         {
-          "path": "backend/src/routes/video.ts",
-          "sha256": "9bea6b5e5d931fb6e513d53967466379e9ee9d4b2dedbd8927c779c361f2ab76"
-        },
-        {
-          "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "f3a97f638ce09895112de28cd69eb0551c9f7b797e112af726ea25e6b9f109d0"
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
         },
         {
           "path": "backend/tests/videoStorageSecurity.test.ts",
-          "sha256": "08db0b17e5d6defdf39fdf1d7eba85b3d07a342fb5b2a8ac31acc88eb4aa8adc"
-        },
-        {
-          "path": "backend/src/services/videoGenerationLifecycle.ts",
-          "sha256": "850c4194e46e3a3650df0268b668689ee897fe3976d09e4af5a3f89ad661af4c"
-        },
-        {
-          "path": "backend/src/modules/video/videoSubmission.service.ts",
-          "sha256": "83386a6dff51450c7a5ddb3a457de89f4ee51e98937f7cd163d3640dc59fec5a"
+          "sha256": "0db79d38e5da6ed0a0ded60e15f9124066c487ac15f0db16734ce2b7ebeda097"
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
@@ -1612,11 +1332,20 @@
     {
       "rule_id": "javascript.jsonwebtoken.security.hardcoded-jwt-secret",
       "path": "backend/tests/imageModelPresets.test.ts",
-      "start_line": 106,
-      "end_line": 106,
-      "source_sha256": "8d4dbd7efae60602e6ad2640560026b435d43307c9e29aa321d17dd57ac71106",
-      "reason": "本测试固定provider-key-test-secret仅为合成JWT fixture：同文件vi.mock覆盖getJwtSecret为该值、Prisma替换为mocks.db且管理员查询只返回fixture-admin。106行adminToken只交无套接字的router dispatch；456/457行用户或过期管理员令牌只用于断言401且数据库配置不被读取。该值不注入生产配置、不对应真实账号，也不在生产环境签发；完整测试源码哈希绑定mock密钥来源和全部签发调用。",
-      "guards": [],
+      "start_line": 108,
+      "end_line": 108,
+      "source_sha256": "5f86e0a97611fbbf8a4f6f6d78c1b7891113923d2fb7168cd6f0c5e8e33e0847",
+      "reason": "这些 JWT 签名只属于离线 router fixture，使用明确固定的测试 secret，真实 prisma/auth 环境已 mock 或由隔离 runner 提供；用于测试有效/无效鉴权和配置边界，不是应用生产签名密钥，也不读取真实 .env。",
+      "guards": [
+        {
+          "path": "backend/tests/run-safe-tests.cjs",
+          "sha256": "5717a6ec1cc4133910c84ca6421f27ac9acf3f851647d1422cab6c82af35bb35"
+        },
+        {
+          "path": "backend/src/middleware/auth.ts",
+          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
+        }
+      ],
       "audit_ids": [
         59
       ],
@@ -1625,24 +1354,42 @@
     {
       "rule_id": "javascript.jsonwebtoken.security.hardcoded-jwt-secret",
       "path": "backend/tests/imageModelPresets.test.ts",
-      "start_line": 456,
-      "end_line": 456,
-      "source_sha256": "8d4dbd7efae60602e6ad2640560026b435d43307c9e29aa321d17dd57ac71106",
-      "reason": "本测试固定provider-key-test-secret仅为合成JWT fixture：同文件vi.mock覆盖getJwtSecret为该值、Prisma替换为mocks.db且管理员查询只返回fixture-admin。106行adminToken只交无套接字的router dispatch；456/457行用户或过期管理员令牌只用于断言401且数据库配置不被读取。该值不注入生产配置、不对应真实账号，也不在生产环境签发；完整测试源码哈希绑定mock密钥来源和全部签发调用。",
-      "guards": [],
+      "start_line": 543,
+      "end_line": 543,
+      "source_sha256": "5f86e0a97611fbbf8a4f6f6d78c1b7891113923d2fb7168cd6f0c5e8e33e0847",
+      "reason": "这些 JWT 签名只属于离线 router fixture，使用明确固定的测试 secret，真实 prisma/auth 环境已 mock 或由隔离 runner 提供；用于测试有效/无效鉴权和配置边界，不是应用生产签名密钥，也不读取真实 .env。",
+      "guards": [
+        {
+          "path": "backend/tests/run-safe-tests.cjs",
+          "sha256": "5717a6ec1cc4133910c84ca6421f27ac9acf3f851647d1422cab6c82af35bb35"
+        },
+        {
+          "path": "backend/src/middleware/auth.ts",
+          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
+        }
+      ],
       "audit_ids": [
-        60
+        61
       ],
       "classification": "false_positive"
     },
     {
       "rule_id": "javascript.jsonwebtoken.security.hardcoded-jwt-secret",
       "path": "backend/tests/imageModelPresets.test.ts",
-      "start_line": 457,
-      "end_line": 457,
-      "source_sha256": "8d4dbd7efae60602e6ad2640560026b435d43307c9e29aa321d17dd57ac71106",
-      "reason": "本测试固定provider-key-test-secret仅为合成JWT fixture：同文件vi.mock覆盖getJwtSecret为该值、Prisma替换为mocks.db且管理员查询只返回fixture-admin。106行adminToken只交无套接字的router dispatch；456/457行用户或过期管理员令牌只用于断言401且数据库配置不被读取。该值不注入生产配置、不对应真实账号，也不在生产环境签发；完整测试源码哈希绑定mock密钥来源和全部签发调用。",
-      "guards": [],
+      "start_line": 544,
+      "end_line": 544,
+      "source_sha256": "5f86e0a97611fbbf8a4f6f6d78c1b7891113923d2fb7168cd6f0c5e8e33e0847",
+      "reason": "这些 JWT 签名只属于离线 router fixture，使用明确固定的测试 secret，真实 prisma/auth 环境已 mock 或由隔离 runner 提供；用于测试有效/无效鉴权和配置边界，不是应用生产签名密钥，也不读取真实 .env。",
+      "guards": [
+        {
+          "path": "backend/tests/run-safe-tests.cjs",
+          "sha256": "5717a6ec1cc4133910c84ca6421f27ac9acf3f851647d1422cab6c82af35bb35"
+        },
+        {
+          "path": "backend/src/middleware/auth.ts",
+          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
+        }
+      ],
       "audit_ids": [
         61
       ],
@@ -1650,27 +1397,46 @@
     },
     {
       "rule_id": "javascript.express.security.audit.express-check-csurf-middleware-usage",
-      "path": "backend/tests/integration/agent-workflow.cjs",
-      "start_line": 58,
-      "end_line": 58,
-      "source_sha256": "dbaaf09e34db8fa496d652863003d8b4b63a29dd9e38c797f3054ef284f69c49",
-      "reason": "此Express实例是显式AGENT_VERIFY_ISOLATED确认并通过verifyDatabase/verifyRedis后创建的回环动态端口测试业务API，不是模拟供应商上游。测试调用显式发送Bearer头；agentRouter所有业务入口经userAuthMiddleware校验header JWT、tokenVersion和数据库账号，不使用自动附带cookie会话。故该入口无基于cookie的CSRF认证链，不仅因位于tests而豁免；测试隔离验证不代替真实生产配置验收。",
+      "path": "backend/tests/integration/agent-branches.cjs",
+      "start_line": 152,
+      "end_line": 152,
+      "source_sha256": "64474ab134fd09d9edb043d6f7b198ff2cb81ce7d0b7823aeed7b722ff0ac9dd",
+      "reason": "仅独立验收脚本启动的本地 Express fixture，绑定 loopback，路由使用显式 Authorization Bearer token，不使用会被浏览器自动附带的 cookie；脚本断言未认证和跨账号分支拒绝。生产应用的鉴权/来源限制独立在 app 和 middleware 中执行。",
+      "classification": "false_positive",
       "guards": [
+        {
+          "path": "backend/src/routes/agent.ts",
+          "sha256": "719c0df772275a6410e988d7f4149a1c1a961a115d642260234dbdf098608667"
+        },
         {
           "path": "backend/src/middleware/auth.ts",
           "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
         },
         {
+          "path": "backend/src/app.ts",
+          "sha256": "cb6849812ae173433e0b7a0d232ae08824f747c2fafd8c3299e30e942f6bac54"
+        }
+      ]
+    },
+    {
+      "rule_id": "javascript.express.security.audit.express-check-csurf-middleware-usage",
+      "path": "backend/tests/integration/agent-workflow.cjs",
+      "start_line": 58,
+      "end_line": 58,
+      "source_sha256": "dbaaf09e34db8fa496d652863003d8b4b63a29dd9e38c797f3054ef284f69c49",
+      "reason": "该 Express 实例为独立集成测试在 127.0.0.1 临时端口启动的 fixture，使用显式 Bearer token、测试库和 mock upstream；不启用浏览器 cookie session。生产接口的会话鉴权并未由这个测试服务器代替。",
+      "guards": [
+        {
           "path": "backend/src/routes/agent.ts",
-          "sha256": "571c0603873454e989ef826e75ff195ebef3db4b893c1bc1627c393eb34d9920"
+          "sha256": "719c0df772275a6410e988d7f4149a1c1a961a115d642260234dbdf098608667"
         },
         {
-          "path": "backend/tests/integration/verification-environment.cjs",
-          "sha256": "799b2cac37c9ff889c13afd7f9b72b6292d9cb55b167fb33271e55e61be30a33"
+          "path": "backend/src/middleware/auth.ts",
+          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
         },
         {
-          "path": "backend/tests/safeRunner.test.cjs",
-          "sha256": "399722b04618c2a34482abe7ead53efb9993e0c6f15a5adaafb55010cee82b90"
+          "path": "backend/src/app.ts",
+          "sha256": "cb6849812ae173433e0b7a0d232ae08824f747c2fafd8c3299e30e942f6bac54"
         }
       ],
       "audit_ids": [
@@ -1760,55 +1526,28 @@
       "classification": "false_positive"
     },
     {
-      "rule_id": "javascript.lang.security.audit.unsafe-formatstring",
-      "path": "frontend/src/utils/performance.ts",
-      "start_line": 31,
-      "end_line": 31,
-      "source_sha256": "bdfe75b080444e0834cf1619aec75741b5b133ed63b0d02c305704d09e163917",
-      "reason": "动态 componentName 仅用于开发环境浏览器 console.warn 的诊断文本；没有服务端审计日志、HTML、脚本或命令执行接收器，格式说明符最多改变本地控制台显示。",
-      "guards": [],
-      "audit_ids": [
-        66
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.lang.security.audit.unsafe-formatstring",
-      "path": "frontend/src/utils/performance.ts",
-      "start_line": 39,
-      "end_line": 39,
-      "source_sha256": "bdfe75b080444e0834cf1619aec75741b5b133ed63b0d02c305704d09e163917",
-      "reason": "动态 componentName 仅用于开发环境浏览器 console.warn 的诊断文本；没有服务端审计日志、HTML、脚本或命令执行接收器，格式说明符最多改变本地控制台显示。",
-      "guards": [],
-      "audit_ids": [
-        67
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.lang.security.audit.unsafe-formatstring",
-      "path": "frontend/src/utils/performance.ts",
-      "start_line": 95,
-      "end_line": 95,
-      "source_sha256": "bdfe75b080444e0834cf1619aec75741b5b133ed63b0d02c305704d09e163917",
-      "reason": "动态 apiName 和 error 只进入浏览器本地 console.error。该分支在生产环境同样执行（measureApiCall 的 catch 不受 DEV 限制），但只写本机控制台；字符串不会被当作 HTML、脚本或系统命令执行。",
-      "guards": [],
-      "audit_ids": [
-        68
-      ],
-      "classification": "false_positive"
-    },
-    {
       "rule_id": "javascript.browser.security.insecure-document-method",
       "path": "frontend/src/vendor/dafeiyu/attachments.ts",
       "start_line": 19,
       "end_line": 19,
       "source_sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f",
-      "reason": "imageButton.innerHTML 的内容由 icons.ts 中固定 file SVG 路径生成；附件名只通过 setAttribute 写入 aria-label，用户附件内容没有进入 HTML。",
+      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "3bd6aecd1f345e260ba0d1ddb407e8661af74c0bff80d2365164ce495fda42ae"
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+        },
+        {
+          "path": "frontend/tests/chatAttachments.test.tsx",
+          "sha256": "554a370bfad0bac6506224a0f54ff0d308018930fae5adb93934ed4a1f483d63"
         }
       ],
       "audit_ids": [
@@ -1822,11 +1561,23 @@
       "start_line": 19,
       "end_line": 19,
       "source_sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f",
-      "reason": "imageButton.innerHTML 的内容由 icons.ts 中固定 file SVG 路径生成；附件名只通过 setAttribute 写入 aria-label，用户附件内容没有进入 HTML。",
+      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "3bd6aecd1f345e260ba0d1ddb407e8661af74c0bff80d2365164ce495fda42ae"
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+        },
+        {
+          "path": "frontend/tests/chatAttachments.test.tsx",
+          "sha256": "554a370bfad0bac6506224a0f54ff0d308018930fae5adb93934ed4a1f483d63"
         }
       ],
       "audit_ids": [
@@ -1840,11 +1591,23 @@
       "start_line": 29,
       "end_line": 29,
       "source_sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f",
-      "reason": "文件附件的 iconElement.innerHTML 仅接收 icons.ts 固定 file SVG；文件名使用 textContent 或属性写入，不会拼接到 HTML。",
+      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "3bd6aecd1f345e260ba0d1ddb407e8661af74c0bff80d2365164ce495fda42ae"
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+        },
+        {
+          "path": "frontend/tests/chatAttachments.test.tsx",
+          "sha256": "554a370bfad0bac6506224a0f54ff0d308018930fae5adb93934ed4a1f483d63"
         }
       ],
       "audit_ids": [
@@ -1858,11 +1621,23 @@
       "start_line": 29,
       "end_line": 29,
       "source_sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f",
-      "reason": "文件附件的 iconElement.innerHTML 仅接收 icons.ts 固定 file SVG；文件名使用 textContent 或属性写入，不会拼接到 HTML。",
+      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "3bd6aecd1f345e260ba0d1ddb407e8661af74c0bff80d2365164ce495fda42ae"
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+        },
+        {
+          "path": "frontend/tests/chatAttachments.test.tsx",
+          "sha256": "554a370bfad0bac6506224a0f54ff0d308018930fae5adb93934ed4a1f483d63"
         }
       ],
       "audit_ids": [
@@ -1876,11 +1651,23 @@
       "start_line": 34,
       "end_line": 34,
       "source_sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f",
-      "reason": "download.innerHTML 仅接收 icons.ts 固定 download SVG；附件名只经 aria-label 属性写入，下载错误显示在 detail.textContent。",
+      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "3bd6aecd1f345e260ba0d1ddb407e8661af74c0bff80d2365164ce495fda42ae"
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+        },
+        {
+          "path": "frontend/tests/chatAttachments.test.tsx",
+          "sha256": "554a370bfad0bac6506224a0f54ff0d308018930fae5adb93934ed4a1f483d63"
         }
       ],
       "audit_ids": [
@@ -1894,11 +1681,23 @@
       "start_line": 34,
       "end_line": 34,
       "source_sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f",
-      "reason": "download.innerHTML 仅接收 icons.ts 固定 download SVG；附件名只经 aria-label 属性写入，下载错误显示在 detail.textContent。",
+      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "3bd6aecd1f345e260ba0d1ddb407e8661af74c0bff80d2365164ce495fda42ae"
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+        },
+        {
+          "path": "frontend/tests/chatAttachments.test.tsx",
+          "sha256": "554a370bfad0bac6506224a0f54ff0d308018930fae5adb93934ed4a1f483d63"
         }
       ],
       "audit_ids": [
@@ -1909,22 +1708,26 @@
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 157,
-      "end_line": 182,
-      "source_sha256": "18346ede626daefc682d18dffeb231c9498fcefe575b81bbac2e3ff7a2ab1974",
-      "reason": "render() 写入 shadow root 的标记完全由模块内常量 styles、icons.ts 的固定 SVG，以及 chatAttachments.ts 中两个固定附件说明常量（CHAT_ATTACHMENT_ACCEPT、CHAT_ATTACHMENT_HELP）组成，不含用户或模型返回内容；可变文本后续通过 textContent 写入。",
+      "start_line": 169,
+      "end_line": 223,
+      "source_sha256": "b22ca5a984b8245f0ef618725303c6644753a89148fd19de111042fc1cf6d535",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
         {
           "path": "frontend/src/services/chatAttachments.ts",
           "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
         },
         {
-          "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "3bd6aecd1f345e260ba0d1ddb407e8661af74c0bff80d2365164ce495fda42ae"
-        },
-        {
-          "path": "frontend/src/vendor/dafeiyu/widget.css",
-          "sha256": "41675dd31fdfad892963111cfd366ae36c714733566fca46d93caf57493b8102"
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
         }
       ],
       "audit_ids": [
@@ -1935,22 +1738,26 @@
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 157,
-      "end_line": 182,
-      "source_sha256": "18346ede626daefc682d18dffeb231c9498fcefe575b81bbac2e3ff7a2ab1974",
-      "reason": "同一处 innerHTML 赋值的插值项只有 styles 常量、icon() 生成的静态 SVG，以及 chatAttachments.ts 的两个固定附件说明常量，没有请求数据；气泡正文使用 pet-bubble-text 的 textContent 更新。",
+      "start_line": 169,
+      "end_line": 223,
+      "source_sha256": "b22ca5a984b8245f0ef618725303c6644753a89148fd19de111042fc1cf6d535",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
         {
           "path": "frontend/src/services/chatAttachments.ts",
           "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
         },
         {
-          "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "3bd6aecd1f345e260ba0d1ddb407e8661af74c0bff80d2365164ce495fda42ae"
-        },
-        {
-          "path": "frontend/src/vendor/dafeiyu/widget.css",
-          "sha256": "41675dd31fdfad892963111cfd366ae36c714733566fca46d93caf57493b8102"
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
         }
       ],
       "audit_ids": [
@@ -1959,128 +1766,55 @@
       "classification": "false_positive"
     },
     {
-      "rule_id": "javascript.browser.security.insecure-document-method",
+      "rule_id": "javascript.lang.security.html-in-template-string",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 627,
-      "end_line": 627,
-      "source_sha256": "18346ede626daefc682d18dffeb231c9498fcefe575b81bbac2e3ff7a2ab1974",
-      "reason": "retry.innerHTML 仅接收 icons.ts 固定 refresh SVG；文件名只写入 aria-label，附件错误通过相邻 detail.textContent 显示。",
+      "start_line": 169,
+      "end_line": 223,
+      "source_sha256": "b22ca5a984b8245f0ef618725303c6644753a89148fd19de111042fc1cf6d535",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
+      "classification": "false_positive",
       "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
         {
           "path": "frontend/src/services/chatAttachments.ts",
           "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
         },
         {
-          "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "3bd6aecd1f345e260ba0d1ddb407e8661af74c0bff80d2365164ce495fda42ae"
-        },
-        {
-          "path": "frontend/src/vendor/dafeiyu/widget.css",
-          "sha256": "41675dd31fdfad892963111cfd366ae36c714733566fca46d93caf57493b8102"
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
         }
-      ],
-      "audit_ids": [
-        77
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.browser.security.insecure-innerhtml",
-      "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 627,
-      "end_line": 627,
-      "source_sha256": "18346ede626daefc682d18dffeb231c9498fcefe575b81bbac2e3ff7a2ab1974",
-      "reason": "retry.innerHTML 仅接收 icons.ts 固定 refresh SVG；文件名只写入 aria-label，附件错误通过相邻 detail.textContent 显示。",
-      "guards": [
-        {
-          "path": "frontend/src/services/chatAttachments.ts",
-          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
-        },
-        {
-          "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "3bd6aecd1f345e260ba0d1ddb407e8661af74c0bff80d2365164ce495fda42ae"
-        },
-        {
-          "path": "frontend/src/vendor/dafeiyu/widget.css",
-          "sha256": "41675dd31fdfad892963111cfd366ae36c714733566fca46d93caf57493b8102"
-        }
-      ],
-      "audit_ids": [
-        78
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 628,
-      "end_line": 628,
-      "source_sha256": "18346ede626daefc682d18dffeb231c9498fcefe575b81bbac2e3ff7a2ab1974",
-      "reason": "remove.innerHTML 仅接收 icons.ts 固定 close SVG；附件名只写入 aria-label，展示文本使用 textContent。",
+      "start_line": 697,
+      "end_line": 697,
+      "source_sha256": "b22ca5a984b8245f0ef618725303c6644753a89148fd19de111042fc1cf6d535",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
         {
           "path": "frontend/src/services/chatAttachments.ts",
           "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
         },
         {
-          "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "3bd6aecd1f345e260ba0d1ddb407e8661af74c0bff80d2365164ce495fda42ae"
-        },
-        {
-          "path": "frontend/src/vendor/dafeiyu/widget.css",
-          "sha256": "41675dd31fdfad892963111cfd366ae36c714733566fca46d93caf57493b8102"
-        }
-      ],
-      "audit_ids": [
-        79
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.browser.security.insecure-innerhtml",
-      "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 628,
-      "end_line": 628,
-      "source_sha256": "18346ede626daefc682d18dffeb231c9498fcefe575b81bbac2e3ff7a2ab1974",
-      "reason": "remove.innerHTML 仅接收 icons.ts 固定 close SVG；附件名只写入 aria-label，展示文本使用 textContent。",
-      "guards": [
-        {
-          "path": "frontend/src/services/chatAttachments.ts",
-          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
-        },
-        {
-          "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "3bd6aecd1f345e260ba0d1ddb407e8661af74c0bff80d2365164ce495fda42ae"
-        },
-        {
-          "path": "frontend/src/vendor/dafeiyu/widget.css",
-          "sha256": "41675dd31fdfad892963111cfd366ae36c714733566fca46d93caf57493b8102"
-        }
-      ],
-      "audit_ids": [
-        80
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.browser.security.insecure-document-method",
-      "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 666,
-      "end_line": 666,
-      "source_sha256": "18346ede626daefc682d18dffeb231c9498fcefe575b81bbac2e3ff7a2ab1974",
-      "reason": "send/stop 图标名称由 setBusy 的布尔值在两个源码固定选项间选择，innerHTML 不接收聊天回复、文件名或其它用户 HTML。",
-      "guards": [
-        {
-          "path": "frontend/src/services/chatAttachments.ts",
-          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
-        },
-        {
-          "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "3bd6aecd1f345e260ba0d1ddb407e8661af74c0bff80d2365164ce495fda42ae"
-        },
-        {
-          "path": "frontend/src/vendor/dafeiyu/widget.css",
-          "sha256": "41675dd31fdfad892963111cfd366ae36c714733566fca46d93caf57493b8102"
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
         }
       ],
       "audit_ids": [
@@ -2091,22 +1825,146 @@
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 666,
-      "end_line": 666,
-      "source_sha256": "18346ede626daefc682d18dffeb231c9498fcefe575b81bbac2e3ff7a2ab1974",
-      "reason": "send/stop 图标名称由 setBusy 的布尔值在两个源码固定选项间选择，innerHTML 不接收聊天回复、文件名或其它用户 HTML。",
+      "start_line": 697,
+      "end_line": 697,
+      "source_sha256": "b22ca5a984b8245f0ef618725303c6644753a89148fd19de111042fc1cf6d535",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
         {
           "path": "frontend/src/services/chatAttachments.ts",
           "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
         },
         {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+        }
+      ],
+      "audit_ids": [
+        82
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.browser.security.insecure-document-method",
+      "path": "frontend/src/vendor/dafeiyu/widget.ts",
+      "start_line": 698,
+      "end_line": 698,
+      "source_sha256": "b22ca5a984b8245f0ef618725303c6644753a89148fd19de111042fc1cf6d535",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
+      "guards": [
+        {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "3bd6aecd1f345e260ba0d1ddb407e8661af74c0bff80d2365164ce495fda42ae"
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
         },
         {
-          "path": "frontend/src/vendor/dafeiyu/widget.css",
-          "sha256": "41675dd31fdfad892963111cfd366ae36c714733566fca46d93caf57493b8102"
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+        }
+      ],
+      "audit_ids": [
+        81
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.browser.security.insecure-innerhtml",
+      "path": "frontend/src/vendor/dafeiyu/widget.ts",
+      "start_line": 698,
+      "end_line": 698,
+      "source_sha256": "b22ca5a984b8245f0ef618725303c6644753a89148fd19de111042fc1cf6d535",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+        }
+      ],
+      "audit_ids": [
+        82
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.browser.security.insecure-document-method",
+      "path": "frontend/src/vendor/dafeiyu/widget.ts",
+      "start_line": 739,
+      "end_line": 739,
+      "source_sha256": "b22ca5a984b8245f0ef618725303c6644753a89148fd19de111042fc1cf6d535",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+        }
+      ],
+      "audit_ids": [
+        81
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.browser.security.insecure-innerhtml",
+      "path": "frontend/src/vendor/dafeiyu/widget.ts",
+      "start_line": 739,
+      "end_line": 739,
+      "source_sha256": "b22ca5a984b8245f0ef618725303c6644753a89148fd19de111042fc1cf6d535",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
         }
       ],
       "audit_ids": [
@@ -2220,20 +2078,16 @@
       "path": "security/run_semgrep.py",
       "start_line": 234,
       "end_line": 235,
-      "source_sha256": "14e25d16ab113087fdc8e4f02b57e3c7818603fb4fdc8efb8a9df54b71b6306a",
-      "reason": "扫描调用使用独立 argv 列表，未启用 shell；规则目录和输出路径由本工具构造，扫描参数固定。--semgrep 明确属于可信本地操作者/CI选择可执行文件的能力，不是业务用户提交网络参数的接口；选择恶意可执行程序属于操作者信任边界，不能仅凭动态 argv 认定远程命令注入。回归断言含空格及分号的路径仍是单个 argv、无 shell、固定超时并移除应用令牌，且旧报告在执行前清除。",
+      "source_sha256": "a2290149da345d8bab12ddf11a84130e3c823ea873ef6288d26cbf31ae7f34c0",
+      "reason": "执行入口是本地操作者选择的 scanner 可执行文件，argv 是固定 scan/version 参数和临时规则目录，subprocess 不开启 shell；SEMGREP_APP_TOKEN 从扫描环境删除。规则归档固定提交并校验 SHA-256，命令有 30/600 秒上限；本次只补写超时的部分诊断日志，不扩大执行输入或改变失败门槛。",
       "guards": [
         {
-          "path": "security/requirements.txt",
-          "sha256": "438e6c4e4552eb8b053c8bb7d0859d1360a8f4053e9db26581db00251f1c8616"
+          "path": "security/test_run_semgrep.py",
+          "sha256": "6b8e33972b4524aa7df3b49285c87e92421fe649da5e753d13bc2d35e55ef075"
         },
         {
           "path": "security/semgrep-lock.json",
           "sha256": "ffcabe8e01161fdd728df0abae39190f293224b174bb1835ef7ae250f9d37933"
-        },
-        {
-          "path": "security/test_run_semgrep.py",
-          "sha256": "ef978165e211f416d6082a3e55eddccddd278b241c92ddd72e7c383c3beba768"
         }
       ],
       "audit_ids": [
@@ -2244,22 +2098,18 @@
     {
       "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
       "path": "security/run_semgrep.py",
-      "start_line": 280,
-      "end_line": 281,
-      "source_sha256": "14e25d16ab113087fdc8e4f02b57e3c7818603fb4fdc8efb8a9df54b71b6306a",
-      "reason": "版本探测调用为 [arguments.semgrep, '--version'] 独立 argv，未启用 shell，30 秒超时且版本必须与锁文件完全一致。--semgrep 是可信维护者/CI配置的本地程序，不来自普通业务用户或外部请求；已在 CLI 帮助明确可信操作者边界，测试确认带空格/分号的路径不拼入 shell。版本一致性不是恶意本地程序的沙箱，不作越界安全承诺。",
+      "start_line": 284,
+      "end_line": 285,
+      "source_sha256": "a2290149da345d8bab12ddf11a84130e3c823ea873ef6288d26cbf31ae7f34c0",
+      "reason": "执行入口是本地操作者选择的 scanner 可执行文件，argv 是固定 scan/version 参数和临时规则目录，subprocess 不开启 shell；SEMGREP_APP_TOKEN 从扫描环境删除。规则归档固定提交并校验 SHA-256，命令有 30/600 秒上限；本次只补写超时的部分诊断日志，不扩大执行输入或改变失败门槛。",
       "guards": [
         {
-          "path": "security/requirements.txt",
-          "sha256": "438e6c4e4552eb8b053c8bb7d0859d1360a8f4053e9db26581db00251f1c8616"
+          "path": "security/test_run_semgrep.py",
+          "sha256": "6b8e33972b4524aa7df3b49285c87e92421fe649da5e753d13bc2d35e55ef075"
         },
         {
           "path": "security/semgrep-lock.json",
           "sha256": "ffcabe8e01161fdd728df0abae39190f293224b174bb1835ef7ae250f9d37933"
-        },
-        {
-          "path": "security/test_run_semgrep.py",
-          "sha256": "ef978165e211f416d6082a3e55eddccddd278b241c92ddd72e7c383c3beba768"
         }
       ],
       "audit_ids": [
@@ -2270,22 +2120,18 @@
     {
       "rule_id": "python.lang.security.audit.dangerous-subprocess-use-tainted-env-args",
       "path": "security/run_semgrep.py",
-      "start_line": 280,
-      "end_line": 280,
-      "source_sha256": "14e25d16ab113087fdc8e4f02b57e3c7818603fb4fdc8efb8a9df54b71b6306a",
-      "reason": "版本探测的环境字典只继承可信运行环境并覆盖禁用版本联网检查及 metrics 的固定值，不将环境变量拼接为命令或 shell。可执行文件由可信本地 --semgrep 操作者选择，调用与业务 HTTP 输入隔离；扫描阶段还移除 SEMGREP_APP_TOKEN。此项保留精确源码/guard 指纹审查，不新增宽泛规则忽略。",
+      "start_line": 284,
+      "end_line": 284,
+      "source_sha256": "a2290149da345d8bab12ddf11a84130e3c823ea873ef6288d26cbf31ae7f34c0",
+      "reason": "执行入口是本地操作者选择的 scanner 可执行文件，argv 是固定 scan/version 参数和临时规则目录，subprocess 不开启 shell；SEMGREP_APP_TOKEN 从扫描环境删除。规则归档固定提交并校验 SHA-256，命令有 30/600 秒上限；本次只补写超时的部分诊断日志，不扩大执行输入或改变失败门槛。",
       "guards": [
         {
-          "path": "security/requirements.txt",
-          "sha256": "438e6c4e4552eb8b053c8bb7d0859d1360a8f4053e9db26581db00251f1c8616"
+          "path": "security/test_run_semgrep.py",
+          "sha256": "6b8e33972b4524aa7df3b49285c87e92421fe649da5e753d13bc2d35e55ef075"
         },
         {
           "path": "security/semgrep-lock.json",
           "sha256": "ffcabe8e01161fdd728df0abae39190f293224b174bb1835ef7ae250f9d37933"
-        },
-        {
-          "path": "security/test_run_semgrep.py",
-          "sha256": "ef978165e211f416d6082a3e55eddccddd278b241c92ddd72e7c383c3beba768"
         }
       ],
       "audit_ids": [

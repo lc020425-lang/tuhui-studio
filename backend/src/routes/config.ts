@@ -50,6 +50,8 @@ import {
 } from '../utils/siteConfigSecret';
 import { normalizeLanguageApiProtocol } from '../services/languageClient';
 import { parseCapabilityVerification } from '../services/languageCapabilities';
+import { verifyNativeWebSearch } from '../services/nativeWebSearchVerification';
+import rateLimit from 'express-rate-limit';
 import { loadLanguageModelConfig } from '../services/languageModelConfig';
 import { Sub2ApiCatalogBinding, syncSub2ApiModels } from '../services/sub2apiModelSync';
 import {
@@ -1077,6 +1079,15 @@ configRouter.put(
     res.json({ success: true, provider, isActive });
   }),
 );
+
+const nativeSearchProbeLimit = rateLimit({ windowMs: 60_000, limit: 3, standardHeaders: 'draft-7', legacyHeaders: false,
+  message: { error: '联网验证过于频繁，请稍后重试' } });
+configRouter.post('/admin/custom/:provider/verify-web-search', nativeSearchProbeLimit, customProviderParamValidation,
+  body('model').isString().trim().isLength({ min: 1, max: 300 }), handleValidationErrors,
+  asyncHandler<AuthRequest>(async (req, res: Response) => {
+    const verification = await verifyNativeWebSearch(req.params.provider, req.body.model);
+    res.json({ success: true, model: req.body.model, verification });
+  }));
 
 configRouter.post(
   '/admin/custom/:provider/test',

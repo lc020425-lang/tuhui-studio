@@ -36,7 +36,7 @@ function createMetadata(options = {}) {
   const revision = options.revision || 'unknown';
   const buildType = options.buildType || 'source';
   if (!['source', 'release'].includes(buildType)) throw new Error('Invalid build type');
-  if (!REVISION.test(revision) && !(buildType === 'source' && revision === 'unknown')) throw new Error('A full commit SHA is required');
+  if (!REVISION.test(revision) && !(buildType === 'source' && (revision === 'unknown' || /^[0-9a-f]{40}-dirty\.[0-9a-f]{12}$/.test(revision)))) throw new Error('A full commit SHA is required');
   const builtAt = options.builtAt || new Date().toISOString();
   if (typeof builtAt !== 'string' || !Number.isFinite(Date.parse(builtAt)) || new Date(builtAt).toISOString() !== builtAt) {
     throw new Error('Build time must be an ISO UTC timestamp with milliseconds');

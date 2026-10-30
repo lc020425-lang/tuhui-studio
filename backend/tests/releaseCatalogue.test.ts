@@ -112,6 +112,18 @@ describe('release identity and compatibility', () => {
     await expect(c.freshRelease('1.2.0', current)).rejects.toThrow();
     expect(String(fetcher.mock.calls[0][0])).toContain('/releases/tags/v1.2.0');
   });
+  it('retries a failed check after one minute rather than retaining its error for twenty minutes', async () => {
+    vi.useFakeTimers();
+    try {
+      const c = await import('../src/services/releaseCatalogue');
+      fetcher.mockRejectedValueOnce(new Error('offline'));
+      expect((await c.getReleaseCatalogue(current)).state).toBe('error');
+      fetcher.mockResolvedValueOnce(json([]));
+      await vi.advanceTimersByTimeAsync(60_001);
+      expect((await c.getReleaseCatalogue(current)).state).toBe('ready');
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
   it('keeps local status immediate while GitHub refresh is pending and shares that refresh', async () => {
     let complete!: (response: Response) => void;
     fetcher.mockImplementationOnce(() => new Promise<Response>(resolve => { complete = resolve; }));

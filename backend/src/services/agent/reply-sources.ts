@@ -37,7 +37,7 @@ export function extractInlineSources(text: string): { body: string; sources: Rep
   const segments = text.split(/(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$))/g);
   const cleaned = segments.map(segment => {
     if (segment.startsWith('```') || segment.startsWith('~~~')) return segment;
-    const pattern = /\[([^\]\n]{1,120})\]\(\s*(https?:\/\/)|https?:\/\//gi;
+    const pattern = /\[(\[[^\]\n]{1,118}\]|[^\]\n]{1,120})\]\(\s*(https?:\/\/)|https?:\/\//gi;
     let result = '';
     let lastIndex = 0;
     let match: RegExpExecArray | null;

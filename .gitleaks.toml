@@ -7,3 +7,20 @@ title = "AI Drawing Platform portable fixture policy"
 
 [extend]
 useDefault = true
+
+# These are historical fixed test values. Inherit the default rule and constrain each exception to one exact path/value pair.
+[[rules]]
+id = "generic-api-key"
+[[rules.allowlists]]
+description = "Historical fixed outbound proxy test fixture"
+condition = "AND"
+regexTarget = "secret"
+paths = ['^backend/tests/outboundProxy\.test\.ts$']
+regexes = ['^0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0$']
+
+[[rules.allowlists]]
+description = "Historical deploy CLI token made from a repeated hexadecimal sequence"
+condition = "AND"
+regexTarget = "secret"
+paths = ['^scripts/testing/deploy-cli\.test\.cjs$']
+regexes = ['^0123456789abcdef$']

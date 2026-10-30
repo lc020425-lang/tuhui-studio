@@ -277,6 +277,11 @@ export async function runAgentTurn(
     const messages = await hydrateAttachmentMessages(plan.userId, buildAgentMessages(plan.history, plan.text, plan.attachmentIds), plan.resolved.multimodal === true && plan.resolved.apiProtocol !== 'openai-completions');
     const referenceImages = [...new Set(messages.flatMap(message => typeof message.content === 'string' ? [] : message.content.flatMap(part => part.type === 'image_url' && part.image_url ? [part.image_url.url] : [])))].slice(-4);
     const sources: Array<{ title: string; url: string }> = [];
+    let nativeSearchObserved = false;
+    if (plan.webSearch === 'off') messages.push({ role: 'system', content: '本轮联网搜索已关闭，不调用联网工具，也不要输出 WEB_SEARCH 标记。' });
+    else if (referenceImages.length === 0 && supportsNativeWebSearch(plan.resolved.apiProtocol, plan.resolved)) {
+      messages.push({ role: 'system', content: '本轮通过供应商原生 web_search 工具联网；需要搜索时直接调用原生工具，不要输出 <<<WEB_SEARCH>>> 文本标记，已搜索后直接根据真实来源回答。' });
+    }
     const result = await streamLanguageChat({
       resolved: plan.resolved,
       trace: { sessionId: plan.sessionId, messageId: assistantMessage.id, agentTurnId: assistantMessage.id, traceId: assistantMessage.id },
@@ -288,6 +293,7 @@ export async function runAgentTurn(
       signal,
       onActivity: activity,
       onSource: source => {
+        if (source.type !== 'provider_summary') nativeSearchObserved = true;
         if (!sources.some(item => item.url === source.url)) sources.push(source);
         addEvidence(source, source.type || 'provider_search');
       },
@@ -336,7 +342,7 @@ export async function runAgentTurn(
 
     await assertAgentTurnActive(assistantMessage.id, plan.userId);
     const webRequest = parseAgentWebSearches(streamedText || result.content)[0];
-    if (webRequest) {
+    if (webRequest && !nativeSearchObserved && plan.webSearch !== 'off') {
       try {
         const research = await researchWebForAgent(webRequest.query);
         research.sources.forEach(source => { sources.push(source); addEvidence(source, 'application_search'); });

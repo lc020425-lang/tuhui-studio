@@ -8,12 +8,12 @@ import { defaultApiProtocol, defaultCapabilities, defaultImagePreset, imagePrese
 const api = vi.hoisted(() => ({
   test: vi.fn(), testNew: vi.fn(), testBuiltIn: vi.fn(), syncConfig: vi.fn(), sync: vi.fn(), importModel: vi.fn(), success: vi.fn(),
   providers: vi.fn(), config: vi.fn(), languageProviders: vi.fn(), legacyLanguage: vi.fn(),
-  upsert: vi.fn(), updateCustom: vi.fn(), createCustom: vi.fn(),
+  upsert: vi.fn(), updateCustom: vi.fn(), createCustom: vi.fn(), verifySearch: vi.fn(),
 }));
 vi.mock('../src/api', async original => ({
   ...await original<typeof ActualApi>(),
   testCustomProviderConnection: api.test, testNewCustomProviderConnection: api.testNew,
-  testProviderConnection: api.testBuiltIn,
+  testProviderConnection: api.testBuiltIn, verifyProviderWebSearch: api.verifySearch,
   getSub2ApiSyncConfig: api.syncConfig, syncSub2ApiModels: api.sync, importSub2ApiModel: api.importModel,
   getAdminProviders: api.providers, getSiteConfig: api.config, getAdminLanguageProviders: api.languageProviders,
   getAdminLanguageModel: api.legacyLanguage, upsertProvider: api.upsert,
@@ -410,6 +410,18 @@ describe('provider key preservation controls', () => {
 });
 
 describe('实际启用的模型能力与安全验证记录', () => {
+  it('verifies native search with the saved channel and displays only the server evidence', async () => {
+    const verification = { status: 'verified' as const, verifiedAt: '2026-10-30T08:00:00Z', checkedActions: ['web_search'], protocol: 'openai-responses', errorCode: null };
+    api.verifySearch.mockResolvedValueOnce({ success: true, model: 'grok-test', verification });
+    const initial = provider({ apiProtocol: 'openai-responses', models: ['grok-test'], capabilities: { 'grok-test': { ...defaultCapabilities('language'), nativeWebSearch: true } } });
+    render(<ProviderEditor initial={initial} group="language" onSave={vi.fn()} onDelete={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'grok-test 验证原生联网' }));
+    await waitFor(() => expect(api.verifySearch).toHaveBeenCalledWith(initial.provider, 'grok-test'));
+    expect(await screen.findByText('已验证记录')).toBeInTheDocument();
+    expect(screen.getByText('已验证动作：web_search')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'grok-test 流式输出' }));
+    expect(screen.getByRole('button', { name: 'grok-test 验证原生联网' })).toBeDisabled();
+  });
   it('未知模型别名仅在web_search动作与协议记录匹配时显示已验证联网', () => {
     const initial = provider({
       apiProtocol: 'openai-responses', models: ['merchant-alias'],

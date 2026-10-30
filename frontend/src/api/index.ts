@@ -828,6 +828,10 @@ export const testCustomProviderConnection = (provider: string, data: {
 }) =>
   api.post<ProviderConnectionTestResult>(`/config/admin/custom/${encodeURIComponent(provider)}/test`, data).then(r => r.data);
 
+export const verifyProviderWebSearch = (provider: string, model: string) =>
+  api.post<{ success: true; model: string; verification: CapabilityVerification }>(
+    `/config/admin/custom/${encodeURIComponent(provider)}/verify-web-search`, { model }, { timeout: 100_000 }).then(r => r.data);
+
 export const testNewCustomProviderConnection = (data: {
   apiKey: string;
   baseUrl?: string;

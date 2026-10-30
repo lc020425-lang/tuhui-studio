@@ -16,6 +16,7 @@ export interface ReleaseCatalogue {
 const MAX_METADATA_BYTES = 2 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 128 * 1024;
 const CACHE_MS = 20 * 60 * 1000;
+const ERROR_RETRY_MS = 60_000;
 const cache = new Map<string, { at: number; value: ReleaseCatalogue }>();
 const pending = new Map<string, Promise<ReleaseCatalogue>>();
 function cacheKey(current: BuildInfo): string {
@@ -25,7 +26,7 @@ function cacheKey(current: BuildInfo): string {
 export function readReleaseCatalogue(current: BuildInfo): ReleaseCatalogue {
   const prior = cache.get(cacheKey(current));
   const age = prior ? Date.now() - prior.at : Infinity;
-  const expired = age >= (prior?.value.state === 'error' ? 60_000 : CACHE_MS);
+  const expired = age >= (prior?.value.state === 'error' ? ERROR_RETRY_MS : CACHE_MS);
   if (expired) void getReleaseCatalogue(current, true);
   return prior ? { ...prior.value, cached: true, stale: prior.value.stale || expired }
     : { state: 'unchecked', checkedAt: null, cached: false, stale: false, latest: null, releases: [] };
@@ -161,7 +162,7 @@ export async function freshRelease(version: string, current: BuildInfo): Promise
 export async function getReleaseCatalogue(current: BuildInfo, force = false): Promise<ReleaseCatalogue> {
   const key = cacheKey(current);
   const prior = cache.get(key);
-  if (!force && prior && Date.now() - prior.at < CACHE_MS) return { ...prior.value, cached: true };
+  if (!force && prior && Date.now() - prior.at < (prior.value.state === 'error' ? ERROR_RETRY_MS : CACHE_MS)) return { ...prior.value, cached: true };
   if (pending.has(key)) return pending.get(key)!;
   const request = (async (): Promise<ReleaseCatalogue> => {
     try {

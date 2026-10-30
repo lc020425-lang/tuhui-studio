@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Fish } from 'lucide-react';
 import { getUserScopedStorageKey, useGenerateStore, useUserStore } from '../../store';
@@ -21,7 +21,7 @@ export function FloatingCompanion({ onOpen }: { onOpen?: () => void }) {
   const assistant = useRef<DafeiyuAssistant | null>(null);
   const activity = useRef({ busy, completed });
   const previousActivity = useRef({ busy, completed });
-  activity.current = { busy, completed };
+  useLayoutEffect(() => { activity.current = { busy, completed }; }, [busy, completed]);
   const [opened, setOpened] = useState(false);
   const [companionName, setCompanionName] = useState('大肥鱼');
   const [loadError, setLoadError] = useState(false);

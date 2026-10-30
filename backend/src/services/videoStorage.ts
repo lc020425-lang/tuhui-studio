@@ -1,4 +1,5 @@
 import path from 'path';
+import { removeStoredFile } from './storagePathGuard';
 import { promises as fs } from 'fs';
 import { promises as dns } from 'dns';
 import type { LookupAddress } from 'dns';
@@ -274,8 +275,7 @@ export class LocalVideoStorage {
     const target = localVideoPath(this.root, publicUrl);
     if (!target) return false;
     try {
-      await fs.rm(target, { force: true, maxRetries: 3, retryDelay: 100 });
-      return true;
+      return await removeStoredFile(this.root, target);
     } catch {
       return false;
     }

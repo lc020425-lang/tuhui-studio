@@ -4,25 +4,7 @@ import { reduceAgentMessages, mergeAgentMessages, isAgentTerminal, reconcileAgen
 import { connectAgentSession, detachAgentMessageTransports, startAgentMessageTransport, finishAgentMessageTransport } from './agentTurnController';
 import { create } from 'zustand';
 import { useUserStore } from './index';
-import {
-  cancelAgentMessage,
-  createAgentSession,
-  createAgentBranch,
-  type AgentBranchMode,
-  type AgentChatSessionDetail,
-  deleteAgentSession,
-  getAgentModels,
-  getAgentSession,
-  getAgentSessions,
-  streamAgentMessage,
-  updateAgentSession,
-  type AgentChatImageView,
-  type AgentChatMessage,
-  type AgentChatSession,
-  type AgentLanguageModelOption,
-  type AgentMessageStatus,
-  type AgentImageModelOption,
-} from '../api/agent';
+import { cancelAgentMessage, createAgentSession, createAgentBranch, type AgentBranchMode, type AgentChatSessionDetail, deleteAgentSession, getAgentModels, getAgentSession, getAgentSessions, streamAgentMessage, updateAgentSession, type AgentChatMessage, type AgentChatSession, type AgentLanguageModelOption, type AgentImageModelOption } from '../api/agent';
 
 /**
  * Agent 页面独立 store。刻意与 `useGenerateStore` 隔离：

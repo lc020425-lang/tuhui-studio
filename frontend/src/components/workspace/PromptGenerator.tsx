@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Sparkles, ChevronDown, ChevronUp, RefreshCw, Copy, Check,
@@ -97,8 +97,10 @@ export function PromptGenerator({ productImage, onApply, onRequestProductImage }
   const previousTextInput = useRef(textInputSnapshot);
   const previousVisionInput = useRef(visionInputSnapshot);
 
-  currentTextInput.current = textInputSnapshot;
-  currentVisionInput.current = visionInputSnapshot;
+  useLayoutEffect(() => {
+    currentTextInput.current = textInputSnapshot;
+    currentVisionInput.current = visionInputSnapshot;
+  }, [textInputSnapshot, visionInputSnapshot]);
 
   useEffect(() => {
     if (previousTextInput.current === textInputSnapshot) return;

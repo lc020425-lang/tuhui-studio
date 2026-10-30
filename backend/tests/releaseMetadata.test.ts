@@ -68,12 +68,27 @@ describe('PostgreSQL release metadata', () => {
     expect(() => createMetadata({ root, builtAt, image })).toThrow();
   });
 
-  it('rejects missing migration SQL and symlinked files', () => {
+  it('labels modified source inputs without letting them impersonate a release commit', () => {
+    const root = fixture();
+    const modified = revision + '-dirty.' + 'b'.repeat(12);
+    expect(createMetadata({ root, revision: modified, builtAt }).revision).toBe(modified);
+    expect(() => createMetadata({ root, revision: modified, builtAt, buildType: 'release' })).toThrow();
+  });
+
+  it('rejects missing migration SQL and symlinked files', context => {
     const root = fixture();
     const file = path.join(root, 'backend/prisma/migrations/0_init/migration.sql');
     rmSync(file);
     expect(() => createMetadata({ root, builtAt })).toThrow();
-    symlinkSync(path.join(root, 'VERSION'), file);
+    try {
+      symlinkSync(path.join(root, 'VERSION'), file);
+    } catch (error) {
+      // Windows may deny file symlinks when Developer Mode is disabled; Linux CI covers this branch.
+      if (process.platform === 'win32' && ['EPERM', 'EACCES'].includes((error as NodeJS.ErrnoException).code || '')) {
+        context.skip('Windows file symlink privilege unavailable; exercised in Linux verification');
+      }
+      throw error;
+    }
     expect(() => createMetadata({ root, builtAt })).toThrow();
   });
 
@@ -111,7 +126,12 @@ describe('PostgreSQL release metadata', () => {
     expect(build.with['build-args']).toContain('APP_REVISION=${{ github.sha }}');
     expect(build.with['build-args']).toContain('APP_BUILD_TIME=${{ needs.meta.outputs.built_at }}');
     const docker = readFileSync(path.join(root, 'Dockerfile'), 'utf8');
-    expect(docker).toContain('node /src/scripts/release-metadata.cjs --output /src/release.json');
+    expect(docker).toContain('node /src/scripts/release-metadata.cjs');
+    expect(docker).toContain('--version "${APP_VERSION}"');
+    expect(docker).toContain('--revision "${APP_REVISION}"');
+    expect(docker).toContain('--built-at "${APP_BUILD_TIME}"');
+    expect(docker).toContain('--build-type "${APP_BUILD_TYPE}"');
+    expect(docker).toContain('--output /src/release.json');
     expect(docker).toContain('COPY --from=backend-build /src/release.json /app/release.json');
   });
 });

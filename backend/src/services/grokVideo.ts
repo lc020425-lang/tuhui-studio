@@ -133,6 +133,11 @@ export function grokVideoAspectRatio(width: number, height: number): '1:1' | '16
   return width > height ? '16:9' : '9:16';
 }
 
+/** Grok accepts a small set of resolution tiers rather than arbitrary pixel sizes. */
+export function grokVideoResolution(width: number, height: number): '480p' | '720p' {
+  return Math.max(width, height) >= 768 ? '720p' : '480p';
+}
+
 function durationSeconds(options: CreateVideoOptions): number {
   return Math.max(1, Math.min(15, Math.round((options.numFrames - 1) / options.frameRate)));
 }
@@ -149,7 +154,7 @@ export function createGrokVideoPayload(options: CreateVideoOptions): Record<stri
     prompt,
     duration: durationSeconds(options),
     aspect_ratio: grokVideoAspectRatio(options.width, options.height),
-    resolution: Math.max(options.width, options.height) >= 1024 ? '720p' : '480p',
+    resolution: grokVideoResolution(options.width, options.height),
   };
   if (options.mode === 'image' && options.sourceImageUrl) {
     payload.image_url = options.sourceImageUrl;

@@ -41,7 +41,12 @@ COPY backend/tsconfig.json ./
 COPY backend/src ./src
 COPY VERSION /src/VERSION
 COPY scripts/release-metadata.cjs /src/scripts/release-metadata.cjs
-RUN node /src/scripts/release-metadata.cjs --output /src/release.json \
+RUN node /src/scripts/release-metadata.cjs \
+      --version "${APP_VERSION}" \
+      --revision "${APP_REVISION}" \
+      --built-at "${APP_BUILD_TIME}" \
+      --build-type "${APP_BUILD_TYPE}" \
+      --output /src/release.json \
     && npm run build \
     && npm prune --omit=dev \
     && npm cache clean --force

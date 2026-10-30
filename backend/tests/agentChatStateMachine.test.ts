@@ -112,6 +112,8 @@ vi.mock('../src/services/agent/provider-stream', async () => {
   return { ...actual, streamLanguageChat: (...args: unknown[]) => streamLanguageChat(...args) };
 });
 
+const researchWebForAgent = vi.fn();
+vi.mock('../src/services/agent/web-research', () => ({ researchWebForAgent: (...args: unknown[]) => researchWebForAgent(...args) }));
 const resolveAgentImageModel = vi.fn();
 const submitAgentImage = vi.fn();
 const keepAgentImages = vi.fn(async () => undefined);
@@ -183,6 +185,7 @@ beforeEach(() => {
   messages.clear();
   messageSeq = 0;
   streamLanguageChat.mockReset();
+  researchWebForAgent.mockReset();
   submitAgentImage.mockReset();
   resolveAgentImageModel.mockReset();
   keepAgentImages.mockClear();
@@ -190,6 +193,24 @@ beforeEach(() => {
 });
 
 describe('runAgentTurn 状态机', () => {
+  it('已收到原生搜索证据时不重复调用应用搜索，也不显示联网标记', async () => {
+    streamLanguageChat.mockImplementation(async input => {
+      input.onSource?.({ title: 'W3C', url: 'https://www.w3.org/about/', type: 'provider_search' });
+      return { ok: true, status: 200, content: 'W3C说明。\n<<<WEB_SEARCH {"query":"W3C"} >>>', degraded: false };
+    });
+    const res = fakeResponse();
+    await runAgentTurn(plan, res as never, new AbortController());
+    expect(researchWebForAgent).not.toHaveBeenCalled();
+    expect(assistantRow().content).not.toContain('<<<WEB_SEARCH');
+    expect(res.chunks.join('')).not.toContain('web_search_unavailable');
+  });
+  it('关闭联网时不执行模型输出的联网标记', async () => {
+    streamLanguageChat.mockResolvedValue({ ok: true, status: 200, content: '说明。<<<WEB_SEARCH {"query":"W3C"} >>>', degraded: false });
+    await runAgentTurn({ ...plan, webSearch: 'off' }, fakeResponse() as never, new AbortController());
+    expect(researchWebForAgent).not.toHaveBeenCalled();
+    expect(assistantRow().content).not.toContain('<<<WEB_SEARCH');
+  });
+
   it('上游调用直接抛错时落到 failed，绝不停在 streaming', async () => {
     streamLanguageChat.mockRejectedValue(new Error('上游连接被重置'));
 

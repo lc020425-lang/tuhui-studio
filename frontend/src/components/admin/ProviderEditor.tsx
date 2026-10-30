@@ -1,11 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronRight, Eye, EyeOff, Plus, RefreshCw, Save, Trash2, Wifi } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { CustomApiProtocol, IMAGE_ASPECT_RATIOS, ImageAspectRatio, ImageModelPreset, ImageOutputQuality, ImageOutputResolution, isOpenAIImageModel, testCustomProviderConnection, testNewCustomProviderConnection, testProviderConnection } from '../../api';
+import { CustomApiProtocol, ImageAspectRatio, ImageModelPreset, ImageOutputQuality, ImageOutputResolution, isOpenAIImageModel, testCustomProviderConnection, testNewCustomProviderConnection, testProviderConnection, verifyProviderWebSearch } from '../../api';
 import { RequestFeedback, useAdminRequest } from './adminRequests';
 import type { ModelCapabilities } from '../../api';
 import { ModelCapabilityFields } from './ModelCapabilityFields';
-import { IMAGE_PRESET_QUALITIES, IMAGE_SCALE_OPTIONS, MAX_PROVIDER_MODELS, PROVIDER_GROUP_LABELS, ProviderGroup, ProviderRow, allowedImageAspectRatios, apiProtocolOptions, capabilitiesForProtocol, defaultApiProtocol, defaultImagePreset, imagePresetSummary, imagePresetsForSave, imageScaleFromSizes, imageSizesForScale, inferImageScale, modelNameMatchesGroup, modelSupportsGroup, protocolCapabilityLabels, toggleProviderModel, uniqueModels } from './providerModels';
+import { IMAGE_PRESET_QUALITIES, IMAGE_SCALE_OPTIONS, MAX_PROVIDER_MODELS, PROVIDER_GROUP_LABELS, ProviderGroup, ProviderRow, apiProtocolOptions, capabilitiesForProtocol, defaultApiProtocol, defaultImagePreset, imagePresetSummary, imagePresetsForSave, imageScaleFromSizes, imageSizesForScale, modelNameMatchesGroup, modelSupportsGroup, protocolCapabilityLabels, toggleProviderModel, uniqueModels } from './providerModels';
 
 function ImagePresetFields({ provider, model, onChange }: {
   provider: ProviderRow; model: string;
@@ -89,12 +89,14 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved, onCl
   const discovery = useAdminRequest('连接测试失败');
   const saving = useAdminRequest('保存供应商失败');
   const removal = useAdminRequest('删除供应商失败');
+  const nativeSearch = useAdminRequest('原生联网验证失败');
+  const [verifyingModel, setVerifyingModel] = useState('');
   const custom = provider.kind === 'custom';
   const gemini = !custom && provider.provider === 'gemini';
   const protocol = apiProtocolOptions(group).some(option => option.value === provider.apiProtocol) ? provider.apiProtocol! : defaultApiProtocol(group);
   const selectedModels = provider.models.filter(model => !custom || group === 'language' || modelSupportsGroup(provider.capabilities?.[model], group));
   const selectable = knownModels.filter(model => !selectedModels.includes(model));
-  const busy = saving.loading || removal.loading;
+  const busy = saving.loading || removal.loading || nativeSearch.loading;
   const protocolLabel = apiProtocolOptions(group).find(option => option.value === protocol)?.label || protocol;
   const displayName = provider.displayName || provider.provider || '自定义供应商';
   const resetDiscovery = () => { discovery.invalidate(); setDiscovered(null); setSelection([]); };
@@ -103,6 +105,7 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved, onCl
     setProvider(providerKeyDraft(initial)); setKnownModels(current => uniqueModels([...current, ...initial.models])); setManualModel(''); resetDiscovery();
   }, [initial, group]);
   const markDirty = () => {
+    nativeSearch.invalidate();
     dirty.current = true;
     setDirtyFlag(true);
     onDirtyChange?.(true);
@@ -156,6 +159,14 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved, onCl
     if (next.has(model)) next.delete(model); else next.add(model);
     return next;
   });
+  const verifySearch = (model: string) => {
+    setVerifyingModel(model);
+    void nativeSearch.run(() => verifyProviderWebSearch(provider.provider, model), result => {
+      setProvider(current => ({ ...current, capabilityVerification: { ...current.capabilityVerification, [model]: result.verification } }));
+      toast.success('原生联网验证成功，已保存实际调用记录');
+      onSaved();
+    });
+  };
   const test = () => discovery.run(async () => {
     if (custom && !provider.baseUrl?.trim()) throw new Error('请填写 Base URL');
     if (custom && !provider.apiKey.trim() && !provider.provider) throw new Error('请填写 API Key');
@@ -277,12 +288,13 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved, onCl
                 {!expanded && presetAvailable && <span className="admin-model-summary">{imagePresetSummary(provider, model)}</span>}
                 <button type="button" onClick={() => toggle(model)} className="admin-model-remove" aria-label={`移除模型 ${model}`}><Trash2 size={13} /></button>
               </div>
-              {group === 'language' && <ModelCapabilityFields model={model} protocol={protocol} capability={{ ...capabilitiesForProtocol(protocol, group), ...provider.capabilities?.[model] }} verification={provider.capabilityVerification?.[model]} onChange={patch => updateCapability(model, patch)} />}
+              {group === 'language' && <ModelCapabilityFields model={model} protocol={protocol} capability={{ ...capabilitiesForProtocol(protocol, group), ...provider.capabilities?.[model] }} verification={provider.capabilityVerification?.[model]} onChange={patch => updateCapability(model, patch)} onVerify={custom ? () => verifySearch(model) : undefined} verifyDisabled={busy || dirtyFlag || !provider.provider || !provider.isActive} verifying={nativeSearch.loading && verifyingModel === model} />}
               {expanded && presetAvailable && <ImagePresetFields provider={provider} model={model} onChange={update => updateImagePreset(model, update)} />}
             </div>;
           })}</div> : <p className="admin-model-empty">还没有选择模型。可以手动添加模型 ID，或先测试连接后批量导入。</p>}
         </section>
 
+        <RequestFeedback request={nativeSearch} label="原生联网验证" />
         <section className="admin-provider-section admin-provider-section-danger">
           <div className="admin-provider-section-head">
             <div><h4>高级</h4><p>删除通道只移除这里的配置，已生成的图片与记录会保留。</p></div>

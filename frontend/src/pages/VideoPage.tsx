@@ -269,6 +269,7 @@ function VideoWorkspace() {
   const [videos, setVideos] = useState<VideoGeneration[]>([]);
   const [form, setForm] = useState<FormState>(initialForm);
   const [selectedId, setSelectedId] = useState('');
+  const [mediaInfo, setMediaInfo] = useState<{ url: string; width: number; height: number; duration: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -643,6 +644,7 @@ function VideoWorkspace() {
             <p className="form-section-title">画面与时长</p>
             <div className="field">
               <span className="field-label">画面尺寸</span>
+              <p className="field-hint">尺寸与时长为请求参数，实际输出以视频信息为准。{/grok/i.test(form.model) ? ' Grok 使用 480p / 720p 档位，部分比例会映射到 1:1、16:9 或 9:16。' : ''}</p>
               <div className="size-grid" role="group" aria-label="画面尺寸">
                 {VIDEO_SIZES.map(size => {
                   const active = form.width === size.width && form.height === size.height;
@@ -714,7 +716,11 @@ function VideoWorkspace() {
               <p className="empty-state-text">在左侧选择生成方式并描述画面，提交后结果会显示在这里。</p>
             </div>
           ) : selectedVideo.status === 'completed' && selectedVideo.videoUrl ? (
-            <video key={selectedVideo.videoUrl} src={selectedVideo.videoUrl} controls playsInline className="video-player" />
+            <video key={selectedVideo.videoUrl} src={selectedVideo.videoUrl} controls playsInline className="video-player"
+              onLoadedMetadata={event => {
+                const player = event.currentTarget;
+                if (player.videoWidth > 0 && player.videoHeight > 0) setMediaInfo({ url: selectedVideo.videoUrl!, width: player.videoWidth, height: player.videoHeight, duration: player.duration });
+              }} />
           ) : selectedVideo.acceptanceState === 'unknown_acceptance' ? (
             <div className="video-stage-message"><AlertCircle size={28} /><p className="font-medium">受理未知 · 待核对</p><p className="max-w-lg text-xs leading-5">供应商可能已经受理。任务已保留，不会自动重新创建或假称取消；暂不能查询时请联系管理员核对。</p></div>
           ) : selectedVideo.status === 'failed' ? (
@@ -740,10 +746,14 @@ function VideoWorkspace() {
               <p className="video-meta-prompt" title={selectedVideo.prompt}>{selectedVideo.prompt}</p>
               <div className="video-meta-specs">
                 <span title={selectedVideo.model}>{selectedVideo.model}</span>
-                <span>{selectedVideo.width} × {selectedVideo.height}</span>
-                <span>{selectedVideo.numFrames} 帧</span>
+                <span>请求尺寸 {selectedVideo.width} × {selectedVideo.height}</span>
+                {mediaInfo?.url === selectedVideo.videoUrl && <span>实际输出 {mediaInfo.width} × {mediaInfo.height}</span>}
+                <span>请求 {selectedVideo.numFrames} 帧</span>
+                {mediaInfo?.url === selectedVideo.videoUrl && Number.isFinite(mediaInfo.duration) && <span>实际时长 {mediaInfo.duration.toFixed(2)} 秒</span>}
                 <span>{formatDate(selectedVideo.createdAt)}</span>
               </div>
+              {mediaInfo?.url === selectedVideo.videoUrl && (mediaInfo.width !== selectedVideo.width || mediaInfo.height !== selectedVideo.height) &&
+                <p role="status" className="field-hint">供应商返回的尺寸与请求不同，下载文件保留实际输出。</p>}
             </div>
             {selectedVideo.videoUrl && (
               <div className="flex flex-none items-center gap-1">

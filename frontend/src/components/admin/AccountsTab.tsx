@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { ChevronLeft, ChevronRight, Image, Key, Pencil, Plus, RefreshCw, Save, Search, Server, Trash2, TrendingUp, Users, XCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -83,7 +83,7 @@ export function AccountsTab({ active }: { active: boolean }) {
   const [mutationRetry, setMutationRetry] = useState<(() => void) | undefined>();
   const lastAccountQuery = useRef({ page: 1, search: '', range: appliedDateRange });
   const latestAccounts = useRef(accountUsage);
-  latestAccounts.current = accountUsage;
+  useLayoutEffect(() => { latestAccounts.current = accountUsage; }, [accountUsage]);
 
   const acceptAccounts = (page: AccountUsagePage) => {
     const items = page.items.filter(item => !deletedIds.current.has(item.id));

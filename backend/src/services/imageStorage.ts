@@ -1,4 +1,5 @@
 import path from 'path';
+import { removeStoredFile } from './storagePathGuard';
 import { promises as fs } from 'fs';
 import { promises as dns } from 'dns';
 import type { LookupAddress } from 'dns';
@@ -462,9 +463,11 @@ export class LocalImageStorage implements ImageStorage {
       const rootPrefix = `${this.root}${path.sep}`;
       return target.startsWith(rootPrefix) ? [target] : [];
     }))];
-    const removals = await Promise.allSettled(targets.map(target => (
-      fs.rm(target, { force: true, maxRetries: 3, retryDelay: 100 })
-    )));
+    const removals = await Promise.allSettled(targets.map(async target => {
+      if (!await removeStoredFile(this.root, target)) {
+        throw new Error('Refusing media deletion outside the real storage directory');
+      }
+    }));
     const failedPaths: string[] = [];
     removals.forEach((result, index) => {
       if (result.status === 'rejected') {

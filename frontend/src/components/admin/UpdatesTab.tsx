@@ -239,7 +239,8 @@ const readableReason = (value: string | undefined) => value ? reasonLabels[value
 function catalogLabel(status: UpdatesStatus | null, error: string) {
   if (error) return '状态暂不可用';
   if (!status || status.catalog.state === 'unchecked') return '尚未检查更新';
-  if (status.catalog.state === 'error' || status.catalog.stale) return '版本检查失败';
+  if (status.catalog.state === 'error') return status.catalog.latest ? '检查未完成 · 显示上次结果' : '暂时无法检查更新';
+  if (status.catalog.stale) return '正在刷新发布信息';
   if (!status.catalog.latest) return '暂无可用正式发布';
   const comparison = compareReleaseVersions(status.catalog.latest.version, status.current.version);
   return comparison === 1 ? '有新版本可用' : comparison === 0 ? '已是最新版本' : comparison === -1 ? '当前版本高于最新发布' : '当前构建版本待确认';
@@ -348,7 +349,7 @@ export function UpdatesTab({ controller, active = true }: { controller: UpdatesC
           <div className="updates-card-top"><span>当前运行版本</span><span className="updates-build-type"><GitBranch size={13} aria-hidden="true" />{status.current.buildType === 'release' ? '正式发布' : '源码构建'}</span></div>
           <div className="updates-version">v{status.current.version.replace(/^v/, '')}<span className="updates-version-dot" /></div>
           <p className="updates-current-state">{catalogLabel(status, error)}</p>
-          <dl className="updates-build-details"><div><dt>提交</dt><dd><code title={status.current.revision || ''}>{status.current.revision?.slice(0, 12) || '未记录'}</code></dd></div><div><dt>构建时间</dt><dd>{formatTime(status.current.builtAt)}</dd></div></dl>
+          <dl className="updates-build-details"><div><dt>提交</dt><dd><code title={status.current.revision || ''}>{status.current.revision === 'unknown' ? '未记录' : status.current.revision?.slice(0, 12) || '未记录'}{status.current.revision?.includes('-dirty.') ? ' · 含本地修改' : ''}</code></dd></div><div><dt>构建时间</dt><dd>{formatTime(status.current.builtAt)}</dd></div></dl>
           <div className="updates-current-footer"><ShieldCheck size={15} aria-hidden="true" /><span>按镜像摘要切换，保留业务数据</span></div>
         </article>
         <article className="card updates-latest">

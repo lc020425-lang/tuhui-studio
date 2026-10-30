@@ -34,6 +34,18 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 async function mount() { await act(async () => { render(<VideoPage />); }); }
 
 describe('video status polling', () => {
+  it('shows measured dimensions separately and never carries them into another task', async () => {
+    api.list.mockResolvedValue({ items: [completed, { ...completed, id: 'other', prompt: 'Other video', videoUrl: '/videos/other.mp4' }] });
+    await mount();
+    const player = document.querySelector('video')!;
+    Object.defineProperties(player, { videoWidth: { value: 480 }, videoHeight: { value: 480 }, duration: { value: 3.04 } });
+    fireEvent.loadedMetadata(player);
+    expect(screen.getByText('请求尺寸 1152 × 768')).toBeInTheDocument();
+    expect(screen.getByText('实际输出 480 × 480')).toBeInTheDocument();
+    expect(screen.getByText('实际时长 3.04 秒')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Other video/ }));
+    expect(screen.queryByText('实际输出 480 × 480')).not.toBeInTheDocument();
+  });
   it('defaults new video submissions to 16:9 without changing existing task dimensions', async () => {
     api.providers.mockResolvedValue([{ provider: 'provider', label: 'Provider', models: ['model'], capabilities: { model: { textToVideo: true } } }]);
     api.create.mockResolvedValue({ ...queued, id: 'new-wide-video', width: 1152, height: 648 });

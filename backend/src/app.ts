@@ -237,11 +237,12 @@ export function createApp(): express.Express {
   app.get('/api/health', requireSessionUnlessLoopback, async (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const health = await getHealthStatus();
+    const build = getBuildInfo();
     res.status(health.degraded ? 503 : 200).json({
       ...health,
       service: 'ai-drawing-platform-backend', status: health.degraded ? 'unavailable' : 'ok',
-      timestamp: new Date().toISOString(), version: getBuildInfo().version,
-      revision: getBuildInfo().revision,
+      timestamp: new Date().toISOString(), version: build.version,
+      revision: build.revision, builtAt: build.builtAt, buildType: build.buildType,
     });
   });
 

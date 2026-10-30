@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Globe2, Pencil, Plus, Save, ToggleLeft, ToggleRight, X } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { adminError } from '../components/admin/adminRequests';
 import { PageToolbar } from '../components/layout/PageToolbar';
 import { CommercePlatform, createCommercePlatform, getAdminCommercePlatforms, updateCommercePlatform } from '../api';
 
@@ -9,8 +10,8 @@ export function PlatformAdminPage(){
   const [name,setName]=useState(''),[description,setDescription]=useState(''),[sortOrder,setSortOrder]=useState(0),[saving,setSaving]=useState(false);
   const load=()=>getAdminCommercePlatforms().then(setItems).catch(e=>toast.error(e.message)); useEffect(()=>{void load()},[]);
   const open=(item?:CommercePlatform)=>{setCreating(!item);setEditing(item||null);setName(item?.name||'');setDescription(item?.description||'');setSortOrder(item?.sortOrder||0)};
-  const save=async()=>{setSaving(true);try{if(editing)await updateCommercePlatform(editing.id,{name,description,sortOrder,isActive:editing.isActive,rules:editing.rules,rulesVersion:editing.rulesVersion});else await createCommercePlatform({name,description,sortOrder});setEditing(null);setCreating(false);await load();toast.success('平台已保存')}catch(e:any){toast.error(e.message)}finally{setSaving(false)}};
-  const toggle=async(item:CommercePlatform)=>{try{await updateCommercePlatform(item.id,{name:item.name,description:item.description,sortOrder:item.sortOrder,isActive:!item.isActive,rules:item.rules,rulesVersion:item.rulesVersion});await load()}catch(e:any){toast.error(e.message)}};
+  const save=async()=>{setSaving(true);try{if(editing)await updateCommercePlatform(editing.id,{name,description,sortOrder,isActive:editing.isActive,rules:editing.rules,rulesVersion:editing.rulesVersion});else await createCommercePlatform({name,description,sortOrder});setEditing(null);setCreating(false);await load();toast.success('平台已保存')}catch(e){toast.error(adminError(e))}finally{setSaving(false)}};
+  const toggle=async(item:CommercePlatform)=>{try{await updateCommercePlatform(item.id,{name:item.name,description:item.description,sortOrder:item.sortOrder,isActive:!item.isActive,rules:item.rules,rulesVersion:item.rulesVersion});await load()}catch(e){toast.error(adminError(e))}};
   return (
     <div className="page grid gap-5">
       <PageToolbar>

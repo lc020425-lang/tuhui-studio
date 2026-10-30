@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createGrokVideoPayload,
   grokVideoAspectRatio,
+  grokVideoResolution,
   isGrokVideoModel,
   parseGrokVideoTask,
   resolveGrokVideoAssetUrl,
@@ -34,6 +35,12 @@ describe('Grok video protocol helpers', () => {
     expect(grokVideoAspectRatio(768, 768)).toBe('1:1');
     expect(grokVideoAspectRatio(1024, 768)).toBe('16:9');
     expect(grokVideoAspectRatio(768, 1024)).toBe('9:16');
+  });
+
+  it('maps the square 768 preset to Grok 720p instead of the lower 480p tier', () => {
+    expect(grokVideoResolution(768, 768)).toBe('720p');
+    expect(grokVideoResolution(648, 648)).toBe('480p');
+    expect(createGrokVideoPayload(options({ width: 768, height: 768 }))).toMatchObject({ resolution: '720p' });
   });
 
   it('builds a Grok video request instead of Agnes fields', () => {

@@ -17,7 +17,7 @@ const { expiresBefore, urlsIn, scanFiles, fileCanExpire } = require('./image-ret
     await fs.writeFile(path.join(root, 'fresh.png'), 'fresh');
     await fs.writeFile(path.join(root, 'thumbnails', 'old.webp'), 'thumb');
     await fs.writeFile(path.join(temp, 'outside.txt'), 'must survive');
-    await fs.symlink(temp, path.join(root, 'outside-link'));
+    await fs.symlink(temp, path.join(root, 'outside-link'), process.platform === 'win32' ? 'junction' : 'dir');
     await fs.utimes(path.join(root, 'old.png'), 1, 1);
     const files = await scanFiles(root);
     assert.equal(files.length, 3, 'Must not follow a symbolic link outside uploads');

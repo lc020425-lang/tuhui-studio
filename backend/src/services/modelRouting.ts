@@ -11,15 +11,7 @@ import {
   LANGUAGE_GROUP_CAPABILITY_KEY,
   parseCustomModelCapabilities,
 } from './aiProviders';
-import {
-  DEFAULT_LOGICAL_MODEL_KEYS,
-  LOGICAL_CAPABILITIES,
-  LogicalCapability,
-  MODEL_CATALOG_MODE_KEY,
-  ModelCatalogMode,
-  normalizeLogicalSlug,
-  normalizeModelCatalogMode,
-} from './logicalProvider';
+import { DEFAULT_LOGICAL_MODEL_KEYS, LOGICAL_CAPABILITIES, LogicalCapability, MODEL_CATALOG_MODE_KEY, ModelCatalogMode, normalizeLogicalSlug } from './logicalProvider';
 
 /**
  * 模型路由（参考 VOZEB 的「渠道 → 逻辑模型」设计）。

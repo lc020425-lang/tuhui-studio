@@ -22,6 +22,16 @@ describe('release deployment files', () => {
     const historical = parse(readFileSync(path.join(root, 'deployment/compose.yaml'), 'utf8'), { merge: true });
     for (const service of ['app', 'worker', 'migrate']) expect(historical.services[service].env_file).toBe('runtime.env');
   });
+  it('passes release metadata build arguments through every application image build', () => {
+    const base = parse(readFileSync(path.join(root, 'compose.yaml'), 'utf8'), { merge: true });
+    for (const service of ['app', 'worker', 'migrate']) {
+      expect(base.services[service].build.args.APP_VERSION).toBe('${APP_VERSION:-}');
+      expect(base.services[service].build.args.APP_REVISION).toBe('${APP_REVISION:-unknown}');
+      expect(base.services[service].build.args.APP_BUILD_TIME).toBe('${APP_BUILD_TIME:-}');
+      expect(base.services[service].build.args.APP_BUILD_TYPE).toBe('${APP_BUILD_TYPE:-source}');
+    }
+  });
+
   it('uses one explicit business timezone for the API and worker daily quotas', () => {
     const base = parse(readFileSync(path.join(root, 'compose.yaml'), 'utf8'), { merge: true });
     expect(base.services.app.environment.TZ).toBe('${APP_TIMEZONE:-Asia/Shanghai}');
