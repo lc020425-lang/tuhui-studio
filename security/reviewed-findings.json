@@ -2217,7 +2217,7 @@
       "guards": [
         {
           "path": ".github/workflows/quality.yml",
-          "sha256": "232e019ba9aee48ca449835d8d948acd770d128a69cca3eb1fb666b32039e2ca"
+          "sha256": "a4de58fe3df43da59e6afc9c530cd3046be72a42f8ec288bf8092557a74ec87b"
         },
         {
           "path": "updater/daemon.py",
@@ -2247,7 +2247,7 @@
       "guards": [
         {
           "path": ".github/workflows/quality.yml",
-          "sha256": "232e019ba9aee48ca449835d8d948acd770d128a69cca3eb1fb666b32039e2ca"
+          "sha256": "a4de58fe3df43da59e6afc9c530cd3046be72a42f8ec288bf8092557a74ec87b"
         },
         {
           "path": "updater/daemon.py",
@@ -2273,7 +2273,7 @@
       "guards": [
         {
           "path": ".github/workflows/quality.yml",
-          "sha256": "232e019ba9aee48ca449835d8d948acd770d128a69cca3eb1fb666b32039e2ca"
+          "sha256": "a4de58fe3df43da59e6afc9c530cd3046be72a42f8ec288bf8092557a74ec87b"
         },
         {
           "path": "updater/daemon.py",
