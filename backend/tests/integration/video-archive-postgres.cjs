@@ -13,7 +13,11 @@ const { once } = require('node:events');
 const { setTimeout: sleep } = require('node:timers/promises');
 const url = new URL(process.env.DATABASE_URL || 'file:/');
 assert.equal(url.pathname, '/offline'); assert.equal(url.hostname, 'localhost');
-assert.match(url.searchParams.get('host') || '', /^\/tmp\/draw-offline-pg-[\w-]+$/);
+const socketDir = url.searchParams.get('host') || '';
+assert.match(socketDir, /^\/tmp\/draw-offline-pg-[\w-]+\/socket$/);
+const socketRoot = fs.lstatSync(path.dirname(socketDir));
+assert(socketRoot.isDirectory() && socketRoot.uid === process.getuid() && (socketRoot.mode & 0o077) === 0,
+  'the socket must be inside the fixture user’s private directory');
 assert(Object.values(os.networkInterfaces()).flat().every(addr => addr.internal), 'use loopback-only unshare -n');
 assert.equal(process.env.NODE_ENV, 'test'); assert.equal(process.env.VIDEO_CHANNEL_PINNING, 'true');
 assert.equal(process.env.DOTENV_CONFIG_PATH, os.devNull);

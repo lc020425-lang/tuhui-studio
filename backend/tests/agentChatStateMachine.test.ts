@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as ChatAttachments from '../src/services/chatAttachments';
 
 /**
  * Agent 轮次状态机回归测试。
@@ -155,7 +156,7 @@ function fakeResponse() {
 // 必须在 mock 之后 import
 const { runAgentTurn } = await import('../src/services/agentChat');
 vi.mock('../src/services/chatAttachments', async original => ({
-  ...await original<typeof import('../src/services/chatAttachments')>(),
+  ...await original<typeof ChatAttachments>(),
   hydrateAttachmentMessages: async (_owner: string, input: Array<{ role: string; content: string; attachmentIds?: string[] }>) => input.map(message => message.attachmentIds?.length
     ? { ...message, content: [{ type: 'text', text: message.content }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } }] }
     : message),

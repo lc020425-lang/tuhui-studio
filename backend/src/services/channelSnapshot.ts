@@ -42,7 +42,7 @@ export class ChannelSnapshotVault {
   }
   async capture(value: ChannelSnapshot): Promise<string> {
     const text = this.canonical(value), keyId = this.activeKeyId, revision = this.revision(keyId,text);
-    const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm',this.keys.get(keyId)!,iv);
+    const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm',this.keys.get(keyId)!,iv,{ authTagLength: 16 });
     cipher.setAAD(Buffer.from(`channel-v1:${keyId}:${revision}`));
     const encrypted = Buffer.concat([cipher.update(text,'utf8'),cipher.final()]);
     const ciphertext = [iv,cipher.getAuthTag(),encrypted].map(x=>x.toString('base64url')).join('.');
@@ -59,7 +59,7 @@ export class ChannelSnapshotVault {
       const parts=row.ciphertext.split('.'); if(parts.length!==3)throw Error();
       const [iv,tag,data]=parts.map(p=>Buffer.from(p,'base64url'));
       if(iv.length!==12||tag.length!==16)throw Error();
-      const decipher=createDecipheriv('aes-256-gcm',key,iv);
+      const decipher=createDecipheriv('aes-256-gcm',key,iv,{ authTagLength: 16 });
       decipher.setAAD(Buffer.from(`channel-v1:${row.keyId}:${row.revision}`));decipher.setAuthTag(tag);
       const text=Buffer.concat([decipher.update(data),decipher.final()]).toString('utf8');
       if(this.revision(row.keyId,text)!==row.revision)throw Error();

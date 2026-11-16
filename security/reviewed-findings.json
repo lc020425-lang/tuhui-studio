@@ -1,6 +1,6 @@
 {
   "rules_commit": "16b9e6d45f10649f6a531ec4838ed9924372c3bc",
-  "reviewed_at": "2026-10-30",
+  "reviewed_at": "2026-11-16",
   "review_policy": "Exact rule/path/location, entire-source SHA-256 and supporting-source/test guards; no wildcard or severity exclusions.",
   "original_findings": 98,
   "eliminated_findings": [
@@ -32,100 +32,12 @@
       "classification": "false_positive"
     },
     {
-      "rule_id": "javascript.express.security.audit.remote-property-injection",
-      "path": "backend/src/routes/admin.ts",
-      "start_line": 1258,
-      "end_line": 1258,
-      "source_sha256": "0e30b4e6b137a2ad973e495f2159756ee1aabb337fc417a782b47f01780d3174",
-      "reason": "已重新核查管理员配置入口：authMiddleware 先于处理器，SITE_CONFIG_KEYS、固定 WEB_SEARCH_KEYS 和 secretConfigs 限定属性名；存储根目录来自已鉴权管理员的明确运维配置，普通用户不能传入。此次统计类型和字段剔除调整没有扩大配置键或路径权限。",
-      "guards": [
-        {
-          "path": "backend/src/middleware/auth.ts",
-          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
-        },
-        {
-          "path": "backend/tests/accountRegression.test.ts",
-          "sha256": "c8202cf07f2c411552dabec1fe6d57e98fa20dd29b9cbbe3eaaba864826711b2"
-        }
-      ],
-      "audit_ids": [
-        4
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.express.security.audit.remote-property-injection",
-      "path": "backend/src/routes/admin.ts",
-      "start_line": 1267,
-      "end_line": 1267,
-      "source_sha256": "0e30b4e6b137a2ad973e495f2159756ee1aabb337fc417a782b47f01780d3174",
-      "reason": "已重新核查管理员配置入口：authMiddleware 先于处理器，SITE_CONFIG_KEYS、固定 WEB_SEARCH_KEYS 和 secretConfigs 限定属性名；存储根目录来自已鉴权管理员的明确运维配置，普通用户不能传入。此次统计类型和字段剔除调整没有扩大配置键或路径权限。",
-      "guards": [
-        {
-          "path": "backend/src/middleware/auth.ts",
-          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
-        },
-        {
-          "path": "backend/tests/accountRegression.test.ts",
-          "sha256": "c8202cf07f2c411552dabec1fe6d57e98fa20dd29b9cbbe3eaaba864826711b2"
-        }
-      ],
-      "audit_ids": [
-        5
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.express.security.audit.express-path-join-resolve-traversal",
-      "path": "backend/src/routes/admin.ts",
-      "start_line": 1278,
-      "end_line": 1278,
-      "source_sha256": "0e30b4e6b137a2ad973e495f2159756ee1aabb337fc417a782b47f01780d3174",
-      "reason": "已重新核查管理员配置入口：authMiddleware 先于处理器，SITE_CONFIG_KEYS、固定 WEB_SEARCH_KEYS 和 secretConfigs 限定属性名；存储根目录来自已鉴权管理员的明确运维配置，普通用户不能传入。此次统计类型和字段剔除调整没有扩大配置键或路径权限。",
-      "guards": [
-        {
-          "path": "backend/src/middleware/auth.ts",
-          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
-        },
-        {
-          "path": "backend/tests/accountRegression.test.ts",
-          "sha256": "c8202cf07f2c411552dabec1fe6d57e98fa20dd29b9cbbe3eaaba864826711b2"
-        }
-      ],
-      "audit_ids": [
-        6
-      ],
-      "classification": "design_constraint"
-    },
-    {
-      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
-      "path": "backend/src/routes/admin.ts",
-      "start_line": 1278,
-      "end_line": 1278,
-      "source_sha256": "0e30b4e6b137a2ad973e495f2159756ee1aabb337fc417a782b47f01780d3174",
-      "reason": "已重新核查管理员配置入口：authMiddleware 先于处理器，SITE_CONFIG_KEYS、固定 WEB_SEARCH_KEYS 和 secretConfigs 限定属性名；存储根目录来自已鉴权管理员的明确运维配置，普通用户不能传入。此次统计类型和字段剔除调整没有扩大配置键或路径权限。",
-      "guards": [
-        {
-          "path": "backend/src/middleware/auth.ts",
-          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
-        },
-        {
-          "path": "backend/tests/accountRegression.test.ts",
-          "sha256": "c8202cf07f2c411552dabec1fe6d57e98fa20dd29b9cbbe3eaaba864826711b2"
-        }
-      ],
-      "audit_ids": [
-        7
-      ],
-      "classification": "design_constraint"
-    },
-    {
       "rule_id": "javascript.lang.security.audit.unsafe-dynamic-method",
       "path": "backend/src/services/agent/observability.ts",
       "start_line": 4,
       "end_line": 4,
       "source_sha256": "8a98be6661ee0fed09c6658771f2cb740b6af325a928c37fb80a67c67599eade",
-      "reason": "动态方法名只来自内部logAgent的level参数，默认info，唯一显式生产选择为turn-service中的固定warn；events/session-events/runtime/provider-stream其余调用均省略level。HTTP正文、模型回复和fields不能选择对象方法。TypeScript联合类型不是运行时净化器，实际安全依据是全部生产调用者的固定选择；新增trace字段只形成结构化日志并经logger脱敏，不进入方法名。",
+      "reason": "动态方法名只来自内部logAgent的level参数，默认info，唯一显式生产选择为turn-service中的固定warn；events/session-events/runtime/provider-stream其余调用均省略level。HTTP正文、模型回复和fields不能选择对象方法。TypeScript联合类型不是运行时净化器，实际安全依据是全部生产调用者的固定选择；新增trace字段只形成结构化日志并经logger脱敏，不进入方法名。 2026-11-16 复核：重新核对 session-events/turn-service 调用点：method 仍仅由内部固定 info/warn 选择；分页和研究流程没有把请求字段变成 logger 方法。",
       "guards": [
         {
           "path": "backend/src/services/agent/events.ts",
@@ -133,11 +45,11 @@
         },
         {
           "path": "backend/src/services/agent/session-events.ts",
-          "sha256": "d358c61deb09f48510825bfc1ae6cd63a22df2495ada9437d202d146946a834b"
+          "sha256": "75f9aef186a69012738624e88684ff21818e71ece884fa4a184aa10461d8093c"
         },
         {
           "path": "backend/src/services/agent/turn-service.ts",
-          "sha256": "a3e3ee6d9652f51436d1d2062cddd9f7246742c937e655513439494301490a9b"
+          "sha256": "ebf34ba8ca449e77d0ea146b81f68f5404f727b74ea9184c67adf71440e8598c"
         },
         {
           "path": "backend/src/services/agent/provider-stream.ts",
@@ -155,7 +67,8 @@
       "audit_ids": [
         8
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.incomplete-sanitization",
@@ -163,21 +76,22 @@
       "start_line": 106,
       "end_line": 106,
       "source_sha256": "7f5bead7d65a2e9292119bf4853f6b4bdda1d0b5e7827c61e8c9158de5b4162f",
-      "reason": "该 replace 仅把供应商百分比字符串交给 parseFloat，结果经 Number.isFinite 及 0..100 截断成为数值；不用于文件路径、HTML、SQL 或权限判定，并非依赖一次字符替换实施安全净化。",
+      "reason": "该 replace 仅把供应商百分比字符串交给 parseFloat，结果经 Number.isFinite 及 0..100 截断成为数值；不用于文件路径、HTML、SQL 或权限判定，并非依赖一次字符替换实施安全净化。 2026-11-16 复核：video 路由和生命周期测试变更未改变此数值解析边界：replace 后只有 parseFloat/有限数检查和 0..100 截断，不作为安全净化。",
       "guards": [
         {
           "path": "backend/src/routes/video.ts",
-          "sha256": "9bea6b5e5d931fb6e513d53967466379e9ee9d4b2dedbd8927c779c361f2ab76"
+          "sha256": "e5376a7e4310094fc670c935e2186be486005c014ff9342956adfe2f079fd846"
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "37f585c718c369ad3dd006e0b754acaa3f8cf5a3c54546243842a600c07e881c"
+          "sha256": "c3ca7589119272aba3a2f865a6f5ab883179a1c3783c7797baa8df57f18550dd"
         }
       ],
       "audit_ids": [
         9
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.detect-child-process",
@@ -185,7 +99,7 @@
       "start_line": 84,
       "end_line": 84,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。 2026-11-16 复核：逐项复核 15 个位置及 generation 调用链：任务 ID 为服务器 UUID，payload/参考图是 JSON 与固定文件名，解释器仅由运维配置；argv 无 shell，mkdtemp 和输出根路径检查未放宽。",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -197,13 +111,14 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
+          "sha256": "580b7583bd649ced79b2511be561ade2ad5c02829c371311015872cf75871723"
         }
       ],
       "audit_ids": [
         10
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -211,7 +126,7 @@
       "start_line": 139,
       "end_line": 139,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。 2026-11-16 复核：逐项复核 15 个位置及 generation 调用链：任务 ID 为服务器 UUID，payload/参考图是 JSON 与固定文件名，解释器仅由运维配置；argv 无 shell，mkdtemp 和输出根路径检查未放宽。",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -223,13 +138,14 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
+          "sha256": "580b7583bd649ced79b2511be561ade2ad5c02829c371311015872cf75871723"
         }
       ],
       "audit_ids": [
         11
       ],
-      "classification": "design_constraint"
+      "classification": "design_constraint",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -237,7 +153,7 @@
       "start_line": 168,
       "end_line": 168,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。 2026-11-16 复核：逐项复核 15 个位置及 generation 调用链：任务 ID 为服务器 UUID，payload/参考图是 JSON 与固定文件名，解释器仅由运维配置；argv 无 shell，mkdtemp 和输出根路径检查未放宽。",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -249,14 +165,15 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
+          "sha256": "580b7583bd649ced79b2511be561ade2ad5c02829c371311015872cf75871723"
         }
       ],
       "audit_ids": [
         12,
         13
       ],
-      "classification": "design_constraint"
+      "classification": "design_constraint",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -264,7 +181,7 @@
       "start_line": 182,
       "end_line": 182,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。 2026-11-16 复核：逐项复核 15 个位置及 generation 调用链：任务 ID 为服务器 UUID，payload/参考图是 JSON 与固定文件名，解释器仅由运维配置；argv 无 shell，mkdtemp 和输出根路径检查未放宽。",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -276,13 +193,14 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
+          "sha256": "580b7583bd649ced79b2511be561ade2ad5c02829c371311015872cf75871723"
         }
       ],
       "audit_ids": [
         14
       ],
-      "classification": "design_constraint"
+      "classification": "design_constraint",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -290,7 +208,7 @@
       "start_line": 183,
       "end_line": 183,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。 2026-11-16 复核：逐项复核 15 个位置及 generation 调用链：任务 ID 为服务器 UUID，payload/参考图是 JSON 与固定文件名，解释器仅由运维配置；argv 无 shell，mkdtemp 和输出根路径检查未放宽。",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -302,13 +220,14 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
+          "sha256": "580b7583bd649ced79b2511be561ade2ad5c02829c371311015872cf75871723"
         }
       ],
       "audit_ids": [
         15
       ],
-      "classification": "design_constraint"
+      "classification": "design_constraint",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -316,7 +235,7 @@
       "start_line": 311,
       "end_line": 311,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。 2026-11-16 复核：逐项复核 15 个位置及 generation 调用链：任务 ID 为服务器 UUID，payload/参考图是 JSON 与固定文件名，解释器仅由运维配置；argv 无 shell，mkdtemp 和输出根路径检查未放宽。",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -328,13 +247,14 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
+          "sha256": "580b7583bd649ced79b2511be561ade2ad5c02829c371311015872cf75871723"
         }
       ],
       "audit_ids": [
         16
       ],
-      "classification": "design_constraint"
+      "classification": "design_constraint",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -342,7 +262,7 @@
       "start_line": 363,
       "end_line": 363,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。 2026-11-16 复核：逐项复核 15 个位置及 generation 调用链：任务 ID 为服务器 UUID，payload/参考图是 JSON 与固定文件名，解释器仅由运维配置；argv 无 shell，mkdtemp 和输出根路径检查未放宽。",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -354,13 +274,14 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
+          "sha256": "580b7583bd649ced79b2511be561ade2ad5c02829c371311015872cf75871723"
         }
       ],
       "audit_ids": [
         17
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -368,7 +289,7 @@
       "start_line": 364,
       "end_line": 364,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。 2026-11-16 复核：逐项复核 15 个位置及 generation 调用链：任务 ID 为服务器 UUID，payload/参考图是 JSON 与固定文件名，解释器仅由运维配置；argv 无 shell，mkdtemp 和输出根路径检查未放宽。",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -380,13 +301,14 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
+          "sha256": "580b7583bd649ced79b2511be561ade2ad5c02829c371311015872cf75871723"
         }
       ],
       "audit_ids": [
         18
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -394,7 +316,7 @@
       "start_line": 365,
       "end_line": 365,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。 2026-11-16 复核：逐项复核 15 个位置及 generation 调用链：任务 ID 为服务器 UUID，payload/参考图是 JSON 与固定文件名，解释器仅由运维配置；argv 无 shell，mkdtemp 和输出根路径检查未放宽。",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -406,13 +328,14 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
+          "sha256": "580b7583bd649ced79b2511be561ade2ad5c02829c371311015872cf75871723"
         }
       ],
       "audit_ids": [
         19
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -420,7 +343,7 @@
       "start_line": 374,
       "end_line": 374,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。 2026-11-16 复核：逐项复核 15 个位置及 generation 调用链：任务 ID 为服务器 UUID，payload/参考图是 JSON 与固定文件名，解释器仅由运维配置；argv 无 shell，mkdtemp 和输出根路径检查未放宽。",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -432,14 +355,15 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
+          "sha256": "580b7583bd649ced79b2511be561ade2ad5c02829c371311015872cf75871723"
         }
       ],
       "audit_ids": [
         20,
         21
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -447,7 +371,7 @@
       "start_line": 376,
       "end_line": 376,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。 2026-11-16 复核：逐项复核 15 个位置及 generation 调用链：任务 ID 为服务器 UUID，payload/参考图是 JSON 与固定文件名，解释器仅由运维配置；argv 无 shell，mkdtemp 和输出根路径检查未放宽。",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -459,13 +383,14 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
+          "sha256": "580b7583bd649ced79b2511be561ade2ad5c02829c371311015872cf75871723"
         }
       ],
       "audit_ids": [
         22
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -473,7 +398,7 @@
       "start_line": 383,
       "end_line": 383,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。 2026-11-16 复核：逐项复核 15 个位置及 generation 调用链：任务 ID 为服务器 UUID，payload/参考图是 JSON 与固定文件名，解释器仅由运维配置；argv 无 shell，mkdtemp 和输出根路径检查未放宽。",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -485,13 +410,14 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
+          "sha256": "580b7583bd649ced79b2511be561ade2ad5c02829c371311015872cf75871723"
         }
       ],
       "audit_ids": [
         23
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -499,7 +425,7 @@
       "start_line": 448,
       "end_line": 448,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。 2026-11-16 复核：逐项复核 15 个位置及 generation 调用链：任务 ID 为服务器 UUID，payload/参考图是 JSON 与固定文件名，解释器仅由运维配置；argv 无 shell，mkdtemp 和输出根路径检查未放宽。",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -511,13 +437,14 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
+          "sha256": "580b7583bd649ced79b2511be561ade2ad5c02829c371311015872cf75871723"
         }
       ],
       "audit_ids": [
         24
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -525,7 +452,7 @@
       "start_line": 450,
       "end_line": 450,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。 2026-11-16 复核：逐项复核 15 个位置及 generation 调用链：任务 ID 为服务器 UUID，payload/参考图是 JSON 与固定文件名，解释器仅由运维配置；argv 无 shell，mkdtemp 和输出根路径检查未放宽。",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -537,13 +464,14 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
+          "sha256": "580b7583bd649ced79b2511be561ade2ad5c02829c371311015872cf75871723"
         }
       ],
       "audit_ids": [
         25
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -551,7 +479,7 @@
       "start_line": 451,
       "end_line": 451,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。 2026-11-16 复核：逐项复核 15 个位置及 generation 调用链：任务 ID 为服务器 UUID，payload/参考图是 JSON 与固定文件名，解释器仅由运维配置；argv 无 shell，mkdtemp 和输出根路径检查未放宽。",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -563,13 +491,14 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "90850210e8aff75cbb97743164222974319919a6b33390ebea02f415e18c9471"
+          "sha256": "580b7583bd649ced79b2511be561ade2ad5c02829c371311015872cf75871723"
         }
       ],
       "audit_ids": [
         26
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.detect-non-literal-fs-filename",
@@ -628,18 +557,19 @@
       "path": "backend/src/services/grokVideo.ts",
       "start_line": 119,
       "end_line": 119,
-      "source_sha256": "78392e58e5fcc5fa08525661aecab0a370580c690bcd968b2b02f100973ea2c4",
-      "reason": "供应商进度仅经 parseFloat、Number.isFinite 和 0..100 数值截断后显示，不进入 HTML/命令/路径；百分号替换不是安全净化边界。本次分辨率修改只在两个固定档位间映射。",
+      "source_sha256": "a202fffd1f1b00c7791c1a29f87af7c023497f7ac55dd618848e4d4026bd9535",
+      "reason": "progress 的 replace(\"%\", \"\") 后只做 parseFloat、Number.isFinite 与 0..100 截断，返回值只供进度展示；不是凭据、HTML、URL 或文件路径的安全校验。 2026-11-16 复核：五比例、两分辨率由显式尺寸契约验证；本条 progress 的 replace 结果仍只转为有限数值并截断到 0..100，不作为安全净化或路径。",
       "guards": [
         {
           "path": "backend/tests/grokVideo.test.ts",
-          "sha256": "5f190cf00c6e4f03033c4e85142c15cc5490bc1d868c890751fc99e9b2633a25"
+          "sha256": "e84f0724bdad4d50e909a08847f4b415c72b09b708f84b94c37908e051067166"
         }
       ],
       "audit_ids": [
         29
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -1007,11 +937,11 @@
       "start_line": 183,
       "end_line": 183,
       "source_sha256": "d7859b1924148accf03d9cb480d925a0aeba6eadc2ead5849844298eb014cf28",
-      "reason": "presetId 在创建入口由 randomUUID 生成、更新/删除入口由管理员路由的 UUID 参数校验提供；root 是管理端存储配置。参考图文件名由服务端 randomUUID+'.jpg' 生成；复用 URL 必须符合当前 preset 的固定前缀和仅十六进制/连字符的 jpg 文件名正则。没有把普通请求的任意路径片段写入存储。",
+      "reason": "presetId 在创建入口由 randomUUID 生成、更新/删除入口由管理员路由的 UUID 参数校验提供；root 是管理端存储配置。参考图文件名由服务端 randomUUID+'.jpg' 生成；复用 URL 必须符合当前 preset 的固定前缀和仅十六进制/连字符的 jpg 文件名正则。没有把普通请求的任意路径片段写入存储。 2026-11-16 复核：重新核对 admin POST 随机 UUID、PUT/DELETE param(id).isUUID() 与验证中间件，以及 prompt 从授权的数据库预设取 ID；上传/读取/删除仍受既有前缀与文件名约束。",
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "0e30b4e6b137a2ad973e495f2159756ee1aabb337fc417a782b47f01780d3174"
+          "sha256": "99e8a3c7686af24b169f337d9cd3390632b121c747f86d52cac315b7d134f43f"
         },
         {
           "path": "backend/tests/backendStorageBoundaries.test.ts",
@@ -1022,7 +952,8 @@
         42,
         43
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -1030,11 +961,11 @@
       "start_line": 191,
       "end_line": 191,
       "source_sha256": "d7859b1924148accf03d9cb480d925a0aeba6eadc2ead5849844298eb014cf28",
-      "reason": "presetId 在创建入口由 randomUUID 生成、更新/删除入口由管理员路由的 UUID 参数校验提供；root 是管理端存储配置。参考图文件名由服务端 randomUUID+'.jpg' 生成；复用 URL 必须符合当前 preset 的固定前缀和仅十六进制/连字符的 jpg 文件名正则。没有把普通请求的任意路径片段写入存储。",
+      "reason": "presetId 在创建入口由 randomUUID 生成、更新/删除入口由管理员路由的 UUID 参数校验提供；root 是管理端存储配置。参考图文件名由服务端 randomUUID+'.jpg' 生成；复用 URL 必须符合当前 preset 的固定前缀和仅十六进制/连字符的 jpg 文件名正则。没有把普通请求的任意路径片段写入存储。 2026-11-16 复核：重新核对 admin POST 随机 UUID、PUT/DELETE param(id).isUUID() 与验证中间件，以及 prompt 从授权的数据库预设取 ID；上传/读取/删除仍受既有前缀与文件名约束。",
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "0e30b4e6b137a2ad973e495f2159756ee1aabb337fc417a782b47f01780d3174"
+          "sha256": "99e8a3c7686af24b169f337d9cd3390632b121c747f86d52cac315b7d134f43f"
         },
         {
           "path": "backend/tests/backendStorageBoundaries.test.ts",
@@ -1045,7 +976,8 @@
         44,
         45
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -1053,11 +985,11 @@
       "start_line": 222,
       "end_line": 222,
       "source_sha256": "d7859b1924148accf03d9cb480d925a0aeba6eadc2ead5849844298eb014cf28",
-      "reason": "presetId 在创建入口由 randomUUID 生成、更新/删除入口由管理员路由的 UUID 参数校验提供；root 是管理端存储配置。参考图文件名由服务端 randomUUID+'.jpg' 生成；复用 URL 必须符合当前 preset 的固定前缀和仅十六进制/连字符的 jpg 文件名正则。没有把普通请求的任意路径片段写入存储。",
+      "reason": "presetId 在创建入口由 randomUUID 生成、更新/删除入口由管理员路由的 UUID 参数校验提供；root 是管理端存储配置。参考图文件名由服务端 randomUUID+'.jpg' 生成；复用 URL 必须符合当前 preset 的固定前缀和仅十六进制/连字符的 jpg 文件名正则。没有把普通请求的任意路径片段写入存储。 2026-11-16 复核：重新核对 admin POST 随机 UUID、PUT/DELETE param(id).isUUID() 与验证中间件，以及 prompt 从授权的数据库预设取 ID；上传/读取/删除仍受既有前缀与文件名约束。",
       "guards": [
         {
           "path": "backend/src/routes/admin.ts",
-          "sha256": "0e30b4e6b137a2ad973e495f2159756ee1aabb337fc417a782b47f01780d3174"
+          "sha256": "99e8a3c7686af24b169f337d9cd3390632b121c747f86d52cac315b7d134f43f"
         },
         {
           "path": "backend/tests/backendStorageBoundaries.test.ts",
@@ -1067,7 +999,8 @@
       "audit_ids": [
         46
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -1094,10 +1027,10 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/videoStorage.ts",
-      "start_line": 22,
-      "end_line": 22,
-      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
-      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
+      "start_line": 23,
+      "end_line": 23,
+      "source_sha256": "189b19fb9d09681a38fec519273c4a933d1c1ad1e676297fd0083351886cfa4b",
+      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。 2026-11-16 复核：逐项复核 7 个路径位置：原有 URL 解码、根路径/realpath、DNS 地址和重定向 origin 校验保留；新版仅增加总时限/中止信号和错误分类。新版路径、重定向与生命周期回归共同约束。",
       "guards": [
         {
           "path": "backend/src/services/storagePathGuard.ts",
@@ -1109,25 +1042,26 @@
         },
         {
           "path": "backend/tests/videoStorageSecurity.test.ts",
-          "sha256": "0db79d38e5da6ed0a0ded60e15f9124066c487ac15f0db16734ce2b7ebeda097"
+          "sha256": "c8c17a1eb9ff8b6dc8f7d24b3fc802321947b80a49f8c0c79b969fcb9debdd78"
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "37f585c718c369ad3dd006e0b754acaa3f8cf5a3c54546243842a600c07e881c"
+          "sha256": "c3ca7589119272aba3a2f865a6f5ab883179a1c3783c7797baa8df57f18550dd"
         }
       ],
       "audit_ids": [
         48
       ],
-      "classification": "design_constraint"
+      "classification": "design_constraint",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/videoStorage.ts",
-      "start_line": 31,
-      "end_line": 31,
-      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
-      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
+      "start_line": 32,
+      "end_line": 32,
+      "source_sha256": "189b19fb9d09681a38fec519273c4a933d1c1ad1e676297fd0083351886cfa4b",
+      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。 2026-11-16 复核：逐项复核 7 个路径位置：原有 URL 解码、根路径/realpath、DNS 地址和重定向 origin 校验保留；新版仅增加总时限/中止信号和错误分类。新版路径、重定向与生命周期回归共同约束。",
       "guards": [
         {
           "path": "backend/src/services/storagePathGuard.ts",
@@ -1139,56 +1073,26 @@
         },
         {
           "path": "backend/tests/videoStorageSecurity.test.ts",
-          "sha256": "0db79d38e5da6ed0a0ded60e15f9124066c487ac15f0db16734ce2b7ebeda097"
+          "sha256": "c8c17a1eb9ff8b6dc8f7d24b3fc802321947b80a49f8c0c79b969fcb9debdd78"
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "37f585c718c369ad3dd006e0b754acaa3f8cf5a3c54546243842a600c07e881c"
+          "sha256": "c3ca7589119272aba3a2f865a6f5ab883179a1c3783c7797baa8df57f18550dd"
         }
       ],
       "audit_ids": [
         49
       ],
-      "classification": "design_constraint"
-    },
-    {
-      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
-      "path": "backend/src/services/videoStorage.ts",
-      "start_line": 47,
-      "end_line": 47,
-      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
-      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
-      "guards": [
-        {
-          "path": "backend/src/services/storagePathGuard.ts",
-          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
-        },
-        {
-          "path": "backend/tests/mediaSymlinkParents.test.ts",
-          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
-        },
-        {
-          "path": "backend/tests/videoStorageSecurity.test.ts",
-          "sha256": "0db79d38e5da6ed0a0ded60e15f9124066c487ac15f0db16734ce2b7ebeda097"
-        },
-        {
-          "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "37f585c718c369ad3dd006e0b754acaa3f8cf5a3c54546243842a600c07e881c"
-        }
-      ],
-      "audit_ids": [
-        51,
-        52
-      ],
-      "classification": "false_positive"
+      "classification": "design_constraint",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/videoStorage.ts",
       "start_line": 48,
       "end_line": 48,
-      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
-      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
+      "source_sha256": "189b19fb9d09681a38fec519273c4a933d1c1ad1e676297fd0083351886cfa4b",
+      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。 2026-11-16 复核：逐项复核 7 个路径位置：原有 URL 解码、根路径/realpath、DNS 地址和重定向 origin 校验保留；新版仅增加总时限/中止信号和错误分类。新版路径、重定向与生命周期回归共同约束。",
       "guards": [
         {
           "path": "backend/src/services/storagePathGuard.ts",
@@ -1200,26 +1104,27 @@
         },
         {
           "path": "backend/tests/videoStorageSecurity.test.ts",
-          "sha256": "0db79d38e5da6ed0a0ded60e15f9124066c487ac15f0db16734ce2b7ebeda097"
+          "sha256": "c8c17a1eb9ff8b6dc8f7d24b3fc802321947b80a49f8c0c79b969fcb9debdd78"
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "37f585c718c369ad3dd006e0b754acaa3f8cf5a3c54546243842a600c07e881c"
+          "sha256": "c3ca7589119272aba3a2f865a6f5ab883179a1c3783c7797baa8df57f18550dd"
         }
       ],
       "audit_ids": [
         51,
         52
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/videoStorage.ts",
-      "start_line": 69,
-      "end_line": 69,
-      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
-      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
+      "start_line": 49,
+      "end_line": 49,
+      "source_sha256": "189b19fb9d09681a38fec519273c4a933d1c1ad1e676297fd0083351886cfa4b",
+      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。 2026-11-16 复核：逐项复核 7 个路径位置：原有 URL 解码、根路径/realpath、DNS 地址和重定向 origin 校验保留；新版仅增加总时限/中止信号和错误分类。新版路径、重定向与生命周期回归共同约束。",
       "guards": [
         {
           "path": "backend/src/services/storagePathGuard.ts",
@@ -1231,25 +1136,58 @@
         },
         {
           "path": "backend/tests/videoStorageSecurity.test.ts",
-          "sha256": "0db79d38e5da6ed0a0ded60e15f9124066c487ac15f0db16734ce2b7ebeda097"
+          "sha256": "c8c17a1eb9ff8b6dc8f7d24b3fc802321947b80a49f8c0c79b969fcb9debdd78"
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "37f585c718c369ad3dd006e0b754acaa3f8cf5a3c54546243842a600c07e881c"
+          "sha256": "c3ca7589119272aba3a2f865a6f5ab883179a1c3783c7797baa8df57f18550dd"
+        }
+      ],
+      "audit_ids": [
+        51,
+        52
+      ],
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
+      "path": "backend/src/services/videoStorage.ts",
+      "start_line": 70,
+      "end_line": 70,
+      "source_sha256": "189b19fb9d09681a38fec519273c4a933d1c1ad1e676297fd0083351886cfa4b",
+      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。 2026-11-16 复核：逐项复核 7 个路径位置：原有 URL 解码、根路径/realpath、DNS 地址和重定向 origin 校验保留；新版仅增加总时限/中止信号和错误分类。新版路径、重定向与生命周期回归共同约束。",
+      "guards": [
+        {
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
+        },
+        {
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
+        },
+        {
+          "path": "backend/tests/videoStorageSecurity.test.ts",
+          "sha256": "c8c17a1eb9ff8b6dc8f7d24b3fc802321947b80a49f8c0c79b969fcb9debdd78"
+        },
+        {
+          "path": "backend/tests/videoRouteLifecycle.test.ts",
+          "sha256": "c3ca7589119272aba3a2f865a6f5ab883179a1c3783c7797baa8df57f18550dd"
         }
       ],
       "audit_ids": [
         53
       ],
-      "classification": "design_constraint"
+      "classification": "design_constraint",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/videoStorage.ts",
-      "start_line": 229,
-      "end_line": 229,
-      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
-      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
+      "start_line": 234,
+      "end_line": 234,
+      "source_sha256": "189b19fb9d09681a38fec519273c4a933d1c1ad1e676297fd0083351886cfa4b",
+      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。 2026-11-16 复核：逐项复核 7 个路径位置：原有 URL 解码、根路径/realpath、DNS 地址和重定向 origin 校验保留；新版仅增加总时限/中止信号和错误分类。新版路径、重定向与生命周期回归共同约束。",
       "guards": [
         {
           "path": "backend/src/services/storagePathGuard.ts",
@@ -1261,25 +1199,26 @@
         },
         {
           "path": "backend/tests/videoStorageSecurity.test.ts",
-          "sha256": "0db79d38e5da6ed0a0ded60e15f9124066c487ac15f0db16734ce2b7ebeda097"
+          "sha256": "c8c17a1eb9ff8b6dc8f7d24b3fc802321947b80a49f8c0c79b969fcb9debdd78"
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "37f585c718c369ad3dd006e0b754acaa3f8cf5a3c54546243842a600c07e881c"
+          "sha256": "c3ca7589119272aba3a2f865a6f5ab883179a1c3783c7797baa8df57f18550dd"
         }
       ],
       "audit_ids": [
         54
       ],
-      "classification": "design_constraint"
+      "classification": "design_constraint",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/videoStorage.ts",
-      "start_line": 245,
-      "end_line": 245,
-      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
-      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
+      "start_line": 250,
+      "end_line": 250,
+      "source_sha256": "189b19fb9d09681a38fec519273c4a933d1c1ad1e676297fd0083351886cfa4b",
+      "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。 2026-11-16 复核：逐项复核 7 个路径位置：原有 URL 解码、根路径/realpath、DNS 地址和重定向 origin 校验保留；新版仅增加总时限/中止信号和错误分类。新版路径、重定向与生命周期回归共同约束。",
       "guards": [
         {
           "path": "backend/src/services/storagePathGuard.ts",
@@ -1291,30 +1230,32 @@
         },
         {
           "path": "backend/tests/videoStorageSecurity.test.ts",
-          "sha256": "0db79d38e5da6ed0a0ded60e15f9124066c487ac15f0db16734ce2b7ebeda097"
+          "sha256": "c8c17a1eb9ff8b6dc8f7d24b3fc802321947b80a49f8c0c79b969fcb9debdd78"
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "37f585c718c369ad3dd006e0b754acaa3f8cf5a3c54546243842a600c07e881c"
+          "sha256": "c3ca7589119272aba3a2f865a6f5ab883179a1c3783c7797baa8df57f18550dd"
         }
       ],
       "audit_ids": [
         55
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.jsonwebtoken.security.hardcoded-jwt-secret",
       "path": "backend/tests/applicationEdition.test.ts",
-      "start_line": 16,
-      "end_line": 16,
-      "source_sha256": "236728c5c4b979291775c678096a936cc8f26c88f198c055d5a92e9facd55efb",
-      "reason": "JWT 密钥是明确命名的合成测试 fixture，仅在本测试 beforeEach 临时注入 JWT_SECRET；Prisma 身份数据也由 vi.mock 提供，令牌不代表生产凭据或真实账号会话。",
+      "start_line": 22,
+      "end_line": 22,
+      "source_sha256": "6c548ad1a170b2b26dcf01fe12907ea37cd5f8e8201f03ccfd7ebc6568178736",
+      "reason": "JWT 密钥是明确命名的合成测试 fixture，仅在本测试 beforeEach 临时注入 JWT_SECRET；Prisma 身份数据也由 vi.mock 提供，令牌不代表生产凭据或真实账号会话。 2026-11-16 复核：固定 JWT 字面量仅用于隔离测试签名/验证，新鲜令牌与三日边界测试未引入部署凭据；源码行已按未变的签名表达式重新定位。",
       "guards": [],
       "audit_ids": [
         56
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.html-in-template-string",
@@ -1334,8 +1275,8 @@
       "path": "backend/tests/imageModelPresets.test.ts",
       "start_line": 108,
       "end_line": 108,
-      "source_sha256": "5f86e0a97611fbbf8a4f6f6d78c1b7891113923d2fb7168cd6f0c5e8e33e0847",
-      "reason": "这些 JWT 签名只属于离线 router fixture，使用明确固定的测试 secret，真实 prisma/auth 环境已 mock 或由隔离 runner 提供；用于测试有效/无效鉴权和配置边界，不是应用生产签名密钥，也不读取真实 .env。",
+      "source_sha256": "a619bb26d0ec5e05e69a539ac6f35b728f6603d6e2a1d311131a2fcdd304b0c6",
+      "reason": "这些 JWT 签名只属于离线 router fixture，使用明确固定的测试 secret，真实 prisma/auth 环境已 mock 或由隔离 runner 提供；用于测试有效/无效鉴权和配置边界，不是应用生产签名密钥，也不读取真实 .env。 2026-11-16 复核：逐个核查三处固定 JWT 测试密钥：仅供模块内 stub 验证；新版十尺寸断言仍验证 API key/私有 baseUrl 不外泄，安全测试入口生成独立环境。",
       "guards": [
         {
           "path": "backend/tests/run-safe-tests.cjs",
@@ -1343,21 +1284,22 @@
         },
         {
           "path": "backend/src/middleware/auth.ts",
-          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
+          "sha256": "2df0fb0cf2560c89c9e063634657ba2ab06dc97edf4c7bd9405d2e85cdc3480a"
         }
       ],
       "audit_ids": [
         59
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.jsonwebtoken.security.hardcoded-jwt-secret",
       "path": "backend/tests/imageModelPresets.test.ts",
-      "start_line": 543,
-      "end_line": 543,
-      "source_sha256": "5f86e0a97611fbbf8a4f6f6d78c1b7891113923d2fb7168cd6f0c5e8e33e0847",
-      "reason": "这些 JWT 签名只属于离线 router fixture，使用明确固定的测试 secret，真实 prisma/auth 环境已 mock 或由隔离 runner 提供；用于测试有效/无效鉴权和配置边界，不是应用生产签名密钥，也不读取真实 .env。",
+      "start_line": 584,
+      "end_line": 584,
+      "source_sha256": "a619bb26d0ec5e05e69a539ac6f35b728f6603d6e2a1d311131a2fcdd304b0c6",
+      "reason": "这些 JWT 签名只属于离线 router fixture，使用明确固定的测试 secret，真实 prisma/auth 环境已 mock 或由隔离 runner 提供；用于测试有效/无效鉴权和配置边界，不是应用生产签名密钥，也不读取真实 .env。 2026-11-16 复核：逐个核查三处固定 JWT 测试密钥：仅供模块内 stub 验证；新版十尺寸断言仍验证 API key/私有 baseUrl 不外泄，安全测试入口生成独立环境。",
       "guards": [
         {
           "path": "backend/tests/run-safe-tests.cjs",
@@ -1365,21 +1307,22 @@
         },
         {
           "path": "backend/src/middleware/auth.ts",
-          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
+          "sha256": "2df0fb0cf2560c89c9e063634657ba2ab06dc97edf4c7bd9405d2e85cdc3480a"
         }
       ],
       "audit_ids": [
         61
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.jsonwebtoken.security.hardcoded-jwt-secret",
       "path": "backend/tests/imageModelPresets.test.ts",
-      "start_line": 544,
-      "end_line": 544,
-      "source_sha256": "5f86e0a97611fbbf8a4f6f6d78c1b7891113923d2fb7168cd6f0c5e8e33e0847",
-      "reason": "这些 JWT 签名只属于离线 router fixture，使用明确固定的测试 secret，真实 prisma/auth 环境已 mock 或由隔离 runner 提供；用于测试有效/无效鉴权和配置边界，不是应用生产签名密钥，也不读取真实 .env。",
+      "start_line": 585,
+      "end_line": 585,
+      "source_sha256": "a619bb26d0ec5e05e69a539ac6f35b728f6603d6e2a1d311131a2fcdd304b0c6",
+      "reason": "这些 JWT 签名只属于离线 router fixture，使用明确固定的测试 secret，真实 prisma/auth 环境已 mock 或由隔离 runner 提供；用于测试有效/无效鉴权和配置边界，不是应用生产签名密钥，也不读取真实 .env。 2026-11-16 复核：逐个核查三处固定 JWT 测试密钥：仅供模块内 stub 验证；新版十尺寸断言仍验证 API key/私有 baseUrl 不外泄，安全测试入口生成独立环境。",
       "guards": [
         {
           "path": "backend/tests/run-safe-tests.cjs",
@@ -1387,13 +1330,14 @@
         },
         {
           "path": "backend/src/middleware/auth.ts",
-          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
+          "sha256": "2df0fb0cf2560c89c9e063634657ba2ab06dc97edf4c7bd9405d2e85cdc3480a"
         }
       ],
       "audit_ids": [
         61
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.express.security.audit.express-check-csurf-middleware-usage",
@@ -1401,48 +1345,50 @@
       "start_line": 152,
       "end_line": 152,
       "source_sha256": "64474ab134fd09d9edb043d6f7b198ff2cb81ce7d0b7823aeed7b722ff0ac9dd",
-      "reason": "仅独立验收脚本启动的本地 Express fixture，绑定 loopback，路由使用显式 Authorization Bearer token，不使用会被浏览器自动附带的 cookie；脚本断言未认证和跨账号分支拒绝。生产应用的鉴权/来源限制独立在 app 和 middleware 中执行。",
+      "reason": "仅独立验收脚本启动的本地 Express fixture，绑定 loopback，路由使用显式 Authorization Bearer token，不使用会被浏览器自动附带的 cookie；脚本断言未认证和跨账号分支拒绝。生产应用的鉴权/来源限制独立在 app 和 middleware 中执行。 2026-11-16 复核：重新核对真实路由、auth 和 app：测试只监听 loopback，隔离库校验前置；用户认证来自 Authorization Bearer，而非浏览器环境自动附带的 cookie。",
       "classification": "false_positive",
       "guards": [
         {
           "path": "backend/src/routes/agent.ts",
-          "sha256": "719c0df772275a6410e988d7f4149a1c1a961a115d642260234dbdf098608667"
+          "sha256": "fecc3543b67c505b7f11d62b8c27f6cac104a5eeb3dad167937f098dd7f28f9e"
         },
         {
           "path": "backend/src/middleware/auth.ts",
-          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
+          "sha256": "2df0fb0cf2560c89c9e063634657ba2ab06dc97edf4c7bd9405d2e85cdc3480a"
         },
         {
           "path": "backend/src/app.ts",
-          "sha256": "cb6849812ae173433e0b7a0d232ae08824f747c2fafd8c3299e30e942f6bac54"
+          "sha256": "b484ced989f6af0dfb77c5bd09afb982f957381a5571b2e04253b212b4d7c3d3"
         }
-      ]
+      ],
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.express.security.audit.express-check-csurf-middleware-usage",
       "path": "backend/tests/integration/agent-workflow.cjs",
       "start_line": 58,
       "end_line": 58,
-      "source_sha256": "dbaaf09e34db8fa496d652863003d8b4b63a29dd9e38c797f3054ef284f69c49",
-      "reason": "该 Express 实例为独立集成测试在 127.0.0.1 临时端口启动的 fixture，使用显式 Bearer token、测试库和 mock upstream；不启用浏览器 cookie session。生产接口的会话鉴权并未由这个测试服务器代替。",
+      "source_sha256": "182e359770892b9823aedfd912a8f0b7e5f54676391a0603cc2e7521361308bb",
+      "reason": "该 Express 实例为独立集成测试在 127.0.0.1 临时端口启动的 fixture，使用显式 Bearer token、测试库和 mock upstream；不启用浏览器 cookie session。生产接口的会话鉴权并未由这个测试服务器代替。 2026-11-16 复核：重新核对路由/auth/app 与本次 fixture 变更：仅 loopback+隔离数据库，显式 Bearer；worker 现在按真实协议发布 schema heartbeat，并检查 admission，未降低生产版本门禁。",
       "guards": [
         {
           "path": "backend/src/routes/agent.ts",
-          "sha256": "719c0df772275a6410e988d7f4149a1c1a961a115d642260234dbdf098608667"
+          "sha256": "fecc3543b67c505b7f11d62b8c27f6cac104a5eeb3dad167937f098dd7f28f9e"
         },
         {
           "path": "backend/src/middleware/auth.ts",
-          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
+          "sha256": "2df0fb0cf2560c89c9e063634657ba2ab06dc97edf4c7bd9405d2e85cdc3480a"
         },
         {
           "path": "backend/src/app.ts",
-          "sha256": "cb6849812ae173433e0b7a0d232ae08824f747c2fafd8c3299e30e942f6bac54"
+          "sha256": "b484ced989f6af0dfb77c5bd09afb982f957381a5571b2e04253b212b4d7c3d3"
         }
       ],
       "audit_ids": [
         62
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.express.security.audit.express-check-csurf-middleware-usage",
@@ -1450,15 +1396,15 @@
       "start_line": 36,
       "end_line": 36,
       "source_sha256": "fe1de56fbcd61ca5cf760a05deaceba841834321ee597b0fe4397b8c3458ac78",
-      "reason": "createApi仅在显式隔离验收环境创建绑定127.0.0.1动态端口的Express测试业务API；入口先verifyDatabase/verifyRedis拒绝非测试前缀库、共享业务端口和未确认环境。postVideo显式提供Bearer JWT，videoRouter经userAuthMiddleware只认证Authorization头并复查数据库账号，不基于自动cookie，因此缺失CSRF中间件不形成cookie会话的跨站请求链。新增本项以实际当前36行绑定，不能用旧快照34行替代最终重扫。",
+      "reason": "createApi仅在显式隔离验收环境创建绑定127.0.0.1动态端口的Express测试业务API；入口先verifyDatabase/verifyRedis拒绝非测试前缀库、共享业务端口和未确认环境。postVideo显式提供Bearer JWT，videoRouter经userAuthMiddleware只认证Authorization头并复查数据库账号，不基于自动cookie，因此缺失CSRF中间件不形成cookie会话的跨站请求链。新增本项以实际当前36行绑定，不能用旧快照34行替代最终重扫。 2026-11-16 复核：重新核对 auth/video 变化：fixture 仍为隔离库、loopback 监听和显式 Bearer 请求，不依赖浏览器 cookie；生产权限检查未移除。",
       "guards": [
         {
           "path": "backend/src/middleware/auth.ts",
-          "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
+          "sha256": "2df0fb0cf2560c89c9e063634657ba2ab06dc97edf4c7bd9405d2e85cdc3480a"
         },
         {
           "path": "backend/src/routes/video.ts",
-          "sha256": "9bea6b5e5d931fb6e513d53967466379e9ee9d4b2dedbd8927c779c361f2ab76"
+          "sha256": "e5376a7e4310094fc670c935e2186be486005c014ff9342956adfe2f079fd846"
         },
         {
           "path": "backend/tests/integration/verification-environment.cjs",
@@ -1469,7 +1415,56 @@
           "sha256": "399722b04618c2a34482abe7ead53efb9993e0c6f15a5adaafb55010cee82b90"
         }
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
+    },
+    {
+      "rule_id": "javascript.express.security.audit.express-check-csurf-middleware-usage",
+      "path": "backend/tests/integration/video-archive-postgres.cjs",
+      "start_line": 74,
+      "end_line": 74,
+      "source_sha256": "440c9679acd76e586cec71a16043cbdfaacc65006c22d8f1d3cf0e0180c7c892",
+      "reason": "离线视频归档回归在执行前验证 /offline PostgreSQL、socket 的私有父目录所有者/权限与无外部网络接口；HTTP 仅监听 127.0.0.1，测试自己签发并显式发送 Authorization Bearer，生产 videoRouter 仍校验所有权。不存在浏览器 cookie 自动认证的 CSRF 边界。",
+      "guards": [
+        {
+          "path": "backend/tests/migration-postgres.py",
+          "sha256": "d9eca0bedffbab1ab79157bc69e031cbcc394145b64bbde31cad1a633c19f45e"
+        },
+        {
+          "path": "security/test_migration_fixture.py",
+          "sha256": "68683d10aefd350bede474e0e5fe513a65bf8f3ab16aac97de832f967f039f0f"
+        },
+        {
+          "path": "backend/src/routes/video.ts",
+          "sha256": "e5376a7e4310094fc670c935e2186be486005c014ff9342956adfe2f079fd846"
+        },
+        {
+          "path": "backend/src/middleware/auth.ts",
+          "sha256": "2df0fb0cf2560c89c9e063634657ba2ab06dc97edf4c7bd9405d2e85cdc3480a"
+        }
+      ],
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
+    },
+    {
+      "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
+      "path": "backend/tests/migration-postgres.py",
+      "start_line": 27,
+      "end_line": 27,
+      "source_sha256": "d9eca0bedffbab1ab79157bc69e031cbcc394145b64bbde31cad1a633c19f45e",
+      "reason": "run 仅由本文件固定 Docker/迁移命令调用：argv 为列表、不启用 shell；容器名为测试生成 UUID，迁移 SQL 经 stdin 而非命令插值。Postgres 使用 network none/无 TCP 监听和一次性数据，Unix socket 仅挂载 0700 私有父目录下的子目录；父目录不会被容器 chmod/chown，finally 清理本次资源。无线上连接或真实凭据。",
+      "guards": [
+        {
+          "path": "security/test_migration_fixture.py",
+          "sha256": "68683d10aefd350bede474e0e5fe513a65bf8f3ab16aac97de832f967f039f0f"
+        },
+        {
+          "path": "backend/tests/integration/video-archive-postgres.cjs",
+          "sha256": "440c9679acd76e586cec71a16043cbdfaacc65006c22d8f1d3cf0e0180c7c892"
+        }
+      ],
+      "classification": "design_constraint",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.unsafe-dynamic-method",
@@ -1483,6 +1478,22 @@
         63
       ],
       "classification": "false_positive"
+    },
+    {
+      "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
+      "path": "backend/tests/paid-dispatch-postgres.py",
+      "start_line": 18,
+      "end_line": 18,
+      "source_sha256": "faf3994e7f7277f63df962c84105493308e9fd8f1232d40de6a322ceb259bc4e",
+      "reason": "run 的调用点均为脚本内固定 Docker argv 列表，无 shell；容器及卷名由 UUID 生成，SQL 只经 stdin。Postgres --network none，卷为独立夹具且 finally 仅删除本次容器/卷；不读取业务数据库配置或接受用户命令。",
+      "guards": [
+        {
+          "path": "backend/tests/paidDispatch.test.ts",
+          "sha256": "995d92abd9879c4473b5adfe82fe7399f7d8fbb862a0815d6aeca9159413a57e"
+        }
+      ],
+      "classification": "design_constraint",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -1526,12 +1537,32 @@
       "classification": "false_positive"
     },
     {
+      "rule_id": "javascript.jquery.security.audit.jquery-insecure-selector",
+      "path": "frontend/public/diagnostics/check.js",
+      "start_line": 19,
+      "end_line": 19,
+      "source_sha256": "6417cb0f474ccdd4e355b447a0a00048ecb28d4495476d02c7aa1e4d396a9c19",
+      "reason": "$ 是本文件定义的 document.getElementById 包装器而非 jQuery；key 仅来自固定 definitions/checks，既不解析 HTML 也不接受用户选择器。状态/描述/详情经 textContent 写入，错误 JSON 同样不进入 HTML sink。",
+      "guards": [
+        {
+          "path": "frontend/public/diagnostics/index.html",
+          "sha256": "74d97b6f617d41cdb4fa47b90202abfcd2df98f6ba3afeebd9a5b9eb996978eb"
+        },
+        {
+          "path": "backend/tests/connectionDiagnostics.test.ts",
+          "sha256": "8b4823ce49accbe62677a168b4f0d7a27f82561cb2006b2b89dea5ac111b062c"
+        }
+      ],
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
+    },
+    {
       "rule_id": "javascript.browser.security.insecure-document-method",
       "path": "frontend/src/vendor/dafeiyu/attachments.ts",
       "start_line": 19,
       "end_line": 19,
       "source_sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f",
-      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。",
+      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。 2026-11-16 复核：逐项复核六处 HTML sink 及 companionWidget 测试：仅插入固定 file/download SVG；文件名、提示、错误仍经 textContent，预览仅用本地 blob URL。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
@@ -1543,7 +1574,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "c0278b5f26373dcfa1fd51bc8c5098f0c88d54902c0d38a73dac686071275a6b"
         },
         {
           "path": "frontend/tests/chatAttachments.test.tsx",
@@ -1553,7 +1584,8 @@
       "audit_ids": [
         69
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
@@ -1561,7 +1593,7 @@
       "start_line": 19,
       "end_line": 19,
       "source_sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f",
-      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。",
+      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。 2026-11-16 复核：逐项复核六处 HTML sink 及 companionWidget 测试：仅插入固定 file/download SVG；文件名、提示、错误仍经 textContent，预览仅用本地 blob URL。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
@@ -1573,7 +1605,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "c0278b5f26373dcfa1fd51bc8c5098f0c88d54902c0d38a73dac686071275a6b"
         },
         {
           "path": "frontend/tests/chatAttachments.test.tsx",
@@ -1583,7 +1615,8 @@
       "audit_ids": [
         70
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
@@ -1591,7 +1624,7 @@
       "start_line": 29,
       "end_line": 29,
       "source_sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f",
-      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。",
+      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。 2026-11-16 复核：逐项复核六处 HTML sink 及 companionWidget 测试：仅插入固定 file/download SVG；文件名、提示、错误仍经 textContent，预览仅用本地 blob URL。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
@@ -1603,7 +1636,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "c0278b5f26373dcfa1fd51bc8c5098f0c88d54902c0d38a73dac686071275a6b"
         },
         {
           "path": "frontend/tests/chatAttachments.test.tsx",
@@ -1613,7 +1646,8 @@
       "audit_ids": [
         71
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
@@ -1621,7 +1655,7 @@
       "start_line": 29,
       "end_line": 29,
       "source_sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f",
-      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。",
+      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。 2026-11-16 复核：逐项复核六处 HTML sink 及 companionWidget 测试：仅插入固定 file/download SVG；文件名、提示、错误仍经 textContent，预览仅用本地 blob URL。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
@@ -1633,7 +1667,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "c0278b5f26373dcfa1fd51bc8c5098f0c88d54902c0d38a73dac686071275a6b"
         },
         {
           "path": "frontend/tests/chatAttachments.test.tsx",
@@ -1643,7 +1677,8 @@
       "audit_ids": [
         72
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
@@ -1651,7 +1686,7 @@
       "start_line": 34,
       "end_line": 34,
       "source_sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f",
-      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。",
+      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。 2026-11-16 复核：逐项复核六处 HTML sink 及 companionWidget 测试：仅插入固定 file/download SVG；文件名、提示、错误仍经 textContent，预览仅用本地 blob URL。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
@@ -1663,7 +1698,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "c0278b5f26373dcfa1fd51bc8c5098f0c88d54902c0d38a73dac686071275a6b"
         },
         {
           "path": "frontend/tests/chatAttachments.test.tsx",
@@ -1673,7 +1708,8 @@
       "audit_ids": [
         73
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
@@ -1681,7 +1717,7 @@
       "start_line": 34,
       "end_line": 34,
       "source_sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f",
-      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。",
+      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。 2026-11-16 复核：逐项复核六处 HTML sink 及 companionWidget 测试：仅插入固定 file/download SVG；文件名、提示、错误仍经 textContent，预览仅用本地 blob URL。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
@@ -1693,7 +1729,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "c0278b5f26373dcfa1fd51bc8c5098f0c88d54902c0d38a73dac686071275a6b"
         },
         {
           "path": "frontend/tests/chatAttachments.test.tsx",
@@ -1703,15 +1739,16 @@
       "audit_ids": [
         74
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
       "start_line": 169,
       "end_line": 223,
-      "source_sha256": "b22ca5a984b8245f0ef618725303c6644753a89148fd19de111042fc1cf6d535",
-      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
+      "source_sha256": "e9339a9ac924c521cb6c111ef2f5159e039df52ca64e14fb99a7043398af652c",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。 2026-11-16 复核：逐项复核原模板/按钮及新增复制按钮：SVG 来自固定 icons 表和常量尺寸；消息正文/状态/复制结果仍经 textContent，未把模型或用户内容作为 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
@@ -1727,21 +1764,22 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "c0278b5f26373dcfa1fd51bc8c5098f0c88d54902c0d38a73dac686071275a6b"
         }
       ],
       "audit_ids": [
         104
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
       "start_line": 169,
       "end_line": 223,
-      "source_sha256": "b22ca5a984b8245f0ef618725303c6644753a89148fd19de111042fc1cf6d535",
-      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
+      "source_sha256": "e9339a9ac924c521cb6c111ef2f5159e039df52ca64e14fb99a7043398af652c",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。 2026-11-16 复核：逐项复核原模板/按钮及新增复制按钮：SVG 来自固定 icons 表和常量尺寸；消息正文/状态/复制结果仍经 textContent，未把模型或用户内容作为 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
@@ -1757,21 +1795,22 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "c0278b5f26373dcfa1fd51bc8c5098f0c88d54902c0d38a73dac686071275a6b"
         }
       ],
       "audit_ids": [
         105
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.html-in-template-string",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
       "start_line": 169,
       "end_line": 223,
-      "source_sha256": "b22ca5a984b8245f0ef618725303c6644753a89148fd19de111042fc1cf6d535",
-      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
+      "source_sha256": "e9339a9ac924c521cb6c111ef2f5159e039df52ca64e14fb99a7043398af652c",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。 2026-11-16 复核：逐项复核原模板/按钮及新增复制按钮：SVG 来自固定 icons 表和常量尺寸；消息正文/状态/复制结果仍经 textContent，未把模型或用户内容作为 HTML。",
       "classification": "false_positive",
       "guards": [
         {
@@ -1788,17 +1827,18 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "c0278b5f26373dcfa1fd51bc8c5098f0c88d54902c0d38a73dac686071275a6b"
         }
-      ]
+      ],
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
       "start_line": 697,
       "end_line": 697,
-      "source_sha256": "b22ca5a984b8245f0ef618725303c6644753a89148fd19de111042fc1cf6d535",
-      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
+      "source_sha256": "e9339a9ac924c521cb6c111ef2f5159e039df52ca64e14fb99a7043398af652c",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。 2026-11-16 复核：逐项复核原模板/按钮及新增复制按钮：SVG 来自固定 icons 表和常量尺寸；消息正文/状态/复制结果仍经 textContent，未把模型或用户内容作为 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
@@ -1814,21 +1854,22 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "c0278b5f26373dcfa1fd51bc8c5098f0c88d54902c0d38a73dac686071275a6b"
         }
       ],
       "audit_ids": [
         81
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
       "start_line": 697,
       "end_line": 697,
-      "source_sha256": "b22ca5a984b8245f0ef618725303c6644753a89148fd19de111042fc1cf6d535",
-      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
+      "source_sha256": "e9339a9ac924c521cb6c111ef2f5159e039df52ca64e14fb99a7043398af652c",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。 2026-11-16 复核：逐项复核原模板/按钮及新增复制按钮：SVG 来自固定 icons 表和常量尺寸；消息正文/状态/复制结果仍经 textContent，未把模型或用户内容作为 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
@@ -1844,21 +1885,22 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "c0278b5f26373dcfa1fd51bc8c5098f0c88d54902c0d38a73dac686071275a6b"
         }
       ],
       "audit_ids": [
         82
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
       "start_line": 698,
       "end_line": 698,
-      "source_sha256": "b22ca5a984b8245f0ef618725303c6644753a89148fd19de111042fc1cf6d535",
-      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
+      "source_sha256": "e9339a9ac924c521cb6c111ef2f5159e039df52ca64e14fb99a7043398af652c",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。 2026-11-16 复核：逐项复核原模板/按钮及新增复制按钮：SVG 来自固定 icons 表和常量尺寸；消息正文/状态/复制结果仍经 textContent，未把模型或用户内容作为 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
@@ -1874,21 +1916,22 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "c0278b5f26373dcfa1fd51bc8c5098f0c88d54902c0d38a73dac686071275a6b"
         }
       ],
       "audit_ids": [
         81
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
       "start_line": 698,
       "end_line": 698,
-      "source_sha256": "b22ca5a984b8245f0ef618725303c6644753a89148fd19de111042fc1cf6d535",
-      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
+      "source_sha256": "e9339a9ac924c521cb6c111ef2f5159e039df52ca64e14fb99a7043398af652c",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。 2026-11-16 复核：逐项复核原模板/按钮及新增复制按钮：SVG 来自固定 icons 表和常量尺寸；消息正文/状态/复制结果仍经 textContent，未把模型或用户内容作为 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
@@ -1904,21 +1947,62 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "c0278b5f26373dcfa1fd51bc8c5098f0c88d54902c0d38a73dac686071275a6b"
         }
       ],
       "audit_ids": [
         82
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 739,
-      "end_line": 739,
-      "source_sha256": "b22ca5a984b8245f0ef618725303c6644753a89148fd19de111042fc1cf6d535",
-      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
+      "start_line": 732,
+      "end_line": 732,
+      "source_sha256": "e9339a9ac924c521cb6c111ef2f5159e039df52ca64e14fb99a7043398af652c",
+      "reason": "复制按钮只拼接固定 icon(\"copy\", 13) 的本地 SVG 与字面量 span，SVG 路径由 icons.ts 固定表提供。用户/模型正文经 content.textContent，复制写入 clipboard 的也是文本，未插入来自网络的 markup。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "c0278b5f26373dcfa1fd51bc8c5098f0c88d54902c0d38a73dac686071275a6b"
+        }
+      ],
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
+    },
+    {
+      "rule_id": "javascript.browser.security.insecure-innerhtml",
+      "path": "frontend/src/vendor/dafeiyu/widget.ts",
+      "start_line": 732,
+      "end_line": 732,
+      "source_sha256": "e9339a9ac924c521cb6c111ef2f5159e039df52ca64e14fb99a7043398af652c",
+      "reason": "复制按钮只拼接固定 icon(\"copy\", 13) 的本地 SVG 与字面量 span，SVG 路径由 icons.ts 固定表提供。用户/模型正文经 content.textContent，复制写入 clipboard 的也是文本，未插入来自网络的 markup。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "c0278b5f26373dcfa1fd51bc8c5098f0c88d54902c0d38a73dac686071275a6b"
+        }
+      ],
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
+    },
+    {
+      "rule_id": "javascript.browser.security.insecure-document-method",
+      "path": "frontend/src/vendor/dafeiyu/widget.ts",
+      "start_line": 758,
+      "end_line": 758,
+      "source_sha256": "e9339a9ac924c521cb6c111ef2f5159e039df52ca64e14fb99a7043398af652c",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。 2026-11-16 复核：逐项复核原模板/按钮及新增复制按钮：SVG 来自固定 icons 表和常量尺寸；消息正文/状态/复制结果仍经 textContent，未把模型或用户内容作为 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
@@ -1934,21 +2018,22 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "c0278b5f26373dcfa1fd51bc8c5098f0c88d54902c0d38a73dac686071275a6b"
         }
       ],
       "audit_ids": [
         81
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 739,
-      "end_line": 739,
-      "source_sha256": "b22ca5a984b8245f0ef618725303c6644753a89148fd19de111042fc1cf6d535",
-      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
+      "start_line": 758,
+      "end_line": 758,
+      "source_sha256": "e9339a9ac924c521cb6c111ef2f5159e039df52ca64e14fb99a7043398af652c",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。 2026-11-16 复核：逐项复核原模板/按钮及新增复制按钮：SVG 来自固定 icons 表和常量尺寸；消息正文/状态/复制结果仍经 textContent，未把模型或用户内容作为 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
@@ -1964,13 +2049,94 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "c0278b5f26373dcfa1fd51bc8c5098f0c88d54902c0d38a73dac686071275a6b"
         }
       ],
       "audit_ids": [
         82
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.detect-non-literal-regexp",
+      "path": "frontend/tests/videoPolling.test.tsx",
+      "start_line": 76,
+      "end_line": 76,
+      "source_sha256": "ddd7274d2c92a12d57695411b8398a75d4589f5d9f68f38919a9a7cba17cea81",
+      "reason": "React Testing Library 的按钮查询，正则片段只取本文件硬编码的十项 grokSizes 或两项 [ratio,low,high] 夹具，非 API 返回值、用户输入或文件名；用于独立验证五比例/双分辨率 UI 行为，无正则注入或攻击者可选的回溯规模。",
+      "guards": [
+        {
+          "path": "backend/src/services/videoOutputOptions.ts",
+          "sha256": "b090fd1090acb5f2c2a699d466ccab44dbc322c8ec23fb29f06c31db920b06ad"
+        }
+      ],
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.detect-non-literal-regexp",
+      "path": "frontend/tests/videoPolling.test.tsx",
+      "start_line": 77,
+      "end_line": 77,
+      "source_sha256": "ddd7274d2c92a12d57695411b8398a75d4589f5d9f68f38919a9a7cba17cea81",
+      "reason": "React Testing Library 的按钮查询，正则片段只取本文件硬编码的十项 grokSizes 或两项 [ratio,low,high] 夹具，非 API 返回值、用户输入或文件名；用于独立验证五比例/双分辨率 UI 行为，无正则注入或攻击者可选的回溯规模。",
+      "guards": [
+        {
+          "path": "backend/src/services/videoOutputOptions.ts",
+          "sha256": "b090fd1090acb5f2c2a699d466ccab44dbc322c8ec23fb29f06c31db920b06ad"
+        }
+      ],
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.detect-non-literal-regexp",
+      "path": "frontend/tests/videoPolling.test.tsx",
+      "start_line": 102,
+      "end_line": 102,
+      "source_sha256": "ddd7274d2c92a12d57695411b8398a75d4589f5d9f68f38919a9a7cba17cea81",
+      "reason": "React Testing Library 的按钮查询，正则片段只取本文件硬编码的十项 grokSizes 或两项 [ratio,low,high] 夹具，非 API 返回值、用户输入或文件名；用于独立验证五比例/双分辨率 UI 行为，无正则注入或攻击者可选的回溯规模。",
+      "guards": [
+        {
+          "path": "backend/src/services/videoOutputOptions.ts",
+          "sha256": "b090fd1090acb5f2c2a699d466ccab44dbc322c8ec23fb29f06c31db920b06ad"
+        }
+      ],
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.detect-non-literal-regexp",
+      "path": "frontend/tests/videoPolling.test.tsx",
+      "start_line": 104,
+      "end_line": 104,
+      "source_sha256": "ddd7274d2c92a12d57695411b8398a75d4589f5d9f68f38919a9a7cba17cea81",
+      "reason": "React Testing Library 的按钮查询，正则片段只取本文件硬编码的十项 grokSizes 或两项 [ratio,low,high] 夹具，非 API 返回值、用户输入或文件名；用于独立验证五比例/双分辨率 UI 行为，无正则注入或攻击者可选的回溯规模。",
+      "guards": [
+        {
+          "path": "backend/src/services/videoOutputOptions.ts",
+          "sha256": "b090fd1090acb5f2c2a699d466ccab44dbc322c8ec23fb29f06c31db920b06ad"
+        }
+      ],
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.detect-non-literal-regexp",
+      "path": "frontend/tests/videoPolling.test.tsx",
+      "start_line": 107,
+      "end_line": 107,
+      "source_sha256": "ddd7274d2c92a12d57695411b8398a75d4589f5d9f68f38919a9a7cba17cea81",
+      "reason": "React Testing Library 的按钮查询，正则片段只取本文件硬编码的十项 grokSizes 或两项 [ratio,low,high] 夹具，非 API 返回值、用户输入或文件名；用于独立验证五比例/双分辨率 UI 行为，无正则注入或攻击者可选的回溯规模。",
+      "guards": [
+        {
+          "path": "backend/src/services/videoOutputOptions.ts",
+          "sha256": "b090fd1090acb5f2c2a699d466ccab44dbc322c8ec23fb29f06c31db920b06ad"
+        }
+      ],
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.audit.detect-non-literal-regexp",
@@ -1986,17 +2152,20 @@
       "classification": "false_positive"
     },
     {
-      "rule_id": "javascript.lang.security.audit.detect-non-literal-require",
+      "rule_id": "javascript.lang.security.audit.detect-non-literal-regexp",
       "path": "maintenance/image-retention.cjs",
-      "start_line": 39,
-      "end_line": 39,
-      "source_sha256": "a6e969f43c49f10d30dd82499d001cd951e2acc80af67b075bc09a6e7081f535",
-      "reason": "维护脚本的 appRequire 仅用操作员当前工作目录与两个固定模块路径加载 dist/utils/prisma 和 dist/services/imageStorage；模块名不是 HTTP、数据库或用户输入，动态 require 是维护脚本定位构建产物的既定设计。",
-      "guards": [],
-      "audit_ids": [
-        84
+      "start_line": 30,
+      "end_line": 30,
+      "source_sha256": "b99808f8b6d62bd3c5c56c5cc3a835e2a5d53279358a798b7a8f4b729289b0ae",
+      "reason": "构造正则前 row.id 必须通过 /^[a-f0-9-]{36}$/i，唯一插入片段因此不含正则元字符；其余文件名语法固定。URL 前缀和 basename 校验先于路径解析，实际删除另有 lstat/realpath 根目录约束及事务内重检/收藏保护；不能用任意路径或正则绕过。",
+      "guards": [
+        {
+          "path": "maintenance/image-retention.test.cjs",
+          "sha256": "59df42d114e80da7311bed4786e22d6e4934bd4fd42450335fbf5894b0944cb8"
+        }
       ],
-      "classification": "design_constraint"
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "javascript.lang.security.html-in-template-string",
@@ -2138,6 +2307,38 @@
         93
       ],
       "classification": "design_constraint"
+    },
+    {
+      "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
+      "path": "security/test_migration_fixture.py",
+      "start_line": 34,
+      "end_line": 34,
+      "source_sha256": "68683d10aefd350bede474e0e5fe513a65bf8f3ab16aac97de832f967f039f0f",
+      "reason": "subprocess.CompletedProcess(args, 0) 仅构造返回值对象，不执行进程。整个真实夹具 setup/cleanup 运行期间 subprocess.run 被 mock 替换；首次 docker run 检查私有目录/仅子目录挂载后故意抛错，第二次只验证 cleanup argv，测试不启动 Docker 或数据库。",
+      "guards": [
+        {
+          "path": "backend/tests/migration-postgres.py",
+          "sha256": "d9eca0bedffbab1ab79157bc69e031cbcc394145b64bbde31cad1a633c19f45e"
+        }
+      ],
+      "classification": "false_positive",
+      "reviewed_at": "2026-11-16"
+    },
+    {
+      "rule_id": "typescript.react.security.react-insecure-request",
+      "path": "tests/release-worker-fixture.cjs",
+      "start_line": 46,
+      "end_line": 46,
+      "source_sha256": "1274c74c4dd153a538d3c523883c67aa58f375db203b1ecd08f9790b3c8f6cb0",
+      "reason": "此文件不是 React 客户端：启动前要求 RELEASE_FIXTURE=true 和 @fixture-db: 隔离连接标记；HTTP 目标是同一隔离容器内固定 127.0.0.1:3001，使用夹具用户/JWT 与本地假上游，既不传真实凭据，也不访问外部付费服务。HTTP 用于本地崩溃恢复验收，不作为公网部署建议。",
+      "guards": [
+        {
+          "path": "tests/release-worker-crash.sh",
+          "sha256": "47abdddc86eda8fd94cd97a2a069f3f35fe9afc108a03ab1ad5604a2892ebda8"
+        }
+      ],
+      "classification": "design_constraint",
+      "reviewed_at": "2026-11-16"
     },
     {
       "rule_id": "python.lang.security.audit.insecure-file-permissions",

@@ -33,6 +33,21 @@ describe('encrypted immutable channel pinning',()=>{
   rows.get(a)!.ciphertext=rows.get(b)!.ciphertext;
   await expect(vault.resolve(a)).rejects.toThrow('authentication');
  });
+ it.each([0,4,8,12,13,14,15,17])('rejects a %i-byte authentication tag',async length=>{
+  const {vault,rows}=setup();const revision=await vault.capture(config);
+  const row=rows.get(revision)!,parts=row.ciphertext.split('.');
+  const tag=Buffer.from(parts[1],'base64url');expect(tag.length).toBe(16);
+  parts[1]=Buffer.concat([tag,Buffer.alloc(1)]).subarray(0,length).toString('base64url');
+  row.ciphertext=parts.join('.');
+  await expect(vault.resolve(revision)).rejects.toThrow('authentication');
+ });
+ it('rejects a modified full-length authentication tag',async()=>{
+  const {vault,rows}=setup();const revision=await vault.capture(config);
+  const row=rows.get(revision)!,parts=row.ciphertext.split('.');
+  const tag=Buffer.from(parts[1],'base64url');tag[0]^=1;parts[1]=tag.toString('base64url');
+  row.ciphertext=parts.join('.');
+  await expect(vault.resolve(revision)).rejects.toThrow('authentication');
+ });
  it('does not echo keys in invalid input failures',async()=>{
   const {vault}=setup();await expect(vault.capture({...config,baseUrl:'file:///fixture-secret'})).rejects.toThrow('Invalid channel endpoint');
  });

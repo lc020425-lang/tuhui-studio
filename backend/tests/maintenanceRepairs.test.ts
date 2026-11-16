@@ -20,9 +20,11 @@ describe('persistent shared media root', () => {
       await expect(assertPersistentMediaRoot(path.join(root,'images','new'))).resolves.toBeUndefined();
       await expect(assertPersistentMediaRoot(path.join(temp,'ephemeral'))).rejects.toThrow();
       await expect(assertPersistentMediaRoot(root)).rejects.toThrow();
-      await fs.symlink(temp,path.join(root,'escape'));
+      // Directory junctions exercise the same escape checks without Windows symlink privileges.
+      const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+      await fs.symlink(temp,path.join(root,'escape'),linkType);
       await expect(assertPersistentMediaRoot(path.join(root,'escape','images'))).rejects.toThrow();
-      await fs.symlink(path.join(temp,'missing'),path.join(root,'dangling'));
+      await fs.symlink(path.join(temp,'missing'),path.join(root,'dangling'),linkType);
       await expect(assertPersistentMediaRoot(path.join(root,'dangling','images'))).rejects.toThrow();
     } finally { await fs.rm(temp,{recursive:true,force:true}); }
   });

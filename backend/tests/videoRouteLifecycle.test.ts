@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as VideoChannelPin from '../src/services/videoChannelPin';
 
 const mocks = vi.hoisted(() => ({
   record: null as Record<string, any> | null,
@@ -8,7 +9,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../src/services/videoChannelPin',async original=>({
-  ...await original<typeof import('../src/services/videoChannelPin')>(),
+  ...await original<typeof VideoChannelPin>(),
   resolveVideoChannelPin:mocks.pin,captureVideoChannel:async()=>undefined,attachVideoChannelPin:async()=>{},videoPinningEnabled:()=>mocks.pinning,
 }));
 vi.mock('../src/utils/prisma', () => {
