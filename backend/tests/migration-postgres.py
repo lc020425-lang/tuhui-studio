@@ -16,7 +16,10 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[2]
 backend = root / 'backend'
 name = 'draw-offline-migration-' + uuid.uuid4().hex[:10]
-socket_dir = tempfile.mkdtemp(prefix='draw-offline-pg-')
+# Only the child is mounted. The 0700 host parent stays owned by the test
+# user even when the Postgres entrypoint changes its socket directory mode.
+socket_root = tempfile.mkdtemp(prefix='draw-offline-pg-', dir='/tmp')
+socket_dir = os.path.join(socket_root, 'socket')
 results = []
 password = uuid.uuid4().hex
 
@@ -39,7 +42,7 @@ def psql_fails(text):
     return False
 
 try:
-    os.chmod(socket_dir, 0o777)
+    os.mkdir(socket_dir, mode=0o755)
     run(['docker', 'run', '-d', '--name', name, '--network', 'none', '--memory', '384m', '--cpus', '0.5',
          '--pids-limit', '64', '--mount', 'type=bind,src=' + socket_dir + ',dst=/var/run/postgresql',
          '-e', 'POSTGRES_HOST_AUTH_METHOD=trust',
@@ -161,4 +164,4 @@ RETURNING 1) SELECT count(*) FROM claimed;"""
     print(json.dumps({'passed': True, 'scope': 'committed migrations on disposable PG; no production worker', 'results': results}, ensure_ascii=False))
 finally:
     subprocess.run(['docker', 'rm', '-fv', name], capture_output=True)
-    shutil.rmtree(socket_dir, ignore_errors=True)
+    shutil.rmtree(socket_root, ignore_errors=True)

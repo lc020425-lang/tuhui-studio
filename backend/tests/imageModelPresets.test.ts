@@ -145,20 +145,46 @@ beforeEach(() => {
 });
 
 describe('provider-specific image preset admin persistence', () => {
-  it('publishes protocol-specific video sizes without credentials, including Grok aliases', async () => {
+  it.each([
+    ['grok-video', 'alias'],
+    ['grok-video', 'grok-imagine-video'],
+    ['agnes-video', 'grok-imagine-video-1.5'],
+  ])('publishes the complete Grok size contract without credentials for %s / %s', async (apiProtocol, videoModel) => {
     state.apiConfig.push({ provider: 'custom-video-alias', displayName: 'Video', isActive: true,
-      models: JSON.stringify(['alias']), apiProtocol: 'grok-video', apiKey: 'enc:must-not-leak', baseUrl: 'https://private.example/v1',
-      capabilities: JSON.stringify({alias:{textToVideo:true,imageToVideo:true}}) });
+      models: JSON.stringify([videoModel]), apiProtocol, apiKey: 'enc:must-not-leak', baseUrl: 'https://private.example/v1',
+      capabilities: JSON.stringify({ [videoModel]: { textToVideo: true, imageToVideo: true } }) });
     const result = await dispatch(configRouter, 'GET', '/providers/video');
     expect(result.status).toBe(200);
     expect(result.body).toHaveLength(1);
-    const published = result.body[0].videoOptions.alias;
+    const published = result.body[0].videoOptions[videoModel];
     expect(published.kind).toBe('grok');
-    expect(published.sizes).toHaveLength(6);
-    expect(published.sizes).toContainEqual({label:'9:16 · 480p',width:480,height:854,aspectRatio:'9:16',resolution:'480p'});
-    expect(published.sizes.some((s: any) => ['3:2','4:3','3:4'].includes(s.aspectRatio))).toBe(false);
+    // Independent API contract: five ratios at each tier, not a copy of the implementation constant.
+    expect(published.sizes).toEqual([
+      { label: '16:9 · 720p', width: 1280, height: 720, aspectRatio: '16:9', resolution: '720p' },
+      { label: '9:16 · 720p', width: 720, height: 1280, aspectRatio: '9:16', resolution: '720p' },
+      { label: '1:1 · 720p', width: 720, height: 720, aspectRatio: '1:1', resolution: '720p' },
+      { label: '4:3 · 720p', width: 960, height: 720, aspectRatio: '4:3', resolution: '720p' },
+      { label: '3:4 · 720p', width: 720, height: 960, aspectRatio: '3:4', resolution: '720p' },
+      { label: '16:9 · 480p', width: 854, height: 480, aspectRatio: '16:9', resolution: '480p' },
+      { label: '9:16 · 480p', width: 480, height: 854, aspectRatio: '9:16', resolution: '480p' },
+      { label: '1:1 · 480p', width: 480, height: 480, aspectRatio: '1:1', resolution: '480p' },
+      { label: '4:3 · 480p', width: 640, height: 480, aspectRatio: '4:3', resolution: '480p' },
+      { label: '3:4 · 480p', width: 480, height: 640, aspectRatio: '3:4', resolution: '480p' },
+    ]);
     expect(JSON.stringify(result.body)).not.toContain('must-not-leak');
     expect(JSON.stringify(result.body)).not.toContain('private.example');
+  });
+  it('keeps Agnes video sizes separate from the Grok tiers', async () => {
+    state.apiConfig.push({ provider: 'custom-video-agnes', isActive: true,
+      models: JSON.stringify(['wan2.1']), apiProtocol: 'agnes-video',
+      capabilities: JSON.stringify({ 'wan2.1': { textToVideo: true } }) });
+    const result = await dispatch(configRouter, 'GET', '/providers/video');
+    expect(result.status).toBe(200);
+    const published = result.body[0].videoOptions['wan2.1'];
+    expect(published.kind).toBe('agnes');
+    expect(published.sizes).toHaveLength(6);
+    expect(published.sizes).toContainEqual({ label: '3:2', width: 1152, height: 768, aspectRatio: '3:2' });
+    expect(published.sizes.every((size: Row) => size.resolution === undefined)).toBe(true);
   });
   it('isolates two providers using the same model and exposes tuning only in the admin catalog', async () => {
     const first = await dispatch(configRouter, 'POST', '/admin/custom', customBody({ [model]: square }));
