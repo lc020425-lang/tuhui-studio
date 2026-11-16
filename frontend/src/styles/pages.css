@@ -33,6 +33,7 @@
 .agent-error .icon-btn { color: inherit; }
 .agent-messages { min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; }
 .agent-thread { display: flex; max-width: 800px; flex-direction: column; gap: 32px; margin: 0 auto; padding: 32px 28px; }
+.agent-older { display: flex; justify-content: center; margin-top: -12px; }
 .agent-message.is-user { display: flex; justify-content: flex-end; }
 .agent-bubble { min-width: 0; max-width: min(640px, 86%); padding: 12px 18px; border-radius: 20px; background: var(--bg-subtle); color: var(--fg); font-size: 15px; line-height: 25px; }
 .agent-message.is-assistant { display: flex; align-items: flex-start; }
@@ -487,20 +488,27 @@
 /* Sign-in shares the application shell, field and action styles. */
 .user-login-shell { display: grid; min-height: 100dvh; grid-template-rows: auto 1fr auto; justify-items: center; gap: 32px; padding: 0 24px; background: var(--bg); color: var(--fg); }
 .login-header { display: flex; width: min(100%, 960px); min-height: 72px; align-items: center; justify-content: space-between; gap: 16px; }
+.login-header-actions { display: flex; align-items: center; gap: 10px; }
+.login-admin-entry { display: inline-flex; min-height: 34px; align-items: center; gap: 7px; padding: 0 11px; border: 1px solid var(--line); border-radius: 999px; color: var(--fg-muted); font-size: var(--text-xs); font-weight: 600; transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease, color var(--motion-fast) ease; }
+.login-admin-entry:hover, .login-admin-entry.active { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-text); }
 .login-brand { display: inline-flex; align-items: center; gap: 10px; font-size: var(--text-lg); font-weight: 650; }
 .login-card { width: 100%; max-width: 420px; align-self: center; padding: 36px; border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--bg-panel); box-shadow: var(--shadow-sm); }
 .login-intro { margin-bottom: 28px; }
 .login-mark { display: inline-flex; width: 40px; height: 40px; align-items: center; justify-content: center; border-radius: var(--radius-md); background: var(--accent-soft); color: var(--accent-text); }
 .login-title { margin: 18px 0 8px; font-size: clamp(24px, 3vw, 30px); line-height: 1.2; font-weight: 650; letter-spacing: -0.025em; }
 .login-description { max-width: 34ch; margin: 0; color: var(--fg-muted); font-size: var(--text-sm); line-height: 1.65; }
-.login-entry-switcher { display: flex; width: 100%; margin-top: 24px; }
-.login-entry-switcher > button { flex: 1; }
 .login-card .input-field { min-height: 42px; }
+.login-options { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: -4px; color: var(--fg-muted); font-size: var(--text-xs); }
+.login-remember { display: inline-flex; min-height: 32px; align-items: center; gap: 7px; cursor: pointer; }
+.login-remember input { width: 15px; height: 15px; accent-color: var(--accent); }
+.login-password-note { color: var(--fg-subtle); text-align: right; }
 .login-submit-button { width: 100%; min-height: 42px; margin-top: 8px; }
 .login-footer { padding: 0 0 24px; color: var(--fg-subtle); font-size: var(--text-xs); }
 @media (max-width: 479px) {
   .user-login-shell { gap: 20px; padding-inline: 16px; }
   .login-header { min-height: 64px; }
+  .login-admin-entry { padding-inline: 9px; }
+  .login-password-note { display: none; }
   .login-card { padding: 24px 20px; }
 }
 

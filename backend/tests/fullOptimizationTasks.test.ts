@@ -52,6 +52,11 @@ describe('本人跨领域任务读模型', () => {
     expect(JSON.stringify(result)).not.toMatch(/access_token|fixture-token|private\.invalid/);
     await expect(getTask('other', 'video', video.id, { workspace: true, suite: true, limit: 1 })).rejects.toMatchObject({ statusCode: 404 });
   });
+  it.each([[false,'archive_pending'],[true,'archive_review']])('completed only at the provider, review=%s: no playable URL or billing transition', async (review,phase) => {
+    const id='21111111-1111-4111-8111-111111111111';rows.videos=[{...fixture(id,'video'),status:'completed',acceptanceState:'reconciled',videoUrl:'https://origin.invalid/?token=DO_NOT_EXPOSE',archiveReviewRequired:review}];
+    const t=await getTask('owner','video',id,{workspace:true,suite:false,limit:1});expect(t).toMatchObject({rawStatus:'completed',status:'completed',phase,cancel:{allowed:false}});
+    expect(JSON.stringify(t)).not.toContain('DO_NOT_EXPOSE');
+  });
   it('保存阶段只改变规范status，保留running rawStatus', async () => {
     const row = fixture('41111111-1111-4111-8111-111111111111', 'mask');
     row.status = 'running'; row.diagnostics = JSON.stringify({ phase: 'download', phaseStartedAt: at.getTime() }); rows.images = [row]; rows.videos = []; rows.messages = [];

@@ -23,6 +23,55 @@ beforeEach(() => {
 });
 afterEach(() => { widgets.forEach(widget => widget.remove()); widgets = []; document.querySelectorAll('main').forEach(node => node.remove()); window.getSelection()?.removeAllRanges(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 describe('Dafeiyu compact conversation', () => {
+  it('copies only the assistant reply and shows confirmation on its own message', async () => {
+    const widget = mount(); widget.open();
+    await send(widget, '请给我一段可以复制的文字');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    expect(widget.shadowRoot!.querySelector('.message.user .message-copy')).toBeNull();
+    const button = widget.shadowRoot!.querySelector<HTMLButtonElement>('.message.assistant:last-child .message-copy')!;
+    expect(button).not.toBeNull();
+    button.click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('收到你的问题'));
+    expect(button.textContent).toContain('已复制');
+    expect(widget.shadowRoot!.querySelector<HTMLElement>('.panel')!.hidden).toBe(false);
+  });
+  it('reports clipboard failure on the reply and allows retrying', async () => {
+    const widget = mount(); widget.open();
+    const writeText = vi.fn().mockRejectedValueOnce(new Error('Permission denied')).mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const button = widget.shadowRoot!.querySelector<HTMLButtonElement>('.message.assistant .message-copy')!;
+    expect(button).not.toBeNull();
+    button.click();
+    await vi.waitFor(() => expect(button.textContent).toContain('复制失败'));
+    button.click();
+    await vi.waitFor(() => expect(button.textContent).toContain('已复制'));
+    expect(writeText).toHaveBeenCalledTimes(2);
+  });
+  it('preserves streamed text nodes and does not refocus the composer while text is selected', async () => {
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    request.mockImplementation(async (_url, init) => init?.method === 'POST'
+      ? new Response(new ReadableStream<Uint8Array>({ start(controller) { stream = controller; } }), { headers: { 'Content-Type': 'text/event-stream' } })
+      : new Response(JSON.stringify({ mode: 'ai' })));
+    const widget = mount(); widget.open();
+    const input = widget.shadowRoot!.querySelector<HTMLTextAreaElement>('textarea')!;
+    input.value = '请回复两段文字';
+    widget.shadowRoot!.querySelector('form.composer')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await vi.waitFor(() => expect(stream).toBeDefined());
+    const chunk = (content: string) => stream.enqueue(new TextEncoder().encode('event: delta\ndata: ' + JSON.stringify({ content }) + '\n\n'));
+    chunk('第一段回复');
+    const content = widget.shadowRoot!.querySelector('.message.assistant:last-child .message-content')!;
+    await vi.waitFor(() => expect(content.textContent).toBe('第一段回复'));
+    const textNode = content.firstChild;
+    vi.spyOn(window.getSelection()!, 'toString').mockReturnValue('第一段回复');
+    const focus = vi.spyOn(input, 'focus');
+    chunk('，接着输出第二段');
+    await vi.waitFor(() => expect(content.textContent).toBe('第一段回复，接着输出第二段'));
+    expect(content.firstChild).toBe(textNode);
+    stream.enqueue(new TextEncoder().encode('data: [DONE]\n\n')); stream.close();
+    await vi.waitFor(() => expect(input.disabled).toBe(false));
+    expect(focus).not.toHaveBeenCalled();
+  });
   it('folds on an outside pointer without stealing focus or discarding the draft', () => {
     const widget = mount(); widget.open();
     const input = widget.shadowRoot!.querySelector<HTMLTextAreaElement>('textarea')!;

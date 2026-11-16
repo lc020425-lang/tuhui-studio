@@ -1,3 +1,4 @@
+import { GENERATION_SUBMISSION_RECOVERED, retryGenerationSubmission, submissionConfirmationPatch } from '../services/generationRecovery';
 import { ImageOutputControls } from '../components/workspace/ImageOutputControls';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence } from 'framer-motion';
@@ -20,9 +21,9 @@ import { ImageLightbox } from '../components/common/ImageLightbox';
 import { nextPollDelay } from '../utils/pollDelay';
 import toast from 'react-hot-toast';
 import { useGenerateStore, useUserStore, type GenerateResult } from '../store';
-import { noticeGenerationFinished, requestCompletionNotices } from '../services/completionNotice';
+import { noticeGenerationFinished } from '../services/completionNotice';
 import { imageOutputChoices, getGenerateStatus, getGenerationByIdempotencyKey, keepGeneratedImage, keepGeneratedImages, reportGenerationViewed, getImageModelProviders, getAgentSkills, providerModelLabel, getPublicSiteConfig, getCurrentUser, IMAGE_ASPECT_RATIOS, isCustomImageAspectRatio, getPromptOptions, understandProductRequest, type AgentSkillSummary, type ImageAspectRatio, type GeneratePayload, type ProductUnderstandingResult, type PublicProvider } from '../api';
-import { createIdempotencyKey, isAmbiguousGenerationError, submitGenerationWithIdempotency } from '../services/generationSubmission';
+import { createIdempotencyKey, isAmbiguousGenerationError, isGenerationSubmissionActive, submitGenerationWithIdempotency } from '../services/generationSubmission';
 import { PromptLibraryDialog } from '../components/workspace/PromptLibraryDialog';
 import { subscribeProviderCatalogUpdates } from '../providerCatalogEvents';
 import { Dialog } from '../components/common/Dialog';
@@ -316,6 +317,7 @@ export function ProductImagePage() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
     let polling = false;
+    let pollRequested = false;
     const current = () => !disposed && useUserStore.getState().userId === userId;
     const poll = async () => {
       if (polling) return;
@@ -323,16 +325,21 @@ export function ProductImagePage() {
       clearTimeout(timer);
       try {
         const pending = useGenerateStore.getState().tasks.flatMap(task => task.results
-          .filter(result => result.status === 'pending' && (!result.id.startsWith('pending-') || result.idempotencyKey))
+          .filter(result => result.status === 'pending')
           .map(result => ({ task, result })));
         for (const { task, result } of pending) {
           if (!current()) return;
           let generationId = result.id;
           try {
             if (generationId.startsWith('pending-')) {
+              if (isGenerationSubmissionActive(result.idempotencyKey)) continue;
+              if (!result.idempotencyKey) {
+                updateTaskResult(task.id, generationId, { status: 'unconfirmed', error: '旧提交缺少查询编号，请先检查作品记录再重新提交。' });
+                continue;
+              }
               const recovered = await getGenerationByIdempotencyKey(result.idempotencyKey!);
               if (!current()) return;
-              updateTaskResult(task.id, generationId, { id: recovered.id, error: undefined });
+              updateTaskResult(task.id, generationId, { id: recovered.id, error: undefined, retryPayload: undefined, needsReferenceImage: undefined, confirmationStartedAt: undefined });
               generationId = recovered.id;
             }
             watchedResultIds.current.add(generationId);
@@ -353,10 +360,10 @@ export function ProductImagePage() {
               }
               updateTaskResult(task.id, generationId, { imageUrl: st.imageUrl, thumbnailUrl: st.thumbnailUrl || undefined, status: 'completed', phase: 'download', attempt: st.attempt, timings: st.timings, phaseStartedAt: null, error: undefined });
               pushHistory({ id: generationId, imageUrl: st.imageUrl, prompt: result.scenePrompt || task.params.prompt, createdAt: new Date().toISOString() });
-              noticeGenerationFinished('completed');
-            } else if (st.status === 'failed') {
+              noticeGenerationFinished('completed', userId, result.idempotencyKey);
+            } else if (st.status === 'failed' || st.status === 'needs_review') {
               updateTaskResult(task.id, generationId, { status: 'failed', error: st.error || '生成失败', phase: st.phase, attempt: st.attempt, timings: st.timings, phaseStartedAt: null });
-              noticeGenerationFinished('failed');
+              noticeGenerationFinished('failed', userId, result.idempotencyKey);
             } else {
               const waited = Date.now() - (result.submittedAt ?? Date.parse(task.createdAt));
               updateTaskResult(task.id, generationId, {
@@ -372,7 +379,7 @@ export function ProductImagePage() {
             if (!current()) return;
             failures += 1;
             const status = error?.response?.status;
-            updateTaskResult(task.id, generationId, { error: status === 404
+            updateTaskResult(task.id, generationId, generationId.startsWith('pending-') ? submissionConfirmationPatch(result, task.createdAt) : { error: status === 404
               ? generationId.startsWith('pending-') ? '正在使用原幂等键确认提交结果，请勿重复提交' : '暂未找到任务，结果待确认，请勿重复提交'
               : status === 401 || status === 403
                 ? '查询权限不可用，请检查登录状态'
@@ -386,17 +393,24 @@ export function ProductImagePage() {
       if (current()) {
         // Background tabs keep a short interval (browsers throttle it anyway) so a result
         // is ready the moment the user returns; returning also polls at once.
-        const delay = nextPollDelay({ failures, visibleMs: 2_000, hiddenMs: 5_000 });
+        const delay = pollRequested ? 0 : nextPollDelay({ failures, visibleMs: 2_000, hiddenMs: 5_000 });
+        pollRequested = false;
         timer = setTimeout(() => void poll(), delay);
       }
     };
-    const pollWhenVisible = () => { if (!document.hidden) void poll(); };
+    const requestPoll = () => {
+      if (polling) { pollRequested = true; return; }
+      void poll();
+    };
+    const pollWhenVisible = () => { if (!document.hidden) requestPoll(); };
+    window.addEventListener(GENERATION_SUBMISSION_RECOVERED, requestPoll);
     document.addEventListener('visibilitychange', pollWhenVisible);
     void poll();
     return () => {
       disposed = true;
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', pollWhenVisible);
+      window.removeEventListener(GENERATION_SUBMISSION_RECOVERED, requestPoll);
     };
   }, [userId, updateTaskResult, pushHistory]);
 
@@ -419,9 +433,18 @@ export function ProductImagePage() {
   const handleGenerate = async () => {
     if (submittingRef.current || useGenerateStore.getState().isGenerating) return;
     submittingRef.current = true;
-    // Still inside the click, so browsers allow the one-time notification prompt.
-    requestCompletionNotices();
     try {
+      const state = useGenerateStore.getState();
+      const unconfirmed = state.results.filter(result => result.status === 'unconfirmed');
+      if (unconfirmed.length) {
+        if (unconfirmed.every(result => !result.idempotencyKey)) {
+          toast.error('旧提交缺少查询编号，请先核对作品记录，再新建任务。');
+          return;
+        }
+        await Promise.all(unconfirmed.map(result => retryGenerationSubmission(state.activeTaskId, result.id, providers, composeReferenceImages)));
+        return;
+      }
+
       if (understanding) {
         // 已识别：用只读结果里的提示词，并把商品图作为图生图输入
         await submitGeneration({ prompt: understanding.prompt, negativePrompt: understanding.negativePrompt, sourceImage: references[0] });
@@ -478,11 +501,14 @@ export function ProductImagePage() {
     const taskId = results.length ? createTask(productPrompt.slice(0, 32)) : activeTaskId;
     setParams(taskParams);
     if (taskId !== activeTaskId) setMode(taskMode);
+    const submittedPayload: GeneratePayload = { ...payload, prompt: skill ? applySkillToPrompt(productPrompt, skill) : productPrompt, style: 'default' };
     const ids = Array.from({ length: taskParams.count ?? 1 }, (_, index) => 'pending-' + Date.now() + '-' + index);
     const submittedAt = Date.now();
     const idempotencyKeys = ids.map(() => createIdempotencyKey());
     setTaskResults(taskId, ids.map((id, index) => ({
       idempotencyKey: idempotencyKeys[index],
+      retryPayload: submittedPayload,
+      needsReferenceImage: Boolean(submittedPayload.sourceImage),
       id,
       imageUrl: '',
       submittedAt,
@@ -496,17 +522,13 @@ export function ProductImagePage() {
     await Promise.all(ids.map(async (cid, index) => {
       const scenePrompt = productPrompt;
       try {
-        const sub = await submitGenerationWithIdempotency({
-          ...payload,
-          prompt: skill ? applySkillToPrompt(scenePrompt, skill) : scenePrompt,
-          style: 'default',
-        }, idempotencyKeys[index], () => { if (useUserStore.getState().userId !== userId) throw new DOMException('登录账号已切换', 'AbortError'); });
+        const sub = await submitGenerationWithIdempotency(submittedPayload, idempotencyKeys[index], () => { if (useUserStore.getState().userId !== userId) throw new DOMException('登录账号已切换', 'AbortError'); });
         if (useUserStore.getState().userId !== userId) return;
-        updateTaskResult(taskId, cid, { id: sub.id, status: 'pending', error: undefined, scenePrompt });
+        updateTaskResult(taskId, cid, { id: sub.id, status: 'pending', error: undefined, scenePrompt, retryPayload: undefined, needsReferenceImage: undefined, confirmationStartedAt: undefined });
       } catch (e: any) {
         if (useUserStore.getState().userId !== userId) return;
         const rejected = !isAmbiguousGenerationError(e);
-        updateTaskResult(taskId, cid, { status: rejected ? 'failed' : 'pending', error: rejected ? (e?.message || '提交被拒绝') : '提交结果待确认，正在使用原幂等键查询，请勿重复提交', scenePrompt });
+        updateTaskResult(taskId, cid, { status: rejected ? 'failed' : 'pending', confirmationStartedAt: rejected ? undefined : Date.now(), error: rejected ? (e?.message || '提交被拒绝') : '提交结果待确认，正在使用原幂等键查询，请勿重复提交', scenePrompt });
       }
     }));
   };
@@ -577,7 +599,8 @@ export function ProductImagePage() {
     }
   };
 
-  const finished = results.filter(r => r.status !== 'pending').length;
+  const finished = results.filter(r => r.status === 'completed' || r.status === 'failed').length;
+  const unconfirmedCount = results.filter(r => r.status === 'unconfirmed').length;
   const failed = results.filter(r => r.status === 'failed').length;
 
   const refreshQuota = useCallback(async () => {
@@ -607,7 +630,7 @@ export function ProductImagePage() {
 
   const clearTask = () => {
     if (!activeTaskId) return;
-    const hasP = results.some(r => r.status === 'pending');
+    const hasP = results.some(r => r.status === 'pending' || r.status === 'unconfirmed');
     if (!window.confirm(hasP ? '清空界面记录（后台继续）？' : '清空当前任务？')) return;
     deleteTask(activeTaskId);
   };
@@ -733,7 +756,7 @@ export function ProductImagePage() {
                 ? <><LoaderCircle size={16} className="animate-spin" />处理中</>
                 : understanding
                   ? <><Wand2 size={16} />{'按识别结果生成 ' + params.count + ' 张'}</>
-                  : <><Wand2 size={16} />{'生成 ' + params.count + ' 张图片'}</>}
+                  : <><Wand2 size={16} />{unconfirmedCount ? '重试未确认提交' : '生成 ' + params.count + ' 张图片'}</>}
           </button>
         </footer>
         <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden" onChange={event => { const files = Array.from(event.target.files || []).filter(isAcceptedImageFile); if (files.length) void addImageFiles(files); event.target.value = ''; }} />
@@ -744,7 +767,7 @@ export function ProductImagePage() {
           <div className="min-w-0">
             <h2 className="panel-title">生成批次</h2>
             <p className="panel-subtitle truncate">{results.length > 0
-              ? `${activeTask?.name || '当前批次'} · ${finished}/${results.length} 完成${failed ? ' · ' + failed + ' 张失败' : ''}`
+              ? `${activeTask?.name || '当前批次'} · ${finished}/${results.length} 完成${unconfirmedCount ? ' · ' + unconfirmedCount + ' 张提交待确认' : ''}${failed ? ' · ' + failed + ' 张失败' : ''}`
               : '图片按批次保存，可在历史批次中找回'}</p>
           </div>
           <div className="product-results-actions">
@@ -776,6 +799,7 @@ export function ProductImagePage() {
                 <ResultCard
                   key={result.id}
                   result={result}
+                onRetrySubmission={() => void retryGenerationSubmission(activeTaskId, result.id, providers, composeReferenceImages)}
                   index={index}
                   selected={selectedResultIds.has(result.id)}
                   onToggleSelect={() => toggleSel(result.id)}

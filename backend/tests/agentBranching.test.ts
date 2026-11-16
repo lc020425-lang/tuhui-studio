@@ -50,7 +50,8 @@ const fixture = vi.hoisted(() => {
         if (orderBy?.position === 'desc') rows.sort((a, b) => b.position - a.position);
         return rows[0] || null;
       }),
-      findMany: vi.fn(async ({ where, take }: Row) => [...messages.values()].filter(row => matches(row, where)).sort((a, b) => a.position - b.position || a.id.localeCompare(b.id)).slice(0, take)),
+      findMany: vi.fn(async ({ where, take, orderBy }: Row) => [...messages.values()].filter(row => matches(row, where))
+        .sort((a, b) => orderBy?.position === 'desc' ? b.position - a.position : a.position - b.position || a.id.localeCompare(b.id)).slice(0, take)),
       create: vi.fn(async ({ data }: Row) => {
         if (state.copyCount++ === state.failCopyAt) throw new Error('事务复制失败');
         const connected = data.attachments?.connect || [];

@@ -1,4 +1,5 @@
 import { HttpError } from '../../utils/httpError';
+import { videoMediaState, videoNeedsReview } from '../../services/videoArchivePolicy';
 import { TASK_KINDS, type TaskKind, type TaskListResponse, type TaskStatus, type TaskView } from './task.dto';
 import * as repository from './task.repository';
 import type { TaskCursor, TaskQuery } from './task.repository';
@@ -14,6 +15,7 @@ export function decodeTaskCursor(value?: string): TaskCursor | undefined {
 }
 
 export function normalizeTaskStatus(raw: string): TaskStatus {
+  if (raw === 'needs_review') return 'failed'; // Non-running UI category; rawStatus retains manual-review semantics.
   if (raw === 'pending') return 'queued';
   if (['streaming', 'in_progress'].includes(raw)) return 'running';
   return ['queued', 'running', 'saving', 'completed', 'failed', 'cancelled'].includes(raw) ? raw as TaskStatus : 'queued';
@@ -36,6 +38,13 @@ async function readKind(userId: string, kind: TaskKind, query: TaskQuery, id?: s
       view.sourceRef = { page: '/video' };
       view.safeParams = { prompt: safePrompt(row.prompt), model: row.model, mode: row.mode, width: row.width, height: row.height };
       if (view.phase === 'unknown_acceptance') view.cancel.reason = '供应商受理待核对，禁止重提或退款';
+      if (row.status === 'completed' && videoMediaState(row) !== 'available') {
+        view.phase = videoNeedsReview(row) ? 'archive_review' : 'archive_pending';
+        view.errorCode = videoNeedsReview(row) ? 'VIDEO_ARCHIVE_REVIEW' : null;
+        view.cancel.reason = '原文件尚未归档，不重新生成或自动退款';
+      } else if (videoNeedsReview(row)) {
+        view.phase = 'unknown_acceptance'; view.cancel.reason = '任务待核对，不重新生成或自动退款';
+      }
       return { createdAt: row.createdAt.toISOString(), view };
     });
   }
@@ -67,6 +76,7 @@ async function readKind(userId: string, kind: TaskKind, query: TaskQuery, id?: s
     const phaseTime = typeof diagnostics.phaseStartedAt === 'number' ? new Date(diagnostics.phaseStartedAt) : null;
     view.phaseStartedAt = phaseTime && Number.isFinite(phaseTime.getTime()) ? phaseTime.toISOString() : null;
     if (!row.completedAt && view.phaseStartedAt) view.updatedAt = view.phaseStartedAt;
+    if(row.status==='needs_review') { view.phase='unknown_acceptance';view.errorCode='PAID_RESULT_REVIEW';view.cancel={allowed:false,reason:'上游结果待核对，禁止自动重发或退款'}; }
     view.attempt = row.attempts;
     const source = row.agentChatImages[0];
     let payloadSource: { id: string; sessionId: string } | undefined;

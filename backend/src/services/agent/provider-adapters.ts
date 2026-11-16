@@ -1,6 +1,6 @@
 import { HttpError } from '../../utils/httpError';
 import { isSafeSourceUrl } from './reply-sources';
-import { normalizeLanguageApiProtocol, messageText, messageImages, buildNativeWebSearchBody, supportsNativeWebSearch } from '../languageClient';
+import { normalizeLanguageApiProtocol, messageText, messageImages, responsesInputMessages, buildNativeWebSearchBody, supportsNativeWebSearch } from '../languageClient';
 import type { LanguageChatMessage } from '../languageClient';
 import { resolveGeminiNativeBaseUrl } from '../aiProviders/customOpenAICompatible';
 import type { StreamLanguageChatInput } from './provider-stream';
@@ -60,7 +60,7 @@ export function buildStreamRequest(input: StreamLanguageChatInput): StreamReques
 
   const nativeSearch = input.webSearch && input.webSearch !== 'off' && supportsNativeWebSearch(protocol, input.resolved);
   if (protocol === 'openai-responses' || protocol === 'openai-messages' && nativeSearch) {
-    if (input.messages.some(message => messageImages(message).length > 0)) {
+    if (nativeSearch && input.messages.some(message => messageImages(message).length > 0)) {
       throw new HttpError(400, '原生联网搜索暂不支持图片输入');
     }
     return {
@@ -83,7 +83,8 @@ export function buildStreamRequest(input: StreamLanguageChatInput): StreamReques
         }, input.webSearch as 'auto' | 'required') : {
           model: input.resolved.model,
           instructions: systemPromptOf(input.messages),
-          input: input.messages.filter(message => message.role !== 'system').map(message => ({ role: message.role, content: messageText(message) })),
+          input: responsesInputMessages(input.messages),
+          tool_choice: 'none',
           max_output_tokens: maxTokens,
         }),
         stream: true,

@@ -81,6 +81,20 @@ function hasImageParts(messages: LanguageChatMessage[]): boolean {
   return messages.some(message => messageImages(message).length > 0);
 }
 
+type ResponsesContent = { type: 'input_text' | 'output_text'; text: string } | { type: 'input_image'; image_url: string };
+
+/** Responses is also a vision protocol; using it does not imply web search. */
+export function responsesInputMessages(messages: LanguageChatMessage[]) {
+  return messages.filter(message => message.role !== 'system').map(message => ({
+    role: message.role,
+    content: typeof message.content === 'string' ? message.content : message.content.flatMap((part): ResponsesContent[] => {
+      if (part.type === 'image_url' && part.image_url?.url) return [{ type: 'input_image', image_url: part.image_url.url }];
+      if (part.type === 'text' && part.text) return [{ type: message.role === 'assistant' ? 'output_text' : 'input_text', text: part.text }];
+      return [];
+    }),
+  }));
+}
+
 function flattenPrompt(messages: LanguageChatMessage[]): string {
   return messages
     .map(message => `${message.role}: ${messageText(message)}`)
@@ -215,10 +229,10 @@ function buildRequest(input: LanguageChatRequest, jsonMode: boolean): { url: str
     if (!['openai-messages', 'openai-responses'].includes(protocol)) {
       throw new HttpError(400, 'Native web search currently requires the OpenAI Chat Completions protocol');
     }
-    if (jsonMode) {
+    if (jsonMode && webSearch !== 'off') {
       throw new HttpError(400, 'Native web search cannot be combined with JSON mode');
     }
-    if (hasImageParts(input.messages)) {
+    if (webSearch !== 'off' && hasImageParts(input.messages)) {
       throw new HttpError(400, 'Native web search does not support image inputs');
     }
     return {
@@ -227,8 +241,10 @@ function buildRequest(input: LanguageChatRequest, jsonMode: boolean): { url: str
       body: webSearch !== 'off' ? buildNativeWebSearchBody(input, webSearch) : {
         model: input.model,
         instructions: input.messages.filter(message => message.role === 'system').map(messageText).join('\n\n'),
-        input: input.messages.filter(message => message.role !== 'system').map(message => ({ role: message.role, content: messageText(message) })),
+        input: responsesInputMessages(input.messages),
+        tool_choice: 'none',
         max_output_tokens: input.maxTokens ?? 1_024,
+        ...(jsonMode ? { text: { format: { type: 'json_object' } } } : {}),
       },
     };
   }

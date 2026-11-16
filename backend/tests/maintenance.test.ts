@@ -78,6 +78,21 @@ describe('maintenance admission and conservative drain', () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(m.maintenanceStatus()).toMatchObject({ uncertain: false, drained: true });
   });
+  it('allows a stream to confirm cleanup without clearing other uncertain requests', async () => {
+    vi.useFakeTimers(); const m = await fresh(); const stream = response(); const other = response();
+    for (const res of [stream, other]) {
+      m.maintenanceGate({ method: 'GET', path: '/api/agent/sessions/test/events' } as any, res, vi.fn());
+      res.emit('close');
+    }
+    m.beginMaintenance(); stream.locals.confirmMaintenanceCompletion();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(m.maintenanceStatus()).toMatchObject({ uncertain: true, drained: false });
+    other.locals.confirmMaintenanceCompletion();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(m.maintenanceStatus()).toMatchObject({ uncertain: false, drained: true });
+    stream.locals.confirmMaintenanceCompletion();
+    expect(m.maintenanceStatus().requests).toBe(0);
+  });
   it('does not clear other disconnected handlers when just one has completed', async () => {
     vi.useFakeTimers();
     const m = await fresh(); const a = response(); const b = response();

@@ -21,6 +21,9 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('gallery downloads', () => {
+  it.each(['https://remote.invalid/content?key=fixture','//remote.invalid/file.mp4','/videos/../file.mp4','/videos/%2e%2e/file.mp4'])('does not fetch unarchived video from %s',async url=>{
+    await expect(downloadGalleryMedia([{...video,url}])).rejects.toThrow('尚未归档');expect(request).not.toHaveBeenCalled();expect(mocks.save).not.toHaveBeenCalled();
+  });
   it('downloads the original using its actual MIME extension and keeps the scoped media credential', async () => {
     await downloadGalleryMedia([image]);
     expect(request).toHaveBeenCalledWith(expect.stringContaining(image.url), expect.objectContaining({ credentials: 'same-origin' }));

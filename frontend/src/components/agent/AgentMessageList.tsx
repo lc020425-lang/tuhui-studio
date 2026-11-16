@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Images, ArrowUpRight, GitBranch, PencilLine, RotateCcw } from 'lucide-react';
 import type { AgentBranchMode, AgentChatMessage, SourceRecord } from '../../api/agent';
 import { ChatAttachmentCard } from './ChatAttachments';
@@ -18,6 +18,9 @@ interface AgentMessageListProps {
   onEdit?: (messageId: string) => void;
   onCancelEdit?: () => void;
   onSubmitEdit?: (messageId: string, draft: AgentComposerDraft) => Promise<void>;
+  hasOlder?: boolean;
+  loadingOlder?: boolean;
+  onLoadOlder?: () => void;
 }
 export const AGENT_EXAMPLES = ['帮我出一张白底产品图，主体是陶瓷杯', '给这款保温杯做三张不同场景的种草图', '把这些描述换成更专业的英文出图提示词'];
 const SOURCE_LABELS: Record<SourceRecord['type'], string> = { provider_search: '供应商检索', provider_summary: '供应商公开摘要', application_search: '应用检索', text_link: '正文链接 · 非检索证据' };
@@ -104,15 +107,29 @@ function Bubble({ message, onOpenFiles, onRecover, recoveryDisabled, editing, on
     <RecoveryButtons message={message} onRecover={onRecover} disabled={recoveryDisabled} />
   </div>{(message.provider || message.model) && message.status === 'completed' && <p className="agent-message-meta">{message.model}{message.images.length > 0 ? ` · ${message.images.length} 张图` : ''}</p>}</div></div>;
 }
-export function AgentMessageList({ messages, loading, modelsMissing, onOpenFiles, onRecover, recoveryBusy = false, running = false, editingMessageId, onEdit, onCancelEdit, onSubmitEdit }: AgentMessageListProps) {
+export function AgentMessageList({ messages, loading, modelsMissing, onOpenFiles, onRecover, recoveryBusy = false, running = false, editingMessageId, onEdit, onCancelEdit, onSubmitEdit, hasOlder = false, loadingOlder = false, onLoadOlder }: AgentMessageListProps) {
   const endRef = useRef<HTMLDivElement>(null);
+  const threadRef = useRef<HTMLDivElement>(null);
+  const anchor = useRef<{ first: string | undefined; height: number }>({ first: messages[0]?.id, height: 0 });
+  // Prepending an older page must not move the viewport: keep the same content
+  // under the reader's eyes by adding the inserted height to scrollTop.
+  useLayoutEffect(() => {
+    const scroller = threadRef.current?.closest('.agent-messages') as HTMLElement | null;
+    if (!scroller) return;
+    const previous = anchor.current;
+    const first = messages[0]?.id;
+    const prepended = Boolean(previous.first && first !== previous.first && messages.some(message => message.id === previous.first));
+    if (prepended) scroller.scrollTop += Math.max(0, scroller.scrollHeight - previous.height);
+    anchor.current = { first, height: scroller.scrollHeight };
+  }, [messages]);
   const last = messages[messages.length - 1];
-  const scrollKey = `${messages.length}:${last?.content.length ?? 0}:${last?.images.map(image => image.status).join('') ?? ''}`;
+  const scrollKey = `${last?.id ?? ''}:${last?.content.length ?? 0}:${last?.images.map(image => image.status).join('') ?? ''}`;
+  // Prepend older pages keeps the same tail; only scroll on new/tail changes.
   useEffect(() => {
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     endRef.current?.scrollIntoView?.({ behavior: reduced ? 'auto' : 'smooth', block: 'end' });
   }, [scrollKey]);
   if (loading) return <div className="flex flex-1 items-center justify-center py-16"><span role="status" aria-label="加载会话中" className="spinner h-6 w-6" /></div>;
   if (!messages.length) return <div className="agent-empty"><h2 className="agent-welcome-title">今天想创作什么？</h2><p className="empty-state-text">聊聊你的想法，或描述想要的画面。</p>{modelsMissing && <p role="alert" className="alert alert-warning mt-4 text-left">管理员还没有配置可用的语言模型，请联系管理员在「API 配置 → 语言模型」里设置连接。</p>}</div>;
-  return <div className="agent-thread">{messages.map(message => <Bubble key={message.id} message={message} onOpenFiles={onOpenFiles} onRecover={onRecover} editing={editingMessageId === message.id} onEdit={onEdit} onCancelEdit={onCancelEdit} onSubmitEdit={onSubmitEdit} recoveryDisabled={recoveryBusy || running || Boolean(editingMessageId && editingMessageId !== message.id) || messages.some(item => item.status === 'pending' || item.status === 'streaming')} />)}<div ref={endRef} /></div>;
+  return <div className="agent-thread" ref={threadRef}>{hasOlder && <div className="agent-older"><button type="button" className="btn-quiet btn-sm" disabled={loadingOlder} onClick={onLoadOlder}>{loadingOlder ? '正在加载更早消息…' : '加载更早消息'}</button></div>}{messages.map(message => <Bubble key={message.id} message={message} onOpenFiles={onOpenFiles} onRecover={onRecover} editing={editingMessageId === message.id} onEdit={onEdit} onCancelEdit={onCancelEdit} onSubmitEdit={onSubmitEdit} recoveryDisabled={recoveryBusy || running || Boolean(editingMessageId && editingMessageId !== message.id) || messages.some(item => item.status === 'pending' || item.status === 'streaming')} />)}<div ref={endRef} /></div>;
 }

@@ -723,6 +723,25 @@ export class DafeiyuAssistant extends HTMLElement {
     content.className = 'message-content';
     content.textContent = message.content;
     wrapper.append(label, content);
+    if (message.role === 'assistant') {
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.className = 'message-copy';
+      copy.setAttribute('aria-label', '复制回复');
+      copy.title = '复制这条回复';
+      copy.innerHTML = icon('copy', 13) + '<span aria-live="polite">复制</span>';
+      const status = copy.querySelector('span')!;
+      copy.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(content.textContent || '');
+          status.textContent = '已复制';
+        } catch {
+          status.textContent = '复制失败';
+        }
+        setTimeout(() => { status.textContent = '复制'; }, 2000);
+      });
+      wrapper.append(copy);
+    }
     for (const attachment of message.attachments || []) { const row = this.attachmentViews?.render(attachment); if (row) wrapper.append(row); }
     this.$('.messages').append(wrapper);
     return content;
@@ -777,6 +796,7 @@ export class DafeiyuAssistant extends HTMLElement {
     const reply: ChatMessage = { role: 'assistant', content: '' };
     this.messages.push(reply);
     const content = this.appendMessage(reply);
+    const replyText = document.createTextNode('');
     content.textContent = '让我想一想…';
     content.classList.add('pending');
     this.$<HTMLTextAreaElement>('textarea').value = '';
@@ -793,8 +813,9 @@ export class DafeiyuAssistant extends HTMLElement {
         (chunk) => {
           const list = this.$('.messages');
           const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 100;
+          if (!reply.content) content.replaceChildren(replyText);
           reply.content += chunk;
-          content.textContent = reply.content;
+          replyText.appendData(chunk);
           content.classList.remove('pending');
           if (nearBottom) this.scrollMessages();
         },
@@ -837,7 +858,7 @@ export class DafeiyuAssistant extends HTMLElement {
       content.classList.remove('pending');
       this.setBusy(false);
       this.save();
-      if (this.opened && this.$('.settings-view').hidden) this.focusComposer();
+      if (this.opened && this.$('.settings-view').hidden && !window.getSelection()?.toString()) this.focusComposer();
     }
   }
   private showError(text: string) {

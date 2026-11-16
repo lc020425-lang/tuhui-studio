@@ -27,6 +27,25 @@ function jsonResponse(payload: unknown, status = 200): Response {
 }
 
 describe('web search MCP tool', () => {
+  it('performs only the requested text lookup for chat instead of automatically searching images', async () => {
+    const fetch = vi.fn(async (_url: string) => jsonResponse({ results: [{ title: 'Source', url: 'https://example.com/source', content: 'Useful facts', thumbnail: 'https://example.com/image.jpg' }] }));
+    const result = await searchWeb('a factual question', { env: { WEB_SEARCH_PROVIDER: 'searxng', WEB_SEARCH_BASE_URL: 'https://search.fixture.invalid' }, fetch, includeImages: false });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(new URL(fetch.mock.calls[0][0]).searchParams.get('categories')).toBe('general');
+    expect(result.hits).toHaveLength(1);
+    expect(result.images).toEqual([]);
+  });
+  it('aborts a chat lookup and never starts its optional image query', async () => {
+    const controller = new AbortController();
+    const fetch = vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new Error('cancelled')), { once: true });
+    }));
+    const pending = searchWeb('a factual question', { env: { WEB_SEARCH_PROVIDER: 'searxng', WEB_SEARCH_BASE_URL: 'https://search.fixture.invalid' }, fetch, signal: controller.signal });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ statusCode: 499 });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
   it('lists a versioned in-process catalog without exposing a live Codex MCP', () => {
     const tools = listMcpTools();
     expect(tools.map(tool => tool.name)).toEqual([WEB_SEARCH_TOOL_NAME, RESEARCH_PLATFORM_STYLES_TOOL_NAME]);

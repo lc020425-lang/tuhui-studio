@@ -25,6 +25,8 @@ import { chatAttachmentsRouter } from './routes/chatAttachments';
 import { skillsRouter, adminSkillsRouter } from './routes/skills';
 import { errorHandler } from './middleware/errorHandler';
 import { requestLogger } from './middleware/requestLogger';
+import { diagnosticsRouter, adminDiagnosticsRouter } from './routes/diagnostics';
+import { connectionObserver } from './services/connectionDiagnostics';
 import { environment, getTrustProxySetting } from './config/environment';
 import { resolveImageStorageDirectory } from './services/imageStorage';
 import { resolveVideoStorageDirectory } from './services/videoStorage';
@@ -36,10 +38,12 @@ import { asyncHandler } from './utils/asyncHandler';
 import { getHealthStatus, getRuntimeStatus } from './services/runtimeStatus';
 import { authMiddleware, requireSessionUnlessLoopback, userAuthMiddleware } from './middleware/auth';
 import { isValidVideoAccessToken } from './services/videoAccess';
+import { isVideoArchiveOnReviewHold } from './services/videoArchivePolicy';
 import { updatesRouter } from './routes/updates';
 import { getBuildInfo } from './services/buildInfo';
 import { validUpdaterAuthorization } from './services/updateCredentials';
 import { getUpdateReadiness } from './services/updateReadiness';
+import { verifyMediaToken } from './services/mediaSignature';
 import { canReadGeneratedImage } from './services/imageAccess';
 import { findStudyReferenceImage } from './services/studyReferenceAccess';
 import { isPersonalEdition } from './config/applicationEdition';
@@ -110,7 +114,7 @@ function createUploadStaticMiddleware(): express.RequestHandler {
         });
         const token = typeof req.query.access_token === 'string' ? req.query.access_token : '';
         const reference = parseStoredReferences(turn?.referenceImages).find(image => image.url === publicUrl);
-        if (reference?.accessToken && token === reference.accessToken) {
+        if (reference?.accessToken && verifyMediaToken(`reference:${reference.accessToken}`, token, reference.accessToken)) {
           const root = await resolveImageStorageDirectory(turn?.generation?.storageDir, [publicUrl]);
           res.setHeader('Cache-Control', 'private, max-age=0, must-revalidate');
           express.static(root, { ...staticOptions, maxAge: 0 })(req, res, error => {
@@ -154,15 +158,16 @@ function createVideoStaticMiddleware(): express.RequestHandler {
     const publicUrl = `/videos/${relativePath}`;
     try {
       const video = await prisma.generatedVideo.findFirst({
-        where: { videoUrl: publicUrl },
+        where: { videoUrl: publicUrl, status: 'completed', archiveReviewRequired: false },
         select: { id: true, userId: true, storageDir: true },
       });
-      if (!video || !isValidVideoAccessToken(video, req.query.access_token)) {
+      if (!video || isVideoArchiveOnReviewHold(video.id) || !isValidVideoAccessToken(video, req.query.access_token)) {
         res.sendStatus(404);
         return;
       }
       const root = await resolveVideoStorageDirectory(video.storageDir, publicUrl);
-      express.static(root, staticOptions)(req, res, error => {
+      res.setHeader('Cache-Control', 'private, no-store');
+      express.static(root, { ...staticOptions, cacheControl: false, maxAge: 0 })(req, res, error => {
         if (error) next(error);
         else res.sendStatus(404);
       });
@@ -179,6 +184,15 @@ export function createApp(): express.Express {
   app.disable('x-powered-by');
   app.set('trust proxy', getTrustProxySetting());
   app.use(cors(corsOptions()));
+  // Retain deployed connection diagnostics before auth/parser/maintenance.
+  app.use(requestLogger);
+  app.use(connectionObserver);
+  app.use('/api/diagnostics', diagnosticsRouter);
+  app.use('/api/admin/connection-diagnostics', adminDiagnosticsRouter);
+  if (process.env.FRONTEND_DIST_DIR) {
+    app.use('/diagnostics', express.static(path.join(process.env.FRONTEND_DIST_DIR, 'diagnostics'), { index: 'index.html', maxAge: 0, setHeaders: res => res.setHeader('Cache-Control', 'no-store') }));
+  }
+
   // Recovery controls stay authenticated and usable while the shared maintenance hold is active.
   app.use('/api/admin/updates', express.json({ limit: '8kb', strict: true }), updatesRouter);
   app.get('/api/internal/update/status', asyncHandler(async (req, res) => {
@@ -229,7 +243,6 @@ export function createApp(): express.Express {
   app.use('/api/chat-attachments', chatAttachmentsRouter);
   app.use(express.json({ limit: '64kb', strict: true }));
   app.use(express.urlencoded({ extended: false, limit: '64kb', parameterLimit: 100 }));
-  app.use(requestLogger);
 
   app.use('/uploads', createUploadStaticMiddleware());
   app.use('/videos', createVideoStaticMiddleware());

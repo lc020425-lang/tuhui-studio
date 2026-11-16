@@ -49,7 +49,9 @@ export function mergeAgentMessages(previous: AgentChatMessage[], incoming: Agent
     for (const image of next.images) merged = upsertImage(merged, image);
     byId.set(next.id, settled(merged));
   }
-  return [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return [...byId.values()].sort((a, b) => a.position !== undefined && b.position !== undefined
+    ? a.position - b.position || a.id.localeCompare(b.id)
+    : a.createdAt.localeCompare(b.createdAt));
 }
 type Metadata = AgentVersion & { sources?: SourceRecord[]; activities?: AgentActivity[]; publicSummaries?: AgentPublicSummary[]; cancel?: AgentCancelSummary };
 export type AgentMessageEvent =

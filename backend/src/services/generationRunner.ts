@@ -1,3 +1,5 @@
+import { imageChannelVault, imageDispatchStore, paidImageProtectionEnabled, holdImageForReview } from './paidImageRuntime';
+import { dispatchPaidRequest } from './paidDispatch';
 import { publishGenerationState } from '../queue/generationEvents';
 import { prepareGuidedMaskEdit, maskEditResultDataUrl } from './guidedMaskEdit';
 import { readGeneratedImageBuffer } from './imageStorage';
@@ -28,7 +30,7 @@ import {
 import { getImageStorage, getUploadDirectory, StoredImage } from './imageStorage';
 import { recordGenerationSuccess } from './usageStats';
 import { localDayBounds } from './generationQuota';
-import type { GenerationJobData } from '../queue/generationQueue';
+import { GENERATION_JOB_SCHEMA_VERSION_PAID, type GenerationJobData } from '../queue/generationQueue';
 import {
   finalImagePartIndex, loadImageChatBranch, modelTextFromParts, parseStoredReferences,
   readStoredImageBase64, saveImageChatImage, selectHistoryWindow, storedImageBytes,
@@ -44,6 +46,7 @@ import { isPreWorkNetworkError } from '../utils/networkErrors';
  * task survives API restarts, worker restarts and queue loss.
  */
 export interface GenerationTaskRequest {
+  channelRevision?: string;
   action?: import('./generationQuota').GenerationAction;
   resolution?: '1k' | '2k' | '4k';
   qualityOverride?: boolean;
@@ -285,6 +288,7 @@ export function taskRequestFromRecord(record: StoredGenerationRecord): Generatio
   }
 
   return {
+    channelRevision: typeof payload.channelRevision === 'string' ? payload.channelRevision : undefined,
     prompt: payload.prompt ?? record.prompt,
     negPrompt: payload.negPrompt ?? record.negPrompt,
     provider: payload.provider ?? record.provider,
@@ -438,7 +442,7 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
       select: {
         id: true, status: true, userId: true, provider: true, model: true, prompt: true,
         negPrompt: true, style: true, width: true, height: true, quality: true,
-        storageDir: true, jobPayload: true, attempts: true, execution: true,
+        storageDir: true, jobPayload: true, attempts: true, execution: true, requestHash: true, schemaVersion: true,
       },
     })
   ));
@@ -453,6 +457,25 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
   }
 
   const request = taskRequestFromRecord(record);
+  const protectedDispatch = paidImageProtectionEnabled();
+  // Durable DB version is authoritative, not the Redis pointer. Downgrade or
+  // mixed configuration must never turn a pinned task into a legacy retry.
+  if ((record.schemaVersion !== undefined && record.schemaVersion !== data.schemaVersion)
+    || (!protectedDispatch && (data.schemaVersion >= GENERATION_JOB_SCHEMA_VERSION_PAID || request.channelRevision))) {
+    await holdImageForReview(record.id, record.attempts);
+    return;
+  }
+  // Legacy payloads predate the dispatch journal. On a protection-enabled worker
+  // they are never sent again: the outcome of an in-flight legacy request is
+  // unknown, so a human must reconcile it instead of risking a second charge.
+  if (protectedDispatch && data.schemaVersion < GENERATION_JOB_SCHEMA_VERSION_PAID) {
+    await holdImageForReview(record.id, record.attempts);
+    return;
+  }
+  if (protectedDispatch && (!request.channelRevision || !record.requestHash)) {
+    await holdImageForReview(record.id, record.attempts);
+    return;
+  }
   const mode: ImageGenerationMode = {
     hasSourceImage: Boolean(request.sourceImage),
     hasMask: Boolean(request.mask),
@@ -461,15 +484,42 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
   };
   // A logical task re-routes on every attempt so a channel that just failed
   // (and is now cooling) is skipped in favour of the next binding.
-  const resolved: ResolvedImageProvider = request.logicalModel && !request.chatTurnId
-    ? await resolveLogicalImageRoute(request.logicalModel, mode, record.userId ?? undefined, 'server')
-    : await resolveImageProvider(request.provider, request.model, mode, record.userId ?? undefined, 'server');
+  let resolved: ResolvedImageProvider;
+  if (protectedDispatch) {
+    try {
+      const snapshot = await imageChannelVault().resolve(request.channelRevision!);
+      if (snapshot.provider !== record.provider || snapshot.model !== record.model) throw new Error('Pinned task channel mismatch');
+      const capabilities = snapshot.capabilities as unknown as ModelCapabilities;
+      const provider = isCustomProviderName(snapshot.provider)
+        ? new CustomOpenAICompatibleProvider({[snapshot.model]:capabilities},normalizeCustomApiProtocol(snapshot.protocol))
+        : getProvider(snapshot.provider);
+      resolved = {providerName:snapshot.provider,model:snapshot.model,provider,capabilities,apiProtocol:snapshot.protocol,
+        apiKey:snapshot.apiKey,baseUrl:snapshot.baseUrl,proxyUrl:snapshot.proxyUrl};
+      validateImageProviderMode(resolved,mode);
+    } catch {
+      await holdImageForReview(record.id,record.attempts);
+      return;
+    }
+  } else {
+    resolved = request.logicalModel && !request.chatTurnId
+      ? await resolveLogicalImageRoute(request.logicalModel, mode, record.userId ?? undefined, 'server')
+      : await resolveImageProvider(request.provider, request.model, mode, record.userId ?? undefined, 'server');
+  }
   const rerouted = Boolean(resolved.logicalModel)
     && (resolved.providerName !== record.provider || resolved.model !== record.model);
 
+  // A duplicate/redelivered attempt must not steal the original writer's epoch.
+  // If a sender already committed intent, hold conservatively before claiming.
+  if (protectedDispatch) {
+    const prior = await imageDispatchStore().read(record.id);
+    if (prior && !(prior.state === 'prepared' || (prior.state === 'rejected' && prior.safeToRetry))) {
+      await holdImageForReview(record.id, record.attempts);
+      return;
+    }
+  }
   const claimed = await withDatabaseRetry('Mark generation running', () => (
     prisma.generatedImage.updateMany({
-      where: { id: record.id, status: { in: ['pending', 'running'] } },
+      where: { id: record.id, status: { in: ['pending', 'running'] }, ...(protectedDispatch ? { attempts: record.attempts } : {}) },
       data: {
         status: 'running',
         attempts: { increment: 1 },
@@ -529,16 +579,27 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
       : undefined;
     assertOwned();
     let reported = false;
-    const generation = Promise.resolve().then(() => resolved.provider.generate(
-      {
-        ...(guidedEdit?.options ?? baseOptions),
-        onPhase: phase => {
-          reported = true;
-          clock.enter(phase);
+    const send = (jobId: string) => {
+      assertOwned();
+      return resolved.provider.generate({
+        ...(guidedEdit?.options ?? baseOptions), jobId,
+        onPhase: phase => { reported = true; clock.enter(phase); },
+      }, { apiKey: resolved.apiKey, baseUrl: resolved.baseUrl, proxyUrl: resolved.proxyUrl });
+    };
+    const generation = protectedDispatch
+      ? dispatchPaidRequest({
+        identity:{taskId:record.id,requestHash:record.requestHash!,channelRevision:request.channelRevision!},
+        store:imageDispatchStore(),
+        send:async requestId => {
+          // Re-check explicit revocation after committing the sending intent.
+          await imageChannelVault().resolve(request.channelRevision!);
+          return send(requestId);
         },
-      },
-      { apiKey: resolved.apiKey, baseUrl: resolved.baseUrl, proxyUrl: resolved.proxyUrl },
-    ));
+        // Existing adapters do not yet provide trustworthy no-work evidence.
+        // Conservatively hold EVERY thrown post-intent error, including 429/503.
+        classifyFailure:()=>({kind:'unknown'}),
+      })
+      : Promise.resolve().then(()=>send(record.id));
     await Promise.resolve();
     if (!reported) clock.enter('generate');
     let result = await generation;
@@ -586,7 +647,7 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
       prisma.$transaction(async tx => {
         assertOwned();
         const changed = await tx.generatedImage.updateMany({
-          where: { id: record.id, status: 'running' },
+          where: { id: record.id, status: 'running', ...(protectedDispatch ? {attempts:record.attempts+1} : {}) },
           data: {
             status: 'completed',
             imageUrl: stored!.imageUrl,
@@ -657,6 +718,10 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
       if (removal.failedPaths.length > 0) {
         logger.warn(`Failed to clean up ${removal.failedPaths.length} generated file(s) for ${record.id}`);
       }
+    }
+    if (protectedDispatch) {
+      await holdImageForReview(record.id,record.attempts+1);
+      return;
     }
     throw failure;
   }

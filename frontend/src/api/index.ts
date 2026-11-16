@@ -1,3 +1,4 @@
+import { GENERATION_SUBMIT_TIMEOUT_MS } from '../lib/generationSubmissionPolicy';
 import axios, { AxiosHeaders } from 'axios';
 import { useAdminStore, useUserStore } from '../store';
 
@@ -8,6 +9,31 @@ function isAdminApiRequest(url: string): boolean {
   return ['/admin', '/config/admin', '/prompt-library/admin', '/platforms/admin']
     .some(prefix => path === prefix || path.startsWith(`${prefix}/`))
     || path === '/auth/change-password';
+}
+
+/**
+ * Turn every expired protected request into one predictable user action.
+ * requestToken protects a newly logged-in account from a late 401 belonging to
+ * an older in-flight request. A missing request token still expires the current
+ * session: that is the broken-session case this handler is meant to recover.
+ */
+export function forceReLogin(scope: 'user' | 'admin', requestToken?: string): void {
+  const store = scope === 'admin' ? useAdminStore : useUserStore;
+  const currentToken = store.getState().token;
+  if (requestToken && currentToken && requestToken !== currentToken) return;
+
+  store.getState().logout();
+  if (typeof window === 'undefined' || window.location.pathname === '/login') return;
+
+  const path = window.location.pathname;
+  const onAdminPage = /^\/(?:admin(?:\/|$)|admin-embedded(?:\/|$)|platform-admin(?:\/|$))/.test(path);
+  if (scope === 'admin' && useUserStore.getState().token) {
+    if (onAdminPage) window.location.href = '/no-access?reason=admin_session_expired';
+    return;
+  }
+
+  const redirect = path + window.location.search + window.location.hash;
+  window.location.href = `/login?reason=session_expired&redirect=${encodeURIComponent(redirect)}`;
 }
 
 // Capture credentials in the caller's turn; a queued interceptor could otherwise
@@ -22,7 +48,7 @@ api.interceptors.request.use(cfg => {
 
 // 响应拦截器：
 // 1) 把后端的 { error } 文案覆盖到 err.message，让所有调用点的 err.message 显示真实原因
-// 2) 401 只使本次请求携带的对应会话失效，不能清除后来登录的新会话
+// 2) 401 使失效会话退出并回到登录页，不能清除后来登录的新会话
 api.interceptors.response.use(
   res => res,
   (error) => {
@@ -41,20 +67,11 @@ api.interceptors.response.use(
     }
     if (error?.response?.status === 401 && !isLoginRequest) {
       const adminRequest = isAdminApiRequest(requestPath);
-      const store = adminRequest ? useAdminStore.getState() : useUserStore.getState();
       const authorization = AxiosHeaders.from(error?.config?.headers).get('Authorization');
-      if (store.token && authorization === `Bearer ${store.token}`) {
-        store.logout();
-        const path = window.location.pathname;
-        const onAdminPage = /^\/(?:admin(?:\/|$)|admin-embedded(?:\/|$)|platform-admin(?:\/|$))/.test(path);
-        if (adminRequest && useUserStore.getState().token) {
-          // An expired admin capability must not destroy a valid ordinary-user session.
-          if (onAdminPage) window.location.href = '/no-access';
-        } else if (path !== '/login') {
-          const redirect = path + window.location.search + window.location.hash;
-          window.location.href = `/login?redirect=${encodeURIComponent(redirect)}`;
-        }
-      }
+      const requestToken = typeof authorization === 'string'
+        ? authorization.replace(/^Bearer\s+/i, '') || undefined
+        : undefined;
+      forceReLogin(adminRequest ? 'admin' : 'user', requestToken);
     }
     return Promise.reject(error);
   }
@@ -305,13 +322,13 @@ function normalizedGeneratePayload(data: GeneratePayload): GeneratePayload {
 
 export const generate = (data: GeneratePayload) =>
   api.post<{ id: string; imageUrl: string; duration: number; pending: boolean; execution?: 'server' }>(
-    '/generate', normalizedGeneratePayload(data), { timeout: 30_000 },
+    '/generate', normalizedGeneratePayload(data), { timeout: GENERATION_SUBMIT_TIMEOUT_MS },
   ).then(r => r.data);
 
 /** 轮询生成状态，直到 completed/failed 或超时 */
 export interface GenerateStatus {
   id: string;
-  status: 'pending' | 'running' | 'completed' | 'failed';
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'needs_review';
   execution?: 'server';
   imageUrl: string | null;
   error: string | null;
@@ -494,6 +511,10 @@ export interface CapabilityVerification {
   errorCode: string | null;
 }
 
+export interface VideoOutputOption {
+  kind: 'grok' | 'agnes';
+  sizes: Array<{ label: string; width: number; height: number; aspectRatio: string; resolution?: '480p' | '720p' }>;
+}
 export interface PublicProvider {
   provider: string;
   label?: string;
@@ -501,6 +522,7 @@ export interface PublicProvider {
   /** Display names; set for 推荐模型 (logical models) whose ids are routing slugs. */
   modelLabels?: Record<string, string>;
   modelDescriptions?: Record<string, string>;
+  videoOptions?: Record<string, VideoOutputOption>;
   capabilities?: Record<string, ModelCapabilities>;
   capabilityVerification?: Record<string, CapabilityVerification>;
   aspectRatios?: Record<string, ImageAspectRatio[]>;
@@ -588,6 +610,10 @@ export type VideoGenerationMode = 'text' | 'image' | 'keyframes';
 type VideoGenerationStatus = 'queued' | 'in_progress' | 'completed' | 'failed';
 
 export interface VideoGeneration {
+  /** Media availability is independent of the generation/billing result. */
+  mediaState?: import('../lib/videoMedia').VideoMediaState;
+  reviewRequired?: boolean;
+  archiveNextAttemptAt?: string | null;
   id: string;
   userId: string;
   provider: string;
@@ -1139,6 +1165,11 @@ export const updateAdminPromptLibraryFetchProxy = (fetchProxy: PromptLibraryFetc
 
 export const refreshAdminPromptLibrary = () =>
   api.post<{ success: true; sources: PromptLibrarySourceStatus[]; total: number; partial: boolean }>('/prompt-library/admin/refresh').then(r => r.data);
+
+export const getPaidImageReviews = () => api.get<{items:Array<{id:string;model:string;requestId:string|null}>;enabled:boolean}>('/admin/paid-image-reviews').then(r=>r.data);
+export const resolvePaidImageReview = (id:string,data:{decision:'confirmed_no_charge'|'confirmed_charged_unrecoverable';evidence:string}) => api.post(`/admin/paid-image-reviews/${id}/resolve`,data).then(r=>r.data);
+
+export const getPendingAccountCleanups = () => api.get<{items:Array<{id:string;username:string;message:string;retryable:boolean}>;hasMore:boolean}>('/admin/account-cleanups').then(r=>r.data);
 
 export const getSiteConfig = () =>
   api.get('/admin/site-config').then(r => r.data as Record<string, string>);

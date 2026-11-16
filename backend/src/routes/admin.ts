@@ -26,6 +26,12 @@ import { HttpError } from '../utils/httpError';
 import { environment } from '../config/environment';
 import { editionAllowsUsername, isPersonalEdition } from '../config/applicationEdition';
 import { readableProviderName } from '../services/providerLabels';
+import { resolvePaidImageReview } from '../services/paidImageReview';
+import { claimImageForHardDeletion } from '../services/paidCleanupGuard';
+import { isVideoArchiveOnReviewHold, isLocalVideoUrl, videoArchiveNotice, videoMediaState, videoNeedsReview } from '../services/videoArchivePolicy';
+import { paidImageProtectionEnabled } from '../services/paidImageRuntime';
+import { siteConfigRevision } from '../services/siteConfigRevision';
+import { assertPersistentMediaRoot } from '../services/persistentMediaRoot';
 import { ACCOUNT_CLEANUP_PREFIX, AccountTransferRequiredError, deleteAccount, getAccountDeletionOptions } from '../services/accountDeletion';
 import { imageUrlForAccess, thumbnailUrlForAccess } from '../services/imageAccess';
 import { videoUrlForAccess } from '../services/videoAccess';
@@ -807,6 +813,32 @@ adminRouter.put(
   }),
 );
 
+adminRouter.get('/paid-image-reviews', asyncHandler<AuthRequest>(async (_req,res:Response)=>{
+  if(!paidImageProtectionEnabled()){res.json({items:[],enabled:false});return;}
+  const items=await prisma.$queryRaw`SELECT i.id,i.provider,i.model,i."createdAt",d.state,d."requestId"
+    FROM "GeneratedImage" i LEFT JOIN "PaidImageDispatch" d ON d."taskId"=i.id
+    WHERE i.status='needs_review' ORDER BY i."createdAt" ASC LIMIT 100`;
+  res.setHeader('Cache-Control','no-store');res.json({items,enabled:true});
+}));
+adminRouter.post('/paid-image-reviews/:id/resolve', param('id').isUUID(),
+  body('decision').isIn(['confirmed_no_charge','confirmed_charged_unrecoverable']),
+  body('evidence').isString().trim().isLength({min:12,max:1000}),handleValidationErrors,
+  asyncHandler<AuthRequest>(async(req,res:Response)=>{
+    if(!paidImageProtectionEnabled())throw new HttpError(409,'付费请求保护尚未启用');
+    res.json(await resolvePaidImageReview(prisma,{taskId:req.params.id,adminId:req.adminId!,decision:req.body.decision,evidence:req.body.evidence}));
+  }));
+
+adminRouter.get('/account-cleanups', asyncHandler<AuthRequest>(async (_req, res: Response) => {
+  const rows = await prisma.siteConfig.findMany({where:{key:{startsWith:ACCOUNT_CLEANUP_PREFIX}},orderBy:{key:'asc'},take:201});
+  const items = rows.slice(0,200).map(row => {
+    const id = row.key.slice(ACCOUNT_CLEANUP_PREFIX.length);
+    let username = id;
+    try { const parsed = JSON.parse(row.value); if (typeof parsed.username === 'string') username = parsed.username; } catch { /* repairable manifest */ }
+    return {id,username,message:'账号已删除，媒体清理待重试',retryable:true};
+  });
+  res.setHeader('Cache-Control','no-store');res.json({items,hasMore:rows.length>200});
+}));
+
 adminRouter.get('/user-groups', asyncHandler<AuthRequest>(async (_req, res: Response) => {
   res.set('Cache-Control', 'no-store').json(await prisma.adminUserGroup.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true } }));
 }));
@@ -828,9 +860,22 @@ adminRouter.delete('/user-groups/:id', param('id').isUUID(), query('mode').optio
     if (isPersonalEdition() && group.users.some(user => editionAllowsUsername(user.username))) throw new HttpError(400, '个人版不能删除拥有者账号');
     // Account deletion owns its transaction and storage cleanup. Keep it outside
     // this route's transaction so a later failure cannot commit a partial user delete.
+    const pendingCleanup: Array<{ id: string; username: string }> = [];
     for (const user of group.users) {
-      await deleteAccount(user.id);
-      deletedUsers += 1;
+      try {
+        const outcome = await deleteAccount(user.id);
+        deletedUsers += 1;
+        if (!outcome.success) pendingCleanup.push({ id: user.id, username: user.username });
+      } catch {
+        res.status(409).json({ success: false, partial: deletedUsers > 0, deletedUsers, pendingCleanup,
+          failedUser: { id: user.id, username: user.username }, error: '批量删除未全部完成；已删除账号不会回滚。请刷新列表并逐个检查剩余账号。' });
+        return;
+      }
+    }
+    if (pendingCleanup.length) {
+      res.status(503).json({ success: false, partial: true, deletedUsers, pendingCleanup,
+        error: '账号已删除，但部分媒体仍待清理；分组暂时保留。请按返回的用户 ID 重试单用户清理。' });
+      return;
     }
   }
   await prisma.adminUserGroup.delete({ where: { id: group.id } }).catch(error => {
@@ -1108,8 +1153,9 @@ adminRouter.get(
           : 0,
         createdAt: video.createdAt,
         kind: 'video' as const,
-        videoUrl: videoUrlForAccess(video),
-        error: video.error,
+        videoUrl: videoMediaState(video) === 'available' ? videoUrlForAccess(video) : '',
+        mediaState: videoMediaState(video), reviewRequired: videoNeedsReview(video),
+        error: videoArchiveNotice(video) || video.error,
       })),
     ];
     const detailById = new Map(details.map(item => [item.kind + ':' + item.id, item]));
@@ -1129,6 +1175,7 @@ adminRouter.get('/site-config', asyncHandler<AuthRequest>(async (_req, res: Resp
   const response = Object.fromEntries(configs
     .filter(config => !config.key.startsWith(ACCOUNT_CLEANUP_PREFIX) && !RETIRED_SITE_CONFIG_KEYS.has(config.key))
     .map(config => [config.key, config.value]));
+  response._revision = siteConfigRevision(configs, SITE_CONFIG_KEYS);
   response.effective_login_rate_limit = response.login_rate_limit || String(environment.loginRateLimit);
   response.effective_generate_rate_limit = response.generate_rate_limit || String(environment.generateRateLimit);
   const secretKeys = [
@@ -1154,7 +1201,8 @@ adminRouter.put(
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       throw new Error('request body must be an object');
     }
-    const entries = Object.entries(value as Record<string, unknown>);
+    if (typeof value._revision !== 'string' || !/^[a-f0-9]{64}$/.test(value._revision)) throw new HttpError(409, '配置版本缺失，请刷新页面后重试');
+    const entries = Object.entries(value as Record<string, unknown>).filter(([key]) => key !== '_revision');
     if (entries.length === 0 || entries.length > SITE_CONFIG_KEYS.size) {
       throw new Error(`site config must contain 1 to ${SITE_CONFIG_KEYS.size} entries`);
     }
@@ -1244,7 +1292,7 @@ adminRouter.put(
   }),
   handleValidationErrors,
   asyncHandler<AuthRequest>(async (req, res: Response) => {
-    const updates = req.body as Record<string, string>;
+    const { _revision: expectedRevision, ...updates } = req.body as Record<string, string>;
     const secretConfigs = [
       { key: 'doubao_api_key', clearKey: 'clear_doubao_api_key' },
       { key: 'doubao_text_api_key', clearKey: 'clear_doubao_text_api_key' },
@@ -1277,6 +1325,7 @@ adminRouter.put(
         if (dir) {
           const resolved = path.resolve(dir);
           try {
+            await assertPersistentMediaRoot(resolved);
             await fs.mkdir(resolved, { recursive: true });
             await fs.access(resolved);
           } catch {
@@ -1289,13 +1338,14 @@ adminRouter.put(
 
     await validateDefaultImageModel(updates);
 
-    await prisma.$transaction(Object.entries(updates).map(([key, value]) => (
-      prisma.siteConfig.upsert({
-        where: { key },
-        update: { value },
-        create: { key, value },
-      })
-    )));
+    await prisma.$transaction(async tx => {
+      const current = await tx.siteConfig.findMany();
+      if (siteConfigRevision(current, SITE_CONFIG_KEYS) !== expectedRevision) throw new HttpError(409, '配置已被其他页面修改，请刷新并重新应用改动');
+      for (const [key, value] of Object.entries(updates)) await tx.siteConfig.upsert({where:{key},update:{value},create:{key,value}});
+    }, { isolationLevel: 'Serializable' }).catch(error => {
+      if (error?.code === 'P2034') throw new HttpError(409, '配置发生并发修改，请刷新后重试');
+      throw error;
+    });
 
     // 热更新上传目录（无需重启）
     if ('upload_dir' in updates) {
@@ -1572,24 +1622,7 @@ adminRouter.delete(
   param('id').isUUID().withMessage('id must be a UUID'),
   handleValidationErrors,
   asyncHandler<AuthRequest>(async (req, res: Response) => {
-    const image = await prisma.generatedImage.update({
-      where: {
-        id: req.params.id,
-        status: { in: ['completed', 'failed', 'deleting'] },
-      },
-      data: { status: 'deleting', isPublic: false },
-      select: { imageUrl: true, thumbnailUrl: true, storageDir: true },
-    }).catch(async error => {
-      if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') {
-        const existing = await prisma.generatedImage.findUnique({
-          where: { id: req.params.id },
-          select: { status: true },
-        });
-        if (!existing) throw new HttpError(404, 'Not found');
-        throw new HttpError(409, 'Image generation is still in progress');
-      }
-      throw error;
-    });
+    const image = await claimImageForHardDeletion(prisma, req.params.id);
     const storageDirectory = await resolveImageStorageDirectory(
       image.storageDir,
       [image.imageUrl, image.thumbnailUrl],
@@ -1599,7 +1632,7 @@ adminRouter.delete(
     if (removal.failedPaths.length > 0) {
       throw new HttpError(503, 'Unable to delete stored image files; retry the request');
     }
-    await prisma.generatedImage.delete({ where: { id: req.params.id } }).catch(error => {
+    await prisma.generatedImage.delete({ where: { id: image.id, status: 'deleting' } }).catch(error => {
       if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') return;
       throw error;
     });
@@ -1614,11 +1647,12 @@ adminRouter.delete(
   asyncHandler<AuthRequest>(async (req, res: Response) => {
     const video = await prisma.generatedVideo.findUnique({
       where: { id: req.params.id },
-      select: { id: true, status: true, videoUrl: true, storageDir: true },
+      select: { id: true, status: true, videoUrl: true, storageDir: true, archiveReviewRequired: true },
     });
     if (!video) throw new HttpError(404, 'Not found');
-    if (!['completed', 'failed'].includes(video.status)) {
-      throw new HttpError(409, 'Video generation is still in progress');
+    if (isVideoArchiveOnReviewHold(video.id) || video.archiveReviewRequired || !['completed', 'failed'].includes(video.status)
+      || (video.status === 'completed' && !isLocalVideoUrl(video.videoUrl))) {
+      throw new HttpError(409, 'Video generation is still in progress or under review');
     }
     if (video.videoUrl.startsWith('/videos/')) {
       const storageDirectory = await resolveVideoStorageDirectory(video.storageDir, video.videoUrl);

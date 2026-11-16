@@ -10,12 +10,12 @@ export function WorkspaceTaskHistory({ open, onClose }: { open: boolean; onClose
   const createTask = useGenerateStore(state => state.createTask);
   const deleteTask = useGenerateStore(state => state.deleteTask);
   const clearTasks = useGenerateStore(state => state.clearTasks);
-  const canClear = tasks.some(task => task.status !== 'generating'
+  const canClear = tasks.some(task => task.status !== 'generating' && task.status !== 'unconfirmed'
     && !task.results.some(result => result.status === 'pending'));
   const ordered = useMemo(() => [...tasks].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [tasks]);
   const addTask = () => { createTask(); onClose(); };
   const clearConversations = () => {
-    if (!window.confirm('确定清空最近任务中的对话和草稿吗？正在生成的任务会保留，已保存作品和图片文件不会删除。')) return;
+    if (!window.confirm('确定清空最近任务中的对话和草稿吗？正在生成和提交待确认的任务会保留，已保存作品和图片文件不会删除。')) return;
     clearTasks();
     onClose();
   };
@@ -34,7 +34,7 @@ export function WorkspaceTaskHistory({ open, onClose }: { open: boolean; onClose
           return <div key={task.id} className={'workspace-task-row' + (task.id === activeTaskId ? ' active' : '')}>
             <button type="button" className="workspace-task-open" aria-current={task.id === activeTaskId ? 'page' : undefined} onClick={() => { switchTask(task.id); onClose(); }} title={task.name}>
               <span className="workspace-task-thumb">{image ? <img src={image.thumbnailUrl || image.imageUrl} alt="" /> : <Images size={18} />}</span>
-              <span className="workspace-task-copy"><strong>{task.name}</strong><small>{busy ? '生成中' : task.results.length ? completed + '/' + task.results.length + ' 已完成' : '草稿'}</small></span>
+              <span className="workspace-task-copy"><strong>{task.name}</strong><small>{busy ? '生成中' : task.status === 'unconfirmed' ? '提交待确认' : task.results.length ? completed + '/' + task.results.length + ' 已完成' : '草稿'}</small></span>
             </button>
             <button type="button" className="icon-btn icon-btn-sm icon-btn-danger" disabled={busy} aria-label={'删除 ' + task.name} onClick={() => { if (window.confirm('确定删除“' + task.name + '”吗？此操作无法撤销。')) deleteTask(task.id); }}><Trash2 size={14} /></button>
           </div>;

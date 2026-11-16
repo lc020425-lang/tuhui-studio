@@ -1,14 +1,20 @@
 import { Queue, type JobsOptions } from 'bullmq';
 import { redisConnectionOptions, withQueueDeadline } from './redis';
-import { getLiveGenerationWorkerCount } from './workerHeartbeat';
+import { getLiveGenerationWorkerSchemas } from './workerHeartbeat';
 import { HttpError } from '../utils/httpError';
 import { logger } from '../utils/logger';
 
 export const GENERATION_QUEUE_NAME = 'generation';
 export const GENERATION_JOB_NAME = 'generate';
 
-/** Bump when the persisted task payload shape changes; workers reject newer versions. */
+/** Legacy payload version: provider retries allowed, no at-most-once journal. */
 export const GENERATION_JOB_SCHEMA_VERSION = 1;
+/** Paid-protection payload: pinned channel + dispatch journal, never blindly retried. */
+export const GENERATION_JOB_SCHEMA_VERSION_PAID = 2;
+/** Version attached to a new job depends on the protection switch at submit time. */
+export function generationJobSchemaVersion(): number {
+  return process.env.PAID_IMAGE_PROTECTION === 'true' ? GENERATION_JOB_SCHEMA_VERSION_PAID : GENERATION_JOB_SCHEMA_VERSION;
+}
 export const GENERATION_JOB_ATTEMPTS = 2;
 export const GENERATION_JOB_BACKOFF_MS = 5_000;
 
@@ -64,12 +70,19 @@ export async function generationQueueOperation<T>(work: (queue: Queue<Generation
 }
 
 export async function assertGenerationAvailable(): Promise<void> {
+  const required = generationJobSchemaVersion();
+  let workers: Array<{version:number}>;
   try {
-    if (await getLiveGenerationWorkerCount() > 0) return;
+    workers = await getLiveGenerationWorkerSchemas();
   } catch {
     throw new HttpError(503, 'Generation queue is temporarily unavailable; please retry');
   }
-  throw new HttpError(503, 'Generation worker is unavailable; please retry later');
+  if (workers.length === 0) throw new HttpError(503, 'Generation worker is unavailable; please retry later');
+  // A mixed fleet is unsafe: an old worker would reject the new payload (failing a
+  // paid task) and cannot honour at-most-once dispatch. Drain before enabling.
+  if (workers.some(worker => worker.version !== required)) {
+    throw new HttpError(503, 'Generation workers are still upgrading; please retry after the release finishes');
+  }
 }
 
 /** This Redis-side limit is shared by every image worker, not multiplied per process. */

@@ -38,6 +38,8 @@ vi.mock('../src/queue/generationQueue', () => ({
   enqueueGenerationJob: mocks.enqueue,
   assertGenerationAvailable: mocks.assertAvailable,
   GENERATION_JOB_SCHEMA_VERSION: 1,
+  GENERATION_JOB_SCHEMA_VERSION_PAID: 2,
+  generationJobSchemaVersion: () => 1,
 }));
 vi.mock('../src/utils/prisma', () => ({
   prisma: {
@@ -181,6 +183,22 @@ describe('generation submission', () => {
       imageChatTurn: { updateMany: mocks.chatUpdate },
       imageChatSession: { updateMany: mocks.chatSessionUpdate },
     }));
+  });
+
+  it('rejects saturated image capacity before quota reservation, task creation or enqueue', async () => {
+    vi.stubEnv('IMAGE_ADMISSION_LIMITS','true');vi.stubEnv('IMAGE_MAX_INFLIGHT','1');
+    try {
+      mocks.transaction.mockImplementation(async (action:any)=>action({generatedImage:{findMany:async()=>[{id:'existing'}],create:mocks.create}}));
+      await expect(generateImage(request,'','user-1')).rejects.toMatchObject({statusCode:503});
+      expect(mocks.reserveGenerationSlot).not.toHaveBeenCalled();expect(mocks.create).not.toHaveBeenCalled();expect(mocks.enqueue).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it('rejects oversized task payload before opening reservation transaction',async()=>{
+    vi.stubEnv('IMAGE_ADMISSION_LIMITS','true');vi.stubEnv('IMAGE_MAX_TASK_BYTES','10');
+    try {
+      await expect(generateImage(request,'','user-1')).rejects.toMatchObject({statusCode:413});
+      expect(mocks.transaction).not.toHaveBeenCalled();expect(mocks.reserveGenerationSlot).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it('persists guided mask mode through the HTTP route without requiring native mask support', async () => {

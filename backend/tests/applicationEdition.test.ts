@@ -6,7 +6,13 @@ vi.mock('../src/utils/prisma', () => ({ prisma: db }));
 
 import { applicationProfile, editionAllowsUsername, getApplicationEdition } from '../src/config/applicationEdition';
 import { validateEnvironment } from '../src/config/environment';
-import { authMiddleware, requireSessionUnlessLoopback, userAuthMiddleware } from '../src/middleware/auth';
+import {
+  AUTH_SESSION_MAX_AGE_SECONDS,
+  authMiddleware,
+  isAuthTokenFresh,
+  requireSessionUnlessLoopback,
+  userAuthMiddleware,
+} from '../src/middleware/auth';
 
 const secret = 'edition-fixture-signing-secret-not-for-deployment';
 const owner = '工作室';
@@ -67,6 +73,15 @@ describe('edition configuration and safe public profile', () => {
   it.each([' owner', 'owner ', 'a'.repeat(65), 'owner\nname'])('rejects personal owners that cannot match normalized login: %j', value => {
     vi.stubEnv('ADMIN_USERNAME', value);
     expect(() => validateEnvironment()).toThrow('Personal edition ADMIN_USERNAME');
+  });
+});
+
+describe('three-day authentication session lifetime', () => {
+  it('accepts tokens through the boundary and rejects older tokens', () => {
+    const now = Math.floor(Date.now() / 1000);
+    expect(isAuthTokenFresh(now - AUTH_SESSION_MAX_AGE_SECONDS, now)).toBe(true);
+    expect(isAuthTokenFresh(now - AUTH_SESSION_MAX_AGE_SECONDS - 1, now)).toBe(false);
+    expect(isAuthTokenFresh(undefined, now)).toBe(false);
   });
 });
 

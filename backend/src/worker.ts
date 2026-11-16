@@ -4,11 +4,12 @@ import { prisma } from './utils/prisma';
 import { logger } from './utils/logger';
 import { withDatabaseRetry } from './utils/databaseRetry';
 import { validateEnvironment } from './config/environment';
+import { assertPaidProtectionReady } from './services/paidImageRuntime';
 import { getImageStorage, setUploadDirectory } from './services/imageStorage';
 import { loadConfiguredAiConcurrencyLimit } from './services/aiConcurrency';
 import { applyOutboundProxyFromDatabase, subscribeOutboundProxy } from './services/outboundProxy';
 import {
-  closeGenerationQueue, getGenerationQueue, GENERATION_QUEUE_NAME,
+  closeGenerationQueue, getGenerationQueue, GENERATION_QUEUE_NAME, generationJobSchemaVersion,
   setGenerationGlobalConcurrency, waitForGenerationQueueReady, type GenerationJobData,
 } from './queue/generationQueue';
 import { createGenerationWorker, drainGenerationWorker } from './queue/generationWorker';
@@ -37,6 +38,7 @@ export async function bootstrapWorker(): Promise<Worker<GenerationJobData>> {
       return config?.value || '';
     });
     if (uploadDir) setUploadDirectory(uploadDir);
+    await assertPaidProtectionReady();
     await getImageStorage().ensureReady();
     await applyOutboundProxyFromDatabase();
     const concurrency = await loadConfiguredAiConcurrencyLimit();
@@ -96,7 +98,7 @@ export async function bootstrapWorker(): Promise<Worker<GenerationJobData>> {
       consumerProbe ??= client.hget(current.toKey('meta'), 'concurrency')
         .finally(() => { consumerProbe = undefined; });
       await consumerProbe;
-    }));
+    }, generationJobSchemaVersion()));
     refreshTimer = setInterval(() => { void refresh(); }, WORKER_REFRESH_INTERVAL_MS);
     refreshTimer.unref();
     logger.info(`Generation worker listening on "${GENERATION_QUEUE_NAME}" (image queue global limit=${concurrency})`);

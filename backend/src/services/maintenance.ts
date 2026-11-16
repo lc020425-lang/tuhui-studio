@@ -39,9 +39,9 @@ export function isMaintenanceRead(method: string, path: string): boolean {
 export const maintenanceGate: RequestHandler = (req, res, next) => {
   if (!req.path.startsWith('/api/')) { next(); return; }
   if (isMaintenanceRead(req.method, req.path)) { next(); return; }
-  // Remote video completion is materialized by polling, not by a video worker.
-  // Permit this authenticated owner route to finish existing work, and TRACK it
-  // below so an in-flight download/refund cannot be mistaken for a drained API.
+  // Permit the authenticated owner route to reconcile an existing running
+  // video, and TRACK it. Completed history is now a pure read; downloads only
+  // run in the background archive lane, also tracked and paused in maintenance.
   const completesExistingVideo = req.method === 'GET' && /^\/api\/videos\/[a-f0-9-]{36}$/i.test(req.path);
   if (isMaintenanceActive() && !completesExistingVideo) {
     res.setHeader('Retry-After', '30');
@@ -62,6 +62,10 @@ export const maintenanceGate: RequestHandler = (req, res, next) => {
     if (uncertain) { uncertainRequests -= 1; uncertain = false; quietSince = Date.now(); }
     release();
   };
+  // A streaming handler may explicitly confirm completion, but only AFTER all
+  // its asynchronous work/cleanup has finished. Peer close alone is not proof.
+  res.locals ??= {};
+  res.locals.confirmMaintenanceCompletion = confirmCompletion;
   // After a socket close Node may never emit `finish`, but an async handler can
   // still complete and call end/json. This is an observed completion boundary,
   // not a timeout that silently abandons unknown in-process work.

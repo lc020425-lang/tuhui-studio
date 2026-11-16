@@ -2,7 +2,7 @@ import { useLayoutEffect, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { ChevronLeft, ChevronRight, Image, Key, Pencil, Plus, RefreshCw, Save, Search, Server, Trash2, TrendingUp, Users, XCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { AccountUsagePage, AdminUserGroup, ManagedUserDeletionOptions, ModelUsageResponse, UserPermissions, createAdminUserGroup, createManagedUser, deleteAdminUserGroup, deleteManagedUser, getAccountUsage, getAdminUserGroups, getManagedUserDeletionOptions, getModelUsageRankings, resetManagedUserPassword, updateManagedUser, updateManagedUserNote, updateManagedUserPermissions } from '../../api';
+import { AccountUsagePage, AdminUserGroup, ManagedUserDeletionOptions, ModelUsageResponse, UserPermissions, createAdminUserGroup, createManagedUser, deleteAdminUserGroup, deleteManagedUser, getAccountUsage, getPendingAccountCleanups, getAdminUserGroups, getManagedUserDeletionOptions, getModelUsageRankings, resetManagedUserPassword, updateManagedUser, updateManagedUserNote, updateManagedUserPermissions } from '../../api';
 import { OverlayPortal } from '../common/OverlayPortal';
 import { DateRangePicker } from './DateRangePicker';
 import { providerName } from './providerName';
@@ -62,6 +62,14 @@ export function AccountsTab({ active }: { active: boolean }) {
   // Tombstones survive tab switches and exclude even an already in-flight stale list response.
   const deletedIds = useRef(new Set<string>());
   const [pendingCleanup, setPendingCleanup] = useState<Record<string, Cleanup>>({});
+  useEffect(() => {
+    if (!active) return;
+    let disposed = false;
+    void getPendingAccountCleanups().then(result => {
+      if (!disposed) setPendingCleanup(current => ({...current,...Object.fromEntries(result.items.map(item => [item.id,item]))}));
+    }).catch(() => { if (!disposed) toast.error('待清理任务加载失败，请重新进入账户管理重试'); });
+    return () => { disposed = true; };
+  }, [active]);
   const [deleteConfirmation, setDeleteConfirmation] = useState<DeletionUser | null>(null);
   const deleteInFlight = useRef(false);
   const [transferDialog, setTransferDialog] = useState<TransferDialog | null>(null);
@@ -164,6 +172,13 @@ export function AccountsTab({ active }: { active: boolean }) {
       refreshAccounts();
       toast.success(mode === 'delete-users' ? '分组及组内用户已删除' : '分组已删除，用户已保留');
     } catch (error) {
+      const data = (error as { response?: { data?: { pendingCleanup?: Array<{id:string;username:string}>; deletedUsers?:number } } }).response?.data;
+      if (Array.isArray(data?.pendingCleanup)) {
+        setPendingCleanup(current => ({ ...current, ...Object.fromEntries(data.pendingCleanup!.map(user => [user.id, {
+          ...user, message: '账号已删除，媒体清理待重试', retryable: true,
+        }])) }));
+      }
+      if (data?.deletedUsers || data?.pendingCleanup?.length) { setGroupDeletion(null); refreshAccounts(); }
       toast.error(adminError(error));
     } finally {
       setGroupDeletionPending(false);

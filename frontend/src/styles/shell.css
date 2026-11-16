@@ -179,6 +179,7 @@
 .topbar-slot { display: flex; min-width: 0; flex: 1 1 auto; align-items: center; gap: 8px; overflow: hidden; }
 .topbar-slot:empty { display: none; }
 .topbar-actions { display: flex; flex: none; align-items: center; gap: 6px; margin-left: auto; }
+.completion-notice-button[aria-pressed="true"] { color: var(--accent-text); background: var(--accent-soft); }
 .topbar-chip {
   display: inline-flex;
   height: 28px;
@@ -334,7 +335,9 @@
   }
   .topbar-menu { display: inline-flex; grid-area: menu; width: 44px; height: 44px; }
   .topbar-title { grid-area: title; max-width: none; font-size: var(--text-md); }
-  .topbar-actions { grid-area: actions; gap: 2px; }
+  .topbar-actions { grid-area: actions; gap: 2px; min-width: 0; }
+  .topbar-actions .global-image-status { display: none; }
+  .app-account-trigger { flex: 0 0 40px; min-height: 40px; }
   .topbar-slot {
     grid-area: slot;
     min-height: 46px;

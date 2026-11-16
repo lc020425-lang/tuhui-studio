@@ -124,18 +124,19 @@ function progressValue(value: unknown, status: RemoteVideoTask['status']): numbe
   return Math.max(0, Math.min(100, Math.round(normalized)));
 }
 
+import { validateVideoSize } from './videoOutputOptions';
+
 export function isGrokVideoModel(model: string | undefined): boolean {
   return /grok[-_.]?imagine[-_.]?video/i.test(model || '');
 }
 
-export function grokVideoAspectRatio(width: number, height: number): '1:1' | '16:9' | '9:16' {
-  if (Math.abs(width - height) / Math.max(width, height) < 0.08) return '1:1';
-  return width > height ? '16:9' : '9:16';
+export function grokVideoAspectRatio(width: number, height: number): '1:1' | '16:9' | '9:16' | '4:3' | '3:4' {
+  return validateVideoSize('grok-video', '', width, height).aspectRatio as '1:1' | '16:9' | '9:16' | '4:3' | '3:4';
 }
 
-/** Grok accepts a small set of resolution tiers rather than arbitrary pixel sizes. */
+/** Size presets explicitly encode the tier; long-edge guessing loses portrait/480p intent. */
 export function grokVideoResolution(width: number, height: number): '480p' | '720p' {
-  return Math.max(width, height) >= 768 ? '720p' : '480p';
+  return validateVideoSize('grok-video', '', width, height).resolution!;
 }
 
 function durationSeconds(options: CreateVideoOptions): number {

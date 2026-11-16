@@ -2,174 +2,123 @@
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const DAY_MS = 86_400_000;
-const INTERVAL_MS = 15 * 60_000;
-const DEFAULT_DAYS = 3;
-
-function expiresBefore(record, cutoff) {
-  return new Date(record.completedAt || record.createdAt).getTime() < cutoff.getTime();
+const DAY_MS = 86400000;
+const INTERVAL_MS = 3 * DAY_MS;
+const HEARTBEAT_MS = 60000;
+const STATE_FILE = '/data/maintenance/image-retention-v2.json';
+const HEARTBEAT_FILE = '/tmp/image-retention-last-success';
+const SELECT = { id:true, status:true, lifecycle:true, imageUrl:true, thumbnailUrl:true, storageDir:true, completedAt:true, createdAt:true, isFavorite:true, favorites:{select:{id:true}} };
+function expiresBefore(row, cutoff) { return new Date(row.completedAt || row.createdAt).getTime() < cutoff.getTime(); }
+function eligible(row, cutoff) {
+  return row.status === 'completed' && expiresBefore(row, cutoff) && !row.isFavorite
+    && !row.favorites?.length && Boolean(row.imageUrl || row.thumbnailUrl);
 }
-function urlsIn(value) {
-  return (JSON.stringify(value).match(/\/uploads\/[A-Za-z0-9_./%+-]+/g) || []);
+function due(state, now=Date.now()) {
+  const when=Date.parse(state?.lastSuccess || '');
+  return !Number.isFinite(when) || now-when >= INTERVAL_MS;
 }
-async function scanFiles(root, directory = root) {
-  const files = [];
-  let entries;
-  try { entries = await fs.readdir(directory, { withFileTypes: true }); }
-  catch (error) { if (error.code === 'ENOENT') return files; throw error; }
-  for (const entry of entries) {
-    const target = path.join(directory, entry.name);
-    if (entry.isDirectory()) files.push(...await scanFiles(root, target));
-    else if (entry.isFile()) {
-      try {
-        const stat = await fs.lstat(target);
-        if (stat.isFile()) files.push({ path: target, url: '/uploads/' + path.relative(root, target).split(path.sep).join('/'), bytes: stat.size, mtimeMs: stat.mtimeMs });
-      } catch (error) { if (error.code !== 'ENOENT') throw error; }
-    }
-    // Never follow symbolic links outside the upload directory.
+// Only generated originals/thumbnails and their study copy are in scope. Do not
+// age-scan the entire uploads tree: it also holds presets and shared references.
+function fileTargets(row, root) {
+  if (!/^[a-f0-9-]{36}$/i.test(row.id)) throw new Error('Invalid image id');
+  if (row.storageDir && path.resolve(row.storageDir)!==path.resolve(root)) throw new Error('Unexpected image storage root');
+  const targets=[];
+  for (const [url,prefix] of [[row.imageUrl,'/uploads/'],[row.thumbnailUrl,'/uploads/thumbnails/']]) {
+    if (!url) continue;
+    if (!url.startsWith(prefix)) throw new Error('Unexpected media URL');
+    const name=url.slice(prefix.length);
+    if (!(new RegExp('^'+row.id+'(?:-[a-f0-9-]{36})?\\.(?:png|jpg|jpeg|webp)$','i')).test(name)) throw new Error('Unexpected generated filename');
+    targets.push(path.join(root,prefix.includes('thumbnails')?'thumbnails':'',name));
   }
-  return files;
+  targets.push(path.join(root,'study-references',row.id+'.webp'));
+  return [...new Set(targets)];
 }
-function fileCanExpire(file, cutoff, protectedUrls, protectedPrefixes) {
-  return file.mtimeMs < cutoff.getTime() && !protectedUrls.has(file.url)
-    && !protectedPrefixes.some(prefix => file.url.startsWith(prefix));
+async function safeRemove(file, root) {
+  let stat;
+  try { stat=await fs.lstat(file); } catch(e) { if(e.code==='ENOENT')return 0;throw e; }
+  if(!stat.isFile())throw new Error('Refusing non-regular media file');
+  const realRoot=await fs.realpath(root), realFile=await fs.realpath(file);
+  if(!realFile.startsWith(realRoot+path.sep))throw new Error('Media escaped storage root');
+  await fs.unlink(file);return stat.size;
 }
-
-async function cleanup({ apply = false, all = false } = {}) {
-  const appRequire = name => require(path.join(process.cwd(), name));
-  const { prisma } = appRequire('dist/utils/prisma');
-  const { getUploadDirectory, setUploadDirectory } = appRequire('dist/services/imageStorage');
-  try {
-    const startedAt = new Date();
-    const configs = await prisma.siteConfig.findMany({ where: { key: { in: ['upload_dir', 'image_retention_days'] } } });
-    const config = Object.fromEntries(configs.map(row => [row.key, row.value]));
-    const days = Number(config.image_retention_days ?? DEFAULT_DAYS);
-    if (!Number.isSafeInteger(days) || days < 1) throw new Error('image_retention_days must be a positive integer');
-    const cutoff = new Date(startedAt.getTime() - (all ? 0 : days * DAY_MS));
-    setUploadDirectory(config.upload_dir || '');
-    const root = getUploadDirectory();
-    const [images, activeImages, turns, activeRuns, files] = await Promise.all([
-      prisma.generatedImage.findMany({ where: { status: 'completed', OR: [{ imageUrl: { not: '' } }, { thumbnailUrl: { not: '' } }] }, select: { id: true, imageUrl: true, thumbnailUrl: true, storageDir: true, createdAt: true, completedAt: true } }),
-      prisma.generatedImage.findMany({ where: { status: { in: ['pending', 'running'] } }, select: { id: true, sourceImageUrl: true, jobPayload: true } }),
-      prisma.imageChatTurn.findMany({ select: { id: true, sessionId: true, status: true, generationId: true, createdAt: true, completedAt: true, referenceImages: true, modelParts: true } }),
-      prisma.agentRun.findMany({ where: { status: { notIn: ['completed', 'partial', 'failed', 'cancelled'] } }, select: { id: true } }),
-      scanFiles(root),
-    ]);
-    const activeIds = new Set(activeImages.map(row => row.id));
-    const activeSessions = new Set(turns.filter(turn => activeIds.has(turn.generationId) || ['pending', 'running'].includes(turn.status)).map(turn => turn.sessionId));
-    const expiredTurns = turns.filter(turn => !activeSessions.has(turn.sessionId) && expiresBefore(turn, cutoff));
-    const expiredTurnIds = new Set(expiredTurns.map(turn => turn.id));
-    const protectedUrls = new Set(activeImages.flatMap(urlsIn));
-    const protectedImageIds = new Set();
-    const protectedPrefixes = [
-      ...activeRuns.map(run => `/uploads/agent-inputs/${run.id}/`),
-      ...[...activeSessions].map(id => `/uploads/image-chat/${id}/`),
-    ];
-    for (const turn of turns) {
-      if (!expiredTurnIds.has(turn.id)) {
-        urlsIn([turn.referenceImages, turn.modelParts]).forEach(url => protectedUrls.add(url));
-        if (turn.generationId) protectedImageIds.add(turn.generationId);
-      }
-    }
-    for (const image of images) {
-      if (!expiresBefore(image, cutoff) || protectedImageIds.has(image.id)) {
-        [image.imageUrl, image.thumbnailUrl].filter(Boolean).forEach(url => protectedUrls.add(url));
-      }
-    }
-    // A worker writes UUID-named files before committing its completed row.
-    for (const file of files) {
-      const name = path.basename(file.path);
-      if ([...activeIds].some(id => name.startsWith(id + '.'))) protectedUrls.add(file.url);
-    }
-    const differentRoots = images.filter(image => image.storageDir && path.resolve(image.storageDir) !== root);
-    if (differentRoots.length) throw new Error(`Refusing cleanup: ${differentRoots.length} image records use a different upload directory`);
-    const candidates = images.filter(image => expiresBefore(image, cutoff)
-      && !protectedImageIds.has(image.id)
-      && ![image.imageUrl, image.thumbnailUrl].some(url => protectedUrls.has(url)));
-    const fileByUrl = new Map(files.map(file => [file.url, file]));
-    const candidateUrls = new Set(candidates.flatMap(image => [image.imageUrl, image.thumbnailUrl]).filter(Boolean));
-    for (const turn of expiredTurns) urlsIn([turn.referenceImages, turn.modelParts]).forEach(url => candidateUrls.add(url));
-    for (const file of files) if (fileCanExpire(file, cutoff, protectedUrls, protectedPrefixes)) candidateUrls.add(file.url);
-    const plannedFiles = [...candidateUrls].filter(url => fileByUrl.has(url) && !protectedUrls.has(url)
-      && !protectedPrefixes.some(prefix => url.startsWith(prefix)));
-    const summary = {
-      startedAt: startedAt.toISOString(), cutoff: cutoff.toISOString(), retentionDays: days,
-      mode: all ? 'reset-current' : 'expire', apply, uploadRoot: root,
-      scannedFiles: files.length, imageRecords: candidates.length, chatTurns: expiredTurns.length,
-      plannedFiles: plannedFiles.length, plannedBytes: plannedFiles.reduce((sum, url) => sum + fileByUrl.get(url).bytes, 0),
-      activeGenerations: activeImages.length, protectedFiles: files.filter(file => protectedUrls.has(file.url) || protectedPrefixes.some(prefix => file.url.startsWith(prefix))).length,
-      deletedFiles: 0, deletedBytes: 0, discardedImages: 0, deletedChatTurns: 0, failures: 0,
-    };
-    if (!apply) return summary;
-    const removed = new Set();
-    for (const url of plannedFiles) {
-      const file = fileByUrl.get(url);
+function ageWhere(cutoff) { return {OR:[{completedAt:{lt:cutoff}},{completedAt:null,createdAt:{lt:cutoff}}]}; }
+async function cleanup({apply=false,prisma,root,now=new Date()}={}) {
+  const cutoff=new Date(now.getTime()-INTERVAL_MS);
+  const where={status:'completed',isFavorite:false,favorites:{none:{}},AND:[ageWhere(cutoff),{OR:[{imageUrl:{not:''}},{thumbnailUrl:{not:''}}]}]};
+  const summary={startedAt:now.toISOString(),cutoff:cutoff.toISOString(),apply,retentionDays:3,intervalDays:3,scanned:0,candidates:0,discarded:0,deletedBytes:0,failures:0};
+  let cursor;
+  for (;;) {
+    const batch=await prisma.generatedImage.findMany({where,select:SELECT,take:200,orderBy:{id:'asc'},...(cursor?{cursor:{id:cursor},skip:1}:{})});
+    if(!batch.length)break;
+    cursor=batch.at(-1).id;
+    for(const row of batch) {
+      summary.scanned++;
+      if(!eligible(row,cutoff))continue;
       try {
-        const stat = await fs.lstat(file.path);
-        if (!stat.isFile() || stat.size !== file.bytes || stat.mtimeMs !== file.mtimeMs) {
-          summary.failures += 1;
-          continue;
-        }
-        await fs.unlink(file.path);
-        removed.add(url);
-        summary.deletedFiles += 1;
-        summary.deletedBytes += file.bytes;
-      } catch (error) {
-        if (error.code === 'ENOENT') removed.add(url);
-        else { summary.failures += 1; console.error(JSON.stringify({ file: url, error: error.message })); }
-      }
+        fileTargets(row,root); // validate before claiming
+        summary.candidates++;
+        if(!apply)continue;
+        // FOR UPDATE conflicts with the favorite guard's FOR KEY SHARE. Read
+        // favorites in a separate statement AFTER acquiring the row lock.
+        const claimed=await prisma.$transaction(async tx=>{
+          await tx.$queryRaw`SELECT id FROM "GeneratedImage" WHERE id=${row.id} FOR UPDATE`;
+          const live=await tx.generatedImage.findUnique({where:{id:row.id},select:SELECT});
+          if(!live || !eligible(live,cutoff))return null;
+          fileTargets(live,root);
+          await tx.generatedImage.update({where:{id:live.id},data:{lifecycle:'discarded',discardedAt:live.lifecycle==='discarded'?undefined:now,isPublic:false}});
+          return live;
+        },{timeout:10000});
+        if(!claimed)continue;
+        // Keep URLs until all file deletes succeed, so a crash or I/O error is
+        // retried next run. A discarded row cannot receive new favorites.
+        for(const file of fileTargets(claimed,root))summary.deletedBytes+=await safeRemove(file,root);
+        await prisma.$transaction(async tx=>{
+          const finalized=await tx.generatedImage.updateMany({where:{id:claimed.id,lifecycle:'discarded',imageUrl:claimed.imageUrl,thumbnailUrl:claimed.thumbnailUrl,isFavorite:false,favorites:{none:{}}},data:{imageUrl:'',thumbnailUrl:''}});
+          if(finalized.count!==1)throw new Error('Claim changed; refusing to clear related references');
+          await tx.agentShot.updateMany({where:{generationId:claimed.id},data:{imageUrl:''}});
+        });
+        summary.discarded++;
+      } catch(e) { summary.failures++; console.error(JSON.stringify({imageId:row.id,error:e.message})); }
     }
-    const ready = candidates.filter(image => [image.imageUrl, image.thumbnailUrl].filter(Boolean)
-      .every(url => !fileByUrl.has(url) || removed.has(url)));
-    for (let offset = 0; offset < ready.length; offset += 200) {
-      const batch = ready.slice(offset, offset + 200);
-      const result = await prisma.generatedImage.updateMany({
-        where: { status: 'completed', OR: batch.map(image => ({ id: image.id, imageUrl: image.imageUrl, thumbnailUrl: image.thumbnailUrl })) },
-        data: { lifecycle: 'discarded', discardedAt: startedAt, imageUrl: '', thumbnailUrl: '', isPublic: false },
-      });
-      summary.discardedImages += result.count;
-      await prisma.agentShot.updateMany({ where: { generationId: { in: batch.map(image => image.id) } }, data: { imageUrl: '' } });
-    }
-    const readyTurns = expiredTurns.filter(turn => urlsIn([turn.referenceImages, turn.modelParts])
-      .every(url => !fileByUrl.has(url) || removed.has(url) || protectedUrls.has(url)));
-    for (let offset = 0; offset < readyTurns.length; offset += 200) {
-      const ids = readyTurns.slice(offset, offset + 200).map(turn => turn.id);
-      const [, result] = await prisma.$transaction([
-        prisma.imageChatTurn.updateMany({ where: { parentTurnId: { in: ids } }, data: { parentTurnId: null } }),
-        prisma.imageChatTurn.deleteMany({ where: { id: { in: ids }, status: { notIn: ['pending', 'running'] } } }),
-      ]);
-      summary.deletedChatTurns += result.count;
-    }
-    if (!config.image_retention_days) await prisma.siteConfig.upsert({ where: { key: 'image_retention_days' }, create: { key: 'image_retention_days', value: String(DEFAULT_DAYS) }, update: {} });
-    return { ...summary, finishedAt: new Date().toISOString() };
-  } finally { await prisma.$disconnect(); }
+  }
+  return {...summary,finishedAt:new Date().toISOString()};
 }
-
+async function saveState(state,file=STATE_FILE) {
+  await fs.mkdir(path.dirname(file),{recursive:true});
+  const tmp=file+'.tmp';await fs.writeFile(tmp,JSON.stringify(state)+'\n',{mode:0o600});await fs.rename(tmp,file);
+}
+async function readState(file=STATE_FILE) {
+  try{return JSON.parse(await fs.readFile(file,'utf8'));}catch(e){if(e.code==='ENOENT')return {};throw e;}
+}
 async function main() {
-  const args = new Set(process.argv.slice(2));
-  for (const arg of args) if (!['--apply', '--all', '--watch'].includes(arg)) throw new Error('Unknown argument: ' + arg);
-  if (args.has('--watch') && args.has('--all')) throw new Error('A periodic task must never reset current images');
-  if (!args.has('--watch')) {
-    const result = await cleanup({ apply: args.has('--apply'), all: args.has('--all') });
-    console.log(JSON.stringify(result));
-    if (result.failures) process.exitCode = 1;
-    return;
+  const args=new Set(process.argv.slice(2));
+  for(const a of args)if(!['--apply','--watch'].includes(a))throw new Error('Unknown argument: '+a);
+  const {prisma}=require(path.join(process.cwd(),'dist/utils/prisma'));
+  const {getUploadDirectory,setUploadDirectory}=require(path.join(process.cwd(),'dist/services/imageStorage'));
+  async function run(apply) {
+    const cfg=await prisma.siteConfig.findUnique({where:{key:'upload_dir'}});setUploadDirectory(cfg?.value||'');
+    if(apply){const guards=await prisma.$queryRaw`SELECT 1 FROM pg_trigger WHERE tgrelid='public."GalleryFavorite"'::regclass AND tgname='draw_guard_live_favorite' AND NOT tgisinternal AND tgenabled IN ('O','A')`;if(!guards.length)throw new Error('Favorite concurrency guard missing; refusing deletion');}
+    const result=await cleanup({apply,prisma,root:getUploadDirectory()});console.log(JSON.stringify(result));return result;
   }
-  // ponytail: one Compose replica; stop it before running a manual reset.
-  let stopping = false, timer;
-  const stop = () => { stopping = true; clearTimeout(timer); };
-  process.once('SIGTERM', stop);
-  process.once('SIGINT', stop);
-  const tick = async () => {
+  if(!args.has('--watch')){try{const r=await run(args.has('--apply'));if(r.failures)process.exitCode=1;}finally{await prisma.$disconnect();}return;}
+  let stopping=false,timer;
+  const stop=()=>{stopping=true;clearTimeout(timer);void prisma.$disconnect();};
+  process.once('SIGTERM',stop);process.once('SIGINT',stop);
+  const tick=async()=>{
     try {
-      const result = await cleanup({ apply: true });
-      console.log(JSON.stringify(result));
-      if (result.failures) throw new Error('Some files could not be deleted');
-      await fs.writeFile('/tmp/image-retention-last-success', new Date().toISOString());
-    } catch (error) { console.error(JSON.stringify({ error: error.message, at: new Date().toISOString() })); }
-    if (!stopping) timer = setTimeout(tick, INTERVAL_MS);
+      let state=await readState();
+      if(due(state)) {
+        const result=await run(true);
+        if(result.failures)throw new Error('Cleanup incomplete; will retry without advancing schedule');
+        state={lastSuccess:new Date().toISOString(),lastResult:result};await saveState(state);
+        console.log(JSON.stringify({nextCleanupAt:new Date(Date.parse(state.lastSuccess)+INTERVAL_MS).toISOString()}));
+      }
+      // Liveness heartbeat while sleeping; no media/DB scan between cleanup runs.
+      await fs.writeFile(HEARTBEAT_FILE,new Date().toISOString());
+    }catch(e){console.error(JSON.stringify({error:e.message,at:new Date().toISOString()}));}
+    if(!stopping)timer=setTimeout(tick,HEARTBEAT_MS);
   };
   await tick();
 }
-module.exports = { expiresBefore, urlsIn, scanFiles, fileCanExpire };
-if (require.main === module) main().catch(error => { console.error(error.stack); process.exitCode = 1; });
+module.exports={expiresBefore,eligible,due,fileTargets,safeRemove,cleanup,readState,saveState,INTERVAL_MS};
+if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});

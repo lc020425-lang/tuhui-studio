@@ -56,7 +56,7 @@ function image(number: number, overrides: Row = {}): Row {
 
 function video(number: number, overrides: Row = {}): Row {
   return {
-    id: videoId(number), userId: ownerId, status: 'completed',
+    id: videoId(number), userId: ownerId, status: 'completed', archiveReviewRequired: false,
     prompt: 'moving portrait', provider: 'fixture', model: 'fixture-video',
     width: 1152, height: 768, numFrames: 121, frameRate: 24, createdAt: new Date(),
     videoUrl: `/videos/${videoId(number)}.mp4`, user: { username: 'Owner' },
@@ -75,6 +75,7 @@ function matches(row: Row, where: Row = {}): boolean {
     if (value && typeof value === 'object' && !(value instanceof Date)) {
       if ('in' in value) return value.in.includes(row[key]);
       if ('not' in value) return !matches(row, { [key]: value.not });
+      if ('startsWith' in value) return row[key].startsWith(value.startsWith);
       if ('contains' in value) return row[key].includes(value.contains);
       if ('gte' in value && !(row[key] >= value.gte)) return false;
       if ('gt' in value && !(row[key] > value.gt)) return false;
@@ -162,6 +163,8 @@ beforeEach(() => {
     video(5, { status: 'in_progress' }),
     video(6, { status: 'failed' }),
     video(7, { videoUrl: '' }),
+    video(8, { videoUrl: 'https://origin.invalid/expired?private=token' }),
+    video(9, { archiveReviewRequired: true }),
   ];
   groups = [];
   mocks.db.user.findUnique.mockImplementation(async ({ where }) => users.find(user => user.id === where.id) || null);
@@ -544,7 +547,7 @@ describe('automatic gallery user folders', () => {
 
 describe('画廊视频文件夹与私有视频列表', () => {
   const ownedVideoWhere = () => ({
-    userId: ownerId, status: 'completed', videoUrl: { not: '' },
+    userId: ownerId, status: 'completed', videoUrl: { startsWith: '/videos/' }, archiveReviewRequired: false,
     createdAt: { gte: galleryWindowStart() }, AND: [{}],
   });
 

@@ -6,6 +6,8 @@ import { AssetActions } from './AssetActions';
 import { useGenerateStore } from '../../store';
 
 function ResultStatus({ result }: { result: GenerateResult }) {
+  if (result.status === 'unconfirmed') return <span className="badge badge-on-media"><AlertCircle size={11} />提交待确认</span>;
+  if (result.status === 'pending' && result.id.startsWith('pending-')) return <span className="badge badge-on-media"><LoaderCircle size={11} className="animate-spin" />{result.confirmationStartedAt ? '确认提交中' : '正在提交'}</span>;
   if (result.status === 'pending') return <span className="badge badge-on-media"><LoaderCircle size={11} className="animate-spin" />{generationPhaseLabel(result.phase)}</span>;
   if (result.status === 'failed') return <span className="badge badge-danger"><AlertCircle size={11} />失败</span>;
   if (result.kept) return <span className="badge badge-on-media is-kept"><BookmarkCheck size={11} />已保存</span>;
@@ -20,7 +22,7 @@ export function aspectRatioStyle(ratio?: string): string | undefined {
 
 export function ResultCard({
   result, index, selected, onToggleSelect, sourceImage, comparing, onToggleCompare,
-  keeping, onKeep, onDownload, onPreview, onVisible, placeholderRatio, fallbackPrompt,
+  keeping, onKeep, onDownload, onPreview, onVisible, placeholderRatio, fallbackPrompt, onRetrySubmission,
 }: {
   result: GenerateResult;
   index: number;
@@ -37,6 +39,7 @@ export function ResultCard({
   onVisible: () => void;
   placeholderRatio?: string;
   fallbackPrompt?: string;
+  onRetrySubmission?: () => void;
 }) {
   const params = useGenerateStore(state => state.params);
   const completed = result.status === 'completed' && Boolean(result.imageUrl);
@@ -52,8 +55,17 @@ export function ResultCard({
         {result.status === 'pending' && (
           <div className="result-placeholder">
             {result.scene ? <span>正在生成「{result.scene}」</span> : null}
-            <GenerationFlow phase={result.phase} attempt={result.attempt} timings={result.timings} phaseStartedAt={result.phaseStartedAt} startedAt={result.submittedAt} expectedMs={result.expectedMs} />
+            {result.id.startsWith('pending-')
+              ? <span>{result.confirmationStartedAt ? '正在确认服务器是否已接单…' : '正在提交图片请求…'}</span>
+              : <GenerationFlow phase={result.phase} attempt={result.attempt} timings={result.timings} phaseStartedAt={result.phaseStartedAt} startedAt={result.submittedAt} expectedMs={result.expectedMs} />}
             {result.error ? <span className="result-placeholder-note">{result.error}</span> : null}
+          </div>
+        )}
+        {result.status === 'unconfirmed' && (
+          <div className="result-placeholder">
+            <AlertCircle size={20} />
+            <span>{result.error || '提交结果尚未确认，请检查网络后重试。'}</span>
+            {result.idempotencyKey && onRetrySubmission && <button type="button" className="btn-ghost btn-sm" onClick={onRetrySubmission} aria-label={`重试第 ${index + 1} 张提交`}>重试提交</button>}
           </div>
         )}
         {result.status === 'failed' && (
@@ -108,7 +120,8 @@ export function ResultCard({
         <div className="result-meta-row">
           <span className="result-index">{label}</span>
           {timings && <span className="result-timings" title={timings}>{timings}</span>}
-          {result.status === 'pending' && <span className="result-timings">{generationPhaseLabel(result.phase)}…</span>}
+          {result.status === 'pending' && <span className="result-timings">{result.id.startsWith('pending-') ? '等待服务器接单' : generationPhaseLabel(result.phase)}…</span>}
+          {result.status === 'unconfirmed' && <span className="result-timings">提交待确认</span>}
         </div>
         {result.sceneGoal && <p className="result-goal">{result.sceneGoal}</p>}
         {showPrompt && <p className="result-prompt">{prompt}</p>}

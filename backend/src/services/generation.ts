@@ -1,3 +1,5 @@
+import { imageAdmissionLimits, assertImagePayloadBound, assertImageAdmission } from './imageAdmission';
+import { captureImageChannel, dispatchNeedsReview, paidImageProtectionEnabled } from './paidImageRuntime';
 import { publishGenerationState } from '../queue/generationEvents';
 import { validateGuidedMaskEditInput } from './guidedMaskEdit';
 import { v4 as uuidv4 } from 'uuid';
@@ -13,7 +15,7 @@ import { recordGenerationFailure } from './usageStats';
 import { imageUrlForAccess } from './imageAccess';
 import { generationProgressFromDiagnostics, resolveGenerationSeed, resolveImageProvider, validateImageProviderMode, type GenerationTaskRequest, type ResolvedImageProvider } from './generationRunner';
 import * as generationQueue from '../queue/generationQueue';
-import { assertGenerationAvailable, enqueueGenerationJob, GENERATION_JOB_SCHEMA_VERSION } from '../queue/generationQueue';
+import { assertGenerationAvailable, enqueueGenerationJob, generationJobSchemaVersion } from '../queue/generationQueue';
 import { isLogicalProvider } from './logicalProvider';
 import { IMAGE_SCALES, validateLegacyImageOutputChoices, resolveUserImageModelPreset, ImageAspectRatio, aspectRatioError, customAspectRatioError, isCustomImageAspectRatio, isImageAspectRatio, loadImageModelPresets } from './imageModelPresets';
 
@@ -50,13 +52,20 @@ export async function failGeneration(
 ): Promise<boolean> {
   let agentTurnId: string | undefined;
   const failed = await withDatabaseRetry('Compensate failed generation', () => prisma.$transaction(async tx => {
+    if (paidImageProtectionEnabled()) await tx.$queryRaw`SELECT id FROM "GeneratedImage" WHERE id=${id} FOR UPDATE`;
     const record = await tx.generatedImage.findUnique({
       where: { id },
-      select: { status: true, userId: true, createdAt: true, provider: true, attempts: true, diagnostics: true, jobPayload: true, imageChatTurn: { select: { id: true } } },
+      select: { status: true, userId: true, createdAt: true, provider: true, attempts: true, schemaVersion: true, diagnostics: true, jobPayload: true, imageChatTurn: { select: { id: true } } },
     });
     if (!record || !['pending', 'running'].includes(record.status)) return false;
     try { agentTurnId = JSON.parse(record.jobPayload || '{}').agentTurnId; } catch { /* legacy payload */ }
     if (guard.canFail && !await guard.canFail()) return false;
+    // With configuration/version skew do not refund from a legacy callback.
+    if ((record.schemaVersion !== undefined && record.schemaVersion !== generationJobSchemaVersion())
+      || await dispatchNeedsReview(id,record.attempts)) {
+      await tx.generatedImage.updateMany({where:{id,attempts:record.attempts,status:{in:['pending','running']}},data:{status:'needs_review',error:'生成结果待核对，禁止自动重发或退款'}});
+      return false;
+    }
     const changed = await tx.generatedImage.updateMany({
       where: {
         id, status: guard.onlyUnstarted ? 'pending' : { in: ['pending', 'running'] },
@@ -99,7 +108,11 @@ interface QueuedGenerationInput {
 
 async function createQueuedGeneration(input: QueuedGenerationInput): Promise<void> {
   const { id, request, providerName, idempotencyKey } = input;
+  const serializedPayload = JSON.stringify(request);
+  const admissionLimits = imageAdmissionLimits();
+  if (admissionLimits) assertImagePayloadBound(serializedPayload, admissionLimits);
   await withGenerationQuotaTransaction('Queue image generation', async tx => {
+      if (admissionLimits) await assertImageAdmission(tx, input.userId, admissionLimits);
       const createdAt = new Date();
       const { allowPublic } = await reserveGenerationSlot(tx, input.userId, input.action, createdAt);
 
@@ -129,7 +142,7 @@ async function createQueuedGeneration(input: QueuedGenerationInput): Promise<voi
           requestHash: input.requestHash,
           schemaVersion: input.schemaVersion,
           execution: input.execution,
-          jobPayload: JSON.stringify(request),
+          jobPayload: serializedPayload,
         },
       });
       if (request.chatTurnId) {
@@ -173,7 +186,7 @@ async function findByIdempotencyKey(userId: string, idempotencyKey: string): Pro
 }
 
 function idempotentResponse(record: GenerationStatusRecord): GenerateImageResponse {
-  const terminal = record.status === 'completed' || record.status === 'failed';
+  const terminal = ['completed','failed','needs_review'].includes(record.status);
   return {
     id: record.id,
     imageUrl: record.status === 'completed' ? imageUrlForAccess(record) : '',
@@ -274,14 +287,20 @@ export async function generateImage(
 
   if (request.maskMode === 'guided') await validateGuidedMaskEditInput(request.sourceImage, request.mask);
 
-  // A disconnected Redis or absent worker must not consume daily quota.
+  // A disconnected Redis, absent worker, or a worker fleet that cannot execute the
+  // paid-protection payload must not consume daily quota.
   await assertGenerationAvailable();
+  const schemaVersion = generationJobSchemaVersion();
 
   // ─── 持久化任务记录 + 预占配额，然后入队 ─────────────────────────────────────
   const id = uuidv4();
   const storageDir = getUploadDirectory();
+  const channelRevision = await captureImageChannel({provider:resolved.providerName,model:resolved.model,
+    protocol:resolved.apiProtocol || 'builtin',baseUrl:resolved.baseUrl,apiKey:resolved.apiKey,proxyUrl:resolved.proxyUrl,
+    capabilities:resolved.capabilities as unknown as Record<string,boolean>});
   const taskRequest: GenerationTaskRequest = {
     ...effective,
+    ...(channelRevision ? {channelRevision} : {}),
     action,
     provider: resolved.providerName,
     model: resolved.model,
@@ -299,7 +318,7 @@ export async function generateImage(
       idempotencyKey,
       requestHash,
       action,
-      schemaVersion: GENERATION_JOB_SCHEMA_VERSION,
+      schemaVersion,
       execution: 'server',
     });
   } catch (error) {
@@ -313,9 +332,9 @@ export async function generateImage(
   try {
     // A logical route with another binding gets one extra attempt for channel failover.
     if (taskRequest.logicalModel && (resolved.fallbackRoutes ?? 0) > 0) {
-      await enqueueGenerationJob(id, GENERATION_JOB_SCHEMA_VERSION, generationQueue.GENERATION_JOB_ATTEMPTS + 1);
+      await enqueueGenerationJob(id, schemaVersion, generationQueue.GENERATION_JOB_ATTEMPTS + 1);
     } else {
-      await enqueueGenerationJob(id, GENERATION_JOB_SCHEMA_VERSION);
+      await enqueueGenerationJob(id, schemaVersion);
     }
   } catch (error) {
     logger.error(`Unable to enqueue generation [${resolved.providerName}] id=${id}`, error);

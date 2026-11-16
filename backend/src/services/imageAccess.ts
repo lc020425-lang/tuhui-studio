@@ -1,3 +1,4 @@
+import { issueMediaToken, verifyMediaToken } from './mediaSignature';
 import { PrismaClient } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
 import { isPersonalEdition } from '../config/applicationEdition';
@@ -12,7 +13,7 @@ export interface ImageAccessRecord {
 function appendAccessToken(url: string, accessToken: string): string {
   if (!url || !accessToken) return url;
   const separator = url.includes('?') ? '&' : '?';
-  return `${url}${separator}access_token=${encodeURIComponent(accessToken)}`;
+  return `${url}${separator}access_token=${encodeURIComponent(issueMediaToken(`image:${accessToken}`, accessToken))}`;
 }
 
 export function imageUrlForAccess(record: ImageAccessRecord): string {
@@ -26,7 +27,7 @@ export function thumbnailUrlForAccess(record: ImageAccessRecord): string {
 
 export function canReadGeneratedImage(record: Pick<ImageAccessRecord, 'isPublic' | 'accessToken'>, token: unknown): boolean {
   if (record.isPublic && !isPersonalEdition()) return true;
-  return Boolean(record.accessToken && typeof token === 'string' && token === record.accessToken);
+  return Boolean(record.accessToken) && verifyMediaToken(`image:${record.accessToken}`, token, record.accessToken);
 }
 
 export async function migratePrivateImageAccessTokens(prisma: PrismaClient): Promise<number> {

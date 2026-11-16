@@ -9,6 +9,11 @@ afterAll(() => { axios.defaults.adapter = original; useUserStore.getState().logo
 beforeEach(() => { adapter.mockReset(); useUserStore.getState().setAuth('server-session', 'owner'); });
 const response = (config: InternalAxiosRequestConfig, data: unknown): AxiosResponse => ({ config, data, status: 200, statusText: 'OK', headers: {} });
 describe('server-only image APIs', () => {
+  it('allows a reference-image upload to exceed the old 30-second deadline', async () => {
+    adapter.mockImplementation(async config => response(config, { id: 'server-task', pending: true }));
+    await api.generate({ provider: 'openai', model: 'gpt-image-1', prompt: 'a reference image', sourceImage: 'data:image/png;base64,AA==' });
+    expect(adapter.mock.calls[0][0].timeout).toBe(120_000);
+  });
   it('submits and polls through platform APIs without browser claims or external requests', async () => {
     adapter.mockImplementation(async config => response(config, config.method === 'post' ? { id: 'server-task', pending: true, imageUrl: '' } : { id: 'server-task', status: 'running', imageUrl: '' }));
     await api.generate({ provider: 'openai', model: 'gpt-image-1', prompt: '杯子' });

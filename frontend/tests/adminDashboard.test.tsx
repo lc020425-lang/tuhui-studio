@@ -17,6 +17,8 @@ vi.mock('../src/api', async original => ({
   getAccountUsage: api.accounts, getModelUsageRankings: api.models, getLogs: api.logs,
   getAdminAgentSkills: api.skills, getSiteConfig: api.site, getStorageInfo: api.storage,
   getPublicSiteConfig: api.publicSite,
+  getPendingAccountCleanups: async () => ({items:[],hasMore:false}),
+  getPaidImageReviews: async () => ({items:[],enabled:false}),
   getOutboundProxy: api.proxy, deleteManagedUser: api.removeUser, getManagedUserDeletionOptions: api.deletionOptions,
   createManagedUser: api.createUser, updateManagedUser: api.saveUser, resetManagedUserPassword: api.resetPassword,
   updateManagedUserPermissions: api.savePermissions, updateManagedUserNote: api.note, getGenerationExperience: api.experience,

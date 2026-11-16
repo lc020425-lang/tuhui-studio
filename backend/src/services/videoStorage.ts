@@ -9,6 +9,7 @@ import https from 'https';
 import { randomUUID } from 'crypto';
 import { environment } from '../config/environment';
 import { logger } from '../utils/logger';
+import { VideoDownloadHttpError, VideoArchiveSourceError } from './videoArchivePolicy';
 
 const PUBLIC_PREFIX = '/videos/';
 let configuredVideoUploadDir: string | null = null;
@@ -155,7 +156,7 @@ const safeLookup = ((hostname: string, options: unknown, callback: LookupCallbac
   });
 }) as NonNullable<http.RequestOptions['lookup']>;
 
-function requestRemoteVideo(url: URL, headers: Record<string, string> = {}, allowPrivateHosts = false): Promise<IncomingMessage> {
+function requestRemoteVideo(url: URL, headers: Record<string, string> = {}, allowPrivateHosts = false, signal?: AbortSignal): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     const client = url.protocol === 'https:' ? https : http;
     const request = client.get({
@@ -169,6 +170,7 @@ function requestRemoteVideo(url: URL, headers: Record<string, string> = {}, allo
       },
       lookup: allowPrivateHosts ? undefined : safeLookup,
       agent: false,
+      signal,
     }, resolve);
     request.setTimeout(120_000, () => request.destroy(new Error('Remote video request timed out')));
     request.on('error', reject);
@@ -179,6 +181,9 @@ async function openRemoteVideo(
   source: string,
   options: SaveRemoteVideoOptions = {},
 ): Promise<{ response: IncomingMessage; finalUrl: URL; contentType: string }> {
+  // One deadline across DNS, redirects and the response stream, shorter than
+  // the archive lease. A slow trickle must not keep the sweep busy forever.
+  const signal = AbortSignal.timeout(120_000);
   let current = new URL(source);
   const trustedOrigin = options.trustedOrigin ? new URL(options.trustedOrigin).origin : undefined;
   for (let redirect = 0; redirect <= 3; redirect += 1) {
@@ -188,7 +193,7 @@ async function openRemoteVideo(
     if (!trusted && current.protocol !== 'https:') {
       throw new Error('External video URL must use HTTPS');
     }
-    const response = await requestRemoteVideo(current, trusted ? options.headers : undefined, allowPrivateHosts);
+    const response = await requestRemoteVideo(current, trusted ? options.headers : undefined, allowPrivateHosts, signal);
     const status = response.statusCode || 0;
     if (status >= 300 && status < 400) {
       const header = response.headers.location;
@@ -200,13 +205,13 @@ async function openRemoteVideo(
     }
     if (status < 200 || status >= 300) {
       response.resume();
-      throw new Error(`Remote video request failed with HTTP ${status}`);
+      throw new VideoDownloadHttpError(status);
     }
     const header = response.headers['content-type'];
     const contentType = (Array.isArray(header) ? header[0] : header || '').split(';')[0].trim().toLowerCase();
     if (contentType && !contentType.startsWith('video/') && !['application/octet-stream', 'binary/octet-stream', 'application/mp4'].includes(contentType)) {
       response.resume();
-      throw new Error(`Remote response is not a video (${contentType})`);
+      throw new VideoArchiveSourceError('Remote response is not a video');
     }
     return { response, finalUrl: current, contentType };
   }
@@ -239,7 +244,7 @@ export class LocalVideoStorage {
     const declaredLength = Number(response.headers['content-length'] || 0);
     if (declaredLength > environment.maxVideoBytes) {
       response.destroy();
-      throw new Error('Remote video exceeds the configured size limit');
+      throw new VideoArchiveSourceError('Remote video exceeds the configured size limit');
     }
     const extension = videoExtension(contentType, finalUrl);
     const target = path.join(this.root, `${id}.${extension}`);
@@ -253,7 +258,7 @@ export class LocalVideoStorage {
         total += chunk.byteLength;
         if (total > environment.maxVideoBytes) {
           response.destroy();
-          throw new Error('Remote video exceeds the configured size limit');
+          throw new VideoArchiveSourceError('Remote video exceeds the configured size limit');
         }
         await handle.write(chunk);
       }

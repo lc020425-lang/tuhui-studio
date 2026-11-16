@@ -30,6 +30,7 @@ import { useApplicationProfile } from '../contexts/ApplicationProfile';
 import { DIALOG_DURATION_SECONDS, EASE_OUT_STRONG, ENTER_DURATION_SECONDS } from '../utils/motion';
 import { downloadGalleryMedia, type GalleryDownload } from '../services/galleryDownloads';
 import { AssetActions } from '../components/workspace/AssetActions';
+import { isLocalVideoMediaUrl } from '../lib/videoMedia';
 
 function localDateKey(value: Date | string): string {
   const date = typeof value === 'string' ? new Date(value) : value;
@@ -218,7 +219,8 @@ export function GalleryPage() {
       if (isVideo) {
         const data = await getGalleryVideos(query);
         if (requestId !== requestVersion.current) return;
-        setVideos(previous => reset ? data.items : [...new Map([...previous, ...data.items].map(item => [item.id, item])).values()]);
+        const local = data.items.filter(item => isLocalVideoMediaUrl(item.videoUrl));
+        setVideos(previous => reset ? local : [...new Map([...previous, ...local].map(item => [item.id, item])).values()]);
         setTotal(data.total);
         setCursor(data.nextCursor);
       } else {
@@ -519,7 +521,7 @@ export function GalleryPage() {
       <PageToolbar>
         <span className="toolbar-note">{assetsOnly ? '本人保留资产' : '公共近 7 天'} {folderImageCount} {isVideo ? '个视频' : '张图片'}{currentFolder ? ' · ' + currentFolder.ownerName : personal ? ' · 个人画廊' : ' · ' + folders.length + ' 个用户'}</span>
       </PageToolbar>
-      <div className="gallery-intro"><Info size={15} aria-hidden="true" /><p>{isVideo ? '视频仅本人可见，展示近 7 天已完成作品。' : '公共画廊仅展示近 7 天作品。已保存的图片可在「本人保留」中查看，不受 7 天限制。'}</p></div>
+      <div className="gallery-intro"><Info size={15} aria-hidden="true" /><p>{isVideo ? '视频仅本人可见，展示近 7 天已完成作品。' : '公共画廊展示近 7 天作品。每 3 天清理一次完成超过 3 天的未收藏图片；「本人保留」不能阻止清理，需要长期保存请收藏或下载。'}</p></div>
       {personal && !assetsOnly && <p className="gallery-privacy-note">这里仅展示你的近 7 天作品。个人版新作品默认不进入团队公开画廊；带访问凭据的图片链接仍可供持有链接者查看，请谨慎分享。</p>}
 
       {currentFolder && (

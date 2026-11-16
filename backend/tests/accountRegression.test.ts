@@ -5,7 +5,7 @@ import jwt from 'jsonwebtoken';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
-  const models = ['admin', 'user', 'adminUserNote', 'siteConfig', 'commercePlatform', 'productProject', 'creationScheme', 'generatedImage', 'generatedVideo', 'chatAttachment', 'userDailyGenerationQuota', 'dailyGenerationQuota'];
+  const models = ['admin', 'user', 'adminUserNote', 'siteConfig', 'commercePlatform', 'productProject', 'creationScheme', 'generatedImage', 'generatedVideo', 'chatAttachment', 'userDailyGenerationQuota', 'dailyGenerationQuota', 'paidImageDispatch', 'paidImageReview'];
   const methods = ['findUnique', 'findFirst', 'findMany', 'groupBy', 'count', 'create', 'update', 'updateMany', 'upsert', 'delete', 'deleteMany'];
   return {
     db: Object.fromEntries(models.map(model => [model, Object.fromEntries(methods.map(method => [method, vi.fn()]))])) as any,
@@ -66,8 +66,14 @@ function matches(row: Row, where: Row = {}): boolean {
   return Object.entries(where).every(([key, value]) => {
     if (key === 'OR') return value.some((entry: Row) => matches(row, entry));
     if (key === 'AND') return value.every((entry: Row) => matches(row, entry));
+    if (key === 'NOT') return !matches(row, value);
+    if (key === 'paidDispatch' || key === 'paidReview') {
+      const relation = state[key === 'paidDispatch' ? 'paidImageDispatch' : 'paidImageReview'].find(item => item.taskId === row.id);
+      return value.is === null ? !relation : Boolean(relation && matches(relation, value.is));
+    }
     if (value && typeof value === 'object') {
       if ('in' in value) return value.in.includes(row[key]);
+      if ('notIn' in value) return !value.notIn.includes(row[key]);
       if ('startsWith' in value) return row[key]?.startsWith(value.startsWith);
       if ('contains' in value) return String(row[key]).toLowerCase().includes(String(value.contains).toLowerCase());
       if ('not' in value) return !matches(row, { [key]: value.not });
@@ -148,6 +154,8 @@ function operation(model: string, method: string, args: Row = {}) {
       state.generatedVideo = state.generatedVideo.filter(row => row.userId !== found.id);
       state.adminUserNote = state.adminUserNote.filter(note => note.userId !== found.id);
       state.generatedImage.forEach(row => { if (row.userId === found.id) row.userId = null; });
+      // Financial journal/review rows reference retained images, not the user.
+      // SET NULL on image ownership must NOT cascade away billing evidence.
     }
     state[model] = rows.filter(row => row !== found);
     return projected(found, args.select);
@@ -195,7 +203,7 @@ beforeEach(() => {
       canUseWorkspace: true, canUseProductTools: true, canUseProductSuite: true,
       canUseGallery: true, canUseSharedPresets: true,
     }],
-    adminUserNote: [], siteConfig: [], commercePlatform: [], productProject: [], creationScheme: [], generatedImage: [], generatedVideo: [], chatAttachment: [], userDailyGenerationQuota: [], dailyGenerationQuota: [],
+    adminUserNote: [], siteConfig: [], commercePlatform: [], productProject: [], creationScheme: [], generatedImage: [], generatedVideo: [], chatAttachment: [], userDailyGenerationQuota: [], dailyGenerationQuota: [], paidImageDispatch: [], paidImageReview: [],
   };
   for (const model of Object.keys(state)) {
     for (const method of Object.keys(mocks.db[model])) mocks.db[model][method].mockImplementation((args: Row) => lazy(() => operation(model, method, args)));
@@ -621,7 +629,7 @@ describe('DELETE /users/:id protects Restrict references and commits before file
   beforeEach(() => {
     state.user[0].username = 'ordinary';
     state.generatedImage = [{ id: randomUUID(), userId }, { id: randomUUID(), userId }];
-    state.generatedVideo = [{ id: randomUUID(), userId, videoUrl: '/videos/fixture.mp4', storageDir: './fixture-videos' }];
+    state.generatedVideo = [{ id: randomUUID(), userId, status:'completed', archiveReviewRequired:false, videoUrl: '/videos/fixture.mp4', storageDir: './fixture-videos' }];
   });
 
   it.each([
@@ -650,6 +658,16 @@ describe('DELETE /users/:id protects Restrict references and commits before file
     expect(mocks.remove).not.toHaveBeenCalled();
   });
 
+  it.each([
+    {status:'completed',videoUrl:'https://remote.invalid/original'},
+    {status:'completed',videoUrl:''},
+    {status:'completed',archiveReviewRequired:true},
+    {status:'queued'},
+  ])('refuses account cleanup before any file removal for unresolved video %j',async patch=>{
+    Object.assign(state.generatedVideo[0],patch);const before=snapshotAccounts();
+    expect((await removeUser()).status).toBe(409);expectAccountsUnchanged(before);
+    expect(mocks.db.user.delete).not.toHaveBeenCalled();expect(mocks.remove).not.toHaveBeenCalled();
+  });
   it('retains images and deletes local video files only after database commit', async () => {
     const response = await removeUser();
     expect(response.status).toBe(200);

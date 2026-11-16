@@ -20,7 +20,9 @@ import toast from 'react-hot-toast';
 import { TeamSkillPicker } from '../components/agent/TeamSkillPicker';
 import { PageToolbar } from '../components/layout/PageToolbar';
 import { ParamSelect } from '../components/workspace/ParamSelect';
+import { VideoSizePicker } from '../components/workspace/VideoSizePicker';
 import { nextPollDelay } from '../utils/pollDelay';
+import { canPlayVideo, shouldRefreshVideo, videoNeedsReview, videoStatusLabel } from '../lib/videoMedia';
 import {
   createVideoGeneration,
   getVideoModelProviders,
@@ -45,28 +47,12 @@ const MODES: Array<{ id: VideoGenerationMode; label: string; icon: typeof Type }
   { id: 'keyframes', label: '关键帧', icon: Images },
 ];
 
-const VIDEO_SIZES = [
-  { label: '16:9', detail: '1152 x 648', width: 1152, height: 648 },
-  { label: '3:2', detail: '1152 x 768', width: 1152, height: 768 },
-  { label: '9:16', detail: '648 x 1152', width: 648, height: 1152 },
-  { label: '1:1', detail: '768 x 768', width: 768, height: 768 },
-  { label: '4:3', detail: '1024 x 768', width: 1024, height: 768 },
-  { label: '3:4', detail: '768 x 1024', width: 768, height: 1024 },
-];
-
 const DURATIONS = [
   { label: '3 秒', frames: 81 },
   { label: '5 秒', frames: 121 },
   { label: '10 秒', frames: 241 },
   { label: '18 秒', frames: 441 },
 ];
-
-const STATUS_LABELS = {
-  queued: '排队中',
-  in_progress: '生成中',
-  completed: '已完成',
-  failed: '失败',
-} as const;
 
 interface FormState {
   provider: string;
@@ -92,8 +78,8 @@ const initialForm: FormState = {
   mode: 'text',
   sourceImageUrl: '',
   keyframeUrls: ['', ''],
-  width: VIDEO_SIZES[0].width,
-  height: VIDEO_SIZES[0].height,
+  width: 0,
+  height: 0,
   numFrames: 121,
   frameRate: 24,
   numInferenceSteps: 30,
@@ -124,6 +110,8 @@ function formatDate(value: string): string {
 }
 
 function statusIcon(video: VideoGeneration) {
+  if (videoNeedsReview(video)) return <AlertCircle size={14} />;
+  if (video.status === 'completed' && !canPlayVideo(video)) return <Clock3 size={14} />;
   if (video.status === 'completed') return <CheckCircle2 size={14} style={{ color: 'var(--status-success)' }} />;
   if (video.status === 'failed') return <AlertCircle size={14} style={{ color: 'var(--status-danger)' }} />;
   return <LoaderCircle size={14} className="animate-spin" style={{ color: 'var(--theme-primary)' }} />;
@@ -286,6 +274,14 @@ function VideoWorkspace() {
     [providers, form.mode],
   );
   const selectedProvider = availableProviders.find(provider => provider.provider === form.provider);
+  const outputOptions = selectedProvider?.videoOptions?.[form.model];
+  const videoSizes = outputOptions?.sizes || [];
+  const selectedSize = videoSizes.find(size => size.width === form.width && size.height === form.height);
+  useEffect(() => {
+    const first = outputOptions?.sizes[0];
+    if (first) setForm(previous => previous.width === 0 && previous.height === 0
+      ? { ...previous, width: first.width, height: first.height } : previous);
+  }, [outputOptions]);
   const inherited = (location?.state as { sourceTask?: { id: string; kind: string; safeParams?: { prompt?: string; width?: number; height?: number } } } | null);
   useEffect(() => {
     const task = inherited?.sourceTask;
@@ -299,7 +295,7 @@ function VideoWorkspace() {
       }).catch(error => toast.error(error instanceof Error ? error.message : '任务定位失败'));
     } else if (draft || task) {
       const params = draft || task?.safeParams;
-      const size = params?.width && params.height ? VIDEO_SIZES.reduce((best, candidate) => Math.abs(candidate.width / candidate.height - params.width! / params.height!) < Math.abs(best.width / best.height - params.width! / params.height!) ? candidate : best) : null;
+      const size = params?.width && params.height ? { width: params.width, height: params.height } : null;
       setForm(previous => ({ ...previous, prompt: params?.prompt || previous.prompt, ...(size ? { width: size.width, height: size.height } : {}), ...(draft ? { mode: 'image' } : {}) }));
       if (draft) {
         setUploadingImages(current => new Set([...current, 'handoff']));
@@ -373,7 +369,7 @@ function VideoWorkspace() {
   useEffect(() => {
     if (requestKey.current && requestKey.current.signature !== JSON.stringify(form)) requestKey.current = null;
   }, [form]);
-  const activeVideoIds = JSON.stringify(videos.filter(video => ['queued', 'in_progress'].includes(video.status)).map(video => video.id));
+  const activeVideoIds = JSON.stringify(videos.filter(shouldRefreshVideo).map(video => video.id));
   useEffect(() => {
     const ids = JSON.parse(activeVideoIds) as string[];
     if (ids.length === 0) return;
@@ -443,6 +439,10 @@ function VideoWorkspace() {
     }
     if (!form.provider || !form.model) {
       toast.error('管理员尚未启用可用的视频模型');
+      return;
+    }
+    if (!selectedSize) {
+      toast.error('请选择当前视频模型支持的比例和清晰度；旧尺寸不会自动转换');
       return;
     }
     if (uploadingImages.size > 0) {
@@ -642,27 +642,12 @@ function VideoWorkspace() {
 
           <div className="form-section">
             <p className="form-section-title">画面与时长</p>
-            <div className="field">
-              <span className="field-label">画面尺寸</span>
-              <p className="field-hint">尺寸与时长为请求参数，实际输出以视频信息为准。{/grok/i.test(form.model) ? ' Grok 使用 480p / 720p 档位，部分比例会映射到 1:1、16:9 或 9:16。' : ''}</p>
-              <div className="size-grid" role="group" aria-label="画面尺寸">
-                {VIDEO_SIZES.map(size => {
-                  const active = form.width === size.width && form.height === size.height;
-                  return (
-                    <button
-                      key={`${size.width}x${size.height}`}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setForm(previous => ({ ...previous, width: size.width, height: size.height }))}
-                      className="option-tile size-tile"
-                    >
-                      <span>{size.label}</span>
-                      <small>{size.detail}</small>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <VideoSizePicker
+              options={outputOptions}
+              width={form.width}
+              height={form.height}
+              onChange={size => setForm(previous => ({ ...previous, width: size.width, height: size.height }))}
+            />
             <div className="field">
               <span className="field-label">视频时长</span>
               <div className="segmented segmented-block" role="group" aria-label="视频时长">
@@ -715,14 +700,23 @@ function VideoWorkspace() {
               <p className="empty-state-title">{loading ? '正在加载视频任务…' : '暂无视频任务'}</p>
               <p className="empty-state-text">在左侧选择生成方式并描述画面，提交后结果会显示在这里。</p>
             </div>
-          ) : selectedVideo.status === 'completed' && selectedVideo.videoUrl ? (
+          ) : canPlayVideo(selectedVideo) ? (
             <video key={selectedVideo.videoUrl} src={selectedVideo.videoUrl} controls playsInline className="video-player"
               onLoadedMetadata={event => {
                 const player = event.currentTarget;
                 if (player.videoWidth > 0 && player.videoHeight > 0) setMediaInfo({ url: selectedVideo.videoUrl!, width: player.videoWidth, height: player.videoHeight, duration: player.duration });
               }} />
+          ) : selectedVideo.status === 'completed' ? (
+            <div className="video-stage-message" role="status">
+              <Film size={28} /><p className="font-medium">{videoStatusLabel(selectedVideo)}</p>
+              <p className="max-w-lg text-xs leading-5">{videoNeedsReview(selectedVideo)
+                ? '历史记录显示生成完成，但原视频未归档，暂不能播放或下载。已停止自动下载，请联系管理员核对原文件。'
+                : '视频文件尚未归档，暂不能播放或下载。请稍后刷新原任务，无需重新生成。'}</p>
+            </div>
           ) : selectedVideo.acceptanceState === 'unknown_acceptance' ? (
             <div className="video-stage-message"><AlertCircle size={28} /><p className="font-medium">受理未知 · 待核对</p><p className="max-w-lg text-xs leading-5">供应商可能已经受理。任务已保留，不会自动重新创建或假称取消；暂不能查询时请联系管理员核对。</p></div>
+          ) : videoNeedsReview(selectedVideo) ? (
+            <div className="video-stage-message"><AlertCircle size={28} /><p className="font-medium">待核对</p></div>
           ) : selectedVideo.status === 'failed' ? (
             <div className="video-stage-message is-failed">
               <AlertCircle size={28} />
@@ -732,12 +726,13 @@ function VideoWorkspace() {
           ) : (
             <div className="video-stage-message">
               <span className="spinner h-8 w-8" />
-              <p className="font-medium">{STATUS_LABELS[selectedVideo.status]}</p>
+              <p className="font-medium">{videoStatusLabel(selectedVideo)}</p>
               {selectedVideo.progress > 0 ? <><div className="progress w-full max-w-xs"><span style={{ width: `${selectedVideo.progress}%` }} /></div><p className="tabular text-xs opacity-75">{selectedVideo.progress}%</p></> : <p className="text-xs opacity-75">等待供应商返回真实进度，不预估完成百分比。</p>}
               {selectedVideo.pollWarning && <p role="status" className="text-xs">{selectedVideo.pollWarning}</p>}
             </div>
           )}
-          {selectedVideo && <span className={'badge video-stage-status ' + (selectedVideo.status === 'completed' ? 'badge-success' : selectedVideo.status === 'failed' ? 'badge-danger' : 'badge-accent')}>{statusIcon(selectedVideo)}{STATUS_LABELS[selectedVideo.status]}</span>}
+          {selectedVideo?.error && !['failed', 'completed'].includes(selectedVideo.status) && <p role="status" className="alert alert-warning">{selectedVideo.error}</p>}
+          {selectedVideo && <span className={'badge video-stage-status ' + (canPlayVideo(selectedVideo) ? 'badge-success' : selectedVideo.status === 'failed' ? 'badge-danger' : 'badge-accent')}>{statusIcon(selectedVideo)}{videoStatusLabel(selectedVideo)}</span>}
         </div>
 
         {selectedVideo && (
@@ -755,7 +750,7 @@ function VideoWorkspace() {
               {mediaInfo?.url === selectedVideo.videoUrl && (mediaInfo.width !== selectedVideo.width || mediaInfo.height !== selectedVideo.height) &&
                 <p role="status" className="field-hint">供应商返回的尺寸与请求不同，下载文件保留实际输出。</p>}
             </div>
-            {selectedVideo.videoUrl && (
+            {canPlayVideo(selectedVideo) && (
               <div className="flex flex-none items-center gap-1">
                 <a href={selectedVideo.videoUrl} download className="icon-btn icon-btn-outline" aria-label="下载视频" title="下载"><Download size={15} /></a>
                 <a href={selectedVideo.videoUrl} target="_blank" rel="noreferrer" className="icon-btn icon-btn-outline" aria-label="打开视频" title="新窗口打开"><ExternalLink size={15} /></a>
@@ -786,7 +781,7 @@ function VideoWorkspace() {
                     <span className="block truncate text-[13px] font-medium text-[var(--fg)]">{video.prompt}</span>
                     <span className="mt-0.5 flex items-center gap-1 text-[11.5px] text-[var(--fg-subtle)]"><Clock3 size={11} />{formatDate(video.createdAt)} · {video.model}</span>
                   </span>
-                  <span className={'flex-none text-[11.5px] ' + (video.status === 'failed' ? 'text-[var(--status-danger)]' : 'text-[var(--fg-subtle)]')}>{video.acceptanceState === 'unknown_acceptance' ? '受理未知 · 待核对' : STATUS_LABELS[video.status]}</span>
+                  <span className={'flex-none text-[11.5px] ' + (video.status === 'failed' ? 'text-[var(--status-danger)]' : 'text-[var(--fg-subtle)]')}>{video.acceptanceState === 'unknown_acceptance' ? '受理未知 · 待核对' : videoStatusLabel(video)}</span>
                 </button>
               ))}
             </div>

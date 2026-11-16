@@ -162,7 +162,8 @@ export function ProvidersTab() {
     if (Boolean(providerName) !== Boolean(model)) throw new Error('请选择完整的默认提供商和模型');
     const provider = defaultProviders.find(item => item.provider === providerName);
     if (providerName && !provider?.models.includes(model)) throw new Error('默认模型必须来自已启用的提供商');
-    await updateSiteConfig({ default_provider: providerName, default_model: model });
+    await updateSiteConfig({ default_provider: providerName, default_model: model, _revision: config._revision || '' });
+    void loadConfig();
   }, () => { toast.success(config.default_provider ? '默认模型已保存' : '已清除默认模型'); notifyProviderCatalogUpdated(); });
   const saveLanguageDefault = () => languageDefaultSave.run(
     () => updateAdminLanguageDefault(catalog.defaultModel),

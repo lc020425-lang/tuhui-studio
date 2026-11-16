@@ -95,7 +95,7 @@ describe('production axios session interception', () => {
     await expect(api.getDashboard()).rejects.toThrow('Session expired');
     expect(useAdminStore.getState().token).toBeNull();
     expect(useUserStore.getState().token).toBe('user-current');
-    expect(window.location.href).toBe('/no-access');
+    expect(window.location.href).toBe('/no-access?reason=admin_session_expired');
   });
 
   it('keeps the current user page when an admin request expires outside admin routes', async () => {
@@ -123,7 +123,18 @@ describe('production axios session interception', () => {
     adapter.mockImplementation(config => Promise.reject(rejected(config)));
     await expect(api.getCurrentUser()).rejects.toThrow();
     expect(useUserStore.getState().token).toBeNull();
-    expect(window.location.href).toBe('/login?redirect=%2Fworkspace%3Ftask%3D1');
+    expect(window.location.href).toBe('/login?reason=session_expired&redirect=%2Fworkspace%3Ftask%3D1');
+  });
+
+  it('forces a re-login when a protected request returns 401 without a usable Authorization header', async () => {
+    useUserStore.getState().setAuth('user-current', 'user');
+    adapter.mockImplementation(config => {
+      config.headers.delete('Authorization');
+      return Promise.reject(rejected(config));
+    });
+    await expect(api.getCurrentUser()).rejects.toThrow();
+    expect(useUserStore.getState().token).toBeNull();
+    expect(window.location.href).toBe('/login?reason=session_expired&redirect=%2Fworkspace%3Ftask%3D1');
   });
 
   it('does not clear sessions or redirect on login failures or requests without Authorization', async () => {

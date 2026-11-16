@@ -24,3 +24,17 @@ condition = "AND"
 regexTarget = "secret"
 paths = ['^scripts/testing/deploy-cli\.test\.cjs$']
 regexes = ['^0123456789abcdef$']
+
+[[rules.allowlists]]
+description = "Fixed non-secret ciphertext placeholders in disposable PostgreSQL tests"
+condition = "AND"
+regexTarget = "secret"
+paths = ['^backend/tests/paid-dispatch-postgres\.py$']
+regexes = ['^encrypted-fixture-[12]$']
+
+[[rules.allowlists]]
+description = "Public browser storage key name, not an authentication credential"
+condition = "AND"
+regexTarget = "secret"
+paths = ['^frontend/public/diagnostics/monitor\.js$']
+regexes = ['^tuhui-diagnostic-pending-v1$']

@@ -50,6 +50,11 @@ const providerOptions = {
 };
 
 describe('视频下载与文件清理的安全边界', () => {
+  it.each([401,403,404,410,429,503])('reports download HTTP %s structurally, without echoing source URLs',async status=>{
+    replies=[{status}];const action=new LocalVideoStorage(root).save('server-generated-id','https://provider.example/content?token=PRIVATE',providerOptions);
+    await expect(action).rejects.toMatchObject({statusCode:status,message:`Remote video request failed with HTTP ${status}`});
+    expect(requests).toHaveLength(1);expect(requests[0].signal).toBeInstanceOf(AbortSignal);expect(await readdir(root)).toEqual([]);
+  });
   it('同源相对重定向保留供应商授权和管理员允许的私网能力', async () => {
     replies = [{ status: 302, headers: { location: '/asset.webm' } }, { headers: { 'content-type': 'video/webm' } }];
     expect(await new LocalVideoStorage(root).save('server-generated-id', 'https://provider.example/v1/content', providerOptions))

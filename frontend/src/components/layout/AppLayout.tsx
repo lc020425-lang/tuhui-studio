@@ -37,6 +37,7 @@ import { useRuntimeStatus } from '../../hooks/useRuntimeStatus';
 import { PageToolbarSlotProvider } from './PageToolbar';
 import { FloatingCompanion } from './FloatingCompanion';
 import { TaskDrawer } from '../../features/tasks/TaskDrawer';
+import { CompletionNoticeButton } from './CompletionNoticeButton';
 
 const PromptLibraryDialog = lazy(() => import('../workspace/PromptLibraryDialog').then(module => ({ default: module.PromptLibraryDialog })));
 const navItems = [
@@ -219,6 +220,7 @@ export function AppLayout() {
           <div ref={setToolbarSlot} className="topbar-slot" />
           <div className="topbar-actions">
             {quotaLabel && <span className="topbar-chip hidden lg:inline-flex">{quotaLabel}</span>}
+            <CompletionNoticeButton />
             <button type="button" className="btn-ghost btn-sm shrink-0" onClick={() => setTasksOpen(true)} aria-haspopup="dialog" aria-expanded={tasksOpen}>我的任务</button>
             <span className="hidden min-[390px]:inline-flex md:hidden"><GlobalImageGenerationStatus status={runtimeStatus} compact /></span>
             <span className="hidden md:inline-flex"><GlobalImageGenerationStatus status={runtimeStatus} /></span>

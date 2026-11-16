@@ -54,6 +54,7 @@ export function SettingsTab() {
       if (!payload.announcement_title?.trim()) { toast.error('启用公告时请填写标题'); return; }
       if (!payload.announcement_content?.trim()) { toast.error('启用公告时请填写内容'); return; }
     }
+    payload._revision = config._revision || '';
     payload.announcement_revision = announcementRevision(payload.announcement_enabled || 'false', payload.announcement_title || '', payload.announcement_content || '');
     void saving.run(() => updateSiteConfig(payload), () => { toast.success('配置已保存'); void load(); void loadStorage(); });
   };

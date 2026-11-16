@@ -47,6 +47,63 @@ afterEach(() => {
 });
 
 describe('workspace result delivery', () => {
+  it('restores an old completed task without notifying before any new generation request', async () => {
+    const notifications = vi.fn();
+    vi.stubGlobal('Notification', class {
+      static permission = 'granted';
+      constructor(title: string) { notifications(title); }
+    });
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    const oldTitle = document.title;
+    const taskId = useGenerateStore.getState().activeTaskId;
+    useGenerateStore.getState().setTaskResults(taskId, [{
+      id: 'old-generation', idempotencyKey: 'old-request-key', status: 'pending', imageUrl: '',
+      submittedAt: Date.now() - 60 * 60 * 1000,
+    }]);
+    api.status.mockResolvedValue({ id: 'old-generation', status: 'completed', imageUrl: '/uploads/old.png', phase: 'download' });
+    try {
+      render(<WorkspacePage />);
+      await waitFor(() => expect(useGenerateStore.getState().results[0]?.status).toBe('completed'));
+      expect(api.generate).not.toHaveBeenCalled();
+      expect(notifications).not.toHaveBeenCalled();
+      expect(document.title).toBe(oldTitle);
+    } finally {
+      focus.mockReturnValue(true);
+      document.dispatchEvent(new Event('visibilitychange'));
+      focus.mockRestore();
+    }
+  });
+
+  it('notifies only after this tab submits a request and the server reports its result ready', async () => {
+    const notifications = vi.fn();
+    vi.stubGlobal('Notification', class {
+      static permission = 'granted';
+      constructor(title: string) { notifications(title); }
+    });
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    api.status.mockResolvedValue({ id: 'gen-1', status: 'running', imageUrl: '', phase: 'generate' });
+    try {
+      render(<WorkspacePage />);
+      await waitFor(() => expect(screen.getByRole('button', { name: '生成图片' })).toBeEnabled());
+      expect(notifications).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: '生成图片' }));
+      await waitFor(() => expect(useGenerateStore.getState().results[0]?.id).toBe('gen-1'));
+      returnToPage();
+      await waitFor(() => expect(api.status).toHaveBeenCalled());
+      expect(notifications).not.toHaveBeenCalled();
+      api.status.mockResolvedValue({ id: 'gen-1', status: 'completed', imageUrl: '/uploads/gen-1.png', phase: 'download' });
+      returnToPage();
+      await waitFor(() => expect(useGenerateStore.getState().results[0]?.status).toBe('completed'));
+      expect(notifications).toHaveBeenCalledExactlyOnceWith('图片已生成');
+      returnToPage();
+      expect(notifications).toHaveBeenCalledOnce();
+    } finally {
+      focus.mockReturnValue(true);
+      document.dispatchEvent(new Event('visibilitychange'));
+      focus.mockRestore();
+    }
+  });
+
   it('polls as soon as the user returns, shows the estimate, then the thumbnail, and reports the wait once', async () => {
     api.status.mockResolvedValue({
       id: 'gen-1', status: 'running', execution: 'server', imageUrl: '', error: null, duration: 0,

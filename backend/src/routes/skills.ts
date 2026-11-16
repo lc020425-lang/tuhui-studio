@@ -1,6 +1,6 @@
 import { Router, Response } from 'express';
 import { body, param, query } from 'express-validator';
-import { fetch as undiciFetch } from 'undici';
+import { downloadImportJson } from '../services/safeImportDownload';
 import { asyncHandler } from '../utils/asyncHandler';
 import { handleValidationErrors } from '../middleware/validation';
 import { authMiddleware, AuthRequest, requireUserPermission, userAuthMiddleware, UserAuthRequest } from '../middleware/auth';
@@ -136,15 +136,9 @@ adminSkillsRouter.post(
   body('url').isURL({ protocols: ['https', 'http'], require_protocol: true }),
   handleValidationErrors,
   asyncHandler<AuthRequest>(async (req, res) => {
-    let response: Awaited<ReturnType<typeof undiciFetch>>;
-    try {
-      response = await undiciFetch(req.body.url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
-    } catch {
-      throw new HttpError(502, 'Skill 地址无法访问');
-    }
-    if (!response.ok) throw new HttpError(502, `Skill 地址返回 HTTP ${response.status}`);
-    const text = await response.text();
-    if (text.length > 4_000_000) throw new HttpError(400, 'Skill 文件过大');
+    let text: string;
+    try { text = await downloadImportJson(req.body.url); }
+    catch { throw new HttpError(502, 'Skill 下载被拒绝：仅支持公网 HTTP(S) 地址，且文件不能超过 4MB'); }
     let parsed: unknown;
     try { parsed = JSON.parse(text); } catch { throw new HttpError(400, 'Skill 地址返回的不是 JSON'); }
     // Remote JSON is untrusted input: normalized before it can reach persisted configuration.

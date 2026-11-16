@@ -68,7 +68,7 @@ describe('画廊组合筛选与本人保留', () => {
     render(<GalleryPage />);
     fireEvent.click(screen.getByRole('button', { name: '本人保留' }));
     await waitFor(() => expect(api.assets).toHaveBeenCalled());
-    expect(screen.getByText(/公共画廊仅展示近 7 天作品/)).toBeInTheDocument();
+    expect(screen.getByText(/每 3 天清理一次完成超过 3 天的未收藏图片/)).toBeInTheDocument();
     expect(api.gallery).not.toHaveBeenCalled();
   });
 });

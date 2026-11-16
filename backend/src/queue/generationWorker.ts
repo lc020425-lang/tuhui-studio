@@ -1,6 +1,6 @@
 import { UnrecoverableError, Worker, type Job } from 'bullmq';
 import { redisConnectionOptions, withQueueDeadline } from './redis';
-import { GENERATION_JOB_SCHEMA_VERSION, GENERATION_QUEUE_NAME, type GenerationJobData } from './generationQueue';
+import { GENERATION_JOB_SCHEMA_VERSION_PAID, GENERATION_QUEUE_NAME, type GenerationJobData } from './generationQueue';
 import { runGenerationAttempt } from '../services/generationRunner';
 import { failGeneration } from '../services/generation';
 import { diagnosticsFromProviderError, type GenerationDiagnostics } from '../services/aiProviders/types';
@@ -21,8 +21,13 @@ export function createGenerationWorker(
   const worker = new Worker<GenerationJobData>(GENERATION_QUEUE_NAME, async (job: Job<GenerationJobData>, _token, signal) => {
     const data = job.data;
     if (!data?.generationId) throw new UnrecoverableGenerationError('Generation job has no task id');
-    if (!Number.isInteger(data.schemaVersion) || data.schemaVersion > GENERATION_JOB_SCHEMA_VERSION) {
+    if (!Number.isInteger(data.schemaVersion) || data.schemaVersion < 1
+      || data.schemaVersion > GENERATION_JOB_SCHEMA_VERSION_PAID) {
       throw new UnrecoverableGenerationError(`Unsupported generation task schema version ${data.schemaVersion}`);
+    }
+    // Never execute a paid-protection payload with legacy retry semantics.
+    if (data.schemaVersion >= GENERATION_JOB_SCHEMA_VERSION_PAID && process.env.PAID_IMAGE_PROTECTION !== 'true') {
+      throw new UnrecoverableGenerationError('Paid image protection is disabled on this worker');
     }
 
     try {

@@ -38,7 +38,7 @@ function setup() {
   const shared = [
     'APP_EDITION=team', 'TEAM_NAME=',
     `JWT_SECRET=${jwt}`, `API_CONFIG_ENCRYPTION_KEY=${encryption}`,
-    'ADMIN_USERNAME=admin', `ADMIN_PASSWORD=${adminPassword}`, 'JWT_EXPIRES_IN=7d',
+    'ADMIN_USERNAME=admin', `ADMIN_PASSWORD=${adminPassword}`, 'JWT_EXPIRES_IN=3d',
   ];
   fs.writeFileSync(rootEnvFile, [
     '# Local development only. Never commit this file.',

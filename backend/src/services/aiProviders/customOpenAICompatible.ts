@@ -328,7 +328,8 @@ async function requestJson(
   const rejectedBeforeWork = new Set([429, 503]);
   const timeoutSeconds = imageRequestTimeoutSeconds();
   let lastError: Error | undefined;
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
+  const maxAttempts = process.env.PAID_IMAGE_PROTECTION === 'true' ? 1 : 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutSeconds * 1_000);
     try {
@@ -349,7 +350,7 @@ async function requestJson(
             : `绘图上游暂时不可用（HTTP ${response.status}）${compact ? `：${compact}` : ''}`;
         const retryable = noAccounts || rejectedBeforeWork.has(response.status);
         lastError = new ProviderGenerationError(message, { status_code: response.status, retryable });
-        if (retryable && attempt < 3) {
+        if (retryable && attempt < maxAttempts) {
           await new Promise(resolve => setTimeout(resolve, attempt === 1 ? 5_000 : 12_000));
           continue;
         }

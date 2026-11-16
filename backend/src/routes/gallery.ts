@@ -11,6 +11,7 @@ import { requireUserPermission, userAuthMiddleware, UserAuthRequest } from '../m
 import { HttpError } from '../utils/httpError';
 import { imageUrlForAccess, thumbnailUrlForAccess } from '../services/imageAccess';
 import { videoUrlForAccess } from '../services/videoAccess';
+import { videoArchiveExcludedIds } from '../services/videoArchivePolicy';
 import { IMAGE_LIFECYCLE } from '../services/imageLifecycle';
 import { encodeGalleryCursor, galleryCursorWhere, galleryFilters, galleryFilterValidation, validGalleryCursor, type GalleryFilters } from '../services/galleryQuery';
 
@@ -145,7 +146,9 @@ function videoWhereFor(
   return {
     userId,
     status: 'completed',
-    videoUrl: { not: '' },
+    videoUrl: { startsWith: '/videos/' },
+    archiveReviewRequired: false,
+    ...(videoArchiveExcludedIds.length ? { id: { notIn: videoArchiveExcludedIds } } : {}),
     createdAt: { gte: galleryWindowStart() },
     ...(filters.length ? { AND: filters } : {}),
   };

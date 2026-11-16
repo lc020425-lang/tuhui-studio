@@ -24,6 +24,19 @@ export const USER_PERMISSION_KEYS = [
 export type UserPermission = typeof USER_PERMISSION_KEYS[number];
 export type UserPermissions = Record<UserPermission, boolean>;
 
+/**
+ * Keep the browser session short even when an old deployment leaves a longer
+ * JWT_EXPIRES_IN value in its environment. The client still redirects on the
+ * first 401, while the server remains the authority for session lifetime.
+ */
+export const AUTH_SESSION_MAX_AGE_SECONDS = 3 * 24 * 60 * 60;
+
+export function isAuthTokenFresh(iat: unknown, nowSeconds = Math.floor(Date.now() / 1000)): boolean {
+  return Number.isInteger(iat)
+    && Number(iat) > 0
+    && nowSeconds - Number(iat) <= AUTH_SESSION_MAX_AGE_SECONDS;
+}
+
 export const USER_PERMISSION_SELECT = {
   canUseWorkspace: true,
   canUseProductTools: true,
@@ -61,15 +74,19 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
     return;
   }
   const token = authHeader.slice(7);
-  let payload: { adminId?: unknown; tokenVersion?: unknown };
+  let payload: { adminId?: unknown; tokenVersion?: unknown; iat?: unknown };
   try {
-    payload = jwt.verify(token, getJwtSecret()) as { adminId?: unknown; tokenVersion?: unknown };
+    payload = jwt.verify(token, getJwtSecret()) as { adminId?: unknown; tokenVersion?: unknown; iat?: unknown };
   } catch {
     res.status(401).json({ error: 'Invalid or expired token' });
     return;
   }
 
-  if (typeof payload.adminId !== 'string' || !Number.isInteger(payload.tokenVersion)) {
+  if (
+    typeof payload.adminId !== 'string'
+    || !Number.isInteger(payload.tokenVersion)
+    || !isAuthTokenFresh(payload.iat)
+  ) {
     res.status(401).json({ error: 'Invalid or expired token' });
     return;
   }
@@ -102,12 +119,13 @@ export async function userAuthMiddleware(req: UserAuthRequest, res: Response, ne
   }
 
   const token = authHeader.slice(7);
-  let payload: { userId?: unknown; tokenVersion?: unknown; tokenType?: unknown };
+  let payload: { userId?: unknown; tokenVersion?: unknown; tokenType?: unknown; iat?: unknown };
   try {
     payload = jwt.verify(token, getJwtSecret()) as {
       userId?: unknown;
       tokenVersion?: unknown;
       tokenType?: unknown;
+      iat?: unknown;
     };
   } catch {
     res.status(401).json({ error: 'Your session has expired. Please sign in again' });
@@ -118,6 +136,7 @@ export async function userAuthMiddleware(req: UserAuthRequest, res: Response, ne
     typeof payload.userId !== 'string'
     || !Number.isInteger(payload.tokenVersion)
     || payload.tokenType !== 'user'
+    || !isAuthTokenFresh(payload.iat)
   ) {
     res.status(401).json({ error: 'Your session is invalid. Please sign in again' });
     return;
@@ -189,8 +208,12 @@ export async function requireSessionUnlessLoopback(req: Request, res: Response, 
   const token = authHeader.slice(7);
   try {
     const payload = jwt.verify(token, getJwtSecret()) as {
-      userId?: unknown; adminId?: unknown; tokenVersion?: unknown; tokenType?: unknown;
+      userId?: unknown; adminId?: unknown; tokenVersion?: unknown; tokenType?: unknown; iat?: unknown;
     };
+    if (!isAuthTokenFresh(payload.iat)) {
+      res.status(401).json({ error: 'Your session has expired. Please sign in again' });
+      return;
+    }
     if (payload.tokenType === 'user' && typeof payload.userId === 'string' && Number.isInteger(payload.tokenVersion)) {
       const user = await prisma.user.findUnique({
         where: { id: payload.userId },

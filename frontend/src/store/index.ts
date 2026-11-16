@@ -3,8 +3,9 @@ export { THEME_DEFINITIONS } from '../theme/palette';
 export type { ThemeDefinition, ThemeId, ThemeMode } from '../theme/palette';
 import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
+import { authStorage, safeLocalStorage } from './browserStorage';
 import type { ProductCreationMode } from '../services/productCreation';
-import type { CurrentUserProfile, ImageAspectRatio, UserPermissions } from '../api';
+import type { CurrentUserProfile, GeneratePayload, ImageAspectRatio, UserPermissions } from '../api';
 
 export function getUserScopedStorageKey(baseName: string, userId: string | null): string | null {
   const owner = userId?.trim();
@@ -28,7 +29,7 @@ export const useAdminStore = create<AdminState>()(
       logout: () => set({ token: null, username: null }),
       isAuthenticated: () => !!get().token,
     }),
-    { name: 'ai-draw-admin' }
+    { name: 'ai-draw-admin', storage: createJSONStorage(() => authStorage) }
   )
 );
 
@@ -84,6 +85,7 @@ export const useUserStore = create<UserState>()(
     }),
     {
       name: 'ai-draw-user',
+      storage: createJSONStorage(() => authStorage),
       version: 2,
       partialize: state => ({
         token: state.token,
@@ -120,6 +122,7 @@ export const useThemeStore = create<ThemeState>()(
     }),
     {
       name: 'ai-draw-theme',
+      storage: createJSONStorage(() => safeLocalStorage),
       version: 2,
       partialize: state => ({ theme: state.theme, mode: state.mode }),
       migrate: persistedState => {
@@ -179,11 +182,15 @@ export interface GenerateResult {
   /** Small server preview shown while the full-size original loads. */
   thumbnailUrl?: string;
   idempotencyKey?: string;
+  /** Exact submitted settings; image bytes are stripped before persistence. */
+  retryPayload?: GeneratePayload;
+  needsReferenceImage?: boolean;
+  confirmationStartedAt?: number;
   /** Local submit time (ms), for the expected-time progress and view timing. */
   submittedAt?: number;
   /** Typical submit-to-visible time of similar recent tasks. */
   expectedMs?: number | null;
-  status: 'pending' | 'completed' | 'failed';
+  status: 'pending' | 'completed' | 'failed' | 'unconfirmed';
   phase?: 'request' | 'generate' | 'download' | null;
   attempt?: number | null;
   timings?: Partial<Record<'request' | 'generate' | 'download', number>> | null;
@@ -196,7 +203,7 @@ export interface GenerateResult {
   scenePrompt?: string;
 }
 
-export type GenerateTaskStatus = 'draft' | 'generating' | 'completed' | 'partial' | 'failed';
+export type GenerateTaskStatus = 'draft' | 'generating' | 'completed' | 'partial' | 'failed' | 'unconfirmed';
 
 export interface GenerateTask {
   id: string;
@@ -293,6 +300,7 @@ const statusFromResults = (
 ): GenerateTaskStatus => {
   if (results.length === 0) return emptyStatus;
   if (results.some(result => result.status === 'pending')) return 'generating';
+  if (results.some(result => result.status === 'unconfirmed')) return 'unconfirmed';
 
   const hasCompleted = results.some(result => result.status === 'completed');
   const hasFailed = results.some(result => result.status === 'failed');
@@ -309,7 +317,13 @@ const stripTaskForPersistence = (task: GenerateTask): GenerateTask => ({
   params: { ...sanitizeGenerateParams(task.params), sourceImage: undefined, sourceImages: undefined },
   results: task.results.filter(result => !result.imageUrl.startsWith('data:')).map(result => {
     const { previewImageUrl: _legacyPreview, ...stored } = result as GenerateResult & { previewImageUrl?: string };
-    return stored;
+    return {
+      ...stored,
+      ...(stored.retryPayload ? {
+        retryPayload: { ...stored.retryPayload, sourceImage: undefined, mask: undefined },
+        needsReferenceImage: stored.needsReferenceImage || Boolean(stored.retryPayload.sourceImage),
+      } : {}),
+    };
   }),
 });
 
@@ -346,19 +360,19 @@ const generateWorkflowStorage: StateStorage = {
   getItem: () => {
     const storageKey = getActiveGenerateWorkflowStorageKey();
     return storageKey && typeof window !== 'undefined'
-      ? window.localStorage.getItem(storageKey)
+      ? safeLocalStorage.getItem(storageKey)
       : null;
   },
   setItem: (_name, value) => {
     const storageKey = getActiveGenerateWorkflowStorageKey();
     if (storageKey && typeof window !== 'undefined') {
-      window.localStorage.setItem(storageKey, value);
+      safeLocalStorage.setItem(storageKey, value);
     }
   },
   removeItem: () => {
     const storageKey = getActiveGenerateWorkflowStorageKey();
     if (storageKey && typeof window !== 'undefined') {
-      window.localStorage.removeItem(storageKey);
+      safeLocalStorage.removeItem(storageKey);
     }
   },
 };
@@ -366,7 +380,7 @@ const generateWorkflowStorage: StateStorage = {
 function removeUnownedLegacyGenerateWorkflow(): void {
   if (typeof window === 'undefined') return;
   // An unowned legacy payload must never become visible to a later account.
-  window.localStorage.removeItem(GENERATE_WORKFLOW_STORAGE_KEY);
+  safeLocalStorage.removeItem(GENERATE_WORKFLOW_STORAGE_KEY);
 }
 
 removeUnownedLegacyGenerateWorkflow();
@@ -411,7 +425,7 @@ export const useGenerateStore = create<GenerateState>()(
       }),
 
       clearTasks: () => set(state => {
-        const tasks = state.tasks.filter(task => task.status === 'generating'
+        const tasks = state.tasks.filter(task => task.status === 'generating' || task.status === 'unconfirmed'
           || task.results.some(result => result.status === 'pending'));
         const active = tasks.find(task => task.id === state.activeTaskId) || tasks[0]
           || createTaskRecord('任务组 1', state.params);

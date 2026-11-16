@@ -31,6 +31,9 @@ export function AgentPage() {
   const sessionsLoaded = useAgentStore(state => state.sessionsLoaded);
   const session = useAgentStore(state => state.session);
   const messages = useAgentStore(state => state.messages);
+  const historyCursor = useAgentStore(state => state.historyCursor);
+  const historyLoading = useAgentStore(state => state.historyLoading);
+  const loadEarlierMessages = useAgentStore(state => state.loadEarlierMessages);
   const detailLoading = useAgentStore(state => state.detailLoading);
   const models = useAgentStore(state => state.models);
   const modelsLoaded = useAgentStore(state => state.modelsLoaded);
@@ -380,6 +383,9 @@ export function AgentPage() {
             onEdit={startEditing}
             onCancelEdit={cancelEditing}
             onSubmitEdit={submitEdit}
+            hasOlder={historyCursor !== null}
+            loadingOlder={historyLoading}
+            onLoadOlder={() => void loadEarlierMessages()}
             recoveryBusy={branchBusy}
             running={streaming}
           />

@@ -22,7 +22,7 @@ export function useTaskLocation(): void {
       const current = useGenerateStore.getState();
       const id = current.createTask('任务中心恢复');
       current.setParams({ prompt: task.safeParams.prompt || '', ...(task.safeParams.model ? { model: task.safeParams.model } : {}) });
-      current.setTaskResults(id, [{ id: status.id, status: status.status === 'pending' || status.status === 'running' ? 'pending' : status.status, imageUrl: status.imageUrl || '', thumbnailUrl: status.thumbnailUrl, error: status.error || '', phase: status.phase, attempt: status.attempt }]);
+      current.setTaskResults(id, [{ id: status.id, status: status.status === 'pending' || status.status === 'running' ? 'pending' : status.status === 'needs_review' ? 'failed' : status.status, imageUrl: status.imageUrl || '', thumbnailUrl: status.thumbnailUrl, error: status.error || '', phase: status.phase, attempt: status.attempt }]);
       reveal();
     }).catch(error => { if (!closed) toast.error(error instanceof Error ? error.message : '原任务定位失败，请刷新核对'); });
     return () => { closed = true; };

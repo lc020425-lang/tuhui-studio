@@ -250,6 +250,8 @@ function publicProvider(config: {
   };
 }
 
+import { videoOutputOptions } from '../services/videoOutputOptions';
+
 function publicProviderForGroup(config: Parameters<typeof publicProvider>[0], group: GenerationModelGroup, imagePresets: ImageModelPresets) {
   const provider = publicProvider(config, imagePresets);
   const models = provider.models.filter(model => modelSupportsGenerationGroup(provider.capabilities[model], group));
@@ -261,6 +263,7 @@ function publicProviderForGroup(config: Parameters<typeof publicProvider>[0], gr
       ? Object.fromEntries(models.map(model => [model, provider.aspectRatios[model]]))
       : undefined,
     imageOptions: group === 'image' ? Object.fromEntries(models.map(model => [model, provider.imageOptions[model]])) : undefined,
+    videoOptions: group === 'video' ? Object.fromEntries(models.map(model => [model, videoOutputOptions(config.apiProtocol, model)])) : undefined,
     capabilities: Object.fromEntries(models.map(model => [model, provider.capabilities[model]])),
     group,
   };
