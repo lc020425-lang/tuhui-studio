@@ -65,7 +65,10 @@ const wait=async(work,limit=10000)=>{const until=Date.now()+limit;while(Date.now
  await check('drawing configuration failure retains completed assistant text',async()=>{marker=true;const out=await post('needs image');assert.match(out.text,/model_unavailable/);const m=(await detail()).messages.at(-1);assert.equal(m.status,'completed');assert.match(m.content,/绘图模型/);});
  const imageProvider='custom-'+randomUUID(),imageModel='fixture-image-'+randomUUID();
  await prisma.apiConfig.create({data:{provider:imageProvider,displayName:'isolated image fixture',apiProtocol:'openai-images',apiKey:encryptApiKey(randomUUID(),imageProvider),isActive:true,baseUrl:upstreamUrl+'/v1',models:JSON.stringify([imageModel]),capabilities:JSON.stringify({[imageModel]:{textToImage:true}})}});
- await queue.waitForGenerationQueueReady();await queue.setGenerationGlobalConcurrency(1);worker=createGenerationWorker(1);await worker.waitUntilReady();stopHeartbeat=await startWorkerHeartbeat(async()=>{if(!worker.isRunning())throw new Error('Worker not running');});
+ await queue.waitForGenerationQueueReady();await queue.setGenerationGlobalConcurrency(1);worker=createGenerationWorker(1);await worker.waitUntilReady();
+ // Match the real worker's advertised job schema; an unversioned fixture is correctly rejected by the API.
+ stopHeartbeat=await startWorkerHeartbeat(async()=>{if(!worker.isRunning())throw new Error('Worker not running');},queue.generationJobSchemaVersion());
+ await queue.assertGenerationAvailable();
  let imageTurn,requestId,sseBody='';const eventAbort=new AbortController();
  const eventRead=call('/sessions/'+session.id+'/events',undefined,eventAbort.signal).then(async response=>{assert.equal(response.status,200);const reader=response.body.getReader();try{for(;;){const item=await reader.read();if(item.done)break;sseBody+=new TextDecoder().decode(item.value);}}catch(error){if(!eventAbort.signal.aborted)throw error;}});
  await check('text POST completes before the slow real queue image task',async()=>{const out=await post('draw image');requestId=out.requestId;const state=await detail();imageTurn=state.messages.at(-1);assert.equal(imageTurn.status,'completed');assert.equal(imageTurn.images.length,1);assert.notEqual(imageTurn.images[0].status,'completed');await wait(()=>Boolean(releaseImage));});
