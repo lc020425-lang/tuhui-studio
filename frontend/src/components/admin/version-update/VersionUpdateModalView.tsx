@@ -22,7 +22,7 @@ import type { RepoUpdateController } from './useRepoUpdateController';
 export function VersionUpdateModal({
   controller,
   hostUpdates,
-  fallbackVersion = 'v1.2.1',
+  fallbackVersion = 'v1.2.2',
 }: {
   controller: RepoUpdateController;
   hostUpdates?: UpdatesController;

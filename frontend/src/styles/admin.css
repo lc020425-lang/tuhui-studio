@@ -24,13 +24,15 @@
 .admin-redesign :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 3px; }
 .admin-redesign :disabled { cursor: not-allowed; opacity: .5; }
 .admin-redesign .admin-sidebar {
-  display: flex; flex-direction: column; flex: 0 0 228px;
+  display: flex; flex-direction: column; flex: 0 0 var(--sidebar-width);
   height: 100dvh; min-height: 0; z-index: 20; border: 0;
   border-right: 1px solid var(--line);
   background: var(--bg-panel);
   box-shadow: none;
   width: var(--sidebar-width);
   flex-basis: var(--sidebar-width);
+  overflow-x: hidden;
+  transition: width 180ms var(--ease-out), flex-basis 180ms var(--ease-out), min-width 180ms var(--ease-out);
 }
 .admin-redesign .admin-brand { display: flex; align-items: center; gap: 10px; height: 56px; min-height: 56px; padding: 0 16px; border-bottom: 1px solid var(--line); }
 .admin-redesign .admin-brand > div { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
@@ -1032,36 +1034,80 @@
   border-radius: 999px;
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 768px) {
   .admin-redesign.admin-sidebar-rail > .admin-sidebar {
-    width: 72px;
-    min-width: 72px;
-    transition: width 180ms var(--ease-out);
+    width: 68px;
+    min-width: 68px;
+    max-width: 68px;
+    flex: 0 0 68px;
+    flex-basis: 68px;
   }
   .admin-redesign.admin-sidebar-rail .admin-brand {
     justify-content: center;
-    padding: 0 8px;
+    padding: 0;
+  }
+  .admin-redesign.admin-sidebar-rail .admin-nav {
+    padding: 10px 8px;
+    overflow-x: hidden;
+  }
+  .admin-redesign.admin-sidebar-rail .admin-nav-group + .admin-nav-group {
+    margin-top: 8px;
+    padding-top: 8px;
   }
   .admin-redesign.admin-sidebar-rail .admin-brand-copy,
   .admin-redesign.admin-sidebar-rail .admin-nav-label,
   .admin-redesign.admin-sidebar-rail .admin-nav-item-label,
   .admin-redesign.admin-sidebar-rail .admin-nav-indicator,
   .admin-redesign.admin-sidebar-rail .admin-version-badge,
-  .admin-redesign.admin-sidebar-rail .admin-workspace-return,
+  .admin-redesign.admin-sidebar-rail .admin-workspace-return > span,
   .admin-redesign.admin-sidebar-rail .admin-sidebar-theme,
   .admin-redesign.admin-sidebar-rail .admin-account-copy,
   .admin-redesign.admin-sidebar-rail .admin-avatar {
     display: none !important;
   }
   .admin-redesign.admin-sidebar-rail .admin-nav-item {
+    width: 44px;
+    height: 42px;
+    min-height: 42px;
+    margin: 3px auto 0;
+    padding: 0;
+    border-radius: 12px;
     justify-content: center;
-    padding: 6px;
+  }
+  .admin-redesign.admin-sidebar-rail .admin-nav-icon-badge,
+  .admin-redesign.admin-sidebar-rail .admin-nav-item.active .admin-nav-icon-badge {
+    width: auto;
+    height: auto;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .admin-redesign.admin-sidebar-rail .admin-sidebar-footer {
+    align-items: center;
+    gap: 6px;
+    padding: 10px 8px;
+  }
+  .admin-redesign.admin-sidebar-rail .admin-workspace-return {
+    width: 40px;
+    height: 36px;
+    min-height: 36px;
+    justify-content: center;
+    padding: 0;
+    border-radius: 10px;
   }
   .admin-redesign.admin-sidebar-rail .admin-account {
+    width: 100%;
     flex-direction: column;
+    align-items: center;
     justify-content: center;
-    gap: 6px;
-    padding: 6px 0;
+    gap: 4px;
+    padding: 2px 0 0;
+    border-top: 0;
+  }
+  .admin-redesign.admin-sidebar-rail .admin-icon-action {
+    width: 38px;
+    height: 36px;
+    border-radius: 10px;
   }
 }
 

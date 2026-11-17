@@ -117,6 +117,7 @@
   "testOutboundProxy",
   "testProviderConnection",
   "toggleFavorite",
+  "trimServerMemory",
   "understandProductRequest",
   "updateAdminLanguageDefault",
   "updateAdminLanguageModel",

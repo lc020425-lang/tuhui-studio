@@ -264,4 +264,15 @@ export const API_ENDPOINT_DOCS: ApiEndpointDoc[] = [
     response: '{ success: true }',
     curl: baseUrl => `curl -X PUT ${baseUrl}/api/admin/site-config \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer <ADMIN_TOKEN>" \\\n  -d '{"site_name":"图绘","infinite_canvas_enabled":"true","infinite_canvas_url":"https://canvas.best"}'`,
   },
+  {
+    category: 'admin',
+    method: 'POST',
+    path: '/api/admin/waste-images/cleanup',
+    title: '冗余图片与缓存内存回收',
+    auth: '管理员 Token',
+    summary: '按指定范围（all_unkept / 24h / policy）回收未收藏且未归入作品集的草稿图片、清理过期失败日志，并即时释放 Sharp 原生图像缓存。',
+    params: 'body: { scope?: "all_unkept" | "24h" | "policy" }（配合 GET /api/admin/waste-images?scope=... 预扫描与 POST /api/admin/memory/trim）',
+    response: '{ scope, scanned, discarded, failed, skipped, freedBytes, prunableLogsDeleted, memoryAfter }',
+    curl: baseUrl => `curl -X POST ${baseUrl}/api/admin/waste-images/cleanup \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer <ADMIN_TOKEN>" \\\n  -d '{"scope":"24h"}'`,
+  },
 ];

@@ -12,6 +12,7 @@ import {
 import toast from 'react-hot-toast';
 import {
   AdminFeedback,
+  CleanupScope,
   StorageInfo,
   WasteImageCleanupResult,
   WasteImagePreview,
@@ -21,6 +22,7 @@ import {
   getSiteConfig,
   getStorageInfo,
   getWasteImages,
+  trimServerMemory,
   updateSiteConfig,
 } from '../../api';
 import { AdminPasswordForm } from './AdminPasswordForm';
@@ -51,7 +53,8 @@ export function SettingsTab({ onSiteSaved }: { onSiteSaved?: () => void }) {
   const [feedback, setFeedback] = useState<AdminFeedback[]>([]);
   const [wastePreview, setWastePreview] = useState<WasteImagePreview | null>(null);
   const [wasteCleanupResult, setWasteCleanupResult] = useState<WasteImageCleanupResult | null>(null);
-  const [wasteBusy, setWasteBusy] = useState<'scan' | 'clean' | ''>('');
+  const [cleanupScope, setCleanupScope] = useState<CleanupScope>('all_unkept');
+  const [wasteBusy, setWasteBusy] = useState<'scan' | 'clean' | 'trim' | ''>('');
 
   const request = useAdminRequest('站点设置加载失败');
   const storageRequest = useAdminRequest('存储信息加载失败');
@@ -105,16 +108,16 @@ export function SettingsTab({ onSiteSaved }: { onSiteSaved?: () => void }) {
     );
   };
 
-  const scanWaste = async () => {
+  const scanWaste = async (targetScope: CleanupScope = cleanupScope) => {
     setWasteBusy('scan');
     setWasteCleanupResult(null);
     try {
-      const preview = await getWasteImages();
+      const preview = await getWasteImages(targetScope);
       setWastePreview(preview);
-      if (preview.eligibleCount === 0) {
-        toast.success('扫描完成，暂无可清理的候选废片');
+      if (preview.eligibleCount === 0 && !preview.prunableLogCount) {
+        toast.success('扫描完成，当前范围内暂无可清理的冗余文件');
       } else {
-        toast.success(`发现 ${preview.eligibleCount} 项候选废片记录（超过 ${preview.minAgeMinutes} 分钟未复用）`);
+        toast.success(`发现 ${preview.eligibleCount} 张可清理图片`);
       }
     } catch {
       toast.error('扫描废片失败，请稍后重试');
@@ -124,18 +127,31 @@ export function SettingsTab({ onSiteSaved }: { onSiteSaved?: () => void }) {
   };
 
   const runWasteCleanup = async () => {
-    if (!window.confirm('确认清理扫描到的失效生成图片与孤立废片？已收藏与作品集图片受保留策略保护。')) {
+    if (!window.confirm('确认按当前所选范围清理未保留冗余图片并释放缓存内存？已「本人保留」与作品集图片受白名单保护。')) {
       return;
     }
     setWasteBusy('clean');
     try {
-      const result = await cleanupWasteImages();
+      const result = await cleanupWasteImages(cleanupScope);
       setWasteCleanupResult(result);
-      toast.success(`已扫描 ${result.scanned} 项，清理 ${result.discarded} 项，跳过 ${result.skipped} 项`);
-      void scanWaste();
+      toast.success(`清理完成：已清理 ${result.discarded} 张图片，跳过 ${result.skipped} 项`);
+      void scanWaste(cleanupScope);
       void loadStorage();
     } catch {
       toast.error('废片清理失败，请查看后台日志');
+    } finally {
+      setWasteBusy('');
+    }
+  };
+
+  const handleTrimMemory = async () => {
+    setWasteBusy('trim');
+    try {
+      await trimServerMemory();
+      toast.success('已释放图像后处理原生缓存并刷新进程内存状态');
+      void loadStorage();
+    } catch {
+      toast.error('释放缓存内存失败');
     } finally {
       setWasteBusy('');
     }
@@ -228,12 +244,15 @@ export function SettingsTab({ onSiteSaved }: { onSiteSaved?: () => void }) {
             config={config}
             profile={profile}
             storage={storage}
+            cleanupScope={cleanupScope}
             wastePreview={wastePreview}
             wasteCleanupResult={wasteCleanupResult}
             wasteBusy={wasteBusy}
             onUpdate={update}
-            onScanWaste={() => void scanWaste()}
+            onChangeCleanupScope={setCleanupScope}
+            onScanWaste={nextScope => void scanWaste(nextScope)}
             onRunWasteCleanup={() => void runWasteCleanup()}
+            onTrimMemory={() => void handleTrimMemory()}
           />
           <NetworkServicesSection
             hidden={section !== 'network'}

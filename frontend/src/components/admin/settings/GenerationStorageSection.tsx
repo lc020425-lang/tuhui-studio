@@ -1,5 +1,6 @@
-import { RefreshCw, Trash2 } from 'lucide-react';
+import { Cpu, HardDrive, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
 import type {
+  CleanupScope,
   StorageInfo,
   WasteImageCleanupResult,
   WasteImagePreview,
@@ -7,30 +8,65 @@ import type {
 import type { ApplicationProfile } from '../../../contexts/ApplicationProfile';
 import { SettingsFieldCard } from './SettingsFieldCard';
 
+function formatBytes(bytes: number | undefined): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = bytes;
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index += 1;
+  }
+  return `${value >= 100 || index === 0 ? Math.round(value) : value.toFixed(1)} ${units[index]}`;
+}
+
+const RETENTION_PRESETS: Array<{ label: string; value: string; hint: string }> = [
+  { label: '24 小时', value: '24', hint: '高频测试环境' },
+  { label: '3 天', value: '72', hint: '紧凑磁盘模式' },
+  { label: '7 天 (推荐)', value: '168', hint: '对齐画廊 7 天展示' },
+  { label: '30 天', value: '720', hint: '长周期留档' },
+  { label: '永不自动清理', value: '0', hint: '仅手动清理' },
+];
+
+const CLEANUP_SCOPES: Array<{ id: CleanupScope; label: string; desc: string }> = [
+  { id: 'all_unkept', label: '全部未保留草稿 (>5分钟)', desc: '立即释放所有未收藏/未入作品集的草稿生图' },
+  { id: '24h', label: '24 小时前未保留图', desc: '保留近一天草稿，清理更早的未保留图片' },
+  { id: 'policy', label: '按自动保留周期清理', desc: '按上方设定小时数清理过期图片与历史失败日志' },
+];
+
 export function GenerationStorageSection({
   hidden,
   config,
   profile,
   storage,
+  cleanupScope,
   wastePreview,
   wasteCleanupResult,
   wasteBusy,
   onUpdate,
+  onChangeCleanupScope,
   onScanWaste,
   onRunWasteCleanup,
+  onTrimMemory,
 }: {
   hidden: boolean;
   config: Record<string, string>;
   profile: ApplicationProfile | null;
   storage: StorageInfo | null;
+  cleanupScope: CleanupScope;
   wastePreview: WasteImagePreview | null;
   wasteCleanupResult: WasteImageCleanupResult | null;
-  wasteBusy: '' | 'scan' | 'clean';
+  wasteBusy: '' | 'scan' | 'clean' | 'trim';
   onUpdate: (patch: Record<string, string>) => void;
-  onScanWaste: () => void;
+  onChangeCleanupScope: (scope: CleanupScope) => void;
+  onScanWaste: (scope?: CleanupScope) => void;
   onRunWasteCleanup: () => void;
+  onTrimMemory: () => void;
 }) {
   const upscaleEnabled = config.image_upscale_enabled !== 'false';
+  const configuredRetention = (config.image_retention_hours ?? '').trim();
+  const effectiveRetentionHours = configuredRetention === '' ? 168 : Number(configuredRetention);
+  const autoCleanupEnabled = Number.isFinite(effectiveRetentionHours) ? effectiveRetentionHours > 0 : true;
 
   return (
     <div hidden={hidden} className="grid grid-cols-1 gap-4 xl:grid-cols-[1.15fr_0.85fr]">
@@ -103,9 +139,17 @@ export function GenerationStorageSection({
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <section className="card space-y-3.5 rounded-2xl p-5">
-            <div>
-              <h3 className="text-sm font-semibold uppercase tracking-wide text-[var(--fg)]">图片存储</h3>
-              <p className="mt-0.5 text-xs text-[var(--fg-subtle)]">本地生成图片落盘目录</p>
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold uppercase tracking-wide text-[var(--fg)]">图片存储</h3>
+                <p className="mt-0.5 text-xs text-[var(--fg-subtle)]">本地生成图片落盘目录与占用</p>
+              </div>
+              {storage?.imageDiskBytes !== undefined && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--fg)]">
+                  <HardDrive size={11} />
+                  {formatBytes(storage.imageDiskBytes)}
+                </span>
+              )}
             </div>
             {storage && (
               <dl className="grid gap-2">
@@ -120,10 +164,15 @@ export function GenerationStorageSection({
                   className="rounded-xl border px-3 py-2"
                   style={{ borderColor: 'var(--line)', background: 'var(--theme-panel-muted)' }}
                 >
-                  <dt className="text-[11px] text-[var(--fg-subtle)]">已存图片</dt>
+                  <dt className="text-[11px] text-[var(--fg-subtle)]">已存图片与保留保护</dt>
                   <dd className="m-0 mt-0.5 text-xs font-semibold tabular-nums text-[var(--fg)]">
                     {storage.completedCount} 张
                     <span className="ml-1 font-normal text-[var(--fg-subtle)]">/ 共 {storage.imageCount} 条记录</span>
+                    {(storage.keptCount !== undefined || storage.unkeptActiveCount !== undefined) && (
+                      <span className="mt-0.5 block text-[11px] font-normal text-[var(--fg-subtle)]">
+                        已保护保留 {storage.keptCount ?? 0} 张 · 未保留草稿 {storage.unkeptActiveCount ?? 0} 张
+                      </span>
+                    )}
                   </dd>
                 </div>
               </dl>
@@ -141,9 +190,17 @@ export function GenerationStorageSection({
           </section>
 
           <section className="card space-y-3.5 rounded-2xl p-5">
-            <div>
-              <h3 className="text-sm font-semibold uppercase tracking-wide text-[var(--fg)]">视频存储</h3>
-              <p className="mt-0.5 text-xs text-[var(--fg-subtle)]">本地视频目录与任务计数</p>
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold uppercase tracking-wide text-[var(--fg)]">视频存储</h3>
+                <p className="mt-0.5 text-xs text-[var(--fg-subtle)]">本地视频目录与任务计数</p>
+              </div>
+              {storage?.videoDiskBytes !== undefined && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--bg-subtle)] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--fg)]">
+                  <HardDrive size={11} />
+                  {formatBytes(storage.videoDiskBytes)}
+                </span>
+              )}
             </div>
             {storage && (
               <dl className="grid gap-2">
@@ -185,8 +242,8 @@ export function GenerationStorageSection({
       <div className="space-y-4">
         <section className="card space-y-3 rounded-2xl p-5">
           <div>
-            <h3 className="text-sm font-semibold uppercase tracking-wide text-[var(--fg)]">生成与画质策略</h3>
-            <p className="mt-0.5 text-xs text-[var(--fg-subtle)]">画廊公开策略、多模态理解与 Sharp Lanczos3 自动超分</p>
+            <h3 className="text-sm font-semibold uppercase tracking-wide text-[var(--fg)]">生成与自动清理策略</h3>
+            <p className="mt-0.5 text-xs text-[var(--fg-subtle)]">画廊公开策略、多模态理解、自动超分与后台定时清理</p>
           </div>
 
           <div className="space-y-2.5">
@@ -240,7 +297,8 @@ export function GenerationStorageSection({
                 type: 'number',
                 min: 0,
                 max: 87600,
-                placeholder: '720 (0 表示永久)',
+                placeholder: '默认 168 (7天，0 表示不自动清理)',
+                help: '后台每 30 分钟自动清理超时未保留图片；「本人保留」与作品集永久受保护',
               }}
             />
             <SettingsFieldCard
@@ -252,37 +310,143 @@ export function GenerationStorageSection({
                 type: 'number',
                 min: 0,
                 max: 87600,
-                placeholder: '720',
+                placeholder: '默认 720 (30天，0 表示永久)',
+                help: '自动清理超期的历史失败/已回收日志记录，不影响当日额度统计',
               }}
             />
           </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5" role="group" aria-label="图片自动清理快捷时长">
+            <span className="mr-1 text-[11px] text-[var(--fg-subtle)]">快捷设定：</span>
+            {RETENTION_PRESETS.map(preset => {
+              const active = (configuredRetention || '168') === preset.value;
+              return (
+                <button
+                  key={preset.value}
+                  type="button"
+                  title={preset.hint}
+                  aria-pressed={active}
+                  onClick={() => onUpdate({ image_retention_hours: preset.value })}
+                  className={
+                    'rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ' +
+                    (active
+                      ? 'border-[var(--accent-line)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                      : 'border-[var(--line)] bg-[var(--bg-inset)] text-[var(--fg-muted)] hover:border-[var(--line-strong)] hover:text-[var(--fg)]')
+                  }
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
         </section>
 
-        <section className="card space-y-3 rounded-2xl p-5">
-          <div className="flex items-start justify-between gap-3">
+        <section className="card space-y-3.5 rounded-2xl p-5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h3 className="text-sm font-semibold uppercase tracking-wide text-[var(--fg)]">冗余废片清理</h3>
+              <h3 className="text-sm font-semibold uppercase tracking-wide text-[var(--fg)]">冗余图片与内存清理</h3>
               <p className="mt-0.5 text-xs text-[var(--fg-subtle)]">
-                扫描并清理孤立文件及失败生成残留（受白名单与收藏保护，参考 ChatGPT2API 清理引擎）
+                支持后台定时自动回收与手动分级清理；已「本人保留」与作品集图片始终受白名单保护
               </p>
             </div>
+            <span
+              className={
+                'shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ' +
+                (autoCleanupEnabled
+                  ? 'border-emerald-500/30 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
+                  : 'border-amber-500/30 bg-amber-500/12 text-amber-600 dark:text-amber-400')
+              }
+            >
+              {autoCleanupEnabled ? `自动巡检已开启 (${effectiveRetentionHours}h)` : '仅手动清理'}
+            </span>
+          </div>
+
+          {storage?.processMemory && (
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs"
+              style={{ borderColor: 'var(--line)', background: 'var(--theme-panel-muted)' }}
+            >
+              <div className="flex items-center gap-2">
+                <Cpu size={14} className="text-[var(--accent-text)]" />
+                <div>
+                  <span className="font-medium text-[var(--fg)]">
+                    服务进程内存：{formatBytes(storage.processMemory.rssBytes)}
+                  </span>
+                  <span className="ml-2 text-[11px] text-[var(--fg-subtle)]">
+                    JS 堆 {formatBytes(storage.processMemory.heapUsedBytes)} · Sharp 原生缓存已设为即时释放
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={wasteBusy !== ''}
+                onClick={onTrimMemory}
+                className="btn-ghost inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px]"
+              >
+                <Sparkles size={11} />
+                <span>{wasteBusy === 'trim' ? '释放中…' : '释放缓存内存'}</span>
+              </button>
+            </div>
+          )}
+
+          {storage?.retention?.lastRunAt && (
+            <p className="m-0 text-[11px] text-[var(--fg-subtle)]">
+              最近一次{storage.retention.lastTrigger === 'auto' ? '自动巡检' : '手动清理'}：
+              {new Date(storage.retention.lastRunAt).toLocaleString('zh-CN')} · 清理图片 {storage.retention.lastDiscardedImages} 张
+              {storage.retention.lastFreedBytes > 0 ? `（释放 ${formatBytes(storage.retention.lastFreedBytes)}）` : ''}
+            </p>
+          )}
+
+          <div className="grid grid-cols-1 gap-1.5" role="radiogroup" aria-label="手动清理范围">
+            {CLEANUP_SCOPES.map(item => {
+              const selected = cleanupScope === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => {
+                    onChangeCleanupScope(item.id);
+                    onScanWaste(item.id);
+                  }}
+                  className={
+                    'flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors ' +
+                    (selected
+                      ? 'border-[var(--accent-line)] bg-[var(--accent-soft)] text-[var(--fg)]'
+                      : 'border-[var(--line)] bg-[var(--bg-inset)] text-[var(--fg-muted)] hover:border-[var(--line-strong)]')
+                  }
+                >
+                  <span className="font-medium">{item.label}</span>
+                  <span className="text-[11px] text-[var(--fg-subtle)]">{item.desc}</span>
+                </button>
+              );
+            })}
           </div>
 
           {wastePreview && (
             <div
-              className="grid grid-cols-2 gap-2 rounded-xl border p-3 text-xs"
+              className="grid grid-cols-3 gap-2 rounded-xl border p-3 text-xs"
               style={{ borderColor: 'var(--line)', background: 'var(--theme-panel-muted)' }}
             >
               <div>
-                <span className="text-[11px] text-[var(--fg-subtle)]">可清理候选</span>
+                <span className="text-[11px] text-[var(--fg-subtle)]">可清理图片</span>
                 <p className="mt-0.5 font-mono text-sm font-semibold text-[var(--fg)]">
-                  {wastePreview.eligibleCount} 项
+                  {wastePreview.eligibleCount} 张
+                </p>
+              </div>
+              <div>
+                <span className="text-[11px] text-[var(--fg-subtle)]">预计释放磁盘</span>
+                <p className="mt-0.5 font-mono text-sm font-semibold text-[var(--fg)]">
+                  {formatBytes(wastePreview.estimatedBytes)}
                 </p>
               </div>
               <div>
                 <span className="text-[11px] text-[var(--fg-subtle)]">判定阈值</span>
                 <p className="mt-0.5 font-mono text-sm font-semibold text-[var(--fg)]">
-                  &ge; {wastePreview.minAgeMinutes} 分钟
+                  {wastePreview.minAgeMinutes >= 60
+                    ? `≥ ${Math.round(wastePreview.minAgeMinutes / 60)} 小时`
+                    : `≥ ${wastePreview.minAgeMinutes} 分钟`}
                 </p>
               </div>
             </div>
@@ -290,7 +454,9 @@ export function GenerationStorageSection({
 
           {wasteCleanupResult && (
             <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
-              最近清理：扫描 {wasteCleanupResult.scanned} 项，已清理 {wasteCleanupResult.discarded} 项，跳过 {wasteCleanupResult.skipped} 项
+              最近清理：扫描 {wasteCleanupResult.scanned} 项，已清理 {wasteCleanupResult.discarded} 张图片
+              {wasteCleanupResult.freedBytes ? `（释放 ${formatBytes(wasteCleanupResult.freedBytes)}）` : ''}
+              {wasteCleanupResult.prunableLogsDeleted ? `，清理过期日志 ${wasteCleanupResult.prunableLogsDeleted} 条` : ''}
               {wasteCleanupResult.failed > 0 ? `，失败 ${wasteCleanupResult.failed} 项` : ''}。
             </p>
           )}
@@ -299,7 +465,7 @@ export function GenerationStorageSection({
             <button
               type="button"
               disabled={wasteBusy !== ''}
-              onClick={onScanWaste}
+              onClick={() => onScanWaste(cleanupScope)}
               className="btn-ghost inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs"
             >
               <RefreshCw size={12} className={wasteBusy === 'scan' ? 'animate-spin' : ''} />
@@ -307,7 +473,7 @@ export function GenerationStorageSection({
             </button>
             <button
               type="button"
-              disabled={wasteBusy !== '' || !wastePreview || wastePreview.eligibleCount === 0}
+              disabled={wasteBusy !== '' || !wastePreview || (wastePreview.eligibleCount === 0 && !wastePreview.prunableLogCount)}
               onClick={onRunWasteCleanup}
               className="btn-ghost inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs text-rose-600 dark:text-rose-400 disabled:opacity-50"
             >

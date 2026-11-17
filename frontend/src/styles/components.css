@@ -153,6 +153,7 @@
     outline: none;
     transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
   }
+  :root[data-color-mode='dark'] :is(.select-wrap, .workspace-composer-select) > select { background: var(--bg-inset); }
   :is(.select-wrap, .workspace-composer-select) > select:hover:not(:disabled) { border-color: var(--line-strong); }
   :is(.select-wrap, .workspace-composer-select) > select:focus-visible { border-color: var(--accent-line); box-shadow: var(--focus-ring); }
   :is(.select-wrap, .workspace-composer-select) > select:disabled { opacity: 0.55; }

@@ -1,12 +1,11 @@
-/* Static stars belong to the backdrop; solid work surfaces keep text and media readable. */
+/* Calm neutral dark studio canvas; subtle top ambient glow without distracting speckle noise. */
 :root[data-color-mode='dark'] body {
   background-color: var(--theme-surface);
   background-image:
-    url('/starry-night.svg'),
-    radial-gradient(ellipse at 76% 8%, rgb(40 69 107 / 0.32), transparent 58%),
-    radial-gradient(ellipse at 12% 88%, rgb(31 53 82 / 0.24), transparent 54%);
-  background-repeat: repeat, no-repeat, no-repeat;
-  background-size: 960px 720px, cover, cover;
+    radial-gradient(ellipse at 72% 0%, rgb(92 124 250 / 0.065), transparent 56%),
+    radial-gradient(ellipse at 14% 92%, rgb(76 110 245 / 0.04), transparent 50%);
+  background-repeat: no-repeat;
+  background-size: cover;
   background-attachment: fixed;
 }
 

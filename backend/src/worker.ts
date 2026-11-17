@@ -5,6 +5,7 @@ import { logger } from './utils/logger';
 import { withDatabaseRetry } from './utils/databaseRetry';
 import { validateEnvironment } from './config/environment';
 import { getImageStorage, setUploadDirectory } from './services/imageStorage';
+import { configureSharpMemoryBounds } from './services/mediaRetention';
 import { loadConfiguredAiConcurrencyLimit } from './services/aiConcurrency';
 import { applyOutboundProxyFromDatabase, subscribeOutboundProxy } from './services/outboundProxy';
 import {
@@ -31,6 +32,7 @@ export async function bootstrapWorker(): Promise<Worker<GenerationJobData>> {
   try {
     const { warnings } = validateEnvironment();
     warnings.forEach(warning => logger.warn(warning));
+    configureSharpMemoryBounds();
     const uploadDir = await withDatabaseRetry('Worker database startup', async () => {
       await prisma.$connect();
       const config = await prisma.siteConfig.findUnique({ where: { key: 'upload_dir' } });

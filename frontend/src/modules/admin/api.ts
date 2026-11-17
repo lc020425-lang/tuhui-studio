@@ -48,25 +48,43 @@ export const getDashboard = (params?: { start?: string; end?: string }) =>
 export const getModelTrends = (params?: { start?: string; end?: string }) =>
   api.get<ModelTrendResponse>('/admin/usage/model-trends', { params }).then(r => r.data);
 
+export type CleanupScope = 'policy' | '24h' | 'all_unkept';
+
 export interface WasteImagePreview {
+  scope?: CleanupScope;
   eligibleCount: number;
+  estimatedBytes?: number;
+  prunableLogCount?: number;
   oldestCreatedAt: string | null;
   newestCreatedAt: string | null;
   minAgeMinutes: number;
 }
 
 export interface WasteImageCleanupResult {
+  scope?: CleanupScope;
   scanned: number;
   discarded: number;
   failed: number;
   skipped: number;
+  freedBytes?: number;
+  prunableLogsDeleted?: number;
+  memoryAfter?: {
+    rssBytes: number;
+    heapUsedBytes: number;
+    externalBytes: number;
+  };
 }
 
-export const getWasteImages = () =>
-  api.get<WasteImagePreview>('/admin/waste-images').then(r => r.data);
+export const getWasteImages = (scope?: CleanupScope) =>
+  api.get<WasteImagePreview>('/admin/waste-images', scope ? { params: { scope } } : undefined).then(r => r.data);
 
-export const cleanupWasteImages = () =>
-  api.post<WasteImageCleanupResult>('/admin/waste-images/cleanup').then(r => r.data);
+export const cleanupWasteImages = (scope?: CleanupScope) =>
+  api.post<WasteImageCleanupResult>('/admin/waste-images/cleanup', scope ? { scope } : undefined).then(r => r.data);
+
+export const trimServerMemory = () =>
+  api.post<{ success: boolean; processMemory: { rssBytes: number; heapUsedBytes: number; externalBytes: number } }>(
+    '/admin/memory/trim',
+  ).then(r => r.data);
 
 export interface OutboundProxyConfig {
   url: string;
@@ -263,10 +281,33 @@ export interface StorageInfo {
   uploadDir: string;
   imageCount: number;
   completedCount: number;
+  keptCount?: number;
+  unkeptActiveCount?: number;
+  imageFileCount?: number;
+  imageDiskBytes?: number;
   videoUploadDir: string;
   videoCount: number;
   completedVideoCount: number;
   localVideoCount: number;
+  videoFileCount?: number;
+  videoDiskBytes?: number;
+  processMemory?: {
+    rssBytes: number;
+    heapUsedBytes: number;
+    externalBytes: number;
+  };
+  retention?: {
+    autoEnabled: boolean;
+    schedulerActive: boolean;
+    intervalMinutes: number;
+    imageRetentionHours: number;
+    logRetentionHours: number;
+    lastRunAt: string | null;
+    lastTrigger: 'auto' | 'manual' | null;
+    lastDiscardedImages: number;
+    lastPrunedLogs: number;
+    lastFreedBytes: number;
+  };
 }
 export const getStorageInfo = () =>
   api.get<StorageInfo>('/admin/storage-info').then(r => r.data);

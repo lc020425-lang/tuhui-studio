@@ -170,7 +170,7 @@ export function AppLayout() {
             </NavLink>
           )}
           <div className="sidebar-appearance">
-            <ThemeModeControl />
+            <ThemeModeControl compact />
             <FloatingCompanion compact onOpen={() => setMobileNavOpen(false)} />
           </div>
         </div>

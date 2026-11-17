@@ -1,24 +1,46 @@
 import { Router, Response } from 'express';
-import { body } from 'express-validator';
+import { body, query } from 'express-validator';
 import { AuthRequest } from '../../middleware/auth';
 import { handleValidationErrors } from '../../middleware/validation';
 import { asyncHandler } from '../../utils/asyncHandler';
-import { cleanupWasteImages, previewWasteImages } from '../../services/imageLifecycle';
+import {
+  executeMediaCleanup,
+  normalizeCleanupScope,
+  previewMediaCleanup,
+  purgeNativeImageMemory,
+} from '../../services/mediaRetention';
 import { clearOutboundProxy, getOutboundProxyConfig, testOutboundProxy, updateOutboundProxy } from '../../services/outboundProxy';
 import { getAdminStorageSummary } from './storage.service';
 
 export function registerOperationsRoutes(adminRouter: Router): void {
-  // 存储信息（只读）：当前生效的图片/视频目录与记录数。
+  // 存储信息（只读）：当前生效的图片/视频目录、磁盘体积、进程内存与自动清理状态。
   adminRouter.get('/storage-info', asyncHandler<AuthRequest>(async (_req, res: Response) => {
     res.json(await getAdminStorageSummary());
   }));
 
-  adminRouter.get('/waste-images', asyncHandler<AuthRequest>(async (_req, res: Response) => {
-    res.json(await previewWasteImages());
-  }));
+  adminRouter.get(
+    '/waste-images',
+    query('scope').optional().isIn(['policy', '24h', 'all_unkept']).withMessage('invalid cleanup scope'),
+    handleValidationErrors,
+    asyncHandler<AuthRequest>(async (req, res: Response) => {
+      res.json(await previewMediaCleanup(normalizeCleanupScope(req.query.scope)));
+    }),
+  );
 
-  adminRouter.post('/waste-images/cleanup', asyncHandler<AuthRequest>(async (_req, res: Response) => {
-    res.json(await cleanupWasteImages());
+  adminRouter.post(
+    '/waste-images/cleanup',
+    body('scope').optional().isIn(['policy', '24h', 'all_unkept']).withMessage('invalid cleanup scope'),
+    handleValidationErrors,
+    asyncHandler<AuthRequest>(async (req, res: Response) => {
+      res.json(await executeMediaCleanup({
+        scope: normalizeCleanupScope(req.body?.scope),
+        trigger: 'manual',
+      }));
+    }),
+  );
+
+  adminRouter.post('/memory/trim', asyncHandler<AuthRequest>(async (_req, res: Response) => {
+    res.json({ success: true, processMemory: purgeNativeImageMemory() });
   }));
 
   adminRouter.get('/outbound-proxy', asyncHandler<AuthRequest>(async (_req, res: Response) => {

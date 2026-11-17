@@ -492,6 +492,13 @@ describe('real admin tab request lifecycle', () => {
     fireEvent.click(within(viewGroup).getByRole('button', { name: '生成日志' }));
     expect(router.state.location.search).toBe('?tab=logs');
     await screen.findByText('暂无日志');
+
+    const shell = document.querySelector('.admin-redesign')!;
+    expect(shell).not.toHaveClass('admin-sidebar-rail');
+    fireEvent.click(screen.getByRole('button', { name: '收起侧边栏' }));
+    expect(shell).toHaveClass('admin-sidebar-rail');
+    fireEvent.click(screen.getByRole('button', { name: '展开侧边栏' }));
+    expect(shell).not.toHaveClass('admin-sidebar-rail');
   });
 
   it('adds and edits an administrator-only account note without changing quota or permissions', async () => {

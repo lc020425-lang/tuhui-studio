@@ -234,6 +234,46 @@ function removeUnownedLegacyGenerateWorkflow(): void {
 
 removeUnownedLegacyGenerateWorkflow();
 
+const MAX_STORED_TASKS = 30;
+const MAX_INACTIVE_REFERENCE_TASKS = 3;
+
+function compactInactiveTasksInMemory(tasks: GenerateTask[], activeTaskId: string): GenerateTask[] {
+  let keptList = tasks;
+  if (tasks.length > MAX_STORED_TASKS) {
+    const pinnedIds = new Set(
+      tasks
+        .filter(t => t.id === activeTaskId || t.status === 'generating' || t.results.some(r => r.status === 'pending'))
+        .map(t => t.id),
+    );
+    const removable = tasks.filter(t => !pinnedIds.has(t.id));
+    const dropCount = Math.max(0, tasks.length - MAX_STORED_TASKS);
+    const droppedIds = new Set(removable.slice(0, dropCount).map(t => t.id));
+    keptList = tasks.filter(t => !droppedIds.has(t.id));
+  }
+
+  let inactiveWithRefs = 0;
+  const trimmedRev: GenerateTask[] = [];
+  for (let i = keptList.length - 1; i >= 0; i -= 1) {
+    const item = keptList[i];
+    const isProtected = item.id === activeTaskId
+      || item.status === 'generating'
+      || item.results.some(r => r.status === 'pending');
+    const hasRefs = Boolean(item.params.sourceImage || item.params.sourceImages?.length);
+    if (!isProtected && hasRefs) {
+      if (inactiveWithRefs >= MAX_INACTIVE_REFERENCE_TASKS) {
+        trimmedRev.push({
+          ...item,
+          params: { ...item.params, sourceImage: undefined, sourceImages: undefined },
+        });
+        continue;
+      }
+      inactiveWithRefs += 1;
+    }
+    trimmedRev.push(item);
+  }
+  return trimmedRev.reverse();
+}
+
 const firstTask = createTaskRecord('任务组 1');
 
 export const useGenerateStore = create<GenerateState>()(
@@ -251,7 +291,7 @@ export const useGenerateStore = create<GenerateState>()(
         const state = get();
         const task = createTaskRecord(name?.trim() || `任务组 ${state.tasks.length + 1}`, state.params);
         set(current => ({
-          tasks: [...current.tasks, task],
+          tasks: compactInactiveTasksInMemory([...current.tasks, task], task.id),
           activeTaskId: task.id,
           params: task.params,
           mode: task.mode,

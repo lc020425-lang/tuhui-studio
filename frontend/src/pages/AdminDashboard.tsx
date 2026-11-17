@@ -100,7 +100,7 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
   };
 
   const currentVersionLabel = repoUpdate.repoStatus?.current_tag
-    || (updates.status?.current.version ? `v${updates.status.current.version.replace(/^v/, '')}` : 'v1.2.1');
+    || (updates.status?.current.version ? `v${updates.status.current.version.replace(/^v/, '')}` : 'v1.2.2');
   const hasNewRepoVersion = Boolean(repoUpdate.repoStatus?.update_available);
 
   return <ApplicationProfileContext.Provider value={site.profile}><div className={'admin-shell admin-redesign chatgpt2api-admin-shell' + (embedded ? ' admin-shell-embedded' : '') + (sidebarCollapsed ? ' admin-sidebar-rail' : '')} data-mode={mode}>

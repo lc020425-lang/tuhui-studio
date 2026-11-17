@@ -22,6 +22,7 @@ import { closeGenerationQueue, waitForGenerationQueueReady } from './queue/gener
 import { withQueueDeadline } from './queue/redis';
 
 import { beginMaintenance, maintenanceStatus } from './services/maintenance';
+import { startMediaRetentionScheduler, stopMediaRetentionScheduler } from './services/mediaRetention';
 
 let server: Server | undefined;
 let shuttingDown = false;
@@ -96,6 +97,7 @@ async function startServer(): Promise<Server> {
   }
   await getImageStorage().ensureReady();
   await getVideoStorage().ensureReady();
+  startMediaRetentionScheduler();
 
   server = await listen();
   logger.info(`Server listening on ${environment.host}:${environment.port}`);
@@ -117,6 +119,7 @@ export async function shutdown(signal: string): Promise<void> {
   logger.info(`${signal} received; shutting down`);
 
   beginMaintenance();
+  stopMediaRetentionScheduler();
   stopAgentRecovery();
   closeAgentStreams();
   interruptAgentRuns();

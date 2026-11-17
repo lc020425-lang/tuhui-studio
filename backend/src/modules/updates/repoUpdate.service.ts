@@ -25,6 +25,14 @@ const CHECK_CACHE_TTL_MS = 300_000;
 const CHECK_TIMEOUT_MS = 8_000;
 
 const BUILTIN_CHANGELOG = [
+  '## v1.2.2 - 2026-11-18',
+  '',
+  '- [新增] 接入后台每 30 分钟自动媒体保留巡检（`mediaRetention`），按 `image_retention_hours`（默认 168h/7天）与 `log_retention_hours` 自动回收未保留草稿图与超期失败日志，严格保护「本人保留」与作品集资产',
+  '- [新增] 增强站点设置「生成与存储」：实时展示图片/视频磁盘占用、服务进程内存（RSS / JS 堆）、快捷保留时长预设、三档手动分级清理（全部草稿 / 24h前 / 按策略）与一键释放原生缓存内存',
+  '- [优化] 限制服务端 `sharp` 原生 C++ 缓存（`sharp.cache(false)`）即时归还内存，并在前端工作台内存中自动裁剪历史非活跃任务的 Base64 参考图与任务数上限，防止长时生图内存膨胀',
+  '- [优化] 重构「商品创作」工作台一屏紧凑布局（6 栏自适应输出参数栅格、横向参考图上传条、多模态开关卡片与空状态快捷模板），升级白昼浅瓷灰与夜间中性石墨双色护眼主题',
+  '- [修复] 修复创作侧栏底部明暗按钮文字竖向挤压折行，以及管理后台侧栏收起窄轨后宽度未真正收缩与双底部分隔线问题',
+  '',
   '## v1.2.1 - 2026-11-17',
   '',
   '- [新增] 管理后台顶栏新增「接口」说明弹窗（`ApiEndpointInfoModal`），按分类检索展示 22 个已校验 REST / SSE 接口协议、鉴权方式与请求参数',
@@ -54,7 +62,7 @@ function utcNow(): string {
 
 function normalizeTag(value: string | undefined | null): { clean: string; tag: string } {
   const raw = String(value || '').trim();
-  const clean = raw.replace(/^v/i, '') || '1.2.1';
+  const clean = raw.replace(/^v/i, '') || '1.2.2';
   return { clean, tag: `v${clean}` };
 }
 

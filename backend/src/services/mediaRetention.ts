@@ -1,0 +1,481 @@
+import { promises as fs } from 'fs';
+import sharp from 'sharp';
+import { Prisma } from '@prisma/client';
+import { prisma } from '../utils/prisma';
+import { logger } from '../utils/logger';
+import {
+  getImageStorage,
+  getUploadDirectory,
+  localStoragePath,
+  resolveImageStorageDirectory,
+} from './imageStorage';
+import { IMAGE_LIFECYCLE, WASTE_IMAGE_CLEANUP_LIMIT, WASTE_IMAGE_MIN_AGE_MS } from './imageLifecycle';
+
+export const DEFAULT_IMAGE_RETENTION_HOURS = 168; // Default 7 days (matches 7-day public gallery policy)
+export const DEFAULT_LOG_RETENTION_HOURS = 720; // Default 30 days
+export const AUTO_RETENTION_INTERVAL_MS = 30 * 60_000; // Every 30 minutes
+const INITIAL_AUTO_DELAY_MS = 45_000;
+
+export type CleanupScope = 'policy' | '24h' | 'all_unkept';
+
+export interface ProcessMemorySnapshot {
+  rssBytes: number;
+  heapUsedBytes: number;
+  externalBytes: number;
+}
+
+export interface DirectoryUsageStats {
+  fileCount: number;
+  totalBytes: number;
+}
+
+export interface RetentionPolicyConfig {
+  autoEnabled: boolean;
+  imageRetentionHours: number;
+  logRetentionHours: number;
+}
+
+export interface RetentionRuntimeStatus extends RetentionPolicyConfig {
+  schedulerActive: boolean;
+  intervalMinutes: number;
+  lastRunAt: string | null;
+  lastTrigger: 'auto' | 'manual' | null;
+  lastDiscardedImages: number;
+  lastPrunedLogs: number;
+  lastFreedBytes: number;
+}
+
+export interface MediaCleanupPreview {
+  scope: CleanupScope;
+  eligibleCount: number;
+  estimatedBytes: number;
+  prunableLogCount: number;
+  oldestCreatedAt: Date | null;
+  newestCreatedAt: Date | null;
+  minAgeMinutes: number;
+}
+
+export interface MediaCleanupExecutionResult {
+  scope: CleanupScope;
+  scanned: number;
+  discarded: number;
+  failed: number;
+  skipped: number;
+  freedBytes: number;
+  prunableLogsDeleted: number;
+  memoryAfter: ProcessMemorySnapshot;
+}
+
+let schedulerTimer: NodeJS.Timeout | undefined;
+let initialTimer: NodeJS.Timeout | undefined;
+let activeCleanupPromise: Promise<MediaCleanupExecutionResult> | null = null;
+
+const runtimeStats = {
+  lastRunAt: null as string | null,
+  lastTrigger: null as 'auto' | 'manual' | null,
+  lastDiscardedImages: 0,
+  lastPrunedLogs: 0,
+  lastFreedBytes: 0,
+};
+
+/** Disable Sharp's native libvips off-heap cache so 2K/4K buffers return to OS immediately. */
+export function configureSharpMemoryBounds(): void {
+  try {
+    sharp.cache(false);
+    sharp.concurrency(2);
+  } catch {
+    // Ignore in unit tests if sharp is mocked.
+  }
+}
+
+export function getProcessMemorySnapshot(): ProcessMemorySnapshot {
+  const mem = process.memoryUsage();
+  return {
+    rssBytes: mem.rss,
+    heapUsedBytes: mem.heapUsed,
+    externalBytes: mem.external,
+  };
+}
+
+export function purgeNativeImageMemory(): ProcessMemorySnapshot {
+  configureSharpMemoryBounds();
+  const maybeGc = (globalThis as { gc?: () => void }).gc;
+  if (typeof maybeGc === 'function') {
+    try {
+      maybeGc();
+    } catch {
+      // Ignore optional GC errors.
+    }
+  }
+  return getProcessMemorySnapshot();
+}
+
+function parseHours(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const parsed = Number(raw.trim());
+  if (!Number.isFinite(parsed) || parsed < 0) return fallback;
+  return Math.min(87_600, Math.floor(parsed));
+}
+
+export async function loadRetentionPolicy(): Promise<RetentionPolicyConfig> {
+  const rows = await prisma.siteConfig.findMany({
+    where: { key: { in: ['image_retention_hours', 'log_retention_hours'] } },
+    select: { key: true, value: true },
+  });
+  const map = Object.fromEntries(rows.map(row => [row.key, row.value]));
+  const imageRetentionHours = parseHours(map.image_retention_hours, DEFAULT_IMAGE_RETENTION_HOURS);
+  const logRetentionHours = parseHours(map.log_retention_hours, DEFAULT_LOG_RETENTION_HOURS);
+  return {
+    autoEnabled: imageRetentionHours > 0 || logRetentionHours > 0,
+    imageRetentionHours,
+    logRetentionHours,
+  };
+}
+
+export async function getRetentionRuntimeStatus(): Promise<RetentionRuntimeStatus> {
+  const policy = await loadRetentionPolicy();
+  return {
+    ...policy,
+    schedulerActive: Boolean(schedulerTimer || initialTimer),
+    intervalMinutes: Math.round(AUTO_RETENTION_INTERVAL_MS / 60_000),
+    lastRunAt: runtimeStats.lastRunAt,
+    lastTrigger: runtimeStats.lastTrigger,
+    lastDiscardedImages: runtimeStats.lastDiscardedImages,
+    lastPrunedLogs: runtimeStats.lastPrunedLogs,
+    lastFreedBytes: runtimeStats.lastFreedBytes,
+  };
+}
+
+export async function measureDirectoryStats(rootDir: string, maxDepth = 3): Promise<DirectoryUsageStats> {
+  let fileCount = 0;
+  let totalBytes = 0;
+
+  async function walk(currentDir: string, depth: number): Promise<void> {
+    if (depth > maxDepth) return;
+    let entries;
+    try {
+      entries = await fs.readdir(currentDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const childPath = `${currentDir}/${entry.name}`;
+      if (entry.isDirectory()) {
+        await walk(childPath, depth + 1);
+      } else if (entry.isFile()) {
+        try {
+          const stat = await fs.lstat(childPath);
+          if (stat.isFile()) {
+            fileCount += 1;
+            totalBytes += stat.size;
+          }
+        } catch {
+          // Ignore files concurrently removed.
+        }
+      }
+    }
+  }
+
+  await walk(rootDir, 0);
+  return { fileCount, totalBytes };
+}
+
+async function statCandidateBytes(storageDir: string | null | undefined, urls: string[]): Promise<number> {
+  const root = storageDir?.trim() || getUploadDirectory();
+  let bytes = 0;
+  for (const url of urls) {
+    if (!url) continue;
+    const filePath = localStoragePath(root, url);
+    if (!filePath) continue;
+    try {
+      const stat = await fs.lstat(filePath);
+      if (stat.isFile()) bytes += stat.size;
+    } catch {
+      // File may already be missing.
+    }
+  }
+  return bytes;
+}
+
+function resolveScopeMinAgeMs(scope: CleanupScope, policy: RetentionPolicyConfig): number {
+  if (scope === '24h') return 24 * 3600_000;
+  if (scope === 'policy') {
+    const hours = policy.imageRetentionHours > 0 ? policy.imageRetentionHours : DEFAULT_IMAGE_RETENTION_HOURS;
+    return hours * 3600_000;
+  }
+  return WASTE_IMAGE_MIN_AGE_MS;
+}
+
+function unkeptEligibleWhere(cutoffMs: number): Prisma.GeneratedImageWhereInput {
+  return {
+    OR: [
+      {
+        status: 'completed',
+        keptAt: null,
+        lifecycle: IMAGE_LIFECYCLE.active,
+        galleryGroupId: null,
+        createdAt: { lt: new Date(cutoffMs) },
+        imageUrl: { not: '' },
+      },
+      {
+        status: 'completed',
+        keptAt: null,
+        lifecycle: IMAGE_LIFECYCLE.discarded,
+        galleryGroupId: null,
+        OR: [{ imageUrl: { not: '' } }, { thumbnailUrl: { not: '' } }],
+      },
+    ],
+  };
+}
+
+function prunableLogWhere(now: number, logRetentionHours: number): Prisma.GeneratedImageWhereInput | null {
+  if (logRetentionHours <= 0) return null;
+  const startOfToday = new Date(now);
+  startOfToday.setHours(0, 0, 0, 0);
+  const cutoffMs = Math.min(startOfToday.getTime(), now - logRetentionHours * 3600_000);
+  return {
+    createdAt: { lt: new Date(cutoffMs) },
+    lifecycle: { not: IMAGE_LIFECYCLE.kept },
+    keptAt: null,
+    galleryGroupId: null,
+    OR: [
+      { status: 'failed' },
+      {
+        status: 'completed',
+        lifecycle: IMAGE_LIFECYCLE.discarded,
+        imageUrl: '',
+        thumbnailUrl: '',
+      },
+    ],
+  };
+}
+
+export function normalizeCleanupScope(raw: unknown): CleanupScope {
+  if (raw === 'policy' || raw === '24h' || raw === 'all_unkept') return raw;
+  return 'all_unkept';
+}
+
+export async function previewMediaCleanup(
+  scope: CleanupScope = 'all_unkept',
+  now = Date.now(),
+): Promise<MediaCleanupPreview> {
+  const policy = await loadRetentionPolicy();
+  const minAgeMs = resolveScopeMinAgeMs(scope, policy);
+  const where = unkeptEligibleWhere(now - minAgeMs);
+  const logWhere = scope === 'policy' ? prunableLogWhere(now, policy.logRetentionHours) : null;
+
+  const [eligibleCount, oldest, newest, sampleRows, prunableLogCount] = await Promise.all([
+    prisma.generatedImage.count({ where }),
+    prisma.generatedImage.findFirst({ where, orderBy: { createdAt: 'asc' }, select: { createdAt: true } }),
+    prisma.generatedImage.findFirst({ where, orderBy: { createdAt: 'desc' }, select: { createdAt: true } }),
+    prisma.generatedImage.findMany({
+      where,
+      take: WASTE_IMAGE_CLEANUP_LIMIT,
+      orderBy: { createdAt: 'asc' },
+      select: { imageUrl: true, thumbnailUrl: true, storageDir: true },
+    }),
+    logWhere ? prisma.generatedImage.count({ where: logWhere }) : Promise.resolve(0),
+  ]);
+
+  let estimatedBytes = 0;
+  for (const row of sampleRows) {
+    estimatedBytes += await statCandidateBytes(row.storageDir, [row.imageUrl, row.thumbnailUrl]);
+  }
+
+  return {
+    scope,
+    eligibleCount,
+    estimatedBytes,
+    prunableLogCount,
+    oldestCreatedAt: oldest?.createdAt || null,
+    newestCreatedAt: newest?.createdAt || null,
+    minAgeMinutes: Math.max(1, Math.round(minAgeMs / 60_000)),
+  };
+}
+
+export async function executeMediaCleanup(
+  options: { scope?: CleanupScope; trigger?: 'auto' | 'manual' } = {},
+  now = Date.now(),
+): Promise<MediaCleanupExecutionResult> {
+  if (activeCleanupPromise) return activeCleanupPromise;
+
+  const scope = options.scope || 'all_unkept';
+  const trigger = options.trigger || 'manual';
+
+  activeCleanupPromise = (async () => {
+    const policy = await loadRetentionPolicy();
+    const shouldCleanImages = trigger === 'manual' || policy.imageRetentionHours > 0;
+    const minAgeMs = resolveScopeMinAgeMs(scope, policy);
+
+    let scanned = 0;
+    let discarded = 0;
+    let failed = 0;
+    let skipped = 0;
+    let freedBytes = 0;
+    const discardedIds: string[] = [];
+
+    if (shouldCleanImages) {
+      const images = await prisma.generatedImage.findMany({
+        where: unkeptEligibleWhere(now - minAgeMs),
+        take: WASTE_IMAGE_CLEANUP_LIMIT,
+        orderBy: { createdAt: 'asc' },
+        select: {
+          id: true,
+          imageUrl: true,
+          thumbnailUrl: true,
+          storageDir: true,
+          galleryGroupId: true,
+          keptAt: true,
+          lifecycle: true,
+          discardedAt: true,
+        },
+      });
+      scanned = images.length;
+      const discardedAt = new Date(now);
+
+      for (const image of images) {
+        if (
+          image.keptAt
+          || image.galleryGroupId
+          || (image.lifecycle !== IMAGE_LIFECYCLE.active && image.lifecycle !== IMAGE_LIFECYCLE.discarded)
+        ) {
+          skipped += 1;
+          continue;
+        }
+        try {
+          const claimed = await prisma.generatedImage.updateMany({
+            where: {
+              id: image.id,
+              status: 'completed',
+              keptAt: null,
+              lifecycle: image.lifecycle,
+              galleryGroupId: null,
+              imageUrl: image.imageUrl,
+              thumbnailUrl: image.thumbnailUrl,
+            },
+            data: {
+              lifecycle: IMAGE_LIFECYCLE.discarded,
+              discardedAt: image.discardedAt || discardedAt,
+              isPublic: false,
+            },
+          });
+          if (claimed.count !== 1) {
+            skipped += 1;
+            continue;
+          }
+
+          const storageDirectory = await resolveImageStorageDirectory(
+            image.storageDir,
+            [image.imageUrl, image.thumbnailUrl],
+          );
+          const candidateBytes = await statCandidateBytes(storageDirectory, [image.imageUrl, image.thumbnailUrl]);
+          const removal = await getImageStorage(storageDirectory).remove([image.imageUrl, image.thumbnailUrl]);
+          if (removal.failedPaths.length > 0) {
+            failed += 1;
+            continue;
+          }
+
+          const updated = await prisma.generatedImage.updateMany({
+            where: {
+              id: image.id,
+              status: 'completed',
+              lifecycle: IMAGE_LIFECYCLE.discarded,
+              galleryGroupId: null,
+              imageUrl: image.imageUrl,
+              thumbnailUrl: image.thumbnailUrl,
+            },
+            data: {
+              imageUrl: '',
+              thumbnailUrl: '',
+              isPublic: false,
+            },
+          });
+          if (updated.count === 0) {
+            skipped += 1;
+            continue;
+          }
+          discarded += 1;
+          freedBytes += candidateBytes;
+          discardedIds.push(image.id);
+        } catch {
+          failed += 1;
+        }
+      }
+
+      if (discardedIds.length > 0) {
+        await prisma.agentShot
+          .updateMany({ where: { generationId: { in: discardedIds } }, data: { imageUrl: '' } })
+          .catch(() => undefined);
+      }
+    }
+
+    let prunableLogsDeleted = 0;
+    if (trigger === 'auto' || scope === 'policy') {
+      const logWhere = prunableLogWhere(now, policy.logRetentionHours);
+      if (logWhere) {
+        const deleted = await prisma.generatedImage.deleteMany({ where: logWhere }).catch(() => ({ count: 0 }));
+        prunableLogsDeleted = deleted.count;
+      }
+    }
+
+    const memoryAfter = purgeNativeImageMemory();
+    runtimeStats.lastRunAt = new Date(now).toISOString();
+    runtimeStats.lastTrigger = trigger;
+    runtimeStats.lastDiscardedImages = discarded;
+    runtimeStats.lastPrunedLogs = prunableLogsDeleted;
+    runtimeStats.lastFreedBytes = freedBytes;
+
+    if (discarded > 0 || prunableLogsDeleted > 0) {
+      logger.info(
+        `media_retention_cleanup_finished (${trigger}/${scope}): discarded=${discarded}, freedBytes=${freedBytes}, prunedLogs=${prunableLogsDeleted}`,
+      );
+    }
+
+    return {
+      scope,
+      scanned,
+      discarded,
+      failed,
+      skipped,
+      freedBytes,
+      prunableLogsDeleted,
+      memoryAfter,
+    };
+  })().finally(() => {
+    activeCleanupPromise = null;
+  });
+
+  return activeCleanupPromise;
+}
+
+export function startMediaRetentionScheduler(): void {
+  configureSharpMemoryBounds();
+  if (schedulerTimer || initialTimer) return;
+
+  const runSafe = () => {
+    void executeMediaCleanup({ scope: 'policy', trigger: 'auto' }).catch(error => {
+      logger.warn(`Automatic media retention cleanup skipped: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  };
+
+  initialTimer = setTimeout(() => {
+    initialTimer = undefined;
+    runSafe();
+  }, INITIAL_AUTO_DELAY_MS);
+  initialTimer.unref();
+
+  schedulerTimer = setInterval(runSafe, AUTO_RETENTION_INTERVAL_MS);
+  schedulerTimer.unref();
+}
+
+export function stopMediaRetentionScheduler(): void {
+  if (initialTimer) {
+    clearTimeout(initialTimer);
+    initialTimer = undefined;
+  }
+  if (schedulerTimer) {
+    clearInterval(schedulerTimer);
+    schedulerTimer = undefined;
+  }
+}

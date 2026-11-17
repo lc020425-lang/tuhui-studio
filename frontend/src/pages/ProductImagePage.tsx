@@ -169,7 +169,7 @@ export function ProductImagePage() {
     const field = promptTextareaRef.current;
     if (!field) return;
     field.style.height = 'auto';
-    field.style.height = `${Math.max(132, Math.min(field.scrollHeight, 240))}px`;
+    field.style.height = `${Math.max(88, Math.min(field.scrollHeight, 192))}px`;
   }, []);
 
   useEffect(() => {
@@ -626,68 +626,100 @@ export function ProductImagePage() {
         onPaste={handlePaste} onDragEnter={handleDragEnter} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
         <div className="product-form-scroll">
           <div className="field">
-            <div className="field-label"><label htmlFor="product-prompt">商品卖点与画面要求</label><button type="button" className="text-link" onClick={() => setPromptLibraryOpen(true)}><BookOpen size={14} />提示词库</button></div>
-            <textarea id="product-prompt" aria-label="绘图提示词" ref={promptTextareaRef} rows={5} maxLength={3600} className="input-field product-prompt"
-              placeholder="例如：米白色磨砂保温杯，保留杯身 Logo。突出磨砂质感，光线柔和，画面不加文字。也可以补充品牌色、使用场景和需要避开的元素。"
+            <div className="field-label">
+              <label htmlFor="product-prompt">商品卖点与画面要求</label>
+              <button type="button" className="text-link" onClick={() => setPromptLibraryOpen(true)}><BookOpen size={13.5} />提示词库</button>
+            </div>
+            <textarea id="product-prompt" aria-label="绘图提示词" ref={promptTextareaRef} rows={3} maxLength={3600} className="input-field product-prompt"
+              placeholder="例如：米白色磨砂保温杯，保留杯身 Logo，柔和棚拍顶光，极简石膏台面构图，不加文字…"
               value={params.prompt} onChange={event => { setParams({ prompt: event.target.value }); requestAnimationFrame(resizePromptField); }} onInput={resizePromptField}
               onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); if (!isGenerating) void handleGenerate(); } }} />
-            <p className="field-hint">以产品原貌为准，只填写真实卖点；需要海报文案时，请提供准确文字。</p>
+            <p className="field-hint">围绕真实外观与场景描述；需要海报文字时请注明准确文案。</p>
           </div>
 
           <div className="field">
-            <div className="field-label"><span>商品参考图</span><small className="tabular">{references.length} / {MAX_REFERENCE_IMAGES}</small></div>
+            <div className="field-label">
+              <span className="inline-flex items-center gap-1.5">商品参考图<small className="tabular">{references.length} / {MAX_REFERENCE_IMAGES}</small></span>
+              <button type="button" className="text-link" onClick={() => void pasteImageFromClipboard()} aria-label="粘贴商品图" title="从剪贴板粘贴"><ClipboardPaste size={13.5} />粘贴</button>
+            </div>
             {references.length ? <div className="reference-grid">
               {references.map((image, index) => <div className="thumb reference-thumb" key={index}>
                 <img src={image} alt={'参考图 ' + (index + 1)} />
                 <button type="button" className="thumb-remove" onClick={() => applySourceImages(references.filter((_, position) => position !== index))} aria-label={'移除参考图 ' + (index + 1)}><X size={12} /></button>
               </div>)}
-              {references.length < MAX_REFERENCE_IMAGES && <button type="button" className="reference-add" onClick={() => fileInputRef.current?.click()} aria-label="继续添加参考图"><Plus size={20} /></button>}
-            </div> : <button type="button" className={'dropzone' + (draggingFile ? ' is-dragging' : '')} onClick={() => fileInputRef.current?.click()}>
-              <span className="dropzone-icon"><ImagePlus size={20} /></span>
-              <strong>{draggingFile ? '松开以添加商品图' : '上传商品图'}</strong>
-              <small>点击、拖拽或粘贴 PNG / JPG / WebP</small>
+              {references.length < MAX_REFERENCE_IMAGES && <button type="button" className="reference-add" onClick={() => fileInputRef.current?.click()} aria-label="继续添加参考图"><Plus size={18} /></button>}
+            </div> : <button type="button" className={'dropzone product-dropzone' + (draggingFile ? ' is-dragging' : '')} onClick={() => fileInputRef.current?.click()}>
+              <span className="dropzone-icon"><ImagePlus size={18} /></span>
+              <span className="product-dropzone-copy">
+                <strong>{draggingFile ? '松开以添加商品图' : '上传商品参考图'}</strong>
+                <small>点击、拖拽或粘贴 PNG / JPG / WebP · 先放主图再补细节</small>
+              </span>
             </button>}
-            <div className="field-hint flex items-center justify-between gap-3">
-              <span>先放商品原图，再补充细节图</span>
-              <button type="button" className="text-link" onClick={() => void pasteImageFromClipboard()} aria-label="粘贴商品图" title="从剪贴板粘贴"><ClipboardPaste size={14} />粘贴</button>
-            </div>
           </div>
 
           {understandingAvailable && <div className="field">
-            <label className="understanding-toggle">
-              <input
-                type="checkbox"
-                checked={understandingOn}
-                disabled={isGenerating || understandingLoading}
-                onChange={event => { setUnderstandingOn(event.target.checked); setUnderstanding(null); }}
-                aria-label="开启 AI 需求识别"
-              />
-              <span>
-                <strong>AI 需求识别</strong>
-                <small>先用多模态模型看图并理解需求，再按优化后的提示词生图；商品图会作为图生图输入保留原貌。</small>
+            <label className={'understanding-toggle' + (understandingOn ? ' is-checked' : '')}>
+              <span className="understanding-copy">
+                <span className="understanding-title-row">
+                  <strong>AI 需求识别</strong>
+                  <em className="understanding-tag">多模态</em>
+                </span>
+                <small>先识图理解卖点并优化提示词，同时保留商品原貌生图</small>
+              </span>
+              <span className="understanding-switch">
+                <input
+                  type="checkbox"
+                  checked={understandingOn}
+                  disabled={isGenerating || understandingLoading}
+                  onChange={event => { setUnderstandingOn(event.target.checked); setUnderstanding(null); }}
+                  aria-label="开启 AI 需求识别"
+                />
+                <span className="understanding-switch-thumb" aria-hidden="true" />
               </span>
             </label>
+          </div>}
+
+          {understanding && <div className="understanding-panel" role="status" aria-label="AI 需求识别结果">
+            <div className="understanding-head">
+              <strong>AI 已理解需求</strong>
+              <button type="button" className="text-link" onClick={() => { setUnderstanding(null); void handleGenerate(); }} disabled={understandingLoading || isGenerating}>
+                <RefreshCw size={13} />重新识别
+              </button>
+            </div>
+            <dl className="understanding-grid">
+              <div><dt>商品</dt><dd>{understanding.understanding.productName}</dd></div>
+              <div><dt>类目</dt><dd>{understanding.understanding.category}</dd></div>
+              <div><dt>材质</dt><dd>{understanding.understanding.materials.join('、')}</dd></div>
+              <div><dt>颜色</dt><dd>{understanding.understanding.colors.join('、')}</dd></div>
+              <div><dt>人群</dt><dd>{understanding.understanding.targetAudience}</dd></div>
+              <div><dt>场景</dt><dd>{understanding.understanding.scene}</dd></div>
+            </dl>
+            <p className="understanding-line"><span>卖点</span>{understanding.understanding.sellingPoints.join('、')}</p>
+            <p className="understanding-line"><span>必须保留</span>{understanding.understanding.mustKeep.join('、')}</p>
+            <p className="understanding-line"><span>优化提示词</span>{understanding.prompt}</p>
+            <p className="understanding-line"><span>负向提示词</span>{understanding.negativePrompt}</p>
+            <p className="field-hint">结果只读；点下方「按识别结果生成」直接出图，或先「重新识别」。</p>
           </div>}
 
           <div className="form-section">
             <p className="form-section-title">输出设置</p>
             <div className="param-grid">
-              <label className="field param-span-2"><span className="field-label">图片模型</span>
+              <label className="field param-span-full"><span className="field-label">图片模型</span>
                 <ParamSelect block value={JSON.stringify([params.provider, params.model])} onChange={value => { const [provider, model] = JSON.parse(value) as [string, string]; setParams({ provider, model }); }} ariaLabel="模型与供应商" disabled={!visibleProviders.length}>
                   {!visibleProviders.length && <option value={JSON.stringify([params.provider, params.model])}>{modelsLoading ? '正在加载模型…' : '暂无可用模型'}</option>}
                   {visibleProviders.map(provider => <optgroup key={provider.provider} label={provider.label || provider.provider}>{provider.models.map(model => <option key={model} value={JSON.stringify([provider.provider, model])}>{providerModelLabel(provider, model)} · {provider.label || provider.provider}</option>)}</optgroup>)}
                 </ParamSelect>
               </label>
-              <label className="field"><span className="field-label">画面比例</span>
+              <label className="field param-span-half"><span className="field-label">画面比例</span>
                 <ParamSelect block value={isCustomRatio ? 'custom' : aspectRatio || ''} onChange={value => setParams(value === 'custom' ? { aspectRatio: undefined, customAspectRatio: aspectRatio || '1:1' } : { aspectRatio: value as ImageAspectRatio, customAspectRatio: undefined })} ariaLabel="画面比例" disabled={!modelAvailable}>
                   {aspectRatios.map(ratio => <option key={ratio} value={ratio}>{ratio}</option>)}<option value="custom">自定义比例</option>
                 </ParamSelect>
               </label>
-              <label className="field"><span className="field-label">生成张数</span>
+              <label className="field param-span-half"><span className="field-label">生成张数</span>
                 <ParamSelect block value={String(params.count)} onChange={value => setParams({ count: Number(value) })} ariaLabel="数量">{[1, 2, 3, 4, 5, 6, 7, 8].map(count => <option key={count} value={count}>{count}</option>)}</ParamSelect>
               </label>
               <ImageOutputControls provider={selectedProvider} labels />
-              {workspaceSkills.length > 0 && <label className="field param-span-2"><span className="field-label">创作 Skill</span>
+              {workspaceSkills.length > 0 && <label className="field param-span-full"><span className="field-label">创作 Skill</span>
                 <ParamSelect block value={skillId} onChange={value => {
                   setSkillId(value); const skill = workspaceSkills.find(item => item.id === value);
                   if (skill?.defaultConfig.ratio && aspectRatios.includes(skill.defaultConfig.ratio)) setParams({ aspectRatio: skill.defaultConfig.ratio, customAspectRatio: undefined });
@@ -705,38 +737,16 @@ export function ProductImagePage() {
           </div>
         </div>
 
-        {understanding && <div className="understanding-panel" role="status" aria-label="AI 需求识别结果">
-          <div className="understanding-head">
-            <strong>AI 已理解需求</strong>
-            <button type="button" className="text-link" onClick={() => { setUnderstanding(null); void handleGenerate(); }} disabled={understandingLoading || isGenerating}>
-              <RefreshCw size={13} />重新识别
-            </button>
-          </div>
-          <dl className="understanding-grid">
-            <div><dt>商品</dt><dd>{understanding.understanding.productName}</dd></div>
-            <div><dt>类目</dt><dd>{understanding.understanding.category}</dd></div>
-            <div><dt>材质</dt><dd>{understanding.understanding.materials.join('、')}</dd></div>
-            <div><dt>颜色</dt><dd>{understanding.understanding.colors.join('、')}</dd></div>
-            <div><dt>人群</dt><dd>{understanding.understanding.targetAudience}</dd></div>
-            <div><dt>场景</dt><dd>{understanding.understanding.scene}</dd></div>
-          </dl>
-          <p className="understanding-line"><span>卖点</span>{understanding.understanding.sellingPoints.join('、')}</p>
-          <p className="understanding-line"><span>必须保留</span>{understanding.understanding.mustKeep.join('、')}</p>
-          <p className="understanding-line"><span>优化提示词</span>{understanding.prompt}</p>
-          <p className="understanding-line"><span>负向提示词</span>{understanding.negativePrompt}</p>
-          <p className="field-hint">结果只读；点下方「按识别结果生成」直接出图，或先「重新识别」。</p>
-        </div>}
-
         <footer className="product-form-footer">
           <span className="product-quota">{remainingLabel}</span>
-          <button type="button" onClick={() => void handleGenerate()} disabled={isGenerating || understandingLoading || !modelAvailable || !!customRatioError || !params.prompt.trim()} aria-label={understandingLoading ? '正在识别需求' : isGenerating ? '任务处理中' : '生成图片'} className="btn-primary btn-lg product-generate">
+          <button type="button" onClick={() => void handleGenerate()} disabled={isGenerating || understandingLoading || !modelAvailable || !!customRatioError || !params.prompt.trim()} aria-label={understandingLoading ? '正在识别需求' : isGenerating ? '任务处理中' : '生成图片'} className="btn-primary product-generate">
             {understandingLoading
-              ? <><LoaderCircle size={16} className="animate-spin" />正在识别需求</>
+              ? <><LoaderCircle size={15} className="animate-spin" />正在识别需求</>
               : isGenerating
-                ? <><LoaderCircle size={16} className="animate-spin" />处理中</>
+                ? <><LoaderCircle size={15} className="animate-spin" />处理中</>
                 : understanding
-                  ? <><Wand2 size={16} />{'按识别结果生成 ' + params.count + ' 张'}</>
-                  : <><Wand2 size={16} />{'生成 ' + params.count + ' 张图片'}</>}
+                  ? <><Wand2 size={15} />{'按识别结果生成 ' + params.count + ' 张'}</>
+                  : <><Wand2 size={15} />{'生成 ' + params.count + ' 张图片'}</>}
           </button>
         </footer>
         <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden" onChange={event => { const files = Array.from(event.target.files || []).filter(isAcceptedImageFile); if (files.length) void addImageFiles(files); event.target.value = ''; }} />
@@ -744,11 +754,11 @@ export function ProductImagePage() {
 
       <section className="product-results" aria-label="生成批次">
         <header className="product-results-header">
-          <div className="min-w-0">
+          <div className="product-results-heading">
             <h2 className="panel-title">生成批次</h2>
-            <p className="panel-subtitle truncate">{results.length > 0
+            <span className="product-results-meta truncate">{results.length > 0
               ? `${activeTask?.name || '当前批次'} · ${finished}/${results.length} 完成${failed ? ' · ' + failed + ' 张失败' : ''}`
-              : '图片按批次保存，可在历史批次中找回'}</p>
+              : '图片按批次保存，可在历史批次中找回'}</span>
           </div>
           <div className="product-results-actions">
             {results.length > 0 && <>
@@ -768,10 +778,35 @@ export function ProductImagePage() {
 
         <div className="product-results-body">
           {results.length === 0 ? (
-            <div className="empty-state h-full">
-              <span className="empty-state-icon"><Package size={20} strokeWidth={1.6} /></span>
-              <p className="empty-state-title">还没有生成结果</p>
-              <p className="empty-state-text">填写商品信息后开始生成，图片会按批次保存在这里。</p>
+            <div className="product-empty-stage">
+              <div className="product-empty-card">
+                <span className="product-empty-icon"><Package size={22} strokeWidth={1.65} /></span>
+                <h3 className="product-empty-title">准备生成商品批次图</h3>
+                <p className="product-empty-text">在左侧填写商品卖点或上传商品参考图，生成结果将按批次排列展示，支持原图滑杆对比、精选保留与打包下载。</p>
+                <div className="product-empty-presets" role="group" aria-label="快速商品场景模板">
+                  {[
+                    { title: '电商纯净白底', ratio: '1:1' as ImageAspectRatio, prompt: '电商纯净柔白商业棚拍背景，保留商品真实外观、材质肌理与品牌细节，柔和轮廓补光与自然接触投影，画面干净无多余装饰' },
+                    { title: '自然光木质场景', ratio: '3:4' as ImageAspectRatio, prompt: '将商品摆放在清晨温润原木台面，窗边柔和自然光斑与浅景深绿植虚化背景，高级生活方式商业静物摄影' },
+                    { title: '极简建筑台面', ratio: '3:4' as ImageAspectRatio, prompt: '极简微水泥与石膏几何立体展台，细腻微光泽金属点缀，柔和商业棚拍顶光，杂志级商品主图构图' },
+                  ].map(preset => (
+                    <button
+                      key={preset.title}
+                      type="button"
+                      className="product-preset-chip"
+                      onClick={() => {
+                        setParams({
+                          prompt: preset.prompt,
+                          ...(aspectRatios.includes(preset.ratio) ? { aspectRatio: preset.ratio, customAspectRatio: undefined } : {}),
+                        });
+                        requestAnimationFrame(resizePromptField);
+                      }}
+                    >
+                      <strong>{preset.title}</strong>
+                      <span>{preset.ratio}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           ) : (
             <div className="results-grid">
