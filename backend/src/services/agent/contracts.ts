@@ -113,7 +113,6 @@ export interface AgentCancelSummary {
 
 export interface AgentChatMessageView {
   id: string;
-  position?: number;
   role: AgentMessageRole;
   content: string;
   status: AgentMessageStatus;
@@ -159,8 +158,6 @@ export interface AgentChatSessionView {
 }
 
 export interface AgentChatSessionDetail {
-  refreshVisibleHistory?: boolean;
-  pagination?: {hasOlder:boolean;nextBefore:number|null};
   session: AgentChatSessionView;
   messages: AgentChatMessageView[];
   imageModels: Array<{ provider: string; model: string; label: string }>;

@@ -12,15 +12,17 @@ import { useAdminStore, useUserStore } from '../store';
 import { ThemeModeControl } from '../components/layout/ThemeModeControl';
 import { AppleHelloOverlay } from '../components/auth/AppleHelloOverlay';
 import type { UserPermissions } from '../api';
+import { featureRegistry } from '../modules';
 import { firstAllowedPath } from '../userPermissions';
 import { platformName } from '../branding';
 import { BrandLogo } from '../components/common/BrandLogo';
 
-const REDIRECT_PERMISSIONS: Record<string, keyof UserPermissions> = {
-  '/gallery': 'canUseGallery',
-};
-
-function safeLoginRedirect(requested: string | null, isAdmin: boolean, permissions: UserPermissions | null): string {
+function safeLoginRedirect(
+  requested: string | null,
+  isAdmin: boolean,
+  permissions: UserPermissions | null,
+  canvasEnabled = false,
+): string {
   // When permissions are not loaded yet, the authenticated index route delegates to UserRoute.
   const fallback = permissions ? firstAllowedPath(permissions) : '/';
   if (!requested || !requested.startsWith('/') || requested.startsWith('//') || /[\\\u0000-\u0020\u007f]/.test(requested)) return fallback;
@@ -38,12 +40,11 @@ function safeLoginRedirect(requested: string | null, isAdmin: boolean, permissio
       if (!['/admin', '/admin/dashboard', '/admin-embedded', '/platform-admin'].includes(path)) return fallback;
       return url.pathname + url.search + url.hash;
     }
-    if (path === '/image-compress' || path === '/product-suite') return '/image-compress' + url.search + url.hash;
-    if (path === '/' || path === '/no-access') return url.pathname + url.search + url.hash;
-    const permission: keyof UserPermissions | undefined = /^\/(?:workspace|agent|mask-edit|video)$/.test(path)
-      ? 'canUseWorkspace'
-      : REDIRECT_PERMISSIONS[path];
-    if (!permission || (permissions && !permissions[permission])) return fallback;
+    if (path === '/product-suite') return '/image-compress' + url.search + url.hash;
+    if (path === '/') return url.pathname + url.search + url.hash;
+    if (!featureRegistry.canAccessPath(path, { permissions, isAdmin, canvasEnabled }, { allowPendingPermissions: permissions === null })) {
+      return fallback;
+    }
     return url.pathname + url.search + url.hash;
   } catch {
     return fallback;
@@ -52,13 +53,11 @@ function safeLoginRedirect(requested: string | null, isAdmin: boolean, permissio
 
 export function UserLoginPage() {
   const site = usePublicSiteConfig();
-  const [searchParams, setSearchParams] = useSearchParams();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [rememberAccount, setRememberAccount] = useState(false);
   const [helloUser, setHelloUser] = useState('');
   const [pendingToken, setPendingToken] = useState<string | null>(null);
   const loginAttempt = useRef(0);
@@ -70,30 +69,16 @@ export function UserLoginPage() {
   const setAdminAuth = useAdminStore(state => state.setAuth);
   const clearAdminAuth = useAdminStore(state => state.logout);
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const announcement = readAnnouncement(site.config);
   const [announcementOpen, setAnnouncementOpen] = useState(false);
   const requestedRedirect = searchParams.get('redirect');
-  const sessionExpired = searchParams.get('reason') === 'session_expired';
   const isAdminEntry = Boolean(requestedRedirect && /^\/admin(?:\/|$)/i.test(requestedRedirect));
-  const redirect = safeLoginRedirect(requestedRedirect, Boolean(adminToken), permissions);
-
-  useEffect(() => {
-    try {
-      const savedUsername = localStorage.getItem('ai-draw-remembered-username');
-      if (savedUsername) {
-        setUsername(savedUsername);
-        setRememberAccount(true);
-      }
-    } catch { /* Browser storage can be disabled. */ }
-  }, []);
-
-  useEffect(() => {
-    if (sessionExpired) setError('登录状态已失效，请重新登录');
-  }, [sessionExpired]);
+  const canvasEnabled = site.config.infinite_canvas_enabled === 'true';
+  const redirect = safeLoginRedirect(requestedRedirect, Boolean(adminToken), permissions, canvasEnabled);
 
   const selectEntryMode = (targetAdmin: boolean) => {
     const next = new URLSearchParams(searchParams);
-    next.delete('reason');
     if (targetAdmin) {
       next.set('redirect', '/admin/dashboard');
     } else {
@@ -132,10 +117,6 @@ export function UserLoginPage() {
       setLoading(false);
       setHelloUser(session.username);
       setPendingToken(session.token);
-      try {
-        if (rememberAccount) localStorage.setItem('ai-draw-remembered-username', username.trim());
-        else localStorage.removeItem('ai-draw-remembered-username');
-      } catch { /* Remembering the account is optional. */ }
       setAuth(session.token, session.username);
       if (session.isAdmin && session.adminToken) {
         setAdminAuth(session.adminToken, session.username);
@@ -156,17 +137,7 @@ export function UserLoginPage() {
     <div className="user-login-shell">
       <header className="login-header">
         <div className="login-brand"><BrandLogo size={32} /><span>{platformName(site.config.site_name)}</span></div>
-        <div className="login-header-actions">
-          <button
-            type="button"
-            className={`login-admin-entry${isAdminEntry ? ' active' : ''}`}
-            onClick={() => selectEntryMode(!isAdminEntry)}
-            aria-pressed={isAdminEntry}
-          >
-            {isAdminEntry ? <><Wand2 size={14} />返回创作入口</> : <><ShieldCheck size={14} />管理员入口</>}
-          </button>
-          <ThemeModeControl />
-        </div>
+        <div className="flex items-center gap-3"><ThemeModeControl /></div>
       </header>
       <motion.main
         initial={{ opacity: 0, y: 18 }}
@@ -182,6 +153,26 @@ export function UserLoginPage() {
           <p className="login-description">
             {site.profile?.edition === 'personal' ? '使用站点拥有者账户登录个人创作工作台' : isAdminEntry ? '登录管理员账户进入后台管理系统' : '登录账户继续进入视觉创作工作台'}
           </p>
+          <div className="segmented segmented-block login-entry-switcher">
+            <button
+              type="button"
+              onClick={() => selectEntryMode(false)}
+              aria-pressed={!isAdminEntry}
+              className={`${!isAdminEntry ? 'active' : ''}`}
+            >
+              <Wand2 size={13} />
+              <span>创作工作台</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => selectEntryMode(true)}
+              aria-pressed={isAdminEntry}
+              className={`segmented-item ${isAdminEntry ? 'active' : ''}`}
+            >
+              <ShieldCheck size={13} />
+              <span>管理员入口</span>
+            </button>
+          </div>
         </div>
 
         <form onSubmit={submit} className="space-y-4">
@@ -194,7 +185,6 @@ export function UserLoginPage() {
                 disabled={loading || pendingRedirect}
                 onChange={event => setUsername(event.target.value)}
                 className="input-field pl-10"
-                name="username"
                 autoFocus
                 minLength={1}
                 maxLength={64}
@@ -213,8 +203,7 @@ export function UserLoginPage() {
                 disabled={loading || pendingRedirect}
                 value={password}
                 onChange={event => setPassword(event.target.value)}
-                className="input-field pl-10 pr-12"
-                name="password"
+                className="input-field pl-10 pr-10"
                 minLength={1}
                 maxLength={72}
                 autoComplete="current-password"
@@ -223,7 +212,7 @@ export function UserLoginPage() {
               <button
                 type="button"
                 onClick={() => setShowPassword(value => !value)}
-                className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center text-[var(--theme-text-faint)] transition-colors hover:text-[var(--theme-text)]"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--theme-text-faint)] transition-colors hover:text-[var(--theme-text)]"
                 aria-label={showPassword ? '隐藏密码' : '显示密码'}
                 title={showPassword ? '隐藏密码' : '显示密码'}
               >
@@ -231,19 +220,6 @@ export function UserLoginPage() {
               </button>
             </span>
           </label>
-
-          <div className="login-options">
-            <label className="login-remember">
-              <input
-                type="checkbox"
-                checked={rememberAccount}
-                disabled={loading || pendingRedirect}
-                onChange={event => setRememberAccount(event.target.checked)}
-              />
-              <span>记住账号</span>
-            </label>
-            <span className="login-password-note">密码由浏览器密码管理器保管</span>
-          </div>
 
           {error && (
             <p
@@ -271,7 +247,7 @@ export function UserLoginPage() {
       <AnimatePresence>
         {pendingRedirect && <AppleHelloOverlay userName={helloUser || username} onComplete={() => {
           if (useUserStore.getState().token !== pendingToken) return;
-          try { sessionStorage.setItem(`ai-draw-hello-seen:${helloUser || username}`, '1'); } catch { /* Optional animation preference. */ }
+          sessionStorage.setItem(`ai-draw-hello-seen:${helloUser || username}`, '1');
           setPendingToken(null);
           navigate(redirect, { replace: true });
         }} />}

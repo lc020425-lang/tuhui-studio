@@ -1,0 +1,182 @@
+import { randomUUID } from 'crypto';
+import { parseProviderModels as parseModels, serialiseProvider } from '../../services/providerConfiguration';
+import { Router, Response } from 'express';
+import { body } from 'express-validator';
+import { AuthRequest } from '../../middleware/auth';
+import { handleValidationErrors } from '../../middleware/validation';
+import { prisma } from '../../utils/prisma';
+import { asyncHandler } from '../../utils/asyncHandler';
+import { HttpError } from '../../utils/httpError';
+import { redactLogValue } from '../../utils/logger';
+import { getProvider, normalizeCustomApiProtocol, resolveProviderApiKey } from '../../services/aiProviders';
+import { verifyNativeWebSearch } from '../../services/nativeWebSearchVerification';
+import rateLimit from 'express-rate-limit';
+import { loadProviderImagePresets } from '../../services/imageModelPresets';
+import { modelValidators, apiKeyValidator, clearApiKeyValidator, baseUrlValidator, proxyUrlValidator, clearProxyUrlValidator, customApiProtocolValidator, providerNameParamValidation, supportedProviderParamValidation, customProviderParamValidation, customProviderSaveValidators } from './validation';
+import { normaliseBaseUrl, storedOrSubmittedApiKey, resolvedProviderProxy, listCustomProviderModels, deleteProviderConfig, createCustomProvider, updateCustomProvider, saveBuiltInProvider } from './providerConfig.service';
+
+export function registerProviderConfigRoutes(configRouter: Router): void {
+  configRouter.get('/admin/all', asyncHandler<AuthRequest>(async (_req, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const configs = await prisma.apiConfig.findMany();
+    const presets = await loadProviderImagePresets(configs.map(config => ({ provider: config.provider, models: parseModels(config.models) })));
+    res.json(configs.map(config => ({ ...serialiseProvider(config), imagePresets: presets.get(config.provider) || {} })));
+  }));
+
+  configRouter.post(
+    '/admin/:provider/test',
+    providerNameParamValidation,
+    supportedProviderParamValidation,
+    apiKeyValidator,
+    baseUrlValidator,
+    proxyUrlValidator,
+    clearProxyUrlValidator,
+    handleValidationErrors,
+    asyncHandler<AuthRequest>(async (req, res: Response) => {
+      const providerName = req.params.provider;
+      const submitted = req.body as {
+        apiKey: string;
+        baseUrl?: string | null;
+        proxyUrl?: string | null;
+        clearProxyUrl?: boolean;
+      };
+      const existing = await prisma.apiConfig.findUnique({ where: { provider: providerName } });
+      const stored = storedOrSubmittedApiKey(existing, providerName, submitted.apiKey);
+      const apiKey = resolveProviderApiKey(providerName, stored.apiKey);
+      if (!apiKey) {
+        res.status(400).json({ error: 'An API key is required to test the provider connection' });
+        return;
+      }
+      const baseUrl = submitted.baseUrl === undefined ? existing?.baseUrl || null : normaliseBaseUrl(submitted.baseUrl);
+      const proxy = resolvedProviderProxy(existing, providerName, submitted.proxyUrl, submitted.clearProxyUrl);
+      if (providerName === 'gemini' && !proxy.plaintext) {
+        res.status(400).json({ error: 'Gemini requires an HTTP proxy configuration' });
+        return;
+      }
+      try {
+        const models = await getProvider(providerName).listModels({ apiKey, baseUrl, proxyUrl: proxy.plaintext });
+        res.json({ success: true, models });
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : 'Unknown provider error';
+        throw new HttpError(502, `Connection test failed: ${String(redactLogValue(detail)).slice(0, 500)}`);
+      }
+    }),
+  );
+
+  configRouter.put(
+    '/admin/:provider',
+    providerNameParamValidation,
+    supportedProviderParamValidation,
+    apiKeyValidator,
+    clearApiKeyValidator,
+    body('isActive').isBoolean().withMessage('isActive must be a boolean').toBoolean(),
+    ...modelValidators(),
+    baseUrlValidator,
+    proxyUrlValidator,
+    clearProxyUrlValidator,
+    handleValidationErrors,
+    asyncHandler<AuthRequest>(async (req, res: Response) => {
+      const config = await saveBuiltInProvider(req.params.provider, req.body);
+      res.json({ success: true, provider: config.provider, isActive: config.isActive });
+    }),
+  );
+
+  configRouter.post(
+    '/admin/custom/connection-test',
+    apiKeyValidator,
+    baseUrlValidator,
+    customApiProtocolValidator,
+    handleValidationErrors,
+    asyncHandler<AuthRequest>(async (req, res: Response) => {
+      const apiKey = String(req.body.apiKey || '');
+      const baseUrl = normaliseBaseUrl(req.body.baseUrl);
+      const apiProtocol = normalizeCustomApiProtocol(req.body.apiProtocol);
+      const models = await listCustomProviderModels(apiKey, baseUrl, apiProtocol);
+      res.json({ success: true, models });
+    }),
+  );
+
+  configRouter.post(
+    '/admin/custom',
+    ...customProviderSaveValidators,
+    handleValidationErrors,
+    asyncHandler<AuthRequest>(async (req, res: Response) => {
+      const provider = `custom-${randomUUID()}`;
+      const { isActive } = await createCustomProvider(provider, req.body);
+      res.status(201).json({ success: true, provider, isActive });
+    }),
+  );
+
+  configRouter.put(
+    '/admin/custom/:provider',
+    customProviderParamValidation,
+    ...customProviderSaveValidators,
+    handleValidationErrors,
+    asyncHandler<AuthRequest>(async (req, res: Response) => {
+      const provider = req.params.provider;
+      const { isActive } = await updateCustomProvider(provider, req.body);
+      res.json({ success: true, provider, isActive });
+    }),
+  );
+
+  const nativeSearchProbeLimit = rateLimit({ windowMs: 60_000, limit: 3, standardHeaders: 'draft-7', legacyHeaders: false,
+    message: { error: '联网验证过于频繁，请稍后重试' } });
+  configRouter.post('/admin/custom/:provider/verify-web-search', nativeSearchProbeLimit, customProviderParamValidation,
+    body('model').isString().trim().isLength({ min: 1, max: 300 }), handleValidationErrors,
+    asyncHandler<AuthRequest>(async (req, res: Response) => {
+      const verification = await verifyNativeWebSearch(req.params.provider, req.body.model);
+      res.json({ success: true, model: req.body.model, verification });
+    }));
+
+  configRouter.post(
+    '/admin/custom/:provider/test',
+    customProviderParamValidation,
+    apiKeyValidator,
+    baseUrlValidator,
+    customApiProtocolValidator,
+    handleValidationErrors,
+    asyncHandler<AuthRequest>(async (req, res: Response) => {
+      const provider = req.params.provider;
+      const submitted = req.body as { apiKey: string; baseUrl?: string | null; apiProtocol?: string };
+      const existing = await prisma.apiConfig.findUnique({ where: { provider } });
+      if (!existing) throw new HttpError(404, `Provider ${provider} not found`);
+      const { apiKey } = storedOrSubmittedApiKey(existing, provider, submitted.apiKey);
+      const baseUrl = submitted.baseUrl === undefined ? existing.baseUrl : normaliseBaseUrl(submitted.baseUrl);
+      const apiProtocol = submitted.apiProtocol === undefined
+        ? normalizeCustomApiProtocol(existing.apiProtocol)
+        : normalizeCustomApiProtocol(submitted.apiProtocol);
+      const models = await listCustomProviderModels(apiKey, baseUrl, apiProtocol);
+      res.json({ success: true, models });
+    }),
+  );
+
+  configRouter.delete(
+    '/admin/custom/:provider',
+    customProviderParamValidation,
+    handleValidationErrors,
+    asyncHandler<AuthRequest>(async (req, res: Response) => {
+      const provider = req.params.provider;
+      const existing = await prisma.apiConfig.findUnique({ where: { provider }, select: { id: true } });
+      if (!existing) throw new HttpError(404, `Provider ${provider} not found`);
+      await deleteProviderConfig(provider);
+      res.json({ success: true });
+    }),
+  );
+
+  configRouter.delete(
+    '/admin/:provider',
+    providerNameParamValidation,
+    supportedProviderParamValidation,
+    handleValidationErrors,
+    asyncHandler<AuthRequest>(async (req, res: Response) => {
+      const provider = req.params.provider;
+      const existing = await prisma.apiConfig.findUnique({ where: { provider }, select: { id: true } });
+      if (!existing) {
+        res.status(404).json({ error: `Provider ${provider} not found` });
+        return;
+      }
+      await deleteProviderConfig(provider);
+      res.json({ success: true });
+    }),
+  );
+}

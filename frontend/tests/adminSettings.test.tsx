@@ -50,16 +50,26 @@ describe('extracted settings retain storage, proxy, limits and account security 
     expect(api.save.mock.calls[0][0]).not.toHaveProperty('app_edition');
     expect(api.save.mock.calls[0][0]).not.toHaveProperty('team_name');
   });
-  it('omits the retired JEV section and never saves historical keys', async () => {
-    api.site.mockResolvedValue({ site_name: 'Keep site', jev_api_key: 'retired-key', jev_api_key_configured: 'true', clear_jev_api_key: 'true' });
+  it('omits retired JEV section and toggles the infinite canvas creation module', async () => {
+    api.site.mockResolvedValue({ site_name: 'Keep site', jev_api_key: 'retired-key', jev_api_key_configured: 'true', clear_jev_api_key: 'true', infinite_canvas_enabled: 'false', infinite_canvas_url: '' });
     mount();
     await screen.findByDisplayValue('Keep site');
+    expect(screen.queryByRole('button', { name: '接口接入' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sub2API' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '网络与接口', exact: true }));
     expect(screen.queryByText(/Jev 调整|TypeSafe API Key/)).not.toBeInTheDocument();
-    expect(screen.getByText('视频参考图图床')).toBeInTheDocument();
+    expect(screen.getByText('视频参考图图床 · ImgBB API Key')).toBeInTheDocument();
     expect(screen.getByText('联网搜索（品类实拍）')).toBeInTheDocument();
+    const canvasToggle = screen.getByRole('checkbox', { name: '启用无限画布模块' });
+    expect(canvasToggle).not.toBeChecked();
+    fireEvent.click(canvasToggle);
+    expect(canvasToggle).toBeChecked();
+    expect(screen.getByRole('link', { name: '打开预览' })).toHaveAttribute('href', 'https://canvas.best');
+    fireEvent.change(screen.getByLabelText('无限画布地址'), { target: { value: 'https://canvas.example.com' } });
+    expect(screen.getByRole('link', { name: '打开预览' })).toHaveAttribute('href', 'https://canvas.example.com');
     fireEvent.click(screen.getByRole('button', { name: '保存所有设置' }));
     await waitFor(() => expect(api.save).toHaveBeenCalledOnce());
+    expect(api.save.mock.calls[0][0]).toMatchObject({ infinite_canvas_enabled: 'true', infinite_canvas_url: 'https://canvas.example.com' });
     expect(JSON.stringify(api.save.mock.calls[0][0])).not.toMatch(/jev|retired-key/);
   });
   it('saves only settings-owned whitelist fields, both storage paths, limits, announcement revision and explicit secret clearing', async () => {

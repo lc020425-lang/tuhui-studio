@@ -133,11 +133,9 @@ interface TurnRecord {
   } | null;
 }
 
-import { issueMediaToken } from './mediaSignature';
-
 function withAccessToken(url: string, accessToken: string): string {
   if (!accessToken) return url;
-  return `${url}${url.includes('?') ? '&' : '?'}access_token=${encodeURIComponent(issueMediaToken(`reference:${accessToken}`, accessToken))}`;
+  return `${url}${url.includes('?') ? '&' : '?'}access_token=${encodeURIComponent(accessToken)}`;
 }
 
 function normalizeTurnStatus(value: string): ImageChatTurnStatus {

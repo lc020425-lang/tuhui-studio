@@ -29,28 +29,6 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); useUserStore.getState().logo
 async function ready() { render(<WorkspacePage />); await waitFor(() => expect(screen.getByRole('button', { name: '生成图片' })).toBeEnabled()); }
 
 describe('product creation workspace', () => {
-  it('restores old product results without announcing a generation that was never submitted here', async () => {
-    const notifications = vi.fn();
-    vi.stubGlobal('Notification', class {
-      static permission = 'granted';
-      constructor(title: string) { notifications(title); }
-    });
-    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
-    const taskId = useGenerateStore.getState().activeTaskId;
-    useGenerateStore.getState().setTaskResults(taskId, [{ id: 'historic-product', idempotencyKey: 'historic-product-key', status: 'pending', imageUrl: '', submittedAt: Date.now() - 86400000 }]);
-    api.status.mockResolvedValue({ id: 'historic-product', status: 'completed', imageUrl: '/uploads/historic-product.png', phase: 'download' });
-    try {
-      render(<WorkspacePage />);
-      await waitFor(() => expect(useGenerateStore.getState().results[0]?.status).toBe('completed'));
-      expect(api.generate).not.toHaveBeenCalled();
-      expect(notifications).not.toHaveBeenCalled();
-    } finally {
-      focus.mockReturnValue(true);
-      document.dispatchEvent(new Event('visibilitychange'));
-      focus.mockRestore();
-    }
-  });
-
   it('直接显示输出格式且忽略历史背景与固定种子', async () => {
     useGenerateStore.getState().setParams({ outputFormat: 'jpeg', outputCompression: 72 });
     await ready();

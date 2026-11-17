@@ -13,7 +13,8 @@
 /* Keep native form semantics and keyboard behavior, while styling the actual picker where supported. */
 @supports (appearance: base-select) {
   select:not([multiple]), select:not([multiple])::picker(select) { appearance: base-select !important; }
-  select:not([multiple]) { align-items: center; gap: 8px; cursor: pointer; }
+  select:not([multiple]) { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+  select:not([multiple]):is(.input, .input-field, .w-full) { display: inline-flex; }
   select:not([multiple]):disabled { cursor: not-allowed; }
   select:not([multiple])::picker-icon {
     width: 12px;

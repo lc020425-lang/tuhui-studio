@@ -7,45 +7,9 @@ import { geminiImageConfig } from './gemini';
 import { finalImagePartIndex } from '../imageChatHistory';
 import type { GeminiContentPart } from './types';
 
-export const customImageApiProtocols = ['openai-images', 'openai-chat', 'gemini'] as const;
-export const customVideoApiProtocols = ['agnes-video', 'grok-video'] as const;
-export const customLanguageApiProtocols = [
-  'openai-completions',
-  'openai-messages',
-  'openai-responses',
-  'anthropic-messages',
-  'google-gemini',
-] as const;
-export const customApiProtocols = [
-  ...customImageApiProtocols,
-  ...customVideoApiProtocols,
-  ...customLanguageApiProtocols,
-] as const;
-export const LANGUAGE_GROUP_CAPABILITY_KEY = '__group';
-export type CustomApiProtocol = typeof customApiProtocols[number];
-export type CustomVideoApiProtocol = typeof customVideoApiProtocols[number];
-export type CustomLanguageApiProtocol = typeof customLanguageApiProtocols[number];
-
-export function isCustomImageApiProtocol(value: unknown): value is typeof customImageApiProtocols[number] {
-  return typeof value === 'string'
-    && customImageApiProtocols.includes(value as typeof customImageApiProtocols[number]);
-}
-
-export function isCustomVideoApiProtocol(value: unknown): value is CustomVideoApiProtocol {
-  return typeof value === 'string'
-    && customVideoApiProtocols.includes(value as CustomVideoApiProtocol);
-}
-
-export function isCustomLanguageApiProtocol(value: unknown): value is CustomLanguageApiProtocol {
-  return typeof value === 'string'
-    && customLanguageApiProtocols.includes(value as CustomLanguageApiProtocol);
-}
-
-export function normalizeCustomApiProtocol(value: unknown): CustomApiProtocol {
-  return typeof value === 'string' && customApiProtocols.includes(value as CustomApiProtocol)
-    ? value as CustomApiProtocol
-    : 'openai-images';
-}
+import { LANGUAGE_GROUP_CAPABILITY_KEY, isCustomVideoApiProtocol, isCustomLanguageApiProtocol, type CustomApiProtocol } from './protocols';
+// Preserve the existing public import path while sharing one lightweight protocol catalog.
+export * from './protocols';
 
 export function isCustomProviderName(value: string): boolean {
   return typeof value === 'string' && /^custom-[a-z0-9-]{8,64}$/.test(value.trim().toLowerCase());
@@ -328,8 +292,7 @@ async function requestJson(
   const rejectedBeforeWork = new Set([429, 503]);
   const timeoutSeconds = imageRequestTimeoutSeconds();
   let lastError: Error | undefined;
-  const maxAttempts = process.env.PAID_IMAGE_PROTECTION === 'true' ? 1 : 3;
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutSeconds * 1_000);
     try {
@@ -350,7 +313,7 @@ async function requestJson(
             : `绘图上游暂时不可用（HTTP ${response.status}）${compact ? `：${compact}` : ''}`;
         const retryable = noAccounts || rejectedBeforeWork.has(response.status);
         lastError = new ProviderGenerationError(message, { status_code: response.status, retryable });
-        if (retryable && attempt < maxAttempts) {
+        if (retryable && attempt < 3) {
           await new Promise(resolve => setTimeout(resolve, attempt === 1 ? 5_000 : 12_000));
           continue;
         }
@@ -456,9 +419,10 @@ function resultFromImageObject(
   if (typeof value === 'string') return resultFromImageUrl(value, startedAt);
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
+  const isResponsesImageCall = record.type === 'image_generation_call' || /^response\.image_generation_call\./.test(String(record.type || ''));
   const fromBase64 = resultFromBase64(
-    record.b64_json ?? record.b64 ?? record.base64,
-    record.mime_type ?? record.mimeType,
+    record.b64_json ?? record.b64 ?? record.base64 ?? (isResponsesImageCall ? record.result : undefined),
+    record.mime_type ?? record.mimeType ?? (typeof record.output_format === 'string' ? `image/${record.output_format === 'jpg' ? 'jpeg' : record.output_format}` : undefined),
     startedAt,
     fallbackMimeType,
   );
@@ -529,12 +493,12 @@ function openAIImageResult(
   if (body.data && typeof body.data === 'object' && !Array.isArray(body.data)) candidates.push(body.data);
   // Streaming events carry the image on the event itself: {type:'image_edit.completed', b64_json}.
   const eventType = typeof body.type === 'string' ? body.type : '';
-  const isImageEvent = /^image_(?:generation|edit)\.completed$/.test(eventType);
-  const isImageStreamEvent = /^image_(?:generation|edit)\./.test(eventType);
+  const isImageEvent = /^(?:response\.)?image_(?:generation|edit)(?:_call)?\.completed$/.test(eventType);
+  const isImageStreamEvent = /^(?:response\.)?image_(?:generation|edit)/.test(eventType);
   // A `*.partial_image` event is a low-quality preview, never the final result.
   const carriesImage = !isImageStreamEvent && ['b64_json', 'b64', 'base64', 'url', 'image_url'].some(field => body[field] !== undefined);
   if (isImageEvent || carriesImage) candidates.push(body);
-  for (const candidate of candidates.slice(0, 1)) {
+  for (const candidate of candidates) {
     const result = resultFromImageObject(candidate, startedAt, preferBase64, fallbackMimeType);
     if (result) return result;
   }
@@ -759,8 +723,13 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
       Accept: 'application/json',
       ...(options.jobId ? { 'Idempotency-Key': options.jobId } : {}),
     };
-    const payload = options.sourceImage
-      ? await this.generateOpenAIEdit(credentials, common, options.sourceImage, options.mask, headers, options.onPhase)
+    const referenceList = options.sourceImages?.length
+      ? options.sourceImages
+      : options.sourceImage
+        ? [options.sourceImage]
+        : [];
+    const payload = referenceList.length > 0
+      ? await this.generateOpenAIEdit(credentials, common, referenceList, options.mask, headers, options.onPhase)
       : await requestJson(endpoint(credentials.baseUrl, 'images/generations'), {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
@@ -774,17 +743,25 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
   private async generateOpenAIEdit(
     credentials: ProviderCredentials,
     values: Record<string, string | number>,
-    sourceImage: string,
+    sourceImages: string | string[],
     maskDataUri: string | undefined,
     headers: Record<string, string>,
     onPhase?: GenerateOptions['onPhase'],
   ): Promise<unknown> {
-    const source = readSourceImage(sourceImage);
+    const list = (Array.isArray(sourceImages) ? sourceImages : [sourceImages]).slice(0, 16);
+    const sources = list.map(readSourceImage);
     const mask = maskDataUri ? readSourceImage(maskDataUri) : null;
     if (mask && mask.mimeType !== 'image/png') throw new Error('mask must be a PNG data URI');
     const form = new FormData();
     Object.entries(values).forEach(([key, value]) => form.set(key, String(value)));
-    form.set('image', new Blob([source.buffer], { type: source.mimeType }), `source.${source.extension}`);
+    if (sources.length === 1) {
+      const source = sources[0];
+      form.set('image', new Blob([source.buffer], { type: source.mimeType }), `source.${source.extension}`);
+    } else {
+      sources.forEach((source, index) => {
+        form.append('image', new Blob([source.buffer], { type: source.mimeType }), `source-${index + 1}.${source.extension}`);
+      });
+    }
     if (mask) form.set('mask', new Blob([mask.buffer], { type: 'image/png' }), 'mask.png');
     try {
       return await requestJson(endpoint(credentials.baseUrl, 'images/edits'), {
@@ -807,10 +784,15 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
   ): Promise<GenerateResult> {
     const startedAt = Date.now();
     const prompt = promptWithStyle(options);
-    const content = options.sourceImage
+    const references = options.sourceImages?.length
+      ? options.sourceImages.slice(0, 16)
+      : options.sourceImage
+        ? [options.sourceImage]
+        : [];
+    const content = references.length > 0
       ? [
         { type: 'text', text: prompt },
-        { type: 'image_url', image_url: { url: options.sourceImage } },
+        ...references.map(url => ({ type: 'image_url', image_url: { url } })),
       ]
       : prompt;
     const payload = await requestJson(endpoint(credentials.baseUrl, 'chat/completions'), {
@@ -832,7 +814,7 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
     try {
       return openAIChatImageResult(payload, startedAt);
     } catch (error) {
-      if (options.sourceImage) {
+      if (references.length > 0) {
         throw new Error('OpenAI Chat 上游未返回图生图结果；系统已拒绝降级为文生图');
       }
       throw error;
@@ -846,9 +828,14 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
     const startedAt = Date.now();
     const model = options.model.replace(/^models\//, '').trim();
     if (!/^[A-Za-z0-9._-]+$/.test(model)) throw new Error('Invalid Gemini model name');
-    const source = options.sourceImage ? readSourceImage(options.sourceImage) : null;
+    const references = options.sourceImages?.length
+      ? options.sourceImages.slice(0, 14)
+      : options.sourceImage
+        ? [options.sourceImage]
+        : [];
+    const sources = references.map(readSourceImage);
     const parts = [
-      ...(source ? [{ inlineData: { mimeType: source.mimeType, data: source.base64 } }] : []),
+      ...sources.map(source => ({ inlineData: { mimeType: source.mimeType, data: source.base64 } })),
       { text: promptWithStyle(options) },
     ];
     const payload = await requestJson(

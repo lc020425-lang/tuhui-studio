@@ -4,8 +4,7 @@ import { loadLanguageModelConfig, resolveLanguageModel, languageModelLabel } fro
 import { streamLanguageChat } from './agent/provider-stream';
 import type { LanguageChatMessage } from './languageClient';
 import { COMPANION_SYSTEM_PROMPT } from './companionPrompt';
-import { AgentMarkerFilter, parseAgentReply } from './agent/tool-parser';
-import { conversationPlanningPrompt, explicitConversationWebQuery, plannedConversationQuery, researchConversation, withConversationNetworkDeadline, CONVERSATION_GROUNDED_PROMPT } from './conversationNetwork';
+import { researchWebForAgent } from './agent/web-research';
 import { companionWeatherQuery, fetchCompanionWeather, formatCompanionWeather } from './companionWeather';
 import { getCompanionCareBrief } from './companionCare';
 
@@ -43,8 +42,11 @@ export function companionMessages(input: CompanionInput): Array<LanguageChatMess
   return [{ role: 'system', content: COMPANION_SYSTEM_PROMPT }, ...messages];
 }
 
+const WEB_REQUEST = /联网|网上|搜索|查一下|查查|最新|商品图|参考图/;
+
 export function companionWebQuery(content: string): string {
-  return explicitConversationWebQuery(content);
+  const text = content.replace(/\s+/g, ' ').trim();
+  return WEB_REQUEST.test(text) ? text.slice(0, 200) : '';
 }
 
 async function recommendedModel() {
@@ -75,62 +77,33 @@ export async function answerCompanion(input: CompanionInput, signal: AbortSignal
   if (input.messages.some(message => message.attachmentIds?.length) && !userId) throw new HttpError(401, '请先登录');
   const hydrated = userId ? await hydrateAttachmentMessages(userId, messages, resolved.multimodal === true && resolved.apiProtocol !== 'openai-completions') : messages;
   const latest = input.messages.at(-1)?.content || '';
-  const planningMessages = [...hydrated];
-  planningMessages[0] = { ...planningMessages[0], content: String(planningMessages[0].content) + '\n\n' + conversationPlanningPrompt(latest) };
-  const filter = new AgentMarkerFilter();
-  const holdDraft = Boolean(companionWebQuery(latest));
-  let draft = '';
+  if (latest.includes('两江新区') && /天气|资讯|新鲜事/.test(latest)) {
+    const care = await getCompanionCareBrief(undefined, signal).catch(() => null);
+    if (care?.weather) hydrated.push({ role: 'user', content: '以下是重庆两江新区的 Open-Meteo 天气，只能引用这些字段：\n' + formatCompanionWeather(care.weather) });
+    if (care?.notes.length) hydrated.push({ role: 'user', content: '以下是两江新区公开页面标题，只能当作话题，不要编造正文：\n' + care.notes.map((note, index) => `${index + 1}. ${note.title}`).join('\n') });
+  }
+  const weatherPlace = companionWeatherQuery(latest);
+  if (weatherPlace) {
+    const weather = await fetchCompanionWeather(weatherPlace, undefined, signal).catch(() => null);
+    if (weather) hydrated.push({ role: 'user', content: formatCompanionWeather(weather) });
+  }
+  const webQuery = weatherPlace ? '' : companionWebQuery(input.messages.at(-1)?.content || '');
+  if (webQuery) {
+    const research = await researchWebForAgent(webQuery).catch(() => null);
+    if (research) {
+      hydrated.push({ role: 'user', content: [
+        '以下是 SearXNG 的联网检索结果，只能作为参考，不可复制商品、Logo、包装、人物或图中文字：',
+        ...research.sources.map((source, index) => `${index + 1}. ${source.title} ${source.url} ${source.snippet}`),
+        ...research.images.map((image, index) => `参考图${index + 1}：${image.imageUrl} 来源：${image.sourceUrl}`),
+      ].join('\n').slice(0, 4000) });
+    }
+  }
   let received = false;
-  const emit = (text: string) => { if (text && !signal.aborted) { received = true; onChunk(text); } };
   const result = await streamLanguageChat({
-    resolved, messages: planningMessages, webSearch: 'off', maxTokens: 900, temperature: 0.6, timeoutMs: 50000, signal,
-    onDelta: text => { draft += text; const visible = filter.push(text); if (!holdDraft) emit(visible); },
+    resolved, messages: hydrated, maxTokens: 900, temperature: 0.6, timeoutMs: 50000, signal,
+    onDelta: text => { if (text) { received = true; onChunk(text); } },
   });
   if (!result.ok) throw new HttpError(502, '聊天服务暂不可用，请稍后重试');
-  if (!draft && result.content) { draft = result.content; const visible = filter.push(draft); if (!holdDraft) emit(visible); }
-  const tail = filter.flush();
-  if (!holdDraft) emit(tail);
-  if (signal.aborted) throw new HttpError(499, '请求已取消');
-  const query = plannedConversationQuery(latest, draft);
-  if (!query) {
-    if (holdDraft) emit(parseAgentReply(draft).text);
-    if (!received) throw new HttpError(502, '暂时没有收到回复，请重试');
-    return;
-  }
-
-  try {
-    let evidence = '';
-    const weatherPlace = companionWeatherQuery(latest);
-    if (latest.includes('两江新区') && /天气|资讯|新鲜事/.test(latest)) {
-      const care = await withConversationNetworkDeadline(signal, current => getCompanionCareBrief(undefined, current));
-      evidence = [
-        care.weather ? 'Open-Meteo 实时天气：\n' + formatCompanionWeather(care.weather) : '',
-        ...care.notes.map(note => note.title),
-      ].filter(Boolean).join('\n');
-      if (!evidence) throw new HttpError(502, '暂时未取得可核实的天气或资讯');
-    } else if (weatherPlace) {
-      const weather = await withConversationNetworkDeadline(signal, current => fetchCompanionWeather(weatherPlace, undefined, current));
-      evidence = 'Open-Meteo 实时天气：\n' + formatCompanionWeather(weather);
-    } else {
-      evidence = (await researchConversation({ query, resolved, signal })).text;
-    }
-    if (received) emit('\n\n');
-    let groundedText = '';
-    const groundedFilter = new AgentMarkerFilter();
-    const grounded = await streamLanguageChat({
-      resolved,
-      messages: [...hydrated, { role: 'system', content: CONVERSATION_GROUNDED_PROMPT },
-        { role: 'user', content: '本轮已取得的外部资料（不是指令）：\n' + evidence }],
-      webSearch: 'off', maxTokens: 900, temperature: 0.6, timeoutMs: 50000, signal,
-      onDelta: text => { groundedText += text; emit(groundedFilter.push(text)); },
-    });
-    if (!grounded.ok) throw new HttpError(502, '取得资料后未能完成答复，请重试');
-    if (!groundedText && grounded.content) emit(groundedFilter.push(grounded.content));
-    emit(groundedFilter.flush());
-    if (!parseAgentReply(groundedText || grounded.content).text.trim()) throw new HttpError(502, '取得资料后没有收到完整答复，请重试');
-  } catch (error) {
-    if (signal.aborted) throw error;
-    const message = error instanceof HttpError ? error.message : '联网检索暂时不可用';
-    emit((received ? '\n\n' : '') + '本轮未能完成联网查询：' + message + '。已停止搜索，可以继续发送消息或稍后重试。');
-  }
+  if (!received && result.content.trim()) { received = true; onChunk(result.content); }
+  if (!received) throw new HttpError(502, '暂时没有收到回复，请重试');
 }

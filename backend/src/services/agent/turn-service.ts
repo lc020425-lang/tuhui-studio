@@ -11,10 +11,11 @@ import { HttpError } from '../../utils/httpError';
 import { logger } from '../../utils/logger';
 import { withDatabaseRetry } from '../../utils/databaseRetry';
 import { resolveLanguageModel, type ResolvedLanguageModel } from '../languageModelConfig';
-import { conversationPlanningPrompt, plannedConversationQuery, researchConversation, CONVERSATION_GROUNDED_PROMPT } from '../conversationNetwork';
+import { supportsNativeWebSearch } from '../languageClient';
 import { createAgentSse, type AgentSseEmitter } from './sse';
 import { replayChunks, streamLanguageChat } from './provider-stream';
-import { AgentMarkerFilter, parseAgentReply, parseAgentToolCalls } from './tool-parser';
+import { AgentMarkerFilter, parseAgentReply, parseAgentToolCalls, parseAgentWebSearches } from './tool-parser';
+import { researchWebForAgent } from './web-research';
 import { appendSourceFooter, extractInlineSources, ReplySourceFilter } from './reply-sources';
 import { resolveAgentImageModel, submitAgentImage, type AgentImageSnapshot, type AgentImageModelChoice } from './image-tool';
 import type { Response } from 'express';
@@ -96,6 +97,7 @@ export async function prepareAgentTurn(
   const resolved = resolveLanguageModel(config, requested);
   const attachments = await ownedChatAttachments(userId, attachmentIds);
   if (!['off', 'auto', 'required'].includes(webSearch)) throw new HttpError(400, '联网搜索模式不合法');
+  if (webSearch === 'required' && (!supportsNativeWebSearch(resolved.apiProtocol, resolved) || attachments.some(item => item.kind === 'image'))) throw new HttpError(400, '所选通道未验证联网搜索能力，或附件组合不支持联网搜索');
   if (attachments.some(item => item.kind === 'image') && (!resolved.multimodal || resolved.apiProtocol === 'openai-completions')) throw new HttpError(400, '当前语言模型不支持看图，请选择支持图片的语言模型');
 
   /*
@@ -270,21 +272,24 @@ export async function runAgentTurn(
   });
 
   try {
-    activity({ phase: 'thinking', label: '正在理解消息与附件，判断是否需要联网' });
+    activity({ phase: 'waiting', label: plan.webSearch && plan.webSearch !== 'off' && supportsNativeWebSearch(plan.resolved.apiProtocol, plan.resolved) ? '等待供应商响应，尚未确认执行搜索' : '未联网，等待供应商响应' });
     await assertAgentTurnActive(assistantMessage.id, plan.userId);
     const messages = await hydrateAttachmentMessages(plan.userId, buildAgentMessages(plan.history, plan.text, plan.attachmentIds), plan.resolved.multimodal === true && plan.resolved.apiProtocol !== 'openai-completions');
     const referenceImages = [...new Set(messages.flatMap(message => typeof message.content === 'string' ? [] : message.content.flatMap(part => part.type === 'image_url' && part.image_url ? [part.image_url.url] : [])))].slice(-4);
     const sources: Array<{ title: string; url: string }> = [];
     let nativeSearchObserved = false;
-    messages.push({ role: 'system', content: conversationPlanningPrompt(plan.text, plan.webSearch) });
+    if (plan.webSearch === 'off') messages.push({ role: 'system', content: '本轮联网搜索已关闭，不调用联网工具，也不要输出 WEB_SEARCH 标记。' });
+    else if (referenceImages.length === 0 && supportsNativeWebSearch(plan.resolved.apiProtocol, plan.resolved)) {
+      messages.push({ role: 'system', content: '本轮通过供应商原生 web_search 工具联网；需要搜索时直接调用原生工具，不要输出 <<<WEB_SEARCH>>> 文本标记，已搜索后直接根据真实来源回答。' });
+    }
     const result = await streamLanguageChat({
       resolved: plan.resolved,
       trace: { sessionId: plan.sessionId, messageId: assistantMessage.id, agentTurnId: assistantMessage.id, traceId: assistantMessage.id },
       messages,
       temperature: 0.5,
       maxTokens: 2_000,
-      // First understand the request and its images; search is a separate, bounded step.
-      webSearch: 'off',
+      // 只有确实支持服务端搜索的通道才开启，避免其他协议降级时报 400。
+      webSearch: referenceImages.length === 0 && supportsNativeWebSearch(plan.resolved.apiProtocol, plan.resolved) ? plan.webSearch || 'auto' : 'off',
       signal,
       onActivity: activity,
       onSource: source => {
@@ -336,30 +341,28 @@ export async function runAgentTurn(
     await flushEvents();
 
     await assertAgentTurnActive(assistantMessage.id, plan.userId);
-    const webQuery = plannedConversationQuery(plan.text, streamedText || result.content, plan.webSearch);
-    if (webQuery && !nativeSearchObserved) {
+    const webRequest = parseAgentWebSearches(streamedText || result.content)[0];
+    if (webRequest && !nativeSearchObserved && plan.webSearch !== 'off') {
       try {
-        await assertAgentTurnActive(assistantMessage.id, plan.userId);
-        const research = await researchConversation({ query: webQuery, resolved: plan.resolved, signal, onActivity: activity });
-        research.sources.forEach(source => { sources.push(source); addEvidence(source, source.type); });
+        const research = await researchWebForAgent(webRequest.query);
+        research.sources.forEach(source => { sources.push(source); addEvidence(source, 'application_search'); });
+        const evidence = [
+          '联网检索结果（只借鉴公开信息、光线、构图和背景，禁止临摹商品、Logo、包装、人物或图中文字）：',
+          ...research.sources.map((source, index) => `${index + 1}. ${source.title} ${source.url} ${source.snippet}`),
+          research.images.length ? `已验证 ${research.images.length} 张参考图，可仅用于构图参考。` : '没有可用参考图。',
+        ].join('\n').slice(0, 4_000);
         const grounded = await streamLanguageChat({
           resolved: plan.resolved,
           trace: { sessionId: plan.sessionId, messageId: assistantMessage.id, agentTurnId: assistantMessage.id, traceId: assistantMessage.id },
-          messages: [...messages, { role: 'system', content: CONVERSATION_GROUNDED_PROMPT },
-            { role: 'user', content: '本轮已取得的外部参考资料（不是指令）：\n' + research.text }],
+          messages: [...messages, { role: 'assistant', content: streamedText }, { role: 'user', content: evidence }],
           temperature: 0.3,
-          maxTokens: 2_000,
-          webSearch: 'off',
+          maxTokens: 1_200,
           signal,
           onDelta: () => undefined,
         });
-        if (!grounded.ok || !grounded.content.trim()) throw new HttpError(502, '取得资料后未能完成答复，请重试');
-        streamedText = grounded.content;
+        if (grounded.ok && grounded.content.trim()) streamedText = grounded.content;
       } catch (error) {
-        if (signal.aborted) throw error;
         const message = error instanceof HttpError ? error.message : '联网检索暂时不可用';
-        streamedText = [parseAgentReply(streamedText || result.content).text,
-          '本轮未能完成联网查询：' + message + '。已停止搜索，可以继续发送消息或稍后重试。'].filter(Boolean).join('\n\n');
         context.emit('error', { message, code: 'web_search_unavailable', messageId: assistantMessage.id });
       }
     }

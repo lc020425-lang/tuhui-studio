@@ -79,6 +79,25 @@ describe('real-router account redirects', () => {
     const router = routerAt('/login?redirect=' + encodeURIComponent(target));
     await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe(target));
   });
+  it('preserves /canvas redirect when infinite canvas is enabled in public site config', async () => {
+    adapter.mockImplementation(config => Promise.resolve({
+      config,
+      headers: {},
+      status: 200,
+      statusText: 'OK',
+      data: (config.url || '').includes('/config/site')
+        ? { infinite_canvas_enabled: 'true', infinite_canvas_url: 'https://canvas.best' }
+        : { token: 'canvas-user', username: 'alice', isAdmin: false },
+    }));
+    const router = routerAt('/login?redirect=%2Fcanvas');
+    await waitFor(() => expect(adapter).toHaveBeenCalled());
+    fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'alice' } });
+    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'password' } });
+    fireEvent.submit(screen.getByRole('button', { name: '继续进入' }).closest('form')!);
+    await screen.findByRole('dialog', { name: '登录成功' });
+    act(() => { fireEvent.keyDown(window, { key: 'Enter' }); });
+    await waitFor(() => expect(router.state.location.pathname).toBe('/canvas'));
+  });
   it('chooses a permitted module instead of a denied user module', async () => {
     user();
     useUserStore.setState({ permissions: { ...permissions, canUseWorkspace: false, canUseProductTools: false, canUseProductSuite: false } });

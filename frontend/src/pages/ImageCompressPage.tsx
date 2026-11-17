@@ -154,7 +154,7 @@ function ImageCompressWorkspace({ userId }: { userId: string | null }) {
             <span className="dropzone-icon"><Upload size={20} /></span>
             <strong>{items.length ? '添加更多图片' : '拖拽图片到这里'}</strong>
             <small>JPG、PNG、WebP · 最多 {MAX_FILES} 张 · 单张不超过 30 MB</small>
-            {!items.length && <span className="btn-ghost btn-sm pointer-events-none mt-2"><Plus size={14} />选择图片</span>}
+            {!items.length && <span className="btn-ghost btn-sm pointer-events-none mt-2 rounded-full px-4"><Plus size={14} />选择图片</span>}
           </button>
           {error && <p role="alert" className="alert alert-danger break-words">{error}</p>}
           {!!items.length && (
@@ -199,7 +199,10 @@ function ImageCompressWorkspace({ userId }: { userId: string | null }) {
           <div className="panel-header"><h2 className="panel-title">压缩设置</h2></div>
           <fieldset disabled={busy} className="panel-body grid gap-5 disabled:opacity-60">
             <div className="field">
-              <label htmlFor="compress-quality" className="field-label">图片质量<span className="tabular text-[var(--fg)]">{options.format === 'image/png' ? '无损' : options.quality + '%'}</span></label>
+              <label htmlFor="compress-quality" className="field-label">
+                <span>图片质量</span>
+                <span className="inline-flex items-center rounded-full border border-[var(--line)] bg-[var(--bg-inset)] px-2 py-0.5 text-[11px] font-semibold tabular text-[var(--fg)]">{options.format === 'image/png' ? '无损' : options.quality + '%'}</span>
+              </label>
               <input id="compress-quality" aria-label="图片质量" type="range" min={10} max={100} step={1} disabled={options.format === 'image/png'} value={options.quality} onChange={event => updateOptions({ quality: Number(event.target.value) })} className="w-full disabled:opacity-50" />
               <p className="field-hint">{options.format === 'image/png' ? 'PNG 使用无损编码，不适用质量滑块。可以缩小尺寸来减小体积。' : '质量越低，文件通常越小。建议从 80% 开始。'}</p>
             </div>

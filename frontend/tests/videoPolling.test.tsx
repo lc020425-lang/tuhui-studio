@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), providers: vi.fn(), create: vi.fn() }));
@@ -12,11 +12,6 @@ vi.mock('../src/components/layout/PageToolbar', () => ({ PageToolbar: ({ childre
 vi.mock('react-hot-toast', () => ({ default: { error: vi.fn(), success: vi.fn() } }));
 import { VideoPage } from '../src/pages/VideoPage';
 
-const provider = { provider: 'provider', label: 'Provider', models: ['model'], capabilities: { model: { textToVideo: true } }, videoOptions: { model: { kind: 'agnes', sizes: [
-  { label: '16:9', width: 1152, height: 648, aspectRatio: '16:9' },
-  { label: '3:2', width: 1152, height: 768, aspectRatio: '3:2' },
-  { label: '9:16', width: 648, height: 1152, aspectRatio: '9:16' },
-] } } };
 const queued = {
   id: 'video-one', prompt: 'Existing video', status: 'queued', progress: 0,
   model: 'model', provider: 'provider', width: 1152, height: 768, numFrames: 121,
@@ -39,109 +34,6 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 async function mount() { await act(async () => { render(<VideoPage />); }); }
 
 describe('video status polling', () => {
-  const grokSizes = [
-    {label:'16:9 · 720p',width:1280,height:720,aspectRatio:'16:9',resolution:'720p'},
-    {label:'9:16 · 720p',width:720,height:1280,aspectRatio:'9:16',resolution:'720p'},
-    {label:'1:1 · 720p',width:720,height:720,aspectRatio:'1:1',resolution:'720p'},
-    {label:'16:9 · 480p',width:854,height:480,aspectRatio:'16:9',resolution:'480p'},
-    {label:'9:16 · 480p',width:480,height:854,aspectRatio:'9:16',resolution:'480p'},
-    {label:'1:1 · 480p',width:480,height:480,aspectRatio:'1:1',resolution:'480p'},
-    {label:'4:3 · 720p',width:960,height:720,aspectRatio:'4:3',resolution:'720p'},
-    {label:'3:4 · 720p',width:720,height:960,aspectRatio:'3:4',resolution:'720p'},
-    {label:'4:3 · 480p',width:640,height:480,aspectRatio:'4:3',resolution:'480p'},
-    {label:'3:4 · 480p',width:480,height:640,aspectRatio:'3:4',resolution:'480p'},
-  ];
-  const grokProvider = {provider:'grok-channel',label:'Grok channel',models:['alias'],capabilities:{alias:{textToVideo:true}},videoOptions:{alias:{kind:'grok',sizes:grokSizes}}};
-  it('renders published Grok presets for aliases and submits the selected 480p portrait size', async () => {
-    api.providers.mockResolvedValue([grokProvider]);
-    api.create.mockResolvedValue({...queued,id:'new-grok'});
-    await mount();
-    expect(screen.queryByRole('button',{name:/3:2/})).not.toBeInTheDocument();
-    expect(screen.getByRole('button',{name:/^4:3 横屏/})).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button',{name:/^9:16 竖屏/}));
-    await act(async()=>{
-      fireEvent.click(screen.getByRole('button',{name:/^480p/}));
-      fireEvent.change(screen.getByRole('textbox',{name:/视频提示词/}),{target:{value:'Portrait'}});
-    });
-    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'生成视频'}))});
-    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({provider:'grok-channel',model:'alias',width:480,height:854}));
-  });
-  it.each(grokSizes)('submits $aspectRatio at $resolution after separate ratio/tier selection', async size => {
-    api.providers.mockResolvedValue([grokProvider]);
-    api.create.mockResolvedValue({...queued,id:'new-grok'});
-    await mount();
-    expect(screen.getByRole('button', { name: '720p' })).toHaveAttribute('aria-pressed', 'true');
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: size.resolution })); });
-    expect(screen.getByRole('group', { name: `${size.resolution} 预设尺寸` })).toBeInTheDocument();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${size.aspectRatio} `) })); });
-    expect(screen.getByRole('button', { name: new RegExp(`^${size.aspectRatio} `) })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: size.resolution })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText(`已选择 ${size.aspectRatio} · ${size.resolution}，参考尺寸 ${size.width} × ${size.height}`)).toBeInTheDocument();
-    await act(async () => { fireEvent.change(screen.getByRole('textbox', { name: /视频提示词/ }), { target: { value: 'Separate size controls' } }); });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '生成视频' })); });
-    expect(api.create).toHaveBeenCalledTimes(1);
-    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ width: size.width, height: size.height }));
-  });
-  it('preserves the resolution when changing ratios and the ratio when changing resolution', async () => {
-    api.providers.mockResolvedValue([grokProvider]);
-    await mount();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^480p/ })); });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^9:16 竖屏/ })); });
-    expect(screen.getByRole('button', { name: '9:16 竖屏 480 × 854（参考）' })).toHaveAttribute('aria-pressed', 'true');
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '720p' })); });
-    expect(screen.getByRole('button', { name: '9:16 竖屏 720 × 1280（参考）' })).toHaveAttribute('aria-pressed', 'true');
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^1:1 方形/ })); });
-    expect(screen.getByRole('button', { name: '720p' })).toHaveAttribute('aria-pressed', 'true');
-  });
-  it.each([
-    { ratio: '4:3', low: '640 × 480', high: '960 × 720' },
-    { ratio: '3:4', low: '480 × 640', high: '720 × 960' },
-  ])('preserves $ratio when switching resolution in either direction', async ({ ratio, low, high }) => {
-    api.providers.mockResolvedValue([grokProvider]);
-    await mount();
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${ratio} `) }));
-    fireEvent.click(screen.getByRole('button', { name: '480p' }));
-    expect(screen.getByRole('button', { name: new RegExp(`^${ratio} .*${low}`) })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByRole('group', { name: '720p 预设尺寸' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '720p' }));
-    expect(screen.getByRole('button', { name: new RegExp(`^${ratio} .*${high}`) })).toHaveAttribute('aria-pressed', 'true');
-    expect(api.create).not.toHaveBeenCalled();
-  });
-  it('only shows the presets published for the selected tier', async () => {
-    api.providers.mockResolvedValue([{
-      ...grokProvider, videoOptions: { alias: { kind: 'grok', sizes: [grokSizes[0], grokSizes[4]] } },
-    }]);
-    await mount();
-    expect(screen.queryByRole('button', { name: /^9:16/ })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '480p' }));
-    expect(screen.getByRole('button', { name: /^9:16 竖屏 480 × 854/ })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByRole('button', { name: /^16:9/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '480p' })).toHaveAttribute('aria-pressed', 'true');
-  });
-  it('blocks incompatible dimensions after changing providers until explicitly selected', async () => {
-    api.providers.mockResolvedValue([provider,grokProvider]);
-    api.create.mockResolvedValue({...queued,id:'new-grok'});
-    await mount();
-    await act(async()=>{
-      fireEvent.click(screen.getByRole('button',{name:'3:2 1152 × 768'}));
-      fireEvent.change(screen.getByRole('combobox',{name:'供应商'}),{target:{value:'grok-channel'}});
-      fireEvent.change(screen.getByRole('textbox',{name:/视频提示词/}),{target:{value:'Test'}});
-    });
-    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'生成视频'}))});
-    expect(api.create).not.toHaveBeenCalled();
-    expect(screen.getByText(/不兼容的旧尺寸不会自动转换/)).toBeInTheDocument();
-    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:/^16:9 横屏/}))});
-    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'生成视频'}))});
-    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({width:1280,height:720}));
-  });
-  it('fails closed when an old backend does not publish size capabilities',async()=>{
-    api.providers.mockResolvedValue([{...provider,videoOptions:undefined}]);
-    await mount();
-    await act(async()=>{fireEvent.change(screen.getByRole('textbox',{name:/视频提示词/}),{target:{value:'Test'}})});
-    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'生成视频'}))});
-    expect(api.create).not.toHaveBeenCalled();
-    expect(screen.getByText(/未获取到视频尺寸能力/)).toBeInTheDocument();
-  });
   it('shows measured dimensions separately and never carries them into another task', async () => {
     api.list.mockResolvedValue({ items: [completed, { ...completed, id: 'other', prompt: 'Other video', videoUrl: '/videos/other.mp4' }] });
     await mount();
@@ -154,12 +46,12 @@ describe('video status polling', () => {
     fireEvent.click(screen.getByRole('button', { name: /Other video/ }));
     expect(screen.queryByText('实际输出 480 × 480')).not.toBeInTheDocument();
   });
-  it('defaults new video submissions to the published first preset without changing existing task dimensions', async () => {
-    api.providers.mockResolvedValue([provider]);
+  it('defaults new video submissions to 16:9 without changing existing task dimensions', async () => {
+    api.providers.mockResolvedValue([{ provider: 'provider', label: 'Provider', models: ['model'], capabilities: { model: { textToVideo: true } } }]);
     api.create.mockResolvedValue({ ...queued, id: 'new-wide-video', width: 1152, height: 648 });
     await mount();
-    expect(screen.getByRole('button', { name: '16:9 1152 × 648' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: '3:2 1152 × 768' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: '16:9 1152 x 648' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '3:2 1152 x 768' })).toHaveAttribute('aria-pressed', 'false');
     await act(async () => {
       fireEvent.change(screen.getByRole('textbox', { name: /视频提示词/ }), { target: { value: 'Wide landscape video' } });
     });
@@ -169,41 +61,45 @@ describe('video status polling', () => {
   });
 
   it('preserves a manually selected portrait ratio instead of forcing the default', async () => {
-    api.providers.mockResolvedValue([provider]);
+    api.providers.mockResolvedValue([{ provider: 'provider', label: 'Provider', models: ['model'], capabilities: { model: { textToVideo: true } } }]);
     api.create.mockResolvedValue({ ...queued, id: 'new-portrait-video', width: 648, height: 1152 });
     await mount();
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '9:16 648 × 1152' }));
+      fireEvent.click(screen.getByRole('button', { name: '9:16 648 x 1152' }));
       fireEvent.change(screen.getByRole('textbox', { name: /视频提示词/ }), { target: { value: 'Portrait video' } });
     });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '生成视频' })); });
     expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ width: 648, height: 1152 }));
-    expect(screen.getByRole('button', { name: '9:16 648 × 1152' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '9:16 648 x 1152' })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('does not create a player or download links for an old server remote-only result', async () => {
-    api.list.mockResolvedValue({ items: [{ ...completed, videoUrl:'https://remote.invalid/content?secret=fixture' }] });
-    await mount();expect(document.querySelector('video')).toBeNull();expect(screen.queryByRole('link',{name:'下载视频'})).not.toBeInTheDocument();
-    expect(screen.getAllByText('待归档').length).toBeGreaterThan(0);expect(screen.queryByText('已完成')).not.toBeInTheDocument();
-    await act(async()=>{await vi.advanceTimersByTimeAsync(60000)});expect(api.detail).not.toHaveBeenCalled();expect(api.create).not.toHaveBeenCalled();
+  it('switches cleanly between 480p and 720p while keeping the selected aspect ratio', async () => {
+    api.providers.mockResolvedValue([{ provider: 'provider', label: 'Provider', models: ['model'], capabilities: { model: { textToVideo: true } } }]);
+    api.create.mockResolvedValue({ ...queued, id: 'new-480p-video', width: 360, height: 640 });
+    await mount();
+    const tierGroup = screen.getByRole('group', { name: '清晰度档位' });
+    expect(within(tierGroup).getByRole('button', { name: /720p/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(tierGroup).getByRole('button', { name: /480p/ })).toHaveAttribute('aria-pressed', 'false');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '9:16 648 x 1152' }));
+      fireEvent.click(within(tierGroup).getByRole('button', { name: /480p/ }));
+    });
+    expect(within(tierGroup).getByRole('button', { name: /480p/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '9:16 360 x 640' })).toHaveAttribute('aria-pressed', 'true');
+
+    await act(async () => {
+      fireEvent.change(screen.getByRole('textbox', { name: /视频提示词/ }), { target: { value: 'SD portrait video' } });
+    });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '生成视频' })); });
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ width: 360, height: 640 }));
+
+    await act(async () => {
+      fireEvent.click(within(tierGroup).getByRole('button', { name: /720p/ }));
+    });
+    expect(screen.getByRole('button', { name: '9:16 648 x 1152' })).toHaveAttribute('aria-pressed', 'true');
   });
-  it('refreshes pending archives only through local status reads, then exposes the signed local file',async()=>{
-    const pending={...completed,videoUrl:'',mediaState:'pending_archive',reviewRequired:false};
-    api.list.mockResolvedValue({items:[pending]});api.detail.mockResolvedValue({...completed,mediaState:'available',reviewRequired:false});await mount();
-    expect(document.querySelector('video')).toBeNull();
-    await act(async()=>{await vi.advanceTimersByTimeAsync(5000)});
-    expect(screen.getByRole('link',{name:'下载视频'})).toHaveAttribute('href',completed.videoUrl);
-    expect(document.querySelector('video')?.getAttribute('src')).toBe(completed.videoUrl);
-    await act(async()=>{await vi.advanceTimersByTimeAsync(60000)});expect(api.detail).toHaveBeenCalledTimes(1);expect(api.create).not.toHaveBeenCalled();
-  });
-  it('review stops polling even if the generation is queued or provider-completed',async()=>{
-    api.list.mockResolvedValue({items:[{...completed,mediaState:'needs_review',reviewRequired:true,videoUrl:'https://remote.invalid/asset'}, {...queued,id:'review-queued',reviewRequired:true}]});await mount();
-    expect(screen.getAllByText('原片待核对').length).toBeGreaterThan(0);expect(screen.queryByText('已完成')).not.toBeInTheDocument();expect(document.querySelector('video')).toBeNull();
-    await act(async()=>{await vi.advanceTimersByTimeAsync(60000)});expect(api.detail).not.toHaveBeenCalled();expect(api.create).not.toHaveBeenCalled();
-  });
-  it('failed media stays non-playable even if it has a local URL',async()=>{
-    api.list.mockResolvedValue({items:[{...completed,status:'failed'}]});await mount();expect(document.querySelector('video')).toBeNull();expect(screen.queryByRole('link',{name:'下载视频'})).not.toBeInTheDocument();
-  });
+
   it('waits for a slow status request before starting the next poll', async () => {
     const first = deferred<typeof queued>();
     api.detail.mockReturnValueOnce(first.promise);
@@ -237,7 +133,7 @@ describe('video status polling', () => {
   });
 
   it('does not hide a just-created task behind an older list refresh', async () => {
-    api.providers.mockResolvedValue([provider]);
+    api.providers.mockResolvedValue([{ provider: 'provider', label: 'Provider', models: ['model'], capabilities: { model: { textToVideo: true } } }]);
     await mount();
     const oldList = deferred<{ items: typeof queued[] }>();
     api.list.mockReturnValueOnce(oldList.promise);

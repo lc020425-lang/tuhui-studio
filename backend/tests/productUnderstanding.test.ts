@@ -36,7 +36,7 @@ describe('parseProductUnderstandingResponse', () => {
   });
 
   it('rejects a missing understanding field', () => {
-    const { mustKeep, ...partial } = valid.understanding;
+    const { mustKeep: _mustKeep, ...partial } = valid.understanding;
     expect(() => parseProductUnderstandingResponse(JSON.stringify({ ...valid, understanding: partial })))
       .toThrow(/invalid structured data/);
   });

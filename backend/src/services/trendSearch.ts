@@ -67,9 +67,6 @@ export interface TrendSearchDeps {
   now?: () => Date;
   env?: TrendSearchEnv;
   loadEnv?: () => Promise<TrendSearchEnv>;
-  signal?: AbortSignal;
-  /** Conversation lookups need facts, not a second image-search/download chain. */
-  includeImages?: boolean;
 }
 
 const DEFAULT_AVOID = '不要复制具体商品、店铺、Logo、人物、包装或图上文字';
@@ -328,18 +325,14 @@ async function readJson(response: Response): Promise<unknown> {
 }
 
 export async function searchWeb(query: string, deps: TrendSearchDeps = {}): Promise<WebSearchResult> {
-  if (deps.signal?.aborted) throw new HttpError(499, '请求已取消');
   const q = clip(query, 200);
   if (!q) throw new HttpError(400, 'Search query is required');
   const env = await resolveEnv(deps);
-  if (deps.signal?.aborted) throw new HttpError(499, '请求已取消');
   const key = envValue(env, 'WEB_SEARCH_API_KEY');
   const kind = provider(env);
   if (!webSearchConfigured(env)) throw new HttpError(503, 'Web search is not configured');
   const fetchImpl = deps.fetch || ((input: string, init?: RequestInit) => outboundFetch(input, init));
   const controller = new AbortController();
-  const cancel = () => controller.abort(deps.signal?.reason);
-  deps.signal?.addEventListener('abort', cancel, { once: true });
   const timer = setTimeout(() => controller.abort(), QUERY_TIMEOUT_MS);
   try {
     const response = kind === 'searxng'
@@ -363,8 +356,8 @@ export async function searchWeb(query: string, deps: TrendSearchDeps = {}): Prom
           max_results: HIT_MAX,
           search_depth: 'basic',
           include_answer: false,
-          include_images: deps.includeImages !== false,
-          include_image_descriptions: deps.includeImages !== false,
+          include_images: true,
+          include_image_descriptions: true,
         }),
         signal: controller.signal,
       });
@@ -372,7 +365,6 @@ export async function searchWeb(query: string, deps: TrendSearchDeps = {}): Prom
     const payload = await readJson(response);
     const hits = kind === 'searxng' ? parseSearxng(payload) : kind === 'brave' ? parseBrave(payload) : parseTavily(payload);
     if (!hits.length) throw new HttpError(502, 'Web search returned no usable results');
-    if (deps.includeImages === false) return { hits, images: [] };
     let images = kind === 'searxng' ? imagesFromHits(hits) : kind === 'brave' ? imagesFromHits(hits) : parseTavilyImages(payload);
     if (kind === 'searxng') {
       const imageResponse = await fetchImpl(searxngEndpoint(env, q, 'images').toString(), {
@@ -392,12 +384,10 @@ export async function searchWeb(query: string, deps: TrendSearchDeps = {}): Prom
     }
     return { hits, images: images.length ? images : imagesFromHits(hits) };
   } catch (error) {
-    if (deps.signal?.aborted) throw new HttpError(499, '请求已取消');
     if (error instanceof HttpError) throw error;
     throw new HttpError(502, 'Web search request failed');
   } finally {
     clearTimeout(timer);
-    deps.signal?.removeEventListener('abort', cancel);
   }
 }
 

@@ -1,0 +1,106 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { UserPermissions } from '../src/core/auth/contracts';
+
+const permissions: UserPermissions = {
+  canUseWorkspace: true, canUseGallery: true, canUseProductTools: false,
+  canUseProductSuite: false, canUseSharedPresets: false,
+};
+const profile = (id: string) => ({ id, username: id, permissions });
+
+beforeEach(() => {
+  vi.resetModules();
+  localStorage.clear();
+});
+
+describe('session and feature-state composition', () => {
+  it('does not trust a persisted owner before its current token has been validated', async () => {
+    localStorage.setItem('ai-draw-user', JSON.stringify({
+      state: { token: 'alice-token', username: 'alice', userId: 'alice' }, version: 2,
+    }));
+    const { useUserStore } = await import('../src/core/auth/session');
+    const { registerAccountResource } = await import('../src/core/auth/accountScope');
+    const activate = vi.fn();
+    registerAccountResource('probe', { activate, deactivate: vi.fn() });
+    expect(useUserStore.getState().userId).toBe('alice');
+    expect(useUserStore.getState().permissions).toBeNull();
+    expect(activate).not.toHaveBeenCalled();
+    expect(useUserStore.getState().applyProfile('stale-token', profile('alice'))).toBe(false);
+    expect(activate).not.toHaveBeenCalled();
+    expect(useUserStore.getState().applyProfile('alice-token', profile('alice'))).toBe(true);
+    expect(activate).toHaveBeenCalledExactlyOnceWith('alice');
+  });
+
+  it('catches up a lazily loaded workspace and preserves per-account version-2 storage', async () => {
+    const { useUserStore } = await import('../src/core/auth/session');
+    useUserStore.getState().setAuth('alice-token', 'alice');
+    useUserStore.getState().applyProfile('alice-token', profile('alice'));
+    const { useGenerateStore } = await import('../src/modules/workspace/state');
+    useGenerateStore.getState().setParams({ prompt: 'Alice private draft', sourceImage: 'data:image/png;base64,AA==' });
+    const aliceKey = 'ai-draw-workflow:account:alice';
+    const saved = localStorage.getItem(aliceKey);
+    expect(saved).toContain('Alice private draft');
+    expect(saved).not.toContain('base64');
+    expect(JSON.parse(saved!).version).toBe(2);
+
+    useUserStore.getState().setAuth('bob-token', 'bob');
+    expect(useGenerateStore.getState().params.prompt).toBe('');
+    expect(localStorage.getItem(aliceKey)).toBe(saved);
+    useUserStore.getState().applyProfile('bob-token', profile('bob'));
+    useGenerateStore.getState().setParams({ prompt: 'Bob private draft' });
+    useUserStore.getState().setAuth('alice-token-2', 'alice');
+    const observed: string[] = [];
+    const unsubscribe = useUserStore.subscribe(state => {
+      if (state.permissions) observed.push(useGenerateStore.getState().params.prompt);
+    });
+    useUserStore.getState().applyProfile('alice-token-2', profile('alice'));
+    unsubscribe();
+    expect(observed).toEqual(['Alice private draft']);
+    expect(useGenerateStore.getState().params.sourceImage).toBeUndefined();
+    expect(localStorage.getItem('ai-draw-workflow:account:bob')).toContain('Bob private draft');
+    useUserStore.getState().logout();
+    expect(useGenerateStore.getState().params.prompt).toBe('');
+    expect(localStorage.getItem(aliceKey)).toContain('Alice private draft');
+  });
+
+  it('recovers a corrupt owned payload without adopting unowned legacy data', async () => {
+    localStorage.setItem('ai-draw-workflow', '{"private":"legacy data"}');
+    localStorage.setItem('ai-draw-workflow:account:alice', 'not-json');
+    const { useUserStore } = await import('../src/core/auth/session');
+    const { useGenerateStore } = await import('../src/modules/workspace/state');
+    expect(localStorage.getItem('ai-draw-workflow')).toBeNull();
+    useUserStore.getState().setAuth('alice-token', 'alice');
+    expect(() => useUserStore.getState().applyProfile('alice-token', profile('alice'))).not.toThrow();
+    expect(useGenerateStore.getState().params.prompt).toBe('');
+    useGenerateStore.getState().setParams({ prompt: 'Recovered draft' });
+    expect(localStorage.getItem('ai-draw-workflow:account:alice')).toContain('Recovered draft');
+  });
+
+  it.each(['logout', 'switch'] as const)('invalidates credentials when a feature fails during %s', async action => {
+    const { useUserStore } = await import('../src/core/auth/session');
+    const { registerAccountResource } = await import('../src/core/auth/accountScope');
+    useUserStore.getState().setAuth('alice-token', 'alice');
+    useUserStore.getState().applyProfile('alice-token', profile('alice'));
+    const cleanup = vi.fn(() => { throw new Error('fixture cleanup failure'); });
+    registerAccountResource('broken', { activate: vi.fn(), deactivate: cleanup });
+    expect(() => action === 'logout'
+      ? useUserStore.getState().logout()
+      : useUserStore.getState().setAuth('bob-token', 'bob')).toThrow('cleanup failed');
+    expect(useUserStore.getState()).toMatchObject({ token: null, userId: null, permissions: null });
+    expect(JSON.parse(localStorage.getItem('ai-draw-user')!).state.token).toBeNull();
+  });
+
+  it('never publishes authenticated permissions when feature activation fails', async () => {
+    const { useUserStore } = await import('../src/core/auth/session');
+    const { registerAccountResource } = await import('../src/core/auth/accountScope');
+    registerAccountResource('broken', {
+      activate: () => { throw new Error('fixture hydrate failure'); }, deactivate: vi.fn(),
+    });
+    useUserStore.getState().setAuth('alice-token', 'alice');
+    const observed: unknown[] = [];
+    const unsubscribe = useUserStore.subscribe(state => observed.push(state.permissions));
+    expect(() => useUserStore.getState().applyProfile('alice-token', profile('alice'))).toThrow('hydrate failure');
+    unsubscribe();
+    expect(observed).toEqual([null]);
+    expect(useUserStore.getState().token).toBeNull();
+  });
+});

@@ -9,17 +9,10 @@ import { useAdminStore, useUserStore } from './store';
 import { ThemeRuntime } from './theme/ThemeRuntime';
 import { firstAllowedPath } from './userPermissions';
 
-// 懒加载页面：首屏只加载工作台，画廊/管理后台按需加载
-const WorkspacePage  = lazy(() => import('./pages/WorkspacePage').then(m => ({ default: m.WorkspacePage })));
-const AgentPage      = lazy(() => import('./pages/AgentPage').then(m => ({ default: m.AgentPage })));
-const MaskEditPage   = lazy(() => import('./pages/MaskEditPage').then(m => ({ default: m.MaskEditPage })));
-const ImageCompressPage = lazy(() => import('./pages/ImageCompressPage').then(m => ({ default: m.ImageCompressPage })));
-const VideoPage      = lazy(() => import('./pages/VideoPage').then(m => ({ default: m.VideoPage })));
-const GalleryPage    = lazy(() => import('./pages/GalleryPage').then(m => ({ default: m.GalleryPage })));
-const AdminDashboard = lazy(() => import('./pages/AdminDashboard').then(m => ({ default: m.AdminDashboard })));
-const PlatformAdminPage = lazy(() => import('./pages/PlatformAdminPage').then(m => ({ default: m.PlatformAdminPage })));
-const UserLoginPage  = lazy(() => import('./pages/UserLoginPage').then(m => ({ default: m.UserLoginPage })));
-const NoAccessPage   = lazy(() => import('./pages/NoAccessPage').then(m => ({ default: m.NoAccessPage })));
+import { featureRegistry } from './modules';
+
+// Compile lazy wrappers once; navigating or reading metadata never eagerly loads pages.
+const pages = featureRegistry.entries.map(entry => ({ ...entry, Page: lazy(entry.load) }));
 
 
 function EmbeddedAdminRoute({ children }: { children?: React.ReactNode }) {
@@ -50,27 +43,25 @@ export default function App() {
       <ErrorBoundary resetKey={routeKey}>
         <Suspense fallback={<PageLoader />}>
           <Routes>
-          <Route path="/login" element={<UserLoginPage />} />
+          {pages.filter(entry => entry.layout === 'standalone').map(({ id, path, Page }) => (
+            <Route key={id} path={path} element={<Page />} />
+          ))}
 
           {/* Authenticated user application */}
           <Route element={<UserRoute />}>
             <Route element={<AppLayout />}>
               <Route index element={<DefaultUserPage />} />
-              <Route element={<PermissionRoute permission="canUseWorkspace" />}>
-              <Route path="/workspace" element={<WorkspacePage />} />
-              <Route path="/agent" element={<AgentPage />} />
-              <Route path="/mask-edit" element={<MaskEditPage />} />
-
-              <Route path="/video" element={<VideoPage />} />
-              </Route>
-              <Route path="/image-compress" element={<ImageCompressPage />} />
+              {pages.filter(entry => entry.layout === 'application').map(({ id, path, access, Page }) => {
+                if (access.session === 'user' && access.permission) {
+                  return <Route key={id} element={<PermissionRoute permission={access.permission} />}>
+                    <Route path={path} element={<Page />} />
+                  </Route>;
+                }
+                return <Route key={id} path={path} element={access.session === 'user-and-admin'
+                  ? <EmbeddedAdminRoute><Page /></EmbeddedAdminRoute> : <Page />} />;
+              })}
               <Route path="/product-suite" element={<Navigate to="/image-compress" replace />} />
-              <Route element={<PermissionRoute permission="canUseGallery" />}>
-                <Route path="/gallery" element={<GalleryPage />} />
-              </Route>
               <Route path="/admin-embedded" element={<Navigate to="/admin/dashboard" replace />} />
-              <Route path="/platform-admin" element={<EmbeddedAdminRoute><PlatformAdminPage /></EmbeddedAdminRoute>} />
-              <Route path="/no-access" element={<NoAccessPage />} />
             </Route>
           </Route>
 
@@ -78,7 +69,9 @@ export default function App() {
           <Route path="/admin/login" element={<Navigate to="/login?redirect=/admin/dashboard" replace />} />
           <Route path="/admin/*" element={<AdminRoute />}>
             <Route index element={<Navigate to="/admin/dashboard" replace />} />
-            <Route path="dashboard" element={<AdminDashboard />} />
+            {pages.filter(entry => entry.layout === 'admin').map(({ id, path, Page }) => (
+              <Route key={id} path={path.slice('/admin/'.length)} element={<Page />} />
+            ))}
           </Route>
 
           <Route path="*" element={<Navigate to="/workspace" replace />} />

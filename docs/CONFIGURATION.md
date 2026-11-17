@@ -48,7 +48,7 @@
 | `CORS_ORIGINS` | 允许跨域的精确 origin 列表，用英文逗号分隔，例如 `https://draw.example.com`；不能包含路径或 `*` |
 | `TRUST_PROXY` | 客户端 IP/代理信任策略。根模板默认 `false`，本地模板为 `loopback`。可设可信跳数、代理别名或 IP/CIDR 列表 |
 | `APP_TIMEZONE` | 根 Compose 中转换为容器 `TZ`，默认 `Asia/Shanghai`；影响业务日期、额度及统计分界 |
-| `JWT_EXPIRES_IN` | JWT 表面有效期，默认 `3d`；服务端同时强制登录会话最多持续 3 天 |
+| `JWT_EXPIRES_IN` | 会话有效期，默认 `7d` |
 
 单层宿主机反向代理常用组合：`APP_BIND_HOST=127.0.0.1`、`PUBLIC_APP_URL=https://你的域名`、`TRUST_PROXY=1`。可信跳数必须匹配实际链路；直接暴露端口时使用 `TRUST_PROXY=false` 并按部署环境配置访问边界。前端开发地址与生产对外地址应分别设置，不要把 `0.0.0.0` 当作用户访问 URL。
 

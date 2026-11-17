@@ -145,21 +145,6 @@ beforeEach(() => {
 });
 
 describe('provider-specific image preset admin persistence', () => {
-  it('publishes protocol-specific video sizes without credentials, including Grok aliases', async () => {
-    state.apiConfig.push({ provider: 'custom-video-alias', displayName: 'Video', isActive: true,
-      models: JSON.stringify(['alias']), apiProtocol: 'grok-video', apiKey: 'enc:must-not-leak', baseUrl: 'https://private.example/v1',
-      capabilities: JSON.stringify({alias:{textToVideo:true,imageToVideo:true}}) });
-    const result = await dispatch(configRouter, 'GET', '/providers/video');
-    expect(result.status).toBe(200);
-    expect(result.body).toHaveLength(1);
-    const published = result.body[0].videoOptions.alias;
-    expect(published.kind).toBe('grok');
-    expect(published.sizes).toHaveLength(6);
-    expect(published.sizes).toContainEqual({label:'9:16 · 480p',width:480,height:854,aspectRatio:'9:16',resolution:'480p'});
-    expect(published.sizes.some((s: any) => ['3:2','4:3','3:4'].includes(s.aspectRatio))).toBe(false);
-    expect(JSON.stringify(result.body)).not.toContain('must-not-leak');
-    expect(JSON.stringify(result.body)).not.toContain('private.example');
-  });
   it('isolates two providers using the same model and exposes tuning only in the admin catalog', async () => {
     const first = await dispatch(configRouter, 'POST', '/admin/custom', customBody({ [model]: square }));
     const second = await dispatch(configRouter, 'POST', '/admin/custom', customBody({ [model]: landscape }));
@@ -460,6 +445,9 @@ describe('画质由模型能力决定，管理员只能收窄', () => {
 it('type-checks only preset/config/generation source files without emitting a build', () => {
   const files = [
     'services/imageModelPresets.ts', 'routes/config.ts', 'routes/generate.ts',
+    'modules/config/router.ts', 'modules/config/validation.ts', 'modules/config/public.http.ts',
+    'modules/config/sub2api.http.ts', 'modules/config/language.http.ts',
+    'modules/config/providers.http.ts', 'modules/config/providerConfig.service.ts',
     'services/generation.ts', 'services/generationRunner.ts',
   ].map(file => path.resolve(__dirname, '../src', file));
   const configPath = path.resolve(__dirname, '../tsconfig.json');

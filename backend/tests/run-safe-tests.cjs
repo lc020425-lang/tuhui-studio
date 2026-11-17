@@ -5,7 +5,7 @@ const os = require('node:os');
 const { pathToFileURL } = require('node:url');
 const { fork } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
-const project = path.resolve(__dirname, '../..');
+const project = fs.realpathSync.native(path.resolve(__dirname, '../..'));
 
 function isolatedEnvironment(source = process.env) {
   const env = {};
@@ -41,6 +41,16 @@ function isFailure(result, requireNoSkipped = false) {
     || result.failed > 0 || result.pending > 0 || result.unhandled > 0 || (requireNoSkipped && result.skipped > 0);
 }
 function testPool(platform = process.platform) { return platform === 'win32' ? 'threads' : 'forks'; }
+function requiresForkIsolation(side, filters = [], platform = process.platform) {
+  if (platform !== 'win32' || side !== 'backend' || !Array.isArray(filters) || !filters.length) return false;
+  return filters.some(file => {
+    try {
+      return /\bsharp\b|imageStorage|imagePostProcessor|imageReferenceBoard/.test(fs.readFileSync(file, 'utf8'));
+    } catch {
+      return false;
+    }
+  });
+}
 function validateSummary(result) {
   for (const key of ['modules', 'failedModules', 'pendingModules', 'total', 'passed', 'failed', 'skipped', 'pending', 'unhandled']) {
     if (!Number.isSafeInteger(result?.[key]) || result[key] < 0) throw new Error('子进程未返回完整真实测试摘要');
@@ -62,7 +72,7 @@ async function execute(side, filters, options) {
   try {
     context = await startVitest('test', filters, {
       root, config: path.join(root, 'vitest.config.ts'), configLoader: 'runner', watch: false, run: true, cache: false,
-      pool: testPool(), fileParallelism: false,
+      pool: requiresForkIsolation(side, filters) ? 'forks' : testPool(), fileParallelism: false,
     }, { envDir: false, optimizeDeps: { noDiscovery: true, include: [] } });
     if (!context) throw new Error('Vitest 未初始化，不能视为通过');
     const result = summarize(context.state.getTestModules(), context.state.getUnhandledErrors());

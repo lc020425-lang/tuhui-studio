@@ -2,8 +2,10 @@ import { fetch as undiciFetch } from 'undici';
 import { randomUUID } from 'crypto';
 import { prisma } from '../utils/prisma';
 import { outboundFetch } from './aiProviders/proxyFetch';
+import { BUILTIN_PROMPT_LIBRARY_ITEMS } from './builtinPromptCatalog';
 
 const SOURCE_CACHE_TTL_MS = 60 * 60 * 1000;
+const SOURCE_ERROR_RETRY_TTL_MS = 60 * 1000;
 const SOURCE_FETCH_TIMEOUT_MS = 20_000;
 const MAX_SOURCE_BYTES = 8 * 1024 * 1024;
 const GITHUB_FETCH_HOSTS = new Set([
@@ -54,6 +56,7 @@ export interface PromptLibrarySourceStatus {
   lastSuccessAt: string;
   lastError: string;
   stale: boolean;
+  syncStatus?: 'synced' | 'cached' | 'failed' | 'builtin';
 }
 
 export interface PromptLibrarySearchOptions {
@@ -223,6 +226,25 @@ function stringValue(value: unknown): string {
   return typeof value === 'string' || typeof value === 'number' ? String(value) : '';
 }
 
+export function cleanPromptDisplayText(value: unknown): string {
+  const raw = stringValue(value);
+  if (!raw) return '';
+  return raw
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
 function optionalString(value: unknown): string | undefined {
   const normalized = stringValue(value).trim();
   return normalized || undefined;
@@ -262,7 +284,7 @@ export function normalizePromptSource(
   const items: PromptLibraryItem[] = [];
   data.forEach((value, index) => {
     const record = recordValue(value);
-    const title = stringValue(record.title).trim();
+    const title = cleanPromptDisplayText(record.title);
     const prompt = stringValue(record.prompt).trim();
     if (!title || !prompt) return;
 
@@ -271,30 +293,30 @@ export function normalizePromptSource(
     if (seen.has(id)) return;
     seen.add(id);
 
-    const referenceImageUrls = stringArray(record.referenceImageUrls)
+    const referenceImageUrls = stringArray(record.referenceImageUrls ?? record.reference_image_urls)
       .map(value => safeHttpUrl(source.url, value))
       .filter(Boolean);
-    const coverUrl = safeHttpUrl(source.url, record.coverUrl)
+    const coverUrl = safeHttpUrl(source.url, record.coverUrl ?? record.preview)
       || referenceImageUrls[0]
       || '';
 
     items.push({
       id,
       sourceId: source.id,
-      category: source.name,
+      category: cleanPromptDisplayText(record.category) || source.name,
       title,
       prompt,
-      description: stringValue(record.description).trim(),
+      description: cleanPromptDisplayText(record.description),
       coverUrl,
       referenceImageUrls,
       tags: stringArray(record.tags).slice(0, 30),
-      author: stringValue(record.author).trim(),
-      sourceUrl: safeHttpUrl(source.url, record.sourceUrl) || source.homepage,
+      author: cleanPromptDisplayText(record.author),
+      sourceUrl: safeHttpUrl(source.url, record.sourceUrl ?? record.link) || source.homepage,
       createdAt: stringValue(record.createdAt).trim(),
-      imageMode: optionalString(record.imageMode),
-      imageModel: optionalString(record.imageModel),
-      imageSize: optionalString(record.imageSize),
-      imageCount: optionalPositiveNumber(record.imageCount),
+      imageMode: optionalString(record.imageMode ?? record.mode),
+      imageModel: optionalString(record.imageModel ?? record.model),
+      imageSize: optionalString(record.imageSize ?? record.image_size),
+      imageCount: optionalPositiveNumber(record.imageCount ?? record.image_count),
     });
   });
   return items;
@@ -362,7 +384,8 @@ export class PromptLibraryService {
     const records = await Promise.all(
       activeSources.map(source => this.loadSource(source, options.forceRefresh === true)),
     );
-    const allItems = records.flatMap(record => record.items);
+    const remoteItems = records.flatMap(record => record.items);
+    const allItems = remoteItems.length > 0 ? remoteItems : [...BUILTIN_PROMPT_LIBRARY_ITEMS];
     const keyword = options.keyword?.trim().toLowerCase() || '';
     const sourceId = options.sourceId?.trim() || '';
     const requestedTags = (options.tags || []).map(tag => tag.trim()).filter(Boolean);
@@ -403,6 +426,10 @@ export class PromptLibraryService {
     source: PromptLibrarySource,
     record: SourceCacheRecord,
   ): PromptLibrarySourceStatus {
+    const stale = Boolean(record.lastError) || this.now() - record.fetchedAt >= SOURCE_CACHE_TTL_MS;
+    const syncStatus: PromptLibrarySourceStatus['syncStatus'] = record.lastError
+      ? (record.items.length > 0 ? 'cached' : 'failed')
+      : (stale ? 'cached' : 'synced');
     return {
       id: source.id,
       name: source.name,
@@ -410,7 +437,8 @@ export class PromptLibraryService {
       count: record.items.length,
       lastSuccessAt: record.lastSuccessAt,
       lastError: record.lastError,
-      stale: Boolean(record.lastError) || this.now() - record.fetchedAt >= SOURCE_CACHE_TTL_MS,
+      stale,
+      syncStatus,
     };
   }
 
@@ -419,8 +447,11 @@ export class PromptLibraryService {
     forceRefresh: boolean,
   ): Promise<SourceCacheRecord> {
     const cached = this.cache.get(source.id);
-    if (!forceRefresh && cached && this.now() - cached.fetchedAt < SOURCE_CACHE_TTL_MS) {
-      return cached;
+    if (!forceRefresh && cached) {
+      const ttl = cached.lastError ? SOURCE_ERROR_RETRY_TTL_MS : SOURCE_CACHE_TTL_MS;
+      if (this.now() - cached.fetchedAt < ttl) {
+        return cached;
+      }
     }
 
     const active = this.activeRefreshes.get(source.id);

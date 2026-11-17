@@ -1,0 +1,155 @@
+import { apiClient as api } from '../../core/http/client';
+import { IMAGE_ASPECT_RATIOS, isCustomImageAspectRatio, type GeneratePayload } from './contracts';
+export * from './contracts';
+
+const GENERATION_SIZES = new Set(['256x256', '512x512', '1024x1024', '2048x2048', '1792x1024', '1024x1792', '4096x4096']);
+
+function normalizedGeneratePayload(data: GeneratePayload): GeneratePayload {
+  const prompt = data.prompt.trim();
+  const negPrompt = data.negPrompt?.trim() || '';
+  const provider = data.provider.trim().toLowerCase();
+  const model = data.model.trim();
+  if (!prompt) throw new Error('Prompt is required');
+  if (prompt.length > 4_000) throw new Error('Prompt must contain at most 4000 characters');
+  if (negPrompt.length > 2_000) throw new Error('Negative prompt must contain at most 2000 characters');
+  if (!provider) throw new Error('Image provider is required');
+  if (!model) throw new Error('Image model is required');
+  if (model.length > 128) throw new Error('Image model name must contain at most 128 characters');
+
+  const width = Number.isInteger(data.width) ? data.width! : 1024;
+  const height = Number.isInteger(data.height) ? data.height! : 1024;
+  const ratioMode = data.aspectRatio !== undefined || data.customAspectRatio !== undefined;
+  if (data.customAspectRatio !== undefined) {
+    if (data.aspectRatio !== undefined) throw new Error('请选择固定比例或自定义比例');
+    if (!isCustomImageAspectRatio(data.customAspectRatio)) {
+      throw new Error('自定义比例需填写 1–1000 的正整数，比例范围为 1:3 至 3:1');
+    }
+  }
+  if (data.aspectRatio !== undefined && !IMAGE_ASPECT_RATIOS.includes(data.aspectRatio)) {
+    throw new Error('Unsupported image aspect ratio');
+  }
+  if (!ratioMode && !GENERATION_SIZES.has(`${width}x${height}`)) {
+    throw new Error(`Unsupported image size: ${width}x${height}`);
+  }
+
+  if (data.resolution !== undefined && !['1k', '2k', '4k'].includes(data.resolution)) throw new Error('请选择 1K、2K 或 4K 清晰度');
+  if (ratioMode && data.quality !== undefined && !['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'standard', 'hd'].includes(data.quality)) throw new Error('请选择有效画质');
+  if (data.outputFormat !== undefined && !['png', 'jpeg', 'webp'].includes(data.outputFormat)) throw new Error('输出格式只能是 png、jpeg 或 webp');
+  if (data.outputCompression !== undefined && (!Number.isInteger(data.outputCompression) || data.outputCompression < 0 || data.outputCompression > 100)) {
+    throw new Error('压缩率必须是 0 到 100 之间的整数');
+  }
+  if (data.seed !== undefined && (!Number.isInteger(data.seed) || data.seed < 0 || data.seed > 2_147_483_647)) {
+    throw new Error('种子必须是 0 到 2147483647 之间的整数');
+  }
+
+  const sourceImages = Array.isArray(data.sourceImages)
+    ? data.sourceImages
+      .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+      .map(item => item.replace(/^data:image\/jpg;/i, 'data:image/jpeg;'))
+    : undefined;
+  if (sourceImages) {
+    for (const item of sourceImages) {
+      if (!/^data:image\/(png|jpeg|webp|gif);base64,/i.test(item)) {
+        throw new Error('Product image must be PNG, JPEG, WebP, or GIF');
+      }
+    }
+  }
+  const sourceImage = (data.sourceImage?.replace(/^data:image\/jpg;/i, 'data:image/jpeg;')) || sourceImages?.[0];
+  if (sourceImage && !/^data:image\/(png|jpeg|webp|gif);base64,/i.test(sourceImage)) {
+    throw new Error('Product image must be PNG, JPEG, WebP, or GIF');
+  }
+
+  const mask = data.mask;
+  if (mask && !/^data:image\/png;base64,/i.test(mask)) throw new Error('Mask must be a PNG data URI');
+  if (mask && !sourceImage) throw new Error('Mask requires a source image');
+  if (data.maskMode && (!mask || !sourceImage)) throw new Error('Mask editing requires a source image and mask');
+  if (data.maskMode && !['guided', 'native'].includes(data.maskMode)) throw new Error('Unsupported mask edit mode');
+
+  if (!ratioMode && data.strength !== undefined && (
+    !Number.isFinite(data.strength)
+    || data.strength < 0.01
+    || data.strength > 1
+  )) {
+    throw new Error('Image transformation strength must be between 0.01 and 1');
+  }
+
+  return {
+    prompt,
+    negPrompt,
+    provider: provider === 'xai' ? 'grok' : provider,
+    model,
+    style: data.style?.trim() || 'default',
+    productCategory: data.productCategory,
+    ...(ratioMode ? (data.customAspectRatio !== undefined
+      ? { customAspectRatio: data.customAspectRatio }
+      : { aspectRatio: data.aspectRatio }) : {
+      width,
+      height,
+      quality: data.quality === 'hd' || data.quality === 'high' ? 'high' : data.quality === 'low' ? 'low' : 'medium',
+      ...(data.strength !== undefined ? { strength: data.strength } : {}),
+    }),
+    ...(Number.isInteger(data.seed) ? { seed: data.seed } : {}),
+    ...(data.outputFormat ? { outputFormat: data.outputFormat } : {}),
+    ...(Number.isInteger(data.outputCompression) ? { outputCompression: data.outputCompression } : {}),
+    ...(data.resolution ? { resolution: data.resolution } : {}),
+    ...(ratioMode && data.quality !== undefined ? { quality: data.quality } : {}),
+    ...(data.limitFileSize === true ? { limitFileSize: true } : {}),
+    ...(sourceImage ? { sourceImage } : {}),
+    ...(sourceImages && sourceImages.length > 0 ? { sourceImages } : {}),
+    ...(mask ? { mask, ...(data.maskMode ? { maskMode: data.maskMode } : {}) } : {}),
+    ...(data.idempotencyKey?.trim() ? { idempotencyKey: data.idempotencyKey.trim() } : {}),
+  };
+}
+
+export const generate = (data: GeneratePayload) =>
+  api.post<{ id: string; imageUrl: string; duration: number; pending: boolean; execution?: 'server' }>(
+    '/generate', normalizedGeneratePayload(data), { timeout: 30_000 },
+  ).then(r => r.data);
+
+/** 轮询生成状态，直到 completed/failed 或超时 */
+export interface GenerateStatus {
+  id: string;
+  status: 'pending' | 'running' | 'completed' | 'failed';
+  execution?: 'server';
+  imageUrl: string | null;
+  error: string | null;
+  duration: number;
+  errorType?: string | null;
+  failureCode?: string | null;
+  failureScope?: string | null;
+  publicError?: string | null;
+  statusCode?: number | null;
+  retryable?: boolean;
+  upscaled?: boolean;
+  phase?: 'request' | 'generate' | 'download' | null;
+  attempt?: number | null;
+  timings?: Partial<Record<'request' | 'generate' | 'download', number>> | null;
+  phaseStartedAt?: number | null;
+  /** Small preview of a completed result, shown while the original loads. */
+  thumbnailUrl?: string;
+  /** Typical submit-to-visible time of similar recent tasks, while in flight. */
+  expectedMs?: number;
+}
+export const getGenerateStatus = (id: string) =>
+  api.get<GenerateStatus>(`/generate/status/${id}`, { timeout: 10_000 }).then(r => r.data);
+
+export const getGenerationByIdempotencyKey = (key: string) =>
+  api.get<{ id: string }>(`/generate/by-idempotency/${encodeURIComponent(key)}`, { timeout: 10_000 }).then(r => r.data);
+
+/** Reports once how long the user waited from submitting until the image was visible. */
+export const reportGenerationViewed = (id: string, firstViewMs: number) =>
+  api.post<{ success: true }>(`/generate/${encodeURIComponent(id)}/viewed`, { firstViewMs: Math.max(0, Math.round(firstViewMs)) }, { timeout: 10_000 })
+    .then(r => r.data);
+
+export interface KeepImageResult {
+  id: string;
+  kept: boolean;
+  lifecycle: 'active' | 'kept' | 'discarded';
+  keptAt: string | null;
+}
+
+export const keepGeneratedImage = (id: string, keep = true) =>
+  api.post<KeepImageResult>(`/generate/${id}/keep`, { keep }).then(r => r.data);
+
+export const keepGeneratedImages = (ids: string[], keep = true) =>
+  api.post<{ items: KeepImageResult[] }>('/generate/keep', { ids, keep }).then(r => r.data);

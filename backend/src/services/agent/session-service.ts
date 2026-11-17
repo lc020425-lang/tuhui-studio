@@ -211,8 +211,6 @@ export async function deleteAgentSession(userId: string, sessionId: string): Pro
 
 // ─── 消息读取 ────────────────────────────────────────────────────────────────
 
-import { messagePageQuery, sliceMessagePage, type MessagePageRequest } from './messagePage';
-
 export const MESSAGE_SELECT = {
   attachments: { select: ATTACHMENT_META_SELECT, orderBy: { createdAt: 'asc' } },
   id: true,
@@ -290,7 +288,6 @@ export async function messageViews(messages: MessageRecord[], ownerUserId: strin
     return ({
 
     id: message.id,
-    position: message.position,
     role: message.role === 'user' ? 'user' : 'assistant',
     content: message.content,
     status: normalizeMessageStatus(message.status),
@@ -336,34 +333,17 @@ async function reconcileKeptImages(userId: string, generationIds: string[]): Pro
   await keepAgentImages(userId, generationIds);
 }
 
-export async function getAgentSession(userId: string, sessionId: string, page?: MessagePageRequest, updatedSince?: string): Promise<AgentChatSessionDetail> {
+export async function getAgentSession(userId: string, sessionId: string): Promise<AgentChatSessionDetail> {
   const session = await findOwnedSession(userId, sessionId);
   await reconcileAgentTurns(session.id);
 
-  const rows = await withDatabaseRetry('Load agent chat messages', () => prisma.agentChatMessage.findMany({
-    ...messagePageQuery(session.id,page),
-    orderBy: page ? { position: 'desc' } : { position: 'asc' },
+  const records = await withDatabaseRetry('Load agent chat messages', () => prisma.agentChatMessage.findMany({
+    where: { sessionId: session.id },
+    orderBy: { position: 'asc' },
     select: MESSAGE_SELECT,
   }));
-  const paged = page ? sliceMessagePage(rows,page) : undefined;
-  const records = paged?.records || rows;
-  // A bounded tail alone would freeze status of older rows: SSE snapshots add the
-  // rows whose parent revision/updatedAt moved, so missed image/status notices heal.
-  const changed = updatedSince && paged?.pagination.hasOlder
-    ? await withDatabaseRetry('Load updated agent chat messages', () => prisma.agentChatMessage.findMany({
-      where: {
-        sessionId: session.id,
-        updatedAt: { gte: new Date(updatedSince) },
-        ...(paged.pagination.nextBefore === null ? {} : { position: { lt: paged.pagination.nextBefore } }),
-      },
-      orderBy: { updatedAt: 'asc' },
-      take: 200,
-      select: MESSAGE_SELECT,
-    }))
-    : [];
-  const known = new Set(records.map(record => record.id));
-  const changedRecords = changed.filter(record => !known.has(record.id));
-  const messages = await messageViews([...changedRecords, ...records] as MessageRecord[], userId);
+
+  const messages = await messageViews(records as MessageRecord[], userId);
   const completedGenerationIds = messages
     .flatMap(message => message.images)
     .filter(image => image.status === 'completed' && image.generationId)
@@ -372,11 +352,9 @@ export async function getAgentSession(userId: string, sessionId: string, page?: 
 
   const { models } = await loadImageToolModelsSafe();
   return {
-    session: sessionView(session, await branchInfo(page ? session : { ...session, _count: { messages: records.length } }, userId)),
+    session: sessionView(session, await branchInfo({ ...session, _count: { messages: records.length } }, userId)),
     messages,
     imageModels: models,
-    ...(paged ? {pagination:paged.pagination} : {}),
-    ...(changed.length === 200 ? { refreshVisibleHistory: true } : {}),
   };
 }
 

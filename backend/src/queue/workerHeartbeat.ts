@@ -11,26 +11,14 @@ export async function getLiveGenerationWorkerCount(): Promise<number> {
   return withControlRedis(client => client.zcount(WORKER_HEARTBEAT_KEY, Date.now() + 1, '+inf'));
 }
 
-/** Live workers and the job protocol each one can execute, for upgrade gating. */
-export async function getLiveGenerationWorkerSchemas(): Promise<Array<{identity:string;version:number}>> {
-  const members = await withControlRedis(client => client.zrangebyscore(WORKER_HEARTBEAT_KEY, Date.now() + 1, '+inf'));
-  return members.map(member => {
-    const version = Number(/;v=(\d+)$/.exec(member)?.[1] ?? 0);
-    return { identity: member.replace(/;v=\d+$/, ''), version: Number.isSafeInteger(version) ? version : 0 };
-  });
-}
-
 /** The health script checks only this container/explicit instance, never a different healthy replica. */
 export async function isLocalGenerationWorkerHealthy(): Promise<boolean> {
   const members = await withControlRedis(client => client.zrangebyscore(WORKER_HEARTBEAT_KEY, Date.now() + 1, '+inf'));
   return members.some(member => member.startsWith(`${identity()}:`));
 }
 
-export async function startWorkerHeartbeat(
-  probe: () => Promise<void>,
-  schemaVersion: number,
-): Promise<() => Promise<void>> {
-  const member = `${identity()}:${process.pid}:${randomUUID()};v=${schemaVersion}`;
+export async function startWorkerHeartbeat(probe: () => Promise<void>): Promise<() => Promise<void>> {
+  const member = `${identity()}:${process.pid}:${randomUUID()}`;
   let stopped = false;
   let running: Promise<void> | undefined;
   const remove = () => withControlRedis(client => client.zrem(WORKER_HEARTBEAT_KEY, member));

@@ -50,7 +50,7 @@ model User {
   imageChatSessions     ImageChatSession[]
   creativeConversations CreativeConversation[]
   agentChatSessions     AgentChatSession[]
-  chatAttachments       ChatAttachment[]
+  chatAttachments      ChatAttachment[]
   adminNote             AdminUserNote?
   groupId               String?
   group                 AdminUserGroup?            @relation(fields: [groupId], references: [id], onDelete: SetNull)
@@ -90,20 +90,20 @@ model UserDailyGenerationQuota {
 }
 
 model ApiConfig {
-  id                     String                @id @default(uuid())
-  provider               String                @unique // Built-in provider name or stable custom-<uuid> identifier
-  displayName            String?
-  apiProtocol            String                @default("openai-images")
-  apiKey                 String
-  isActive               Boolean               @default(false)
-  models                 String // JSON string of available models
-  capabilities           String? // JSON object keyed by model for custom OpenAI-compatible providers
+  id              String                @id @default(uuid())
+  provider        String                @unique // Built-in provider name or stable custom-<uuid> identifier
+  displayName     String?
+  apiProtocol     String                @default("openai-images")
+  apiKey          String
+  isActive        Boolean               @default(false)
+  models          String // JSON string of available models
+  capabilities    String? // JSON object keyed by model for custom OpenAI-compatible providers
   capabilityVerification String?
-  baseUrl                String?
-  proxyUrl               String? // encrypted Gemini-only HTTP(S) proxy URL
-  createdAt              DateTime              @default(now())
-  updatedAt              DateTime              @updatedAt
-  logicalBindings        LogicalModelBinding[]
+  baseUrl         String?
+  proxyUrl        String? // encrypted Gemini-only HTTP(S) proxy URL
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+  logicalBindings LogicalModelBinding[]
 }
 
 // 模型路由：一个 ApiConfig 行就是一个「模型渠道」。逻辑模型是用户看到的稳定模型名，
@@ -271,52 +271,50 @@ model ModelChannelHealth {
 }
 
 model GeneratedImage {
-  id              String             @id @default(uuid())
+  id              String            @id @default(uuid())
   prompt          String
-  negPrompt       String             @default("")
+  negPrompt       String            @default("")
   provider        String
   model           String
-  style           String             @default("default")
-  width           Int                @default(1024)
-  height          Int                @default(1024)
-  quality         String             @default("standard")
+  style           String            @default("default")
+  width           Int               @default(1024)
+  height          Int               @default(1024)
+  quality         String            @default("standard")
   imageUrl        String // local file path or remote URL
-  thumbnailUrl    String             @default("")
-  status          String             @default("completed") // "pending" | "running" | "completed" | "failed"
+  thumbnailUrl    String            @default("")
+  status          String            @default("completed") // "pending" | "running" | "completed" | "failed"
   error           String?
-  diagnostics     String             @default("{}") // provider-safe diagnostic JSON
-  duration        Int                @default(0) // ms
-  ipAddress       String             @default("")
-  mode            String             @default("txt2img") // "txt2img" | "img2img"
-  sourceImageUrl  String             @default("")
-  storageDir      String             @default("")
-  accessToken     String             @default("")
-  isPublic        Boolean            @default(true)
-  isFavorite      Boolean            @default(false)
-  tags            String             @default("") // comma separated
+  diagnostics     String            @default("{}") // provider-safe diagnostic JSON
+  duration        Int               @default(0) // ms
+  ipAddress       String            @default("")
+  mode            String            @default("txt2img") // "txt2img" | "img2img"
+  sourceImageUrl  String            @default("")
+  storageDir      String            @default("")
+  accessToken     String            @default("")
+  isPublic        Boolean           @default(true)
+  isFavorite      Boolean           @default(false)
+  tags            String            @default("") // comma separated
   userId          String?
   galleryGroupId  String?
-  lifecycle       String             @default("active") // "active" | "kept" | "discarded"
+  lifecycle       String            @default("active") // "active" | "kept" | "discarded"
   keptAt          DateTime?
   discardedAt     DateTime?
-  createdAt       DateTime           @default(now())
+  createdAt       DateTime          @default(now())
   // Execution layer (queue/worker) bookkeeping. See docs/QUEUE_MIGRATION.md.
-  execution       String             @default("server") // "server" | "browser"
-  browserToken    String             @default("") // Single browser claim; never included in public status
-  attempts        Int                @default(0) // completed worker attempts, including the current one
-  schemaVersion   Int                @default(1) // generation job protocol version used at submit time
+  execution       String            @default("server") // "server" | "browser"
+  browserToken    String            @default("") // Single browser claim; never included in public status
+  attempts        Int               @default(0) // completed worker attempts, including the current one
+  schemaVersion   Int               @default(1) // generation job protocol version used at submit time
   idempotencyKey  String? // optional client-supplied key; scoped to the submitting user
   requestHash     String?
-  jobPayload      String             @default("{}") // durable task payload; the queue only carries the task id
+  jobPayload      String            @default("{}") // durable task payload; the queue only carries the task id
   completedAt     DateTime? // when the stored result became available
   firstViewMs     Int? // client-reported time from submission until the image was first visible
   favorites       GalleryFavorite[]
-  user            User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
-  galleryGroup    GalleryGroup?      @relation(fields: [galleryGroupId], references: [id], onDelete: SetNull)
+  user            User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  galleryGroup    GalleryGroup?     @relation(fields: [galleryGroupId], references: [id], onDelete: SetNull)
   imageChatTurn   ImageChatTurn?
   agentChatImages AgentChatImage[]
-  paidDispatch    PaidImageDispatch?
-  paidReview      PaidImageReview?
 
   @@unique([userId, idempotencyKey])
   @@index([userId, requestHash])
@@ -337,52 +335,44 @@ model GeneratedImage {
 }
 
 model GeneratedVideo {
-  id                String           @id @default(uuid())
+  id                String    @id @default(uuid())
   userId            String
   provider          String
   model             String
   prompt            String
-  negativePrompt    String           @default("")
-  mode              String           @default("text") // "text" | "image" | "keyframes"
-  sourceImageUrl    String           @default("")
-  keyframeUrls      String           @default("[]")
-  remoteTaskId      String           @default("")
-  remoteVideoId     String           @default("")
+  negativePrompt    String    @default("")
+  mode              String    @default("text") // "text" | "image" | "keyframes"
+  sourceImageUrl    String    @default("")
+  keyframeUrls      String    @default("[]")
+  remoteTaskId      String    @default("")
+  remoteVideoId     String    @default("")
   requestKey        String?
   requestHash       String?
   providerRequestId String?
-  acceptanceState   String           @default("not_submitted")
+  acceptanceState   String    @default("not_submitted")
   pollOwner         String?
   pollLeaseUntil    DateTime?
-  pollEpoch         Int              @default(0)
-  // Archival is independent of generation/billing. No historical status rewrite.
-  archiveSourceUrl      String? // private original URL retained on successful local archival
-  archiveAttempts       Int      @default(0)
-  archiveNextAttemptAt  DateTime?
-  archiveReviewRequired Boolean  @default(false)
-  archiveErrorCode      String?
-  status            String           @default("queued") // "queued" | "in_progress" | "completed" | "failed"
-  progress          Int              @default(0)
-  videoUrl          String           @default("")
-  storageDir        String           @default("")
+  pollEpoch         Int       @default(0)
+  status            String    @default("queued") // "queued" | "in_progress" | "completed" | "failed"
+  progress          Int       @default(0)
+  videoUrl          String    @default("")
+  storageDir        String    @default("")
   error             String?
-  width             Int              @default(1152)
-  height            Int              @default(768)
-  numFrames         Int              @default(121)
-  frameRate         Int              @default(24)
+  width             Int       @default(1152)
+  height            Int       @default(768)
+  numFrames         Int       @default(121)
+  frameRate         Int       @default(24)
   numInferenceSteps Int?
   seed              Int?
   completedAt       DateTime?
-  createdAt         DateTime         @default(now())
-  updatedAt         DateTime         @updatedAt
-  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  channelPin        VideoChannelPin?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, requestKey])
   @@index([userId, createdAt])
   @@index([userId, status])
   @@index([status, pollLeaseUntil])
-  @@index([status, archiveReviewRequired, archiveNextAttemptAt], map: "GeneratedVideo_archive_due_idx")
   @@index([remoteVideoId])
 }
 
@@ -661,52 +651,52 @@ model ImageChatTurn {
 // ─────────────────────────────────────────────────────────────────────────────
 
 model AgentChatSession {
-  id                String             @id @default(uuid())
-  userId            String
-  title             String             @default("")
+  id        String             @id @default(uuid())
+  userId    String
+  title     String             @default("")
   // 最近一次使用的语言模型选择（provider::model），新消息默认沿用
-  provider          String             @default("")
-  model             String             @default("")
+  provider  String             @default("")
+  model     String             @default("")
   branchRequestKey  String?
   branchRequestHash String?
-  branchMeta        String             @default("{}")
-  createdAt         DateTime           @default(now())
-  updatedAt         DateTime           @updatedAt
-  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  messages          AgentChatMessage[]
+  branchMeta        String     @default("{}")
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages  AgentChatMessage[]
 
   @@unique([userId, branchRequestKey])
   @@index([userId, updatedAt])
 }
 
 model AgentChatMessage {
-  id                String           @id @default(uuid())
-  sessionId         String
-  position          Int
-  role              String // "user" | "assistant"
+  id          String           @id @default(uuid())
+  sessionId   String
+  position    Int
+  role        String // "user" | "assistant"
   // assistant 消息的全部输出文本（流式累积后的最终值），user 消息为用户输入
-  content           String           @default("")
+  content     String           @default("")
   // 模型思考过程或工具调用轨迹，JSON 数组；仅 assistant 使用
-  trace             String           @default("[]")
-  status            String           @default("completed") // pending | streaming | completed | failed | cancelled
-  error             String           @default("")
+  trace       String           @default("[]")
+  status      String           @default("completed") // pending | streaming | completed | failed | cancelled
+  error       String           @default("")
   // 本条 assistant 回复触发的生图任务数
-  imageCount        Int              @default(0)
+  imageCount  Int              @default(0)
   // 生成时使用的语言模型，便于复现
-  provider          String           @default("")
-  model             String           @default("")
-  createdAt         DateTime         @default(now())
-  updatedAt         DateTime         @updatedAt
-  requestKey        String?
-  requestHash       String?
-  revision          Int              @default(0)
-  textOffset        Int              @default(0)
+  provider    String           @default("")
+  model       String           @default("")
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  requestKey  String?
+  requestHash String?
+  revision    Int              @default(0)
+  textOffset  Int              @default(0)
   cancelRequestedAt DateTime?
-  leaseExpiresAt    DateTime?
-  completedAt       DateTime?
-  session           AgentChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  images            AgentChatImage[]
-  attachments       ChatAttachment[]
+  leaseExpiresAt DateTime?
+  completedAt DateTime?
+  session     AgentChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  images      AgentChatImage[]
+  attachments ChatAttachment[]
 
   @@unique([sessionId, requestKey])
   @@index([status, leaseExpiresAt])
@@ -735,69 +725,18 @@ model AgentChatImage {
 
 // Private inputs shared by Agent and the floating companion. Never served by /uploads.
 model ChatAttachment {
-  id         String             @id @default(uuid())
-  userId     String
-  name       String
-  mimeType   String
-  kind       String
-  size       Int
-  storageDir String
-  text       String             @default("")
-  truncated  Boolean            @default(false)
-  createdAt  DateTime           @default(now())
-  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  messages   AgentChatMessage[]
+  id           String   @id @default(uuid())
+  userId       String
+  name         String
+  mimeType     String
+  kind         String
+  size         Int
+  storageDir   String
+  text         String   @default("")
+  truncated    Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages     AgentChatMessage[]
 
   @@index([userId, createdAt])
-}
-
-/// Encrypted pinned channel identity. Immutable except explicit, final revocation.
-model GenerationChannelSnapshot {
-  revision   String    @id
-  keyId      String
-  ciphertext String
-  createdAt  DateTime  @default(now())
-  revokedAt  DateTime?
-
-  paidDispatches PaidImageDispatch[]
-  videoPins      VideoChannelPin[]
-}
-
-/// At-most-once bookkeeping for a paid upstream image request.
-/// RESTRICT: unresolved dispatch history must never disappear by cascade.
-model PaidImageDispatch {
-  taskId          String   @id
-  requestHash     String
-  channelRevision String
-  requestId       String   @unique
-  state           String   @default("prepared") // prepared | sending | accepted | unknown | rejected
-  version         Int      @default(0)
-  safeToRetry     Boolean  @default(false) // true only for an explicitly rejected request
-  updatedAt       DateTime @default(now()) @updatedAt
-
-  task            GeneratedImage            @relation(fields: [taskId], references: [id], onDelete: Restrict)
-  channelSnapshot GenerationChannelSnapshot @relation(fields: [channelRevision], references: [revision], onDelete: Restrict)
-
-  @@index([state, updatedAt])
-}
-
-/// Human reconciliation of an uncertain paid request. Evidence is mandatory.
-model PaidImageReview {
-  taskId     String   @id
-  adminId    String
-  decision   String // confirmed_no_charge | confirmed_charged_unrecoverable
-  evidence   String
-  reviewedAt DateTime @default(now())
-
-  task GeneratedImage @relation(fields: [taskId], references: [id], onDelete: Restrict)
-}
-
-/// A submitted video permanently resolves credentials through this pin.
-model VideoChannelPin {
-  videoId   String   @id
-  revision  String
-  createdAt DateTime @default(now())
-
-  video           GeneratedVideo            @relation(fields: [videoId], references: [id], onDelete: Cascade)
-  channelSnapshot GenerationChannelSnapshot @relation(fields: [revision], references: [revision], onDelete: Restrict)
 }

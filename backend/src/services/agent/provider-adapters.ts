@@ -1,9 +1,10 @@
 import { HttpError } from '../../utils/httpError';
 import { isSafeSourceUrl } from './reply-sources';
-import { normalizeLanguageApiProtocol, messageText, messageImages, responsesInputMessages, buildNativeWebSearchBody, supportsNativeWebSearch } from '../languageClient';
+import { normalizeLanguageApiProtocol, messageText, messageImages, buildNativeWebSearchBody, supportsNativeWebSearch } from '../languageClient';
 import type { LanguageChatMessage } from '../languageClient';
 import { resolveGeminiNativeBaseUrl } from '../aiProviders/customOpenAICompatible';
 import type { StreamLanguageChatInput } from './provider-stream';
+import { supportsNativeLanguageStream } from '../aiProviders/protocols';
 function systemPromptOf(messages: LanguageChatMessage[]): string {
   return messages
     .filter(message => message.role === 'system')
@@ -22,9 +23,9 @@ interface StreamRequest {
   body: unknown;
 }
 
-/** 只有这两套协议实现真流式；其余协议直接回退一次性请求。 */
+/** Supported streaming transports; model capability verification remains separate. */
 export function supportsNativeStream(protocol: string): boolean {
-  return protocol === 'openai-messages' || protocol === 'openai-responses' || protocol === 'google-gemini' || protocol === 'anthropic-messages';
+  return supportsNativeLanguageStream(protocol);
 }
 
 export function buildStreamRequest(input: StreamLanguageChatInput): StreamRequest {
@@ -60,7 +61,7 @@ export function buildStreamRequest(input: StreamLanguageChatInput): StreamReques
 
   const nativeSearch = input.webSearch && input.webSearch !== 'off' && supportsNativeWebSearch(protocol, input.resolved);
   if (protocol === 'openai-responses' || protocol === 'openai-messages' && nativeSearch) {
-    if (nativeSearch && input.messages.some(message => messageImages(message).length > 0)) {
+    if (input.messages.some(message => messageImages(message).length > 0)) {
       throw new HttpError(400, '原生联网搜索暂不支持图片输入');
     }
     return {
@@ -83,8 +84,7 @@ export function buildStreamRequest(input: StreamLanguageChatInput): StreamReques
         }, input.webSearch as 'auto' | 'required') : {
           model: input.resolved.model,
           instructions: systemPromptOf(input.messages),
-          input: responsesInputMessages(input.messages),
-          tool_choice: 'none',
+          input: input.messages.filter(message => message.role !== 'system').map(message => ({ role: message.role, content: messageText(message) })),
           max_output_tokens: maxTokens,
         }),
         stream: true,

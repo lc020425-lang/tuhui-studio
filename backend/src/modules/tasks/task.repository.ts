@@ -45,8 +45,7 @@ export function listVideos(userId: string, query: TaskQuery, id?: string) {
   return prisma.generatedVideo.findMany({
     where: { userId, ...(id ? { id } : {}), ...(raw ? { status: { in: raw } } : {}), ...taskCursorWhere('video', query.cursor) },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: query.limit + 1,
-    select: { id: true, createdAt: true, updatedAt: true, status: true, acceptanceState: true, prompt: true, model: true, mode: true, width: true, height: true,
-      videoUrl: true, error: true, archiveReviewRequired: true, archiveAttempts: true, pollLeaseUntil: true },
+    select: { id: true, createdAt: true, updatedAt: true, status: true, acceptanceState: true, prompt: true, model: true, mode: true, width: true, height: true },
   });
 }
 

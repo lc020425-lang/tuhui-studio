@@ -41,6 +41,7 @@ export class DafeiyuAssistant extends HTMLElement {
   private retryAttachments: ChatAttachment[] = [];
   private mode: Mode = 'unknown';
   private position: { x: number; y: number } | null = null;
+  private customPosition = false;
   private events = new AbortController();
   private request?: AbortController;
   private player?: PetPlayer;
@@ -125,8 +126,10 @@ export class DafeiyuAssistant extends HTMLElement {
               m.content.length <= 4000,
           )
           .slice(-30).map((message: ChatMessage) => ({ role: message.role, content: message.content, attachments: restoredAttachments(message.attachments) }));
-      if (data.position && Number.isFinite(data.position.x) && Number.isFinite(data.position.y))
+      if (data.position && Number.isFinite(data.position.x) && Number.isFinite(data.position.y)) {
         this.position = data.position;
+        this.customPosition = data.customPosition !== false;
+      }
       if (['small', 'normal', 'large'].includes(data.size)) this.options.size = data.size;
       if (
         typeof data.motion === 'boolean' &&
@@ -146,6 +149,7 @@ export class DafeiyuAssistant extends HTMLElement {
         JSON.stringify({
           messages: this.messages.filter((m) => m.content).slice(-30),
           position: this.position,
+          customPosition: this.customPosition,
           size: this.options.size,
           displayName: this.options.displayName,
           motion: this.options.motion,
@@ -378,6 +382,7 @@ export class DafeiyuAssistant extends HTMLElement {
           this.hideBubble();
         }
         if (drag.moved) {
+          this.customPosition = true;
           this.position = { x: drag.left + dx, y: drag.top + dy };
           this.place();
         }
@@ -420,6 +425,7 @@ export class DafeiyuAssistant extends HTMLElement {
         if (keys[event.key]) {
           event.preventDefault();
           const [x, y] = keys[event.key];
+          this.customPosition = true;
           this.position = { x: this.position!.x + x, y: this.position!.y + y };
           this.place();
           this.save();
@@ -434,10 +440,12 @@ export class DafeiyuAssistant extends HTMLElement {
     const size = sizes[this.options.size];
     const petHeight = size + 28;
     const inset = this.options.bottomInset ?? 20;
-    if (!this.position) this.position = { x: width - size - 26, y: height - petHeight - inset };
+    if (!this.position || !this.customPosition) {
+      this.position = { x: width - size - 26, y: height - petHeight - Math.max(8, inset) };
+    }
     this.position = {
       x: clamp(this.position.x, 8, width - size - 8),
-      y: clamp(this.position.y, 8, height - petHeight - Math.max(8, inset)),
+      y: clamp(this.position.y, 8, height - petHeight - 8),
     };
     const area = this.$('.pet-area');
     area.style.width = size + 'px';
@@ -629,6 +637,7 @@ export class DafeiyuAssistant extends HTMLElement {
   }
   resetPosition() {
     this.position = null;
+    this.customPosition = false;
     this.place();
     this.save();
     this.say('好啦，我回到这里了。');
@@ -723,25 +732,6 @@ export class DafeiyuAssistant extends HTMLElement {
     content.className = 'message-content';
     content.textContent = message.content;
     wrapper.append(label, content);
-    if (message.role === 'assistant') {
-      const copy = document.createElement('button');
-      copy.type = 'button';
-      copy.className = 'message-copy';
-      copy.setAttribute('aria-label', '复制回复');
-      copy.title = '复制这条回复';
-      copy.innerHTML = icon('copy', 13) + '<span aria-live="polite">复制</span>';
-      const status = copy.querySelector('span')!;
-      copy.addEventListener('click', async () => {
-        try {
-          await navigator.clipboard.writeText(content.textContent || '');
-          status.textContent = '已复制';
-        } catch {
-          status.textContent = '复制失败';
-        }
-        setTimeout(() => { status.textContent = '复制'; }, 2000);
-      });
-      wrapper.append(copy);
-    }
     for (const attachment of message.attachments || []) { const row = this.attachmentViews?.render(attachment); if (row) wrapper.append(row); }
     this.$('.messages').append(wrapper);
     return content;
@@ -796,7 +786,6 @@ export class DafeiyuAssistant extends HTMLElement {
     const reply: ChatMessage = { role: 'assistant', content: '' };
     this.messages.push(reply);
     const content = this.appendMessage(reply);
-    const replyText = document.createTextNode('');
     content.textContent = '让我想一想…';
     content.classList.add('pending');
     this.$<HTMLTextAreaElement>('textarea').value = '';
@@ -813,9 +802,8 @@ export class DafeiyuAssistant extends HTMLElement {
         (chunk) => {
           const list = this.$('.messages');
           const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 100;
-          if (!reply.content) content.replaceChildren(replyText);
           reply.content += chunk;
-          replyText.appendData(chunk);
+          content.textContent = reply.content;
           content.classList.remove('pending');
           if (nearBottom) this.scrollMessages();
         },
@@ -858,7 +846,7 @@ export class DafeiyuAssistant extends HTMLElement {
       content.classList.remove('pending');
       this.setBusy(false);
       this.save();
-      if (this.opened && this.$('.settings-view').hidden && !window.getSelection()?.toString()) this.focusComposer();
+      if (this.opened && this.$('.settings-view').hidden) this.focusComposer();
     }
   }
   private showError(text: string) {

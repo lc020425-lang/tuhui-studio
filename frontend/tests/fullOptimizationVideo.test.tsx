@@ -8,7 +8,7 @@ vi.mock('../src/components/layout/PageToolbar', () => ({ PageToolbar: ({ childre
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }));
 import { VideoPage } from '../src/pages/VideoPage';
 const video = { id: 'v1', provider: 'p', model: 'm', prompt: '风景', status: 'queued', progress: 0, width: 1152, height: 648, numFrames: 121, createdAt: '2026-10-29T00:00:00Z', videoUrl: '', acceptanceState: 'accepted' };
-beforeEach(() => { vi.resetAllMocks(); api.list.mockResolvedValue({ items: [] }); api.providers.mockResolvedValue([{ provider: 'p', models: ['m'], capabilities: { m: { textToVideo: true } }, videoOptions: { m: { kind:'agnes',sizes:[{label:'16:9',width:1152,height:648,aspectRatio:'16:9'}] } } }]); });
+beforeEach(() => { vi.resetAllMocks(); api.list.mockResolvedValue({ items: [] }); api.providers.mockResolvedValue([{ provider: 'p', models: ['m'], capabilities: { m: { textToVideo: true } } }]); });
 afterEach(cleanup);
 async function mount() { await act(async () => { render(<MemoryRouter><VideoPage /></MemoryRouter>); }); fireEvent.change(screen.getByRole('textbox', { name: /视频提示词/ }), { target: { value: '风景' } }); }
 async function submit() { await act(async () => { fireEvent.click(screen.getByRole('button', { name: '生成视频' })); }); }

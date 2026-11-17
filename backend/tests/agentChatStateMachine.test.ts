@@ -154,12 +154,6 @@ function fakeResponse() {
 
 // 必须在 mock 之后 import
 const { runAgentTurn } = await import('../src/services/agentChat');
-vi.mock('../src/services/chatAttachments', async original => ({
-  ...await original<typeof import('../src/services/chatAttachments')>(),
-  hydrateAttachmentMessages: async (_owner: string, input: Array<{ role: string; content: string; attachmentIds?: string[] }>) => input.map(message => message.attachmentIds?.length
-    ? { ...message, content: [{ type: 'text', text: message.content }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } }] }
-    : message),
-}));
 
 const plan = {
   sessionId: 'session-1',
@@ -199,56 +193,6 @@ beforeEach(() => {
 });
 
 describe('runAgentTurn 状态机', () => {
-  it('reads an uploaded image without enabling native search on a search-capable Responses route', async () => {
-    streamLanguageChat.mockResolvedValue({ ok: true, status: 200, content: '这是一个针织包。', degraded: false });
-    await runAgentTurn({ ...plan, text: '分析这个商品图', attachmentIds: ['fixture-image'], imageProvider: null, imageModel: null,
-      resolved: { ...plan.resolved, apiProtocol: 'openai-responses', multimodal: true, capabilities: { nativeWebSearch: true, maxToolCalls: 3 }, capabilityVerification: { status: 'verified', verifiedAt: '2026-11-03T00:00:00Z', checkedActions: ['web_search'], protocol: 'openai-responses', errorCode: null } },
-    }, fakeResponse() as never, new AbortController());
-    expect(streamLanguageChat).toHaveBeenCalledOnce();
-    expect(streamLanguageChat.mock.calls[0][0].webSearch).toBe('off');
-    expect(JSON.stringify(streamLanguageChat.mock.calls[0][0].messages)).toContain('data:image/png;base64,AA==');
-    expect(researchWebForAgent).not.toHaveBeenCalled();
-    expect(assistantRow().status).toBe('completed');
-  });
-  it('plans first, performs one text-only native search, then answers with the original image', async () => {
-    const marker = '<<<WEB_SEARCH {"query":"针织包最新设计"} >>>';
-    streamLanguageChat.mockImplementationOnce(async input => { input.onDelta(marker); return { ok: true, status: 200, content: marker }; });
-    streamLanguageChat.mockImplementationOnce(async input => {
-      expect(input.webSearch).toBe('required');
-      expect(input.resolved.capabilities.maxToolCalls).toBe(1);
-      expect(JSON.stringify(input.messages)).not.toContain('data:image');
-      input.onActivity?.({ phase: 'searching', label: '正在联网搜索' });
-      input.onSource?.({ title: '设计参考', url: 'https://example.com/design', type: 'provider_search' });
-      return { ok: true, status: 200, content: '最新设计参考资料。' };
-    });
-    streamLanguageChat.mockImplementationOnce(async input => {
-      expect(input.webSearch).toBe('off');
-      expect(JSON.stringify(input.messages)).toContain('data:image/png;base64,AA==');
-      expect(JSON.stringify(input.messages)).toContain('https://example.com/design');
-      return { ok: true, status: 200, content: '保留图片中的包型。' + marker };
-    });
-    await runAgentTurn({ ...plan, text: '联网查这种包的最新设计并结合图片分析', attachmentIds: ['fixture-image'], imageProvider: null, imageModel: null,
-      resolved: { ...plan.resolved, apiProtocol: 'openai-responses', multimodal: true, capabilities: { nativeWebSearch: true, maxToolCalls: 3 }, capabilityVerification: { status: 'verified', verifiedAt: '2026-11-03T00:00:00Z', checkedActions: ['web_search'], protocol: 'openai-responses', errorCode: null } },
-    }, fakeResponse() as never, new AbortController());
-    expect(streamLanguageChat).toHaveBeenCalledTimes(3);
-    expect(streamLanguageChat.mock.calls[0][0].webSearch).toBe('off');
-    expect(researchWebForAgent).not.toHaveBeenCalled();
-    expect(assistantRow().status).toBe('completed');
-    expect(assistantRow().content).toContain('保留图片中的包型。');
-    expect(assistantRow().content).toContain('https://example.com/design');
-    expect(assistantRow().content).not.toContain('WEB_SEARCH');
-  });
-  it('ends a failed search with an actionable reply instead of leaving an empty busy turn', async () => {
-    streamLanguageChat.mockResolvedValue({ ok: true, status: 200, content: '<<<WEB_SEARCH {"query":"设计资料"} >>>', degraded: false });
-    researchWebForAgent.mockRejectedValue(new Error('search offline'));
-    const response = fakeResponse();
-    await runAgentTurn({ ...plan, text: '联网查询设计资料', imageProvider: null, imageModel: null }, response as never, new AbortController());
-    expect(researchWebForAgent).toHaveBeenCalledOnce();
-    expect(assistantRow().status).toBe('completed');
-    expect(assistantRow().content).toContain('已停止搜索');
-    expect(assistantRow().completedAt).not.toBeNull();
-    expect(response.chunks.join('')).toContain('event: done');
-  });
   it('已收到原生搜索证据时不重复调用应用搜索，也不显示联网标记', async () => {
     streamLanguageChat.mockImplementation(async input => {
       input.onSource?.({ title: 'W3C', url: 'https://www.w3.org/about/', type: 'provider_search' });

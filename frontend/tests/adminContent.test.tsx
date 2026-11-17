@@ -14,7 +14,6 @@ vi.mock('../src/api', async original => ({
   getAdminAgentSkills: api.skills, updateAdminAgentSkill: api.saveSkill, updateAdminAgentSkills: api.saveSkills,
   deleteAdminAgentSkill: api.removeSkill, importAdminSkillFromUrl: api.importSkill, downloadAdminAgentSkills: api.download,
   getLogs: api.logs, deleteImage: api.removeImage, deleteVideo: api.removeVideo,
-  getPaidImageReviews: async () => ({items:[],enabled:false}),
 }));
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }));
 import { PromptLibraryTab } from '../src/components/admin/PromptLibraryTab';
@@ -68,10 +67,10 @@ describe('prompt and generation-log tab behavior', () => {
     fireEvent.click(screen.getByRole('button', { name: '重试生成日志' }));
     await screen.findByText('共 21 条，第 2 / 2 页');
     expect(api.logs.mock.calls.slice(-2)).toEqual([[{ page: 2, limit: 20 }], [{ page: 2, limit: 20 }]]);
-    fireEvent.click(screen.getByRole('button', { name: '删除图片作品（永久删除） same-id' }));
+    fireEvent.click(screen.getByRole('button', { name: '删除图片日志 same-id' }));
     await waitFor(() => expect(api.removeImage).toHaveBeenCalledWith('same-id'));
-    await waitFor(() => expect(screen.getByRole('button', { name: '删除视频作品（永久删除） same-id' })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: '删除视频作品（永久删除） same-id' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '删除视频日志 same-id' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: '删除视频日志 same-id' }));
     await waitFor(() => expect(api.removeVideo).toHaveBeenCalledWith('same-id'));
   });
 });

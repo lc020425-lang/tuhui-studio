@@ -9,14 +9,13 @@ import {
   withResolvedGrokVideoUrl,
 } from '../src/services/grokVideo';
 import type { CreateVideoOptions } from '../src/services/agnesVideo';
-import { GROK_VIDEO_SIZES } from '../src/services/videoOutputOptions';
 
 const options = (overrides: Partial<CreateVideoOptions> = {}): CreateVideoOptions => ({
   model: 'grok-imagine-video-1.5',
   prompt: 'a cat walking',
   mode: 'text',
-  width: 1280,
-  height: 720,
+  width: 1152,
+  height: 768,
   numFrames: 121,
   frameRate: 24,
   ...overrides,
@@ -29,29 +28,28 @@ describe('Grok video protocol helpers', () => {
     expect(isGrokVideoModel('wan2.1')).toBe(false);
   });
 
-  it('uses explicit supported ratios and rejects former silent remaps', () => {
-    expect(grokVideoAspectRatio(1280, 720)).toBe('16:9');
-    expect(grokVideoAspectRatio(720, 1280)).toBe('9:16');
-    expect(grokVideoAspectRatio(720, 720)).toBe('1:1');
-    expect(grokVideoAspectRatio(960, 720)).toBe('4:3');
-    expect(grokVideoAspectRatio(720, 960)).toBe('3:4');
-    for (const [w,h] of [[1152,768],[1024,768],[768,1024],[1152,648]]) {
-      expect(() => grokVideoAspectRatio(w,h)).toThrow();
-    }
+  it('maps studio sizes onto Grok aspect ratios', () => {
+    expect(grokVideoAspectRatio(1152, 768)).toBe('16:9');
+    expect(grokVideoAspectRatio(1152, 648)).toBe('16:9');
+    expect(grokVideoAspectRatio(648, 1152)).toBe('9:16');
+    expect(grokVideoAspectRatio(768, 768)).toBe('1:1');
+    expect(grokVideoAspectRatio(1024, 768)).toBe('16:9');
+    expect(grokVideoAspectRatio(768, 1024)).toBe('9:16');
   });
 
-  it('retains both resolution tiers even when the long edge exceeds 768', () => {
-    expect(grokVideoResolution(720,720)).toBe('720p');
-    expect(grokVideoResolution(854,480)).toBe('480p');
-    expect(grokVideoResolution(480,854)).toBe('480p');
-    expect(createGrokVideoPayload(options({ width:480,height:854 }))).toMatchObject({resolution:'480p',aspect_ratio:'9:16'});
+  it('maps the square 768 preset to Grok 720p instead of the lower 480p tier', () => {
+    expect(grokVideoResolution(768, 768)).toBe('720p');
+    expect(grokVideoResolution(648, 648)).toBe('480p');
+    expect(createGrokVideoPayload(options({ width: 768, height: 768 }))).toMatchObject({ resolution: '720p' });
   });
 
-  it.each(GROK_VIDEO_SIZES)('submits the published $label tier without ratio remapping', size => {
-    expect(createGrokVideoPayload(options({ width: size.width, height: size.height }))).toMatchObject({
-      aspect_ratio: size.aspectRatio,
-      resolution: size.resolution,
-    });
+  it('maps all 480p studio presets onto Grok 480p resolution and aspect ratios', () => {
+    expect(createGrokVideoPayload(options({ width: 640, height: 360 }))).toMatchObject({ resolution: '480p', aspect_ratio: '16:9' });
+    expect(createGrokVideoPayload(options({ width: 720, height: 480 }))).toMatchObject({ resolution: '480p', aspect_ratio: '16:9' });
+    expect(createGrokVideoPayload(options({ width: 360, height: 640 }))).toMatchObject({ resolution: '480p', aspect_ratio: '9:16' });
+    expect(createGrokVideoPayload(options({ width: 480, height: 480 }))).toMatchObject({ resolution: '480p', aspect_ratio: '1:1' });
+    expect(createGrokVideoPayload(options({ width: 640, height: 480 }))).toMatchObject({ resolution: '480p', aspect_ratio: '16:9' });
+    expect(createGrokVideoPayload(options({ width: 480, height: 640 }))).toMatchObject({ resolution: '480p', aspect_ratio: '9:16' });
   });
 
   it('builds a Grok video request instead of Agnes fields', () => {

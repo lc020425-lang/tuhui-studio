@@ -144,22 +144,6 @@ describe.skipIf(!directory)('account deletion with real isolated SQLite foreign 
     expect(fixture.remove).not.toHaveBeenCalled();
   });
 
-  it('retains real dispatch and human review rows through account deletion; unresolved work blocks it', async () => {
-    const taskId = images[0].id;
-    const revision = randomUUID().replace(/-/g, '').repeat(2);
-    await db.generationChannelSnapshot.create({ data: { revision, keyId: 'test', ciphertext: 'fixture' } });
-    await db.paidImageDispatch.create({ data: { taskId, requestHash: 'a'.repeat(64), channelRevision: revision, requestId: randomUUID(), state: 'unknown' } });
-    const before = await snapshot();
-    await expect(deleteAccount(source.id, recipient.id)).rejects.toMatchObject({statusCode: 409});
-    expect(await snapshot()).toEqual(before);
-    const review = await db.paidImageReview.create({ data: { taskId, adminId: 'fixture', decision: 'confirmed_no_charge', evidence: 'fixture billing records verified' } });
-    await db.generatedImage.update({ where:{id:taskId}, data:{status:'failed'} });
-    await deleteAccount(source.id, recipient.id);
-    expect(await db.paidImageReview.findUnique({where:{taskId}})).toEqual(review);
-    expect((await db.paidImageDispatch.findUnique({where:{taskId}})).state).toBe('unknown');
-    expect((await db.generatedImage.findUnique({where:{id:taskId}})).userId).toBeNull();
-  });
-
   it('transfers all owner and creator references atomically while retaining records and images', async () => {
     const result = await deleteAccount(source.id, recipient.id);
     expect(result).toMatchObject({ success: true, retainedImages: 1 });

@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FloatingCompanion } from '../src/components/layout/FloatingCompanion';
+import { DafeiyuAssistant } from '../src/vendor/dafeiyu/widget';
 import { useUserStore } from '../src/store';
 const mocks = vi.hoisted(() => ({ mount: vi.fn() }));
 vi.mock('../src/vendor/dafeiyu/embed', () => ({ mount: mocks.mount }));
@@ -56,5 +57,31 @@ describe('floating companion lifecycle', () => {
     unmount();
     await new Promise(resolve => window.setTimeout(resolve, 10));
     expect(mocks.mount).not.toHaveBeenCalled();
+  });
+
+  it('places initially above bottomInset yet allows dragging down to the viewport bottom edge', () => {
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+    const loadSpy = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => undefined);
+    Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 900, configurable: true });
+    const pet = new DafeiyuAssistant();
+    pet.configure({ endpoint: '/api/companion/chat', assetsBase: '/dafeiyu/pet/', storageKey: 'drag-test-pet', size: 'small', bottomInset: 180, motion: false });
+    document.body.append(pet);
+    try {
+      const area = pet.shadowRoot!.querySelector<HTMLElement>('.pet-area')!;
+      const btn = pet.shadowRoot!.querySelector<HTMLButtonElement>('.pet-button')!;
+      expect(Number.parseInt(area.style.top, 10)).toBe(900 - (112 + 28) - 180);
+      fireEvent.keyDown(btn, { key: 'ArrowDown' });
+      fireEvent.keyDown(btn, { key: 'ArrowDown' });
+      expect(Number.parseInt(area.style.top, 10)).toBe(900 - (112 + 28) - 180 + 40);
+      pet.resetPosition();
+      expect(Number.parseInt(area.style.top, 10)).toBe(900 - (112 + 28) - 180);
+    } finally {
+      pet.remove();
+      playSpy.mockRestore();
+      pauseSpy.mockRestore();
+      loadSpy.mockRestore();
+    }
   });
 });

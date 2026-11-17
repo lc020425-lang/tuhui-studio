@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { XCircle } from 'lucide-react';
+import { X } from 'lucide-react';
 import { OverlayPortal } from '../common/OverlayPortal';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 
@@ -15,7 +15,7 @@ export function ProviderDrawer({ open, onClose, label, children }: {
     <div className="admin-drawer-backdrop" role="presentation"
       onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
       <div ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label} className="admin-drawer">
-        <button type="button" className="admin-drawer-close" aria-label="关闭编辑面板" onClick={onClose}><XCircle size={18} /></button>
+        <button type="button" className="admin-drawer-close" aria-label="关闭编辑面板" onClick={onClose}><X size={16} /></button>
         {children}
       </div>
     </div>

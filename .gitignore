@@ -14,9 +14,6 @@ id_ed25519*
 
 # Dependencies and build output
 node_modules/
-**/node_modules
-.release/
-/release.json
 dist/
 dist-before-*/
 dist-release-*/

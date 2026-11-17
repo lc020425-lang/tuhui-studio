@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, useNavigate, useSearchParams } from 'react-router-dom';
-import { Activity, ArrowUpRight, BookOpen, Bot, ChevronRight, GitBranch, Image, Key, LogOut, Settings, Users } from 'lucide-react';
+import { Activity, ArrowUpRight, BookOpen, Bot, ChevronRight, Code2, Gauge, GitBranch, Key, LoaderCircle, LogOut, PanelLeftClose, PanelLeftOpen, Settings, Users } from 'lucide-react';
 import { useAdminStore, useThemeStore, useUserStore } from '../store';
 import { BrandLogo } from '../components/common/BrandLogo';
 import { platformName } from '../branding';
@@ -16,27 +16,27 @@ import { LogsTab } from '../components/admin/LogsTab';
 import { SettingsTab } from '../components/admin/SettingsTab';
 import { OperationsTab } from '../components/admin/OperationsTab';
 import { TeamSkillsTab } from '../components/admin/TeamSkillsTab';
-import { UpdatesTab, useUpdatesStatus, VersionBadge } from '../components/admin/UpdatesTab';
+import { useUpdatesStatus } from '../components/admin/UpdatesTab';
+import { ApiEndpointInfoModal, useRepoUpdateController, VersionUpdateModal } from '../components/admin/VersionUpdateModal';
 
 // Retain the public helper exports for callers; implementation belongs to API configuration.
 export { providerBelongsToGroup } from '../components/admin/providerModels';
 export type { ProviderRow, MediaModelGroup } from '../components/admin/providerModels';
 
-type Tab = 'operations' | 'accounts' | 'providers' | 'skills' | 'prompt-library' | 'logs' | 'settings' | 'updates';
+type Tab = 'operations' | 'providers' | 'accounts' | 'logs' | 'skills' | 'prompt-library' | 'settings';
 const navItems: { id: Tab; label: string; icon: React.ElementType }[] = [
   { id: 'operations', label: '运维看板', icon: Activity },
-  { id: 'accounts', label: '账户管理', icon: Users },
   { id: 'providers', label: 'API 配置', icon: Key },
+  { id: 'accounts', label: '账户管理', icon: Users },
+  { id: 'logs', label: '监控与日志', icon: Gauge },
   { id: 'skills', label: '团队 Skill', icon: Bot },
   { id: 'prompt-library', label: '提示词库', icon: BookOpen },
-  { id: 'logs', label: '生成日志', icon: Image },
   { id: 'settings', label: '站点设置', icon: Settings },
-  { id: 'updates', label: '版本管理', icon: GitBranch },
 ];
 const navGroups: { label: string; items: Tab[] }[] = [
-  { label: '工作概览', items: ['operations', 'accounts', 'logs'] },
-  { label: '创作配置', items: ['providers', 'skills', 'prompt-library'] },
-  { label: '系统', items: ['settings', 'updates'] },
+  { label: '工作概览', items: ['operations', 'providers', 'accounts', 'logs'] },
+  { label: '创作配置', items: ['skills', 'prompt-library'] },
+  { label: '系统', items: ['settings'] },
 ];
 const isTab = (value: string | null): value is Tab => navItems.some(item => item.id === value);
 
@@ -47,8 +47,28 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
   const labelFor = (item: typeof navItems[number]) => personal && item.id === 'skills' ? '创作 Skill' : item.label;
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
-  const tab: Tab = isTab(requestedTab) ? requestedTab : 'operations';
-  const updates = useUpdatesStatus(tab === 'updates');
+  const logsSubView: 'logs' | 'monitor' = requestedTab === 'monitor' ? 'monitor' : 'logs';
+  const tab: Tab = requestedTab === 'monitor' ? 'logs' : isTab(requestedTab) ? requestedTab : 'operations';
+  const repoUpdate = useRepoUpdateController(false);
+  const updates = useUpdatesStatus(repoUpdate.modalOpen);
+  const [apiModalOpen, setApiModalOpen] = useState(false);
+
+  // Legacy ?tab=updates links open the unified version update modal instead of a separate page.
+  useEffect(() => {
+    if (requestedTab === 'updates') {
+      repoUpdate.setModalOpen(true);
+    }
+  }, [requestedTab, repoUpdate.setModalOpen]);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try { return window.localStorage.getItem('chatgpt2api_admin_sidebar_collapsed') === '1'; } catch { return false; }
+  });
+  const toggleSidebar = () => {
+    setSidebarCollapsed(prev => {
+      const next = !prev;
+      try { window.localStorage.setItem('chatgpt2api_admin_sidebar_collapsed', next ? '1' : '0'); } catch { /* ignore */ }
+      return next;
+    });
+  };
   const navRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const nav = navRef.current;
@@ -79,11 +99,15 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
     navigate('/login', { replace: true });
   };
 
-  return <ApplicationProfileContext.Provider value={site.profile}><div className={'admin-shell admin-redesign' + (embedded ? ' admin-shell-embedded' : '')} data-mode={mode}>
+  const currentVersionLabel = repoUpdate.repoStatus?.current_tag
+    || (updates.status?.current.version ? `v${updates.status.current.version.replace(/^v/, '')}` : 'v1.2.1');
+  const hasNewRepoVersion = Boolean(repoUpdate.repoStatus?.update_available);
+
+  return <ApplicationProfileContext.Provider value={site.profile}><div className={'admin-shell admin-redesign chatgpt2api-admin-shell' + (embedded ? ' admin-shell-embedded' : '') + (sidebarCollapsed ? ' admin-sidebar-rail' : '')} data-mode={mode}>
     <aside className="admin-sidebar">
       <div className="admin-brand">
-        <BrandLogo size={36} />
-        <div><strong>{platformName(site.config.site_name)}</strong><span>{personal ? '个人管理后台' : '管理后台'}</span></div>
+        <BrandLogo size={34} />
+        <div className="admin-brand-copy"><strong>{platformName(site.config.site_name)}</strong><span>{personal ? '个人管理后台' : '管理控制台'}</span></div>
       </div>
       <nav ref={navRef} className="admin-nav" aria-label="后台导航">
         {navGroups.map(group => <div className="admin-nav-group" key={group.label}>
@@ -92,18 +116,20 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
             const item = navItems.find(candidate => candidate.id === id)!;
             const Icon = item.icon;
             return <button key={id} type="button" onClick={() => setTab(id)}
+              title={sidebarCollapsed ? labelFor(item) : undefined}
               aria-current={tab === id ? 'page' : undefined}
               className={'admin-nav-item' + (tab === id ? ' active' : '')}>
-              <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
-              <span>{labelFor(item)}</span>
+              <span className="admin-nav-icon-badge" aria-hidden="true">
+                <Icon size={16} strokeWidth={1.85} aria-hidden="true" />
+              </span>
+              <span className="admin-nav-item-label">{labelFor(item)}</span>
               {tab === id && <ChevronRight size={14} className="admin-nav-indicator" aria-hidden="true" />}
             </button>;
           })}
         </div>)}
       </nav>
       <div className="admin-sidebar-footer">
-        <VersionBadge controller={updates} onOpen={() => setTab('updates')} />
-        <NavLink to="/workspace" className="admin-workspace-return">
+        <NavLink to="/workspace" className="admin-workspace-return" title="返回创作工作台">
           <span>返回创作工作台</span><ArrowUpRight size={15} aria-hidden="true" />
         </NavLink>
         <div className="admin-sidebar-theme">
@@ -111,7 +137,16 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
         </div>
         <div className="admin-account">
           <span className="admin-avatar">{username?.slice(0, 1).toUpperCase() || 'A'}</span>
-          <div><strong>{username || '管理员'}</strong><span>管理员账户</span></div>
+          <div className="admin-account-copy"><strong>{username || '管理员'}</strong><span>管理员账户</span></div>
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            className="admin-icon-action admin-collapse-btn"
+            aria-label={sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}
+            title={sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}
+          >
+            {sidebarCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
+          </button>
           <button type="button" onClick={handleLogout} className="admin-icon-action danger" aria-label="退出登录" title="退出登录"><LogOut size={16} /></button>
         </div>
       </div>
@@ -122,6 +157,30 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
           <span>管理后台</span><ChevronRight size={14} aria-hidden="true" /><strong>{title}</strong>
         </div>
         <div className="admin-topbar-actions">
+          <button
+            type="button"
+            onClick={() => setApiModalOpen(true)}
+            className="topbar-admin-pill"
+            aria-label="查看接口信息"
+            title="查看 API 接口与协议信息"
+          >
+            <Code2 size={13.5} aria-hidden="true" />
+            <span>接口</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => repoUpdate.setModalOpen(true)}
+            className={'topbar-admin-pill admin-topbar-version-pill' + (hasNewRepoVersion ? ' has-update' : '')}
+            aria-label="查看版本更新"
+            title={`查看仓库版本更新，当前 ${currentVersionLabel}`}
+          >
+            {repoUpdate.repoTask?.busy ? (
+              <LoaderCircle size={13} className="animate-spin" aria-hidden="true" />
+            ) : (
+              <GitBranch size={13} aria-hidden="true" />
+            )}
+            <span className="font-mono">{currentVersionLabel}</span>
+          </button>
           <NavLink to="/workspace" className="topbar-admin-pill admin-topbar-workspace">
             <span>返回创作工作台</span><ArrowUpRight size={13.5} aria-hidden="true" />
           </NavLink>
@@ -133,15 +192,20 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
         </div>
       </header>}
       <div className="admin-content">
-        {visited.has('operations') && <div className="admin-tab-view" data-admin-tab="operations" hidden={tab !== 'operations'}><OperationsTab active={tab === 'operations'} /></div>}
-        {visited.has('accounts') && <div className="admin-tab-view" data-admin-tab="accounts" hidden={tab !== 'accounts'}><AccountsTab active={tab === 'accounts'} /></div>}
+        {visited.has('operations') && <div className="admin-tab-view" data-admin-tab="operations" hidden={tab !== 'operations'}><OperationsTab active={tab === 'operations'} currentVersion={currentVersionLabel} /></div>}
         {visited.has('providers') && <div className="admin-tab-view" data-admin-tab="providers" hidden={tab !== 'providers'}><ProvidersTab /></div>}
+        {visited.has('accounts') && <div className="admin-tab-view" data-admin-tab="accounts" hidden={tab !== 'accounts'}><AccountsTab active={tab === 'accounts'} /></div>}
+        {visited.has('logs') && <div className="admin-tab-view" data-admin-tab="logs" hidden={tab !== 'logs'}><LogsTab active={tab === 'logs'} view={logsSubView} onViewChange={nextView => {
+          const next = new URLSearchParams(searchParams);
+          next.set('tab', nextView === 'monitor' ? 'monitor' : 'logs');
+          setSearchParams(next);
+        }} /></div>}
         {visited.has('skills') && <div className="admin-tab-view" data-admin-tab="skills" hidden={tab !== 'skills'}><TeamSkillsTab /></div>}
         {visited.has('prompt-library') && <div className="admin-tab-view" data-admin-tab="prompt-library" hidden={tab !== 'prompt-library'}><PromptLibraryTab /></div>}
-        {visited.has('logs') && <div className="admin-tab-view" data-admin-tab="logs" hidden={tab !== 'logs'}><LogsTab active={tab === 'logs'} /></div>}
-        {visited.has('settings') && <div className="admin-tab-view" data-admin-tab="settings" hidden={tab !== 'settings'}><SettingsTab /></div>}
-        {visited.has('updates') && <div className="admin-tab-view" data-admin-tab="updates" hidden={tab !== 'updates'}><UpdatesTab controller={updates} active={tab === 'updates'} /></div>}
+        {visited.has('settings') && <div className="admin-tab-view" data-admin-tab="settings" hidden={tab !== 'settings'}><SettingsTab onSiteSaved={() => void site.reload()} /></div>}
       </div>
+      <VersionUpdateModal controller={repoUpdate} hostUpdates={updates} fallbackVersion={currentVersionLabel} />
+      <ApiEndpointInfoModal open={apiModalOpen} onClose={() => setApiModalOpen(false)} />
     </main>
   </div></ApplicationProfileContext.Provider>;
 }

@@ -1,10 +1,10 @@
 import { useUserStore } from '../store';
-import { apiClient, forceReLogin } from './index';
+import { apiClient } from '../core/http/client';
 
 /**
  * 作图 Agent 的前端 API 层。
  *
- * REST 复用 `api/index.ts` 的共享 axios 实例（baseURL `/api`、自动带 token、统一错误文案）；
+ * REST 复用 `core/http/client.ts` 的共享 axios 实例（baseURL `/api`、自动带 token、统一错误文案）；
  * SSE 必须用 `fetch` + `ReadableStream`，因为 axios 无法逐块读取响应体。
  * 字段名与 `backend/src/routes/agent.ts` / `services/agentChat.ts` 严格一致。
  */
@@ -78,7 +78,6 @@ export interface AgentCancelSummary {
 }
 
 export interface AgentChatMessage extends AgentVersion {
-  position?: number;
   sources?: SourceRecord[];
   activities?: AgentActivity[];
   publicSummaries?: AgentPublicSummary[];
@@ -136,8 +135,6 @@ export interface AgentImageModelOption {
 }
 
 export interface AgentChatSessionDetail {
-  refreshVisibleHistory?: boolean;
-  pagination?: {hasOlder:boolean;nextBefore:number|null};
   session: AgentChatSession;
   messages: AgentChatMessage[];
   imageModels: AgentImageModelOption[];
@@ -177,8 +174,8 @@ export const getAgentSessions = (limit = 50) =>
 export const createAgentSession = (payload: CreateAgentSessionPayload = {}) =>
   apiClient.post<AgentChatSession>(`${AGENT_API_PREFIX}/sessions`, payload).then(response => response.data);
 
-export const getAgentSession = (id: string, page?: {limit:number;before?:number}) =>
-  apiClient.get<AgentChatSessionDetail>(`${AGENT_API_PREFIX}/sessions/${encodeURIComponent(id)}`, { timeout: 20_000, ...(page ? {params:page} : {}) })
+export const getAgentSession = (id: string) =>
+  apiClient.get<AgentChatSessionDetail>(`${AGENT_API_PREFIX}/sessions/${encodeURIComponent(id)}`, { timeout: 20_000 })
     .then(response => response.data);
 
 export const createAgentBranch = (id: string, payload: CreateAgentBranchPayload) =>
@@ -353,7 +350,16 @@ export async function streamAgentMessage(
     // axios 拦截器管不到 fetch：401 时必须自己清会话并跳登录页，
     // 否则用户只会看到「请求失败 (HTTP 401)」而不明白该重新登录。
     if (response.status === 401) {
-      forceReLogin('user', token || undefined);
+      const store = useUserStore.getState();
+      // 只失效本次请求携带的那条会话，避免踢掉后来登录的新会话。
+      if (store.token && store.token === token) {
+        store.logout();
+        const path = window.location.pathname;
+        if (path !== '/login') {
+          const redirect = path + window.location.search + window.location.hash;
+          window.location.href = `/login?redirect=${encodeURIComponent(redirect)}`;
+        }
+      }
     }
     throw new Error(message);
   }
@@ -399,11 +405,7 @@ async function readAgentStream(response: Response, handlers: AgentSseHandlers, s
 export async function streamAgentSession(sessionId: string, onUpdate: (event: AgentSessionEvent) => void, signal: AbortSignal): Promise<void> {
   const token = useUserStore.getState().token;
   const response = await fetch('/api/agent/sessions/'+encodeURIComponent(sessionId)+'/events',{headers:{Accept:'text/event-stream',...(token?{Authorization:'Bearer '+token}:{})},credentials:'include',signal});
-  if (!response.ok) {
-    const message = await readErrorBody(response);
-    if (response.status === 401) forceReLogin('user', token || undefined);
-    throw new Error(message);
-  }
+  if (!response.ok) throw new Error(await readErrorBody(response));
   await readAgentStream(response,{onUpdate,onError:()=>{ throw new Error('会话事件中断'); }},signal);
 }
 import type { ChatAttachment } from '../services/chatAttachments';

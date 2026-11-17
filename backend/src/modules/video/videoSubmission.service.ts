@@ -2,7 +2,6 @@ import type { GeneratedVideo, Prisma } from '@prisma/client';
 import { prisma } from '../../utils/prisma';
 import { HttpError } from '../../utils/httpError';
 import { withDatabaseRetry } from '../../utils/databaseRetry';
-import { attachVideoChannelPin } from '../../services/videoChannelPin';
 import { reserveGenerationSlot, withGenerationQuotaTransaction } from '../../services/generationQuota';
 
 export async function findVideoSubmission(userId: string, requestKey: string | null, requestHash: string): Promise<GeneratedVideo | null> {
@@ -12,13 +11,11 @@ export async function findVideoSubmission(userId: string, requestKey: string | n
   return existing;
 }
 
-export async function queueVideoSubmission(data: Prisma.GeneratedVideoUncheckedCreateInput, channelRevision?: string): Promise<GeneratedVideo> {
+export async function queueVideoSubmission(data: Prisma.GeneratedVideoUncheckedCreateInput): Promise<GeneratedVideo> {
   return withGenerationQuotaTransaction('Queue video generation', async tx => {
     const createdAt = new Date();
     await reserveGenerationSlot(tx, data.userId, 'video', createdAt);
-    const video = await tx.generatedVideo.create({ data: { ...data, createdAt } });
-    await attachVideoChannelPin(tx, video.id, channelRevision);
-    return video;
+    return tx.generatedVideo.create({ data: { ...data, createdAt } });
   });
 }
 

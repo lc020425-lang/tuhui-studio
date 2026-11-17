@@ -1,4 +1,3 @@
-import { parseMessagePage } from '../services/agent/messagePage';
 import { openAgentSessionEvents } from '../services/agent/session-events';
 import { trackMaintenanceWork } from '../services/maintenance';
 import { acceptAgentTurn } from '../services/agent/turn-repository';
@@ -86,7 +85,7 @@ agentRouter.get(
   handleValidationErrors,
   ...signedIn,
   asyncHandler<UserAuthRequest>(async (req, res: Response) => {
-    res.set('Cache-Control', 'no-store').json(await getAgentSession(req.userId!, req.params.id, parseMessagePage(req.query)));
+    res.set('Cache-Control', 'no-store').json(await getAgentSession(req.userId!, req.params.id));
   }),
 );
 

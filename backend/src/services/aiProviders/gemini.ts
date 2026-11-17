@@ -170,10 +170,15 @@ async function generateWithContent(
   startedAt: number,
 ): Promise<GenerateResult> {
   const endpoint = endpointUrl(model, 'generateContent', credentials.baseUrl);
-  const source = opts.sourceImage ? parseSourceImage(opts.sourceImage) : undefined;
+  const references = opts.sourceImages?.length
+    ? opts.sourceImages.slice(0, 14)
+    : opts.sourceImage
+      ? [opts.sourceImage]
+      : [];
+  const sources = references.map(parseSourceImage);
   const parts: GeminiContentPart[] = [
     { text: buildPrompt(opts) },
-    ...(source ? [{ inlineData: source }] : []),
+    ...sources.map(source => ({ inlineData: source })),
   ];
 
   const response = await fetchGemini(endpoint, credentials, {

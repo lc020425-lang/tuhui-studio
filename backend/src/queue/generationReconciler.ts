@@ -1,9 +1,8 @@
-import { dispatchNeedsReview, holdImageForReview } from '../services/paidImageRuntime';
 import type { Queue } from 'bullmq';
 import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
 import { failGeneration } from '../services/generation';
-import { enqueueGenerationJob, generationJobSchemaVersion, GENERATION_JOB_ATTEMPTS, type GenerationJobData } from './generationQueue';
+import { enqueueGenerationJob, GENERATION_JOB_ATTEMPTS, type GenerationJobData } from './generationQueue';
 import { withQueueDeadline } from './redis';
 
 export const DEFAULT_ABANDON_AGE_MS = 24 * 60 * 60 * 1_000;
@@ -53,10 +52,6 @@ export async function reconcilePendingGenerations(
         if (state !== 'unknown') continue;
       }
 
-      if (record.schemaVersion !== generationJobSchemaVersion() || await dispatchNeedsReview(record.id,record.attempts)) {
-        await holdImageForReview(record.id,record.attempts);
-        continue;
-      }
       if (now - record.createdAt.getTime() > maxAgeMs) {
         if (await fail('Generation was abandoned before the queue could recover it')) abandoned += 1;
         continue;

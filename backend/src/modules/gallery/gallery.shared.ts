@@ -1,0 +1,144 @@
+import { query } from 'express-validator';
+import { Prisma } from '@prisma/client';
+import { isPersonalEdition } from '../../config/applicationEdition';
+import { imageUrlForAccess, thumbnailUrlForAccess } from '../../services/imageAccess';
+import { IMAGE_LIFECYCLE } from '../../services/imageLifecycle';
+import {
+  galleryFilters,
+  galleryFilterValidation,
+  validGalleryCursor,
+  type GalleryFilters,
+} from '../../services/galleryQuery';
+
+export const MAX_IMAGES_PER_GROUP = 50;
+export const MAX_GROUP_NAME_LENGTH = 80;
+const GALLERY_RETENTION_DAYS = 7;
+
+export function galleryWindowStart(now = new Date()): Date {
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - (GALLERY_RETENTION_DAYS - 1));
+  return start;
+}
+
+export const assetsQueryValidation = [
+  query('limit').optional().isInt({ min: 1, max: 100 }).withMessage('limit must be between 1 and 100').toInt(),
+  query('search').optional().isString().trim().isLength({ max: 200 }).withMessage('search is too long'),
+  query('cursor').optional().custom(validGalleryCursor).withMessage('游标格式无效'),
+  query('favorite').optional().isBoolean().withMessage('favorite must be a boolean').toBoolean(),
+  ...galleryFilterValidation,
+];
+
+export const galleryQueryValidation = [
+  ...assetsQueryValidation,
+  query('mediaType').optional().isIn(['image', 'video']).withMessage('mediaType must be image or video'),
+  query('page').optional().isInt({ min: 1, max: 100_000 }).withMessage('page must be a positive integer').toInt(),
+  query('mine').optional().isBoolean().withMessage('mine must be a boolean').toBoolean(),
+  query('ownerId')
+    .optional()
+    .isString()
+    .bail()
+    .matches(/^(?:unassigned|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i)
+    .withMessage('ownerId must be a UUID or unassigned'),
+];
+
+const GALLERY_SELECT = {
+  id: true,
+  prompt: true,
+  style: true,
+  width: true,
+  height: true,
+  imageUrl: true,
+  thumbnailUrl: true,
+  provider: true,
+  model: true,
+  createdAt: true,
+  lifecycle: true,
+  keptAt: true,
+  isPublic: true,
+  accessToken: true,
+  galleryGroupId: true,
+  userId: true,
+  tags: true,
+  user: { select: { username: true } },
+} as const;
+
+export function selectForOwner(userId: string) {
+  return {
+    ...GALLERY_SELECT,
+    favorites: { where: { visitorId: userId }, select: { id: true } },
+  } as const;
+}
+
+export function withFavoriteState<T extends {
+  favorites: Array<unknown>;
+  isPublic: boolean;
+  accessToken: string;
+  imageUrl: string;
+  thumbnailUrl: string;
+  prompt: string;
+  style: string;
+  tags?: string;
+  lifecycle: string;
+  keptAt: Date | null;
+  userId: string | null;
+  user?: { username: string } | null;
+}>(image: T, currentUserId: string) {
+  const { favorites, isPublic: _isPublic, accessToken: _accessToken, user, tags: _tags, ...item } = image;
+  return {
+    ...item,
+    ownerName: user?.username || '未知用户',
+    isMine: image.userId === currentUserId,
+    imageUrl: imageUrlForAccess(image),
+    thumbnailUrl: thumbnailUrlForAccess(image),
+    kept: image.lifecycle === IMAGE_LIFECYCLE.kept,
+    isFavorite: favorites.length > 0,
+  };
+}
+
+export function favoriteWhere(userId: string, value: unknown): Prisma.GeneratedImageWhereInput {
+  return value === true || value === 'true' ? { favorites: { some: { visitorId: userId } } } : {};
+}
+
+export function imageWhereFor(
+  userId: string,
+  queryValue: GalleryFilters & { favorite?: unknown; mine?: unknown; ownerId?: unknown },
+): Prisma.GeneratedImageWhereInput {
+  const mine = queryValue.mine === true || queryValue.mine === 'true';
+  const ownerId = typeof queryValue.ownerId === 'string' ? queryValue.ownerId : undefined;
+  return {
+    status: 'completed',
+    ...(isPersonalEdition() ? { userId } : { isPublic: true }),
+    lifecycle: { not: IMAGE_LIFECYCLE.discarded },
+    createdAt: { gte: galleryWindowStart() },
+    ...(mine ? { userId } : {}),
+    // 与归属、公开窗口共同取交集，不能被日期或owner筛选覆盖。
+    AND: [
+      galleryFilters(queryValue),
+      ...(ownerId ? [{ userId: ownerId === 'unassigned' ? null : ownerId }] : []),
+      ...(typeof queryValue.tag === 'string' && queryValue.tag ? [{ tags: { contains: queryValue.tag } }] : []),
+    ],
+    ...favoriteWhere(userId, queryValue.favorite),
+  };
+}
+
+export function videoWhereFor(
+  userId: string,
+  queryValue: GalleryFilters & { favorite?: unknown; ownerId?: unknown },
+): Prisma.GeneratedVideoWhereInput {
+  const favorite = queryValue.favorite === true || queryValue.favorite === 'true';
+  const ownerId = typeof queryValue.ownerId === 'string' ? queryValue.ownerId : undefined;
+  const { lifecycle, ...commonFilters } = galleryFilters(queryValue);
+  const filters: Prisma.GeneratedVideoWhereInput[] = [commonFilters];
+  if (lifecycle) filters.push({ id: { in: [] } });
+  if (typeof queryValue.tag === 'string' && queryValue.tag) filters.push({ id: { in: [] } });
+  if (ownerId) filters.push(ownerId === 'unassigned' ? { id: { in: [] } } : { userId: ownerId });
+  if (favorite) filters.push({ id: { in: [] } });
+  return {
+    userId,
+    status: 'completed',
+    videoUrl: { not: '' },
+    createdAt: { gte: galleryWindowStart() },
+    ...(filters.length ? { AND: filters } : {}),
+  };
+}

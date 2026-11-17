@@ -8,6 +8,7 @@ import { compareVersions, freshRelease, getReleaseCatalogue, readReleaseCatalogu
 import { callUpdater, getUpdaterStatus } from '../services/updaterClient';
 import { logger } from '../utils/logger';
 import { isPersonalEdition } from '../config/applicationEdition';
+import { repoUpdateService } from '../modules/updates/repoUpdate.service';
 
 export const updatesRouter = Router();
 updatesRouter.use(authMiddleware);
@@ -76,3 +77,34 @@ for (const kind of ['upgrade', 'rollback'] as const) {
     res.status(202).json(result);
   }));
 }
+
+// ── chatgpt2api-style Repository Online Update Endpoints ───────────────────
+updatesRouter.get('/repo-status', asyncHandler(async (req, res) => {
+  const force = req.query.force === 'true' || req.query.force === '1';
+  res.json(await repoUpdateService.getStatus(force));
+}));
+
+updatesRouter.get('/repo-task', asyncHandler(async (_req, res) => {
+  res.json(repoUpdateService.getTask());
+}));
+
+updatesRouter.post('/repo-start', operationLimit, asyncHandler(async (req, res) => {
+  const targetTag = typeof req.body?.targetTag === 'string' ? req.body.targetTag.trim() : undefined;
+  const task = await repoUpdateService.startUpdate({ targetTag });
+  logger.info('Administrator started chatgpt2api-style repo update pipeline', {
+    taskId: task.task_id,
+    targetTag: task.latest_tag,
+    adminId: (req as AuthRequest).adminId,
+  });
+  res.status(202).json(task);
+}));
+
+updatesRouter.put('/repo-config', asyncHandler(async (req, res) => {
+  try {
+    const config = repoUpdateService.saveConfig(req.body || {});
+    const statusView = await repoUpdateService.getStatus(true);
+    res.json({ config, status: statusView });
+  } catch (error) {
+    throw new HttpError(400, error instanceof Error ? error.message : '仓库配置无效');
+  }
+}));

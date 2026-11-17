@@ -19,14 +19,8 @@ describe('companion web search', () => {
     expect(companionWebQuery('图片太大怎么办')).toBe('');
   });
 
-  it('plans without search and adds SearXNG sources only before the grounded answer', async () => {
+  it('adds SearXNG sources before answering when search is requested', async () => {
     mocks.stream
-      .mockImplementationOnce(async (input: { webSearch: string; onDelta: (text: string) => void }) => {
-        expect(input.webSearch).toBe('off');
-        const content = '<<<WEB_SEARCH {"query":"联网查红色保温杯"} >>>';
-        input.onDelta(content);
-        return { ok: true, content };
-      })
       .mockImplementationOnce(async (input: { messages: Array<{ content: string }>; onDelta: (text: string) => void }) => {
         expect(input.messages.at(-1)?.content).toContain('https://example.com/item');
         input.onDelta('已查到参考。');
@@ -35,8 +29,7 @@ describe('companion web search', () => {
     mocks.research.mockResolvedValue({ query: '红色保温杯 实拍', sources: [{ title: '商品页', url: 'https://example.com/item', snippet: '白色背景' }], images: [] });
     const onChunk = vi.fn();
     await answerCompanion({ messages: [{ role: 'user', content: '联网查红色保温杯' }] }, new AbortController().signal, onChunk);
-    expect(mocks.research).toHaveBeenCalledWith('联网查红色保温杯', expect.objectContaining({ includeImages: false, signal: expect.any(AbortSignal) }));
-    expect(mocks.research.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.stream.mock.invocationCallOrder[0]);
+    expect(mocks.research).toHaveBeenCalledWith('联网查红色保温杯');
     expect(onChunk).toHaveBeenCalledWith('已查到参考。');
   });
 });

@@ -47,8 +47,10 @@ export function useAdminRequest(fallback: string) {
   return { loading, error, run, invalidate };
 }
 
+export type AdminRequestState = ReturnType<typeof useAdminRequest>;
+
 export function RequestFeedback({ request, label, onRetry }: {
-  request: Pick<ReturnType<typeof useAdminRequest>, 'loading' | 'error'>;
+  request: Pick<AdminRequestState, 'loading' | 'error'>;
   label: string;
   onRetry?: () => void;
 }) {

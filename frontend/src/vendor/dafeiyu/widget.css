@@ -241,10 +241,6 @@ svg {
 .message { margin-bottom: 16px; display: flex; flex-direction: column; align-items: flex-start; }
 .message-name { color: var(--muted); font-size: 10px; padding: 0 2px 5px; max-width: 100%; overflow-wrap: anywhere; }
 .message-content { font-size: 13px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg-subtle, #f0f3f9); border-radius: 4px 12px 12px 12px; padding: 10px 12px; max-width: 94%; color: var(--fg, #26344e); }
-.message-content, .pet-bubble-text { cursor: text; -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
-.message-copy { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; margin-top: 3px; padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 11px; }
-.message-copy:hover { background: var(--bg-hover, #edf3ff); color: var(--fg, #26344e); }
-.message-content.pending + .message-copy { display: none; }
 .message.user { align-items: flex-end; }
 .message.user .message-content { background: var(--accent-soft, #e8efff); color: var(--accent-text, #294b94); border-radius: 12px 4px 12px 12px; }
 .message-content.pending { color: var(--muted); }

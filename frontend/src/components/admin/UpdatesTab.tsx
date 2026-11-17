@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { ArrowDownToLine, Check, ChevronRight, CircleAlert, Clock3, ExternalLink, GitBranch, Github, History, LoaderCircle, RefreshCw, ShieldCheck } from 'lucide-react';
+import { ArrowDownToLine, Check, ChevronRight, CircleAlert, Clock3, ExternalLink, GitBranch, Github, History, LoaderCircle, RefreshCw, Rocket, ShieldCheck, Sparkles } from 'lucide-react';
 import { checkUpdates, getUpdatesStatus, startUpdate, type UpdateOperation, type UpdateRelease, type UpdatesStatus } from '../../api/updates';
+import type { RepoUpdateController } from './VersionUpdateModal';
 import { useAdminStore } from '../../store';
 import { adminError } from './adminRequests';
 import '../../styles/admin-updates.css';
@@ -310,7 +311,7 @@ function ConfirmVersionDialog({ kind, version, currentVersion, onCancel, onConfi
   </div>;
 }
 
-export function UpdatesTab({ controller, active = true }: { controller: UpdatesController; active?: boolean }) {
+export function UpdatesTab({ controller, active = true, repoController }: { controller: UpdatesController; active?: boolean; repoController?: RepoUpdateController }) {
   const { status, loading, checking, error, actionError, busy, uncertain, reload, perform } = controller;
   const [confirmation, setConfirmation] = useState<{ kind: UpdateOperation['kind']; version: string; expectedCurrentVersion: string } | null>(null);
   const [rollbackVersion, setRollbackVersion] = useState('');
@@ -339,6 +340,68 @@ export function UpdatesTab({ controller, active = true }: { controller: UpdatesC
       <div><span className="updates-eyebrow">SYSTEM UPDATES</span><h2>版本管理</h2><p>检查 GitHub 发布，管理当前部署的更新与回退。</p></div>
       <button type="button" className="btn-ghost updates-button" disabled={loading || busy} onClick={() => void reload()}><RefreshCw size={15} className={loading ? 'animate-spin' : ''} aria-hidden="true" />刷新状态</button>
     </header>
+    {repoController && (
+      <article
+        className="card mb-5 rounded-2xl border p-5"
+        style={{ borderColor: 'var(--line)', background: 'var(--bg-panel)' }}
+        aria-label="仓库在线热更新"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                <Rocket size={15} />
+              </span>
+              <h3 className="text-base font-semibold" style={{ color: 'var(--fg)' }}>
+                仓库在线更新中心（ChatGPT2API 模式）
+              </h3>
+              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                {repoController.repoStatus?.update_mode_label || '进程内 6 阶段流水线'}
+              </span>
+            </div>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--fg-muted)' }}>
+              无需额外部署宿主机守护进程，直接拉取 GitHub 仓库（
+              <code className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px]">
+                {repoController.repoStatus?.config.repository || 'lc020425-lang/ai-drawing-platform'}
+              </code>
+              ）或 Release 发布包执行 6 阶段在线校验、同步与平滑热更新，实时进度在右侧任务抽屉展示。
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => repoController.setModalOpen(true)}
+              className="btn-ghost inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium"
+            >
+              <Sparkles size={14} />
+              <span>版本日志与仓库设置</span>
+            </button>
+            {repoController.repoTask && repoController.repoTask.events.length > 0 && (
+              <button
+                type="button"
+                onClick={() => repoController.setProgressOpen(true)}
+                className="btn-ghost inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium"
+              >
+                <Clock3 size={14} />
+                <span>查看任务进度 ({repoController.repoTask.current}/{repoController.repoTask.total})</span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={repoController.starting || Boolean(repoController.repoTask?.busy)}
+              onClick={() => void repoController.triggerUpdate()}
+              className="btn-primary inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold"
+            >
+              <Rocket size={14} />
+              <span>
+                {repoController.repoTask?.busy ? '正在同步仓库...' : '一键同步仓库更新'}
+              </span>
+            </button>
+          </div>
+        </div>
+      </article>
+    )}
     {error && <div role="alert" className="updates-notice updates-notice-error"><CircleAlert size={18} aria-hidden="true" /><div><strong>版本服务连接未确认</strong><p>{error}</p>{busy && <p>可能正在重启服务，将每 3 秒重新连接。关闭页面不会中断服务器上的操作。</p>}</div><button type="button" className="btn-ghost" disabled={loading} onClick={() => void reload()}>重新连接</button></div>}
     {actionError && <div role="alert" className="updates-notice updates-notice-error"><CircleAlert size={18} aria-hidden="true" /><div><strong>版本操作请求提示</strong><p>{actionError}</p></div></div>}
     {uncertain && !error && <p role="status" className="updates-notice"><LoaderCircle size={16} className="animate-spin" aria-hidden="true" />正在确认服务器执行状态，请勿重复操作。</p>}

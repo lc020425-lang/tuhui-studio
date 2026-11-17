@@ -49,7 +49,8 @@ describe('provider and Sub2API capabilities retained by the extracted modules', 
     expect(screen.queryByRole('button', { name: '模型路由', exact: true })).toBeNull();
     for (const label of ['全部', '语言模型', '绘图模型', '视频模型']) expect(screen.getByRole('button', { name: label, exact: true })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '新增通道' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /导入与迁移/ })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: /默认通道/ })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: /导入与迁移/ })).toBeNull();
   });
   it('removing a model from one media group preserves the other group and credentials', () => {
     const initial = provider({ models: ['mixed'], capabilities: { mixed: { ...defaultCapabilities('image'), textToVideo: true, imageToVideo: true, keyframes: true } }, imagePresets: { mixed: squarePreset() }, apiKey: 'keep-key', proxyUrl: 'keep-proxy' });

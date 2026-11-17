@@ -5,7 +5,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import type { AccountUsagePage, ModelUsageResponse } from '../src/api';
 
 const api = vi.hoisted(() => ({
-  accounts: vi.fn(), models: vi.fn(), logs: vi.fn(), skills: vi.fn(),
+  accounts: vi.fn(), models: vi.fn(), logs: vi.fn(), monitorSnapshot: vi.fn(), skills: vi.fn(),
   dashboard: vi.fn(), trends: vi.fn(),
   site: vi.fn(), publicSite: vi.fn(), storage: vi.fn(), proxy: vi.fn(), removeUser: vi.fn(), deletionOptions: vi.fn(), createUser: vi.fn(), saveUser: vi.fn(), savePermissions: vi.fn(), resetPassword: vi.fn(), note: vi.fn(),
   providers: vi.fn(), language: vi.fn(), catalog: vi.fn(), sub2api: vi.fn(), prompts: vi.fn(),
@@ -14,11 +14,9 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('../src/api', async original => ({
   ...await original<typeof ActualApi>(),
-  getAccountUsage: api.accounts, getModelUsageRankings: api.models, getLogs: api.logs,
+  getAccountUsage: api.accounts, getModelUsageRankings: api.models, getLogs: api.logs, getRealtimeMonitorSnapshot: api.monitorSnapshot,
   getAdminAgentSkills: api.skills, getSiteConfig: api.site, getStorageInfo: api.storage,
   getPublicSiteConfig: api.publicSite,
-  getPendingAccountCleanups: async () => ({items:[],hasMore:false}),
-  getPaidImageReviews: async () => ({items:[],enabled:false}),
   getOutboundProxy: api.proxy, deleteManagedUser: api.removeUser, getManagedUserDeletionOptions: api.deletionOptions,
   createManagedUser: api.createUser, updateManagedUser: api.saveUser, resetManagedUserPassword: api.resetPassword,
   updateManagedUserPermissions: api.savePermissions, updateManagedUserNote: api.note, getGenerationExperience: api.experience,
@@ -36,6 +34,41 @@ vi.mock('../src/api/updates', () => ({ getUpdatesStatus: async () => ({
   catalog: { state: 'unchecked', checkedAt: null, cached: false, stale: false, latest: null, releases: [] },
   updater: { available: false, reason: '未连接更新服务', rollback: { available: false }, recoveryRequired: false },
 }) }));
+vi.mock('../src/api/repoUpdates', () => ({
+  getRepoUpdateStatus: async () => ({
+    current_tag: 'v1.1.1',
+    latest_tag: 'v1.1.1',
+    update_available: false,
+    release_url: 'https://github.com/lc020425-lang/ai-drawing-platform/releases',
+    status_label: '已至最新',
+    status_message: '当前版本 v1.1.1 无需更新。',
+    tone: 'muted',
+    changelog: '## v1.1.1 - 2026-11-16\n\n- [优化] 统一版本更新弹窗',
+    can_update: true,
+    update_mode: 'release_bundle',
+    update_mode_label: 'Release 发布包在线更新',
+    checked_at: '2026-11-16T00:00:00.000Z',
+    config: { repository: 'lc020425-lang/ai-drawing-platform', branch: 'main', proxyPrefix: '', autoBackup: true },
+  }),
+  getRepoUpdateTask: async () => ({
+    task_id: '',
+    state: 'idle',
+    stage: 'idle',
+    current: 0,
+    total: 6,
+    status_label: '未开始',
+    message: '',
+    tone: 'info',
+    busy: false,
+    current_tag: 'v1.1.1',
+    latest_tag: 'v1.1.1',
+    error: '',
+    updated_at: '2026-11-16T00:00:00.000Z',
+    events: [],
+  }),
+  startRepoUpdate: vi.fn(),
+  saveRepoUpdateConfig: vi.fn(),
+}));
 vi.mock('../src/components/layout/ThemeModeControl', () => ({ ThemeModeControl: () => null }));
 import { AdminDashboard } from '../src/pages/AdminDashboard';
 import { useAdminStore } from '../src/store';
@@ -97,6 +130,7 @@ describe('real admin tab request lifecycle', () => {
       points: [],
     });
     api.logs.mockReset().mockResolvedValue({ items: [], page: 1, total: 0, totalPages: 1 });
+    api.monitorSnapshot.mockReset().mockResolvedValue({ updated_at: '12:00:00', diagnostic_groups: [], active: [], recent: [], slow: [] });
     api.skills.mockReset().mockResolvedValue({ skills: [] });
     api.site.mockReset().mockResolvedValue({ site_name: 'Test site' });
     api.publicSite.mockReset().mockResolvedValue({ app_edition: 'team', team_name: '测试团队' });
@@ -130,7 +164,8 @@ describe('real admin tab request lifecycle', () => {
     expect(screen.getByRole('tab', { name: '今日消耗' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: '用户数据与权限' }));
     expect(screen.getByRole('button', { name: '新增用户' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: '版本管理', exact: true })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '版本管理', exact: true })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '查看版本更新' })).toBeInTheDocument();
     expect(screen.getByText('一个实例对应一个团队。')).toBeInTheDocument();
   });
 
@@ -147,7 +182,9 @@ describe('real admin tab request lifecycle', () => {
     expect(api.createUser).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: '删除用户 alpha' })).toBeEnabled();
     expect(screen.getByText('个人版不可登录')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '版本管理', exact: true })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '查看版本更新' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '查看版本更新' }));
+    expect(await screen.findByRole('dialog', { name: '版本更新' })).toBeInTheDocument();
   });
 
   it('does not send a status reactivation while editing a historical account quota in personal edition', async () => {
@@ -441,6 +478,20 @@ describe('real admin tab request lifecycle', () => {
     expect(screen.queryByRole('button', { name: /配置 .* 的生图 API Key/ })).not.toBeInTheDocument();
     expect(screen.queryByText('生图 Key', { exact: true })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'API 配置', exact: true })).toBeInTheDocument();
+  });
+
+  it('promotes API 配置 in sidebar hierarchy and unifies 生成日志 + 实时监控 under 监控与日志', async () => {
+    const { router } = mount('monitor');
+    const navButtons = within(screen.getByRole('navigation', { name: '后台导航' })).getAllByRole('button');
+    expect(navButtons.map(btn => btn.textContent)).toEqual([
+      '运维看板', 'API 配置', '账户管理', '监控与日志', '团队 Skill', '提示词库', '站点设置',
+    ]);
+    expect(screen.getByRole('button', { name: '监控与日志', exact: true })).toHaveAttribute('aria-current', 'page');
+    const viewGroup = screen.getByRole('group', { name: '监控与日志视图' });
+    expect(within(viewGroup).getByRole('button', { name: '实时监控' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(within(viewGroup).getByRole('button', { name: '生成日志' }));
+    expect(router.state.location.search).toBe('?tab=logs');
+    await screen.findByText('暂无日志');
   });
 
   it('adds and edits an administrator-only account note without changing quota or permissions', async () => {

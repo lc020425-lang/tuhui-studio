@@ -16,7 +16,6 @@ export function TaskItem({ task, onOpen, onStop }: { task: TaskView; onOpen?: ()
   const prompt = task.safeParams.prompt || (task.kind === 'agent_text' ? '与 AI 助手的对话' : label + '任务');
   const active = ['queued', 'running', 'saving'].includes(task.status);
   const unknown = task.phase === 'unknown_acceptance' || task.rawStatus === 'unknown_acceptance';
-  const archive = task.phase === 'archive_review' || task.phase === 'archive_pending';
   const timestamp = task.createdAt || task.updatedAt;
   const date = new Date(timestamp);
   const validDate = Number.isFinite(date.getTime());
@@ -47,9 +46,8 @@ export function TaskItem({ task, onOpen, onStop }: { task: TaskView; onOpen?: ()
     </div>
     {(task.partial || task.attempt > 1) && <p className="task-item-note">{[task.partial ? '已保留部分结果' : '', task.attempt > 1 ? '第 ' + task.attempt + ' 次尝试' : ''].filter(Boolean).join(' · ')}</p>}
     {unknown && <p className="task-notice is-warning">供应商是否受理尚未确认，请等待核对；不会自动重发或取消。</p>}
-    {archive && <p className="task-notice is-warning">生成状态不代表原片已保存。文件尚未归档，不能播放或下载；请回到原任务核对，不要重新生成。</p>}
     {task.errorCode && <div className="task-notice is-error">
-      <p>{archive ? '原视频文件仍需核对，生成结果和额度未改写。' : '任务未完成，可返回原位置查看详情。'}</p>
+      <p>任务未完成，可返回原位置查看详情。</p>
       <details className="task-error-details"><summary>错误信息</summary><code>{task.errorCode}</code><span>任务编号：{task.id}</span></details>
     </div>}
     {task.childTaskIds.length > 0 && <p className="task-item-note task-linked"><Layers size={13} aria-hidden="true" />关联 {task.childTaskIds.length} 个子任务，图片状态单独更新。</p>}
@@ -57,6 +55,6 @@ export function TaskItem({ task, onOpen, onStop }: { task: TaskView; onOpen?: ()
       {onOpen && <button type="button" className="task-open" onClick={onOpen}>回到原位置<ArrowUpRight size={14} aria-hidden="true" /></button>}
       {onStop && <button type="button" className="task-stop" onClick={onStop}><Square size={12} aria-hidden="true" />停止文本</button>}
     </div>}
-    {(active || unknown || archive) && !task.cancel.allowed && task.cancel.reason && <p className="task-item-note">{task.cancel.reason}</p>}
+    {(active || unknown) && !task.cancel.allowed && task.cancel.reason && <p className="task-item-note">{task.cancel.reason}</p>}
   </article>;
 }

@@ -5,13 +5,15 @@ import { GeminiProvider } from './gemini';
 import { GrokProvider } from './grok';
 import { OpenAIProvider } from './openai';
 
-const registry: Record<string, AIProvider> = {
-  aicat:   new AicatProvider(),
-  doubao:  new DoubaoProvider(),
-  gemini:  new GeminiProvider(),
-  grok:    new GrokProvider(),
-  openai:  new OpenAIProvider(),
-};
+import { createImageProviderRegistry } from './registry';
+
+const registry = createImageProviderRegistry([
+  { name: 'aicat', create: () => new AicatProvider() },
+  { name: 'doubao', create: () => new DoubaoProvider() },
+  { name: 'gemini', create: () => new GeminiProvider() },
+  { name: 'grok', aliases: ['xai'], create: () => new GrokProvider() },
+  { name: 'openai', create: () => new OpenAIProvider() },
+]);
 
 export function resolveProviderApiKey(name: string, configuredApiKey: string): string {
   const provider = normalizeProviderName(name);
@@ -21,22 +23,18 @@ export function resolveProviderApiKey(name: string, configuredApiKey: string): s
   return configuredApiKey.trim();
 }
 
-export const supportedProviderNames = Object.freeze(Object.keys(registry));
+export const supportedProviderNames = registry.names;
 
 export function normalizeProviderName(name: string): string {
-  const normalized = name.trim().toLowerCase();
-  return normalized === 'xai' ? 'grok' : normalized;
+  return registry.normalize(name);
 }
 
 export function isSupportedProvider(name: string): boolean {
-  return typeof name === 'string'
-    && Object.prototype.hasOwnProperty.call(registry, normalizeProviderName(name));
+  return registry.has(name);
 }
 
 export function getProvider(name: string): AIProvider {
-  const p = registry[normalizeProviderName(name)];
-  if (!p) throw new Error(`Unknown AI provider: ${name}`);
-  return p;
+  return registry.get(name);
 }
 
 export {

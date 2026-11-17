@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bookmark, BookmarkCheck, Brush, ClipboardPaste, Download, ImagePlus, LoaderCircle, Upload } from 'lucide-react';
+import { Bookmark, BookmarkCheck, Brush, ClipboardPaste, Download, ImagePlus, LoaderCircle, SlidersHorizontal, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { getCurrentUser, getGenerateStatus, getImageModelProviders, getPublicSiteConfig, imageAdvancedChoices, keepGeneratedImage, providerModelLabel, type PublicProvider } from '../api';
 import { useGenerateStore, useUserStore } from '../store';
 import { ImageMaskEditor, type CanvasImageMaskEditPayload } from '../components/mask/ImageMaskEditor';
 import { isAcceptedReferenceType, toReferenceDataUrl } from '../services/referenceImages';
+import { ImageCompareModal } from '../components/common/ImageCompareModal';
 import { ImageLightbox } from '../components/common/ImageLightbox';
 import { PageToolbar } from '../components/layout/PageToolbar';
 import { ParamSelect } from '../components/workspace/ParamSelect';
@@ -43,6 +44,7 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
   const [tasks, setTasks] = useState<MaskEditTask[]>(() => readMaskEditHistory(owner));
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const [compareTask, setCompareTask] = useState<MaskEditTask | null>(null);
   const [pollError, setPollError] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
@@ -245,6 +247,7 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
             <p className="mask-edit-result-prompt" title={task.prompt}>{task.prompt}</p>
             {task.status === 'completed' && task.imageUrl && <div className="mask-edit-result-actions">
               <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => void loadSource(task.imageUrl, task.sourceName || '改图结果')}><Brush size={13} />继续改图</button>
+              {source?.dataUrl && <button type="button" className="btn-ghost btn-sm" onClick={() => setCompareTask(task)}><SlidersHorizontal size={13} />对比原图</button>}
               <button type="button" className="btn-quiet btn-sm" disabled={saving === task.id} onClick={() => void keep(task)}>{task.kept ? <BookmarkCheck size={13} /> : <Bookmark size={13} />}{task.kept ? '已保存' : '保存作品'}</button>
               <a className="icon-btn icon-btn-sm ml-auto" href={task.imageUrl} download aria-label="下载改图结果" title="下载"><Download size={15} /></a>
             </div>}
@@ -252,6 +255,18 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
         </article>)}</div>
       </section>}
       <ImageLightbox src={preview} alt="蒙版改图结果" label="改图结果" downloadName="mask-edit.png" onClose={() => setPreview(null)} />
+      {compareTask && source?.dataUrl && (
+        <ImageCompareModal
+          open={true}
+          beforeUrl={source.dataUrl}
+          afterUrl={compareTask.imageUrl}
+          beforeLabel="修改前原图"
+          afterLabel="局部改图结果"
+          title="局部蒙版改图对比"
+          subtitle={compareTask.prompt}
+          onClose={() => setCompareTask(null)}
+        />
+      )}
     </div>
   </>;
 }

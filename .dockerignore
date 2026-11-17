@@ -2,13 +2,7 @@
 .github
 .verify-full-20261029
 **/node_modules
-!.release/backend/node_modules
-!.release/backend/node_modules/**
 **/dist
-!.release/backend/dist
-!.release/backend/dist/**
-!.release/frontend/dist
-!.release/frontend/dist/**
 **/coverage
 desktop/release
 backend/uploads

@@ -107,9 +107,6 @@ describe('视频共享租约与单次退款', () => {
     await releaseVideoPollLease(id, first!);
     expect(state.row.pollOwner).toBe(second?.pollOwner);
   });
-  it('completed history can no longer take the status-polling lease',async()=>{
-    state.row.status='completed';expect(await acquireVideoPollLease(state.row as GeneratedVideo)).toBeNull();expect(state.row.pollEpoch).toBe(0);
-  });
   it('失败仅退款一次并且不能覆写completed', async () => {
     const lease = await acquireVideoPollLease(state.row as GeneratedVideo);
     expect(await failVideoGeneration(id, '失败', {}, { lease: lease!, definitive: true })).toMatchObject({ status: 'failed' });

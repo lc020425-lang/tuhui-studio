@@ -77,6 +77,11 @@
   --bg-media: color-mix(in srgb, var(--theme-text) 4%, var(--theme-panel));
   --bg-overlay: rgb(12 15 22 / 0.48);
 
+  /* Theme compatibility aliases (used by Monitor, Logs, CompareModal & Studio) */
+  --theme-bg: var(--bg);
+  --theme-panel-muted: color-mix(in srgb, var(--theme-panel-strong) 78%, var(--theme-panel));
+  --theme-border-strong: color-mix(in srgb, var(--theme-text) 18%, var(--theme-border));
+
   /* Lines */
   --line: var(--theme-border);
   --line-subtle: color-mix(in srgb, var(--theme-border) 62%, transparent);
@@ -127,6 +132,9 @@
   --bg-overlay: rgb(0 0 0 / 0.62);
   --line-subtle: color-mix(in srgb, var(--theme-border) 70%, transparent);
   --line-strong: color-mix(in srgb, var(--theme-text) 22%, var(--theme-border));
+  --theme-bg: var(--theme-surface);
+  --theme-panel-muted: color-mix(in srgb, var(--theme-panel-strong) 84%, var(--theme-panel));
+  --theme-border-strong: color-mix(in srgb, var(--theme-text) 22%, var(--theme-border));
 
   /* Dark palettes carry strongly tinted muted text; derive calmer neutrals from the theme text instead. */
   --fg-muted: color-mix(in srgb, var(--theme-text) 84%, var(--theme-surface));

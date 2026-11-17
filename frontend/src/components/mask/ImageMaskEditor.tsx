@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { Brush, Eraser, ImagePlus, LoaderCircle, Redo2, RotateCcw, Undo2, WandSparkles, X, ZoomIn, ZoomOut } from "lucide-react";
+import { Brush, Contrast, Eraser, Eye, EyeOff, ImagePlus, LoaderCircle, Redo2, RotateCcw, SquareDashed, Undo2, WandSparkles, X, ZoomIn, ZoomOut } from "lucide-react";
 
 import { useImageEditorViewport } from "./useImageEditorViewport";
 
@@ -14,7 +14,7 @@ export type CanvasImageMaskEditPayload = {
     generate: boolean;
 };
 
-type DrawMode = "paint" | "erase";
+type DrawMode = "paint" | "erase" | "rect" | "invert";
 type Point = { x: number; y: number };
 type MaskStroke = { mode: DrawMode; size: number; points: Point[] };
 type BrushPreview = { x: number; y: number; size: number; adjusting: boolean };
@@ -70,7 +70,9 @@ export function ImageMaskEditor({ dataUrl, initialPrompt = '', active: open = tr
     const [image, setImage] = useState<{ width: number; height: number } | null>(null);
     const [prompt, setPrompt] = useState("");
     const [brushSize, setBrushSize] = useState(defaultBrushSize);
-    const [mode, setMode] = useState<DrawMode>("paint");
+    const [featherPx, setFeatherPx] = useState(0);
+    const [maskVisible, setMaskVisible] = useState(true);
+    const [mode, setMode] = useState<"paint" | "erase" | "rect">("paint");
     const [error, setError] = useState("");
     const [historySize, setHistorySize] = useState(0);
     const [redoSize, setRedoSize] = useState(0);
@@ -81,6 +83,8 @@ export function ImageMaskEditor({ dataUrl, initialPrompt = '', active: open = tr
         if (!open) return;
         setPrompt(initialPrompt);
         setBrushSize(defaultBrushSize);
+        setFeatherPx(0);
+        setMaskVisible(true);
         setMode("paint");
         setError("");
         setHistorySize(0);
@@ -112,6 +116,16 @@ export function ImageMaskEditor({ dataUrl, initialPrompt = '', active: open = tr
         const previewContext = previewCanvasRef.current?.getContext("2d");
         const stroke = drawingRef.current.stroke;
         if (!maskCanvas || !context || !previewContext || !stroke) return;
+        if (stroke.mode === "rect") {
+            if (stroke.points.length === 0) {
+                stroke.points.push(point, point);
+            } else {
+                stroke.points[1] = point;
+            }
+            replayMask([...historyRef.current, stroke], maskCanvasRef.current, previewCanvasRef.current);
+            setError("");
+            return;
+        }
         configureStrokeContext(context, stroke);
         configurePreviewStrokeContext(previewContext, stroke);
         const last = stroke.points.at(-1);
@@ -227,6 +241,17 @@ export function ImageMaskEditor({ dataUrl, initialPrompt = '', active: open = tr
         setError("");
     };
 
+    const invertMask = () => {
+        if (busy || !image || drawingRef.current.active) return;
+        const stroke: MaskStroke = { mode: "invert", size: 0, points: [{ x: 0, y: 0 }] };
+        historyRef.current.push(stroke);
+        setHistorySize(historyRef.current.length);
+        redoRef.current = [];
+        setRedoSize(0);
+        replayMask(historyRef.current, maskCanvasRef.current, previewCanvasRef.current);
+        setError("");
+    };
+
     useEffect(() => {
         if (!open) return;
         const handleKeyDown = (event: KeyboardEvent) => {
@@ -256,7 +281,7 @@ export function ImageMaskEditor({ dataUrl, initialPrompt = '', active: open = tr
         if (!nextPrompt) return setError("请输入修改要求");
         if (!canvas || !element) return;
         if (!canvasHasPaint(canvas)) return setError("请先涂抹局部区域");
-        onConfirm({ prompt: nextPrompt, maskDataUrl: buildMaskOverlay(element, canvas), inpaintMaskDataUrl: buildInpaintMask(canvas), width: canvas.width, height: canvas.height, generate });
+        onConfirm({ prompt: nextPrompt, maskDataUrl: buildMaskOverlay(element, canvas), inpaintMaskDataUrl: buildInpaintMask(canvas, featherPx), width: canvas.width, height: canvas.height, generate });
     };
 
     return (
@@ -279,8 +304,8 @@ export function ImageMaskEditor({ dataUrl, initialPrompt = '', active: open = tr
                                             width={image.width}
                                             height={image.height}
                                             aria-label="蒙版绘制区域"
-                                            className="absolute inset-0 h-full w-full cursor-none touch-none"
-                                            style={{ opacity: maskOverlayAlpha }}
+                                            className={`absolute inset-0 h-full w-full touch-none ${mode === "rect" ? "cursor-crosshair" : "cursor-none"}`}
+                                            style={{ opacity: maskVisible ? maskOverlayAlpha : 0 }}
                                             onPointerDown={startDraw}
                                             onPointerMove={moveDraw}
                                             onPointerUp={stopDraw}
@@ -309,17 +334,25 @@ export function ImageMaskEditor({ dataUrl, initialPrompt = '', active: open = tr
                       )
                     : null}
 
-                <div className="mask-editor-controls flex min-h-[360px] flex-col gap-5">
+                <div className="mask-editor-controls flex min-h-[360px] flex-col gap-3.5">
                     <div>
-                        <h2 className="text-xl font-semibold">{"局部遮罩编辑"}</h2>
-                        <div className="mt-2 text-sm opacity-60">{image ? `${image.width} x ${image.height}px` : dataUrl ? "读取中" : "先上传或从画布带入图片"}</div>
-                        <div className="mt-2 text-xs leading-5 opacity-55">{"滚轮缩放 · 中键或空格+左键拖动画面 · Alt+左/右键横拖调笔刷 · Ctrl/Cmd+Z 撤回 · Ctrl/Cmd+Shift+Z 重做"}</div>
+                        <div className="flex items-baseline justify-between gap-2">
+                            <h2 className="text-lg font-semibold">{"局部遮罩编辑"}</h2>
+                            <span className="font-mono text-xs opacity-65">{image ? `${image.width} x ${image.height}px` : dataUrl ? "读取中" : "待上传原图"}</span>
+                        </div>
+                        <div className="mt-1.5 rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-2.5 py-1.5 text-[11.5px] leading-relaxed text-[var(--fg-muted)]">
+                            {"滚轮缩放 · 空格+左键拖动画布 · Alt+横拖调笔刷 · Ctrl/Cmd+Z 撤回"}
+                        </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-3 gap-2">
                         <button type="button" className={`btn ${mode === "paint" ? "btn-primary" : "btn-secondary"}`} disabled={!image || busy} aria-pressed={mode === "paint"} onClick={() => setMode("paint")}>
                             <Brush className="size-4" />
                             {"画笔"}
+                        </button>
+                        <button type="button" className={`btn ${mode === "rect" ? "btn-primary" : "btn-secondary"}`} disabled={!image || busy} aria-pressed={mode === "rect"} onClick={() => setMode("rect")}>
+                            <SquareDashed className="size-4" />
+                            {"矩形"}
                         </button>
                         <button type="button" className={`btn ${mode === "erase" ? "btn-primary" : "btn-secondary"}`} disabled={!image || busy} aria-pressed={mode === "erase"} onClick={() => setMode("erase")}>
                             <Eraser className="size-4" />
@@ -327,7 +360,18 @@ export function ImageMaskEditor({ dataUrl, initialPrompt = '', active: open = tr
                         </button>
                     </div>
 
-                    <div className="flex items-center justify-between rounded-lg border border-black/10 px-2 py-1 dark:border-white/10">
+                    <div className="grid grid-cols-2 gap-2">
+                        <button type="button" className="btn btn-secondary text-xs" disabled={!image || busy} onClick={invertMask} title="反转当前已选与未选区域">
+                            <Contrast className="size-3.5" />
+                            {"反选区域"}
+                        </button>
+                        <button type="button" className="btn btn-secondary text-xs" disabled={!image || busy} aria-pressed={!maskVisible} onClick={() => setMaskVisible(current => !current)} title="显示或隐藏遮罩选区">
+                            {maskVisible ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                            {maskVisible ? "隐藏选区" : "显示选区"}
+                        </button>
+                    </div>
+
+                    <div className="flex items-center justify-between rounded-lg border border-[var(--line)] bg-[var(--bg-subtle)] px-2 py-1">
                         <button type="button" className="icon-btn" title={"撤回局部涂抹 (Ctrl/Cmd+Z)"} disabled={busy || !historySize} aria-label={"撤回局部涂抹"} onClick={undoMask}>
                             <Undo2 className="size-4" />
                         </button>
@@ -347,32 +391,52 @@ export function ImageMaskEditor({ dataUrl, initialPrompt = '', active: open = tr
                         </div>
                     </div>
 
-                    <div className="space-y-2">
-                        <div className="flex items-center justify-between text-sm">
-                            <span className="font-medium opacity-75">{"笔刷大小"}</span>
-                            <span className="font-semibold">{brushSize}px</span>
+                    <div className="grid grid-cols-1 gap-3 rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)] p-3 sm:grid-cols-2">
+                        <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-xs">
+                                <span className="font-medium opacity-75">{"笔刷大小"}</span>
+                                <span className="font-mono font-semibold tabular-nums">{brushSize}px</span>
+                            </div>
+                            <input
+                                type="range"
+                                aria-label="笔刷大小"
+                                className="w-full cursor-pointer"
+                                disabled={!image || busy}
+                                min={8}
+                                max={160}
+                                step={2}
+                                value={brushSize}
+                                onChange={(event) => setBrushSize(Number(event.target.value))}
+                            />
                         </div>
-                        <input
-                            type="range"
-                            aria-label="笔刷大小"
-                            className="w-full cursor-pointer"
-                            disabled={!image || busy}
-                            min={8}
-                            max={160}
-                            step={2}
-                            value={brushSize}
-                            onChange={(event) => setBrushSize(Number(event.target.value))}
-                        />
+
+                        <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-xs">
+                                <span className="font-medium opacity-75">{"边缘羽化"}</span>
+                                <span className="font-mono font-semibold tabular-nums">{featherPx}px</span>
+                            </div>
+                            <input
+                                type="range"
+                                aria-label="边缘羽化"
+                                className="w-full cursor-pointer"
+                                disabled={!image || busy}
+                                min={0}
+                                max={24}
+                                step={1}
+                                value={featherPx}
+                                onChange={(event) => setFeatherPx(Number(event.target.value))}
+                            />
+                        </div>
                     </div>
 
-                    <div className="space-y-2">
-                        <div className="text-sm font-medium opacity-75">{"修改要求"}</div>
+                    <div className="space-y-1.5">
+                        <div className="text-xs font-medium opacity-75">{"修改要求"}</div>
                         <textarea
                             aria-label="修改要求"
                             className="input-field w-full"
                             maxLength={3800}
                             disabled={busy}
-                            rows={6}
+                            rows={4}
                             value={prompt}
                             aria-invalid={error && !prompt.trim() ? true : undefined}
                             placeholder={"例如：把选中区域改成金属材质，保持原图光影"}
@@ -463,6 +527,41 @@ function replayMask(strokes: MaskStroke[], maskCanvas: HTMLCanvasElement | null,
     context.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
     previewContext.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
     for (const stroke of strokes) {
+        if (stroke.mode === "invert") {
+            const imgData = context.getImageData(0, 0, maskCanvas.width, maskCanvas.height);
+            const data = imgData.data;
+            for (let i = 0; i < data.length; i += 4) {
+                const nextAlpha = 255 - data[i + 3];
+                data[i] = 0;
+                data[i + 1] = 0;
+                data[i + 2] = 0;
+                data[i + 3] = nextAlpha;
+            }
+            context.putImageData(imgData, 0, 0);
+            previewContext.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+            previewContext.globalCompositeOperation = "source-over";
+            previewContext.drawImage(maskCanvas, 0, 0);
+            previewContext.globalCompositeOperation = "source-in";
+            previewContext.fillStyle = maskOverlayColor;
+            previewContext.fillRect(0, 0, previewCanvas.width, previewCanvas.height);
+            continue;
+        }
+        if (stroke.mode === "rect") {
+            const p0 = stroke.points[0];
+            const p1 = stroke.points[1] || p0;
+            if (!p0 || !p1) continue;
+            const left = Math.min(p0.x, p1.x);
+            const top = Math.min(p0.y, p1.y);
+            const width = Math.max(2, Math.abs(p1.x - p0.x));
+            const height = Math.max(2, Math.abs(p1.y - p0.y));
+            context.globalCompositeOperation = "source-over";
+            context.fillStyle = "#000";
+            context.fillRect(left, top, width, height);
+            previewContext.globalCompositeOperation = "source-over";
+            previewContext.fillStyle = maskOverlayColor;
+            previewContext.fillRect(left, top, width, height);
+            continue;
+        }
         configureStrokeContext(context, stroke);
         configurePreviewStrokeContext(previewContext, stroke);
         stroke.points.forEach((point, index) => {
@@ -505,7 +604,7 @@ function buildMaskOverlay(image: HTMLImageElement, selectionCanvas: HTMLCanvasEl
 }
 
 /** OpenAI-compatible mask: preserve opaque pixels and edit transparent pixels. */
-export function buildInpaintMask(selection: HTMLCanvasElement): string {
+export function buildInpaintMask(selection: HTMLCanvasElement, featherPx = 0): string {
     const mask = document.createElement('canvas');
     mask.width = selection.width;
     mask.height = selection.height;
@@ -514,6 +613,10 @@ export function buildInpaintMask(selection: HTMLCanvasElement): string {
     context.fillStyle = '#fff';
     context.fillRect(0, 0, mask.width, mask.height);
     context.globalCompositeOperation = 'destination-out';
+    if (featherPx > 0) {
+        context.filter = `blur(${Math.min(24, Math.max(0, Math.round(featherPx)))}px)`;
+    }
     context.drawImage(selection, 0, 0);
+    context.filter = 'none';
     return mask.toDataURL('image/png');
 }

@@ -1,0 +1,241 @@
+import { randomUUID } from 'crypto';
+import type { GeneratedVideo } from '@prisma/client';
+import type { CreateVideoOptions, VideoMode } from '../../services/agnesVideo';
+import { prisma } from '../../utils/prisma';
+import { HttpError } from '../../utils/httpError';
+import { logger } from '../../utils/logger';
+import { withSerializedDatabaseWrite } from '../../utils/databaseRetry';
+import { withAiConcurrencyLimit } from '../../services/aiConcurrency';
+import { VideoProviderError, videoProviderClientStatus } from '../../services/videoProviderError';
+import { acquireVideoPollLease, failVideoGeneration, markVideoAcceptanceUnknown, releaseVideoPollLease, videoLeaseWhere } from '../../services/videoGenerationLifecycle';
+import { requestFingerprint } from '../../services/requestFingerprint';
+import { isPreWorkNetworkError } from '../../utils/networkErrors';
+import { acceptVideoSubmission, claimVideoSubmission, findVideoSubmission, queueVideoSubmission } from './videoSubmission.service';
+import { firstLoadableVideoRoute, loadVideoProvider, videoProviderForProtocol, videoRoutes } from './videoProvider.service';
+import { persistRemoteVideoResult, type RemoteVideoResult } from './videoResult.service';
+
+export interface VideoSubmissionInput extends CreateVideoOptions {
+  provider: string;
+  requestKey?: string;
+}
+
+export class VideoSubmissionError extends HttpError {
+  constructor(statusCode: number, message: string, public readonly retryAfter?: string) {
+    super(statusCode, message);
+  }
+}
+
+const activeVideoPolls = new Map<string, Promise<GeneratedVideo>>();
+
+function isPermanentPollingError(error: unknown): boolean {
+  return (error instanceof VideoProviderError && !error.retryable)
+    || (error instanceof HttpError && error.statusCode >= 400 && error.statusCode < 500);
+}
+
+async function refreshRemoteVideo(video: GeneratedVideo): Promise<GeneratedVideo> {
+  const lease = await acquireVideoPollLease(video);
+  if (!lease) return await prisma.generatedVideo.findFirst({ where: { id: video.id, userId: video.userId } }) || video;
+  try {
+    const current = await prisma.generatedVideo.findFirst({ where: { id: video.id, ...videoLeaseWhere(lease) } });
+    if (!current || ['completed', 'failed'].includes(current.status)) return current || video;
+    const configuredProvider = await loadVideoProvider(current.provider, current.model, current.mode as VideoMode);
+    const remote = await withAiConcurrencyLimit(async () => {
+      const owned = await prisma.generatedVideo.updateMany({
+        where: { id: current.id, ...videoLeaseWhere(lease), status: { in: ['queued', 'in_progress'] } },
+        data: { pollLeaseUntil: new Date(Date.now() + 180_000) },
+      });
+      if (!owned.count) throw new HttpError(409, '视频查询已由其他实例接管');
+      return videoProviderForProtocol(configuredProvider.apiProtocol, current.model).status({
+        videoId: current.remoteVideoId,
+        taskId: current.remoteTaskId,
+      }, configuredProvider.credentials);
+    });
+    return await persistRemoteVideoResult(current, remote, configuredProvider.credentials, lease);
+  } catch (error) {
+    // 查询鉴权/配置失效不证明生成失败，保留任务与额度等待修复配置后核对。
+    if (!isPermanentPollingError(error)) throw error;
+    return await prisma.generatedVideo.findFirst({ where: { id: video.id, userId: video.userId } }) || video;
+  } finally {
+    await releaseVideoPollLease(video.id, lease);
+  }
+}
+
+export async function ensureLocalCompletedVideo(video: GeneratedVideo): Promise<GeneratedVideo> {
+  if (video.status !== 'completed' || !video.videoUrl || video.videoUrl.startsWith('/videos/')) {
+    return video;
+  }
+  const lease = await acquireVideoPollLease(video);
+  if (!lease) return video;
+  try {
+    const configuredProvider = await loadVideoProvider(video.provider, video.model, video.mode as VideoMode);
+    return await persistRemoteVideoResult(video, {
+      taskId: video.remoteTaskId,
+      videoId: video.remoteVideoId,
+      status: video.status,
+      progress: video.progress,
+      videoUrl: video.videoUrl,
+      error: video.error || '',
+    }, configuredProvider.credentials, lease);
+  } catch (error) {
+    logger.warn(`Unable to materialize completed video ${video.id} locally: ${String(error)}`);
+    return video;
+  } finally {
+    await releaseVideoPollLease(video.id, lease);
+  }
+}
+
+export function pollRemoteVideo(video: GeneratedVideo): Promise<GeneratedVideo> {
+  const existing = activeVideoPolls.get(video.id);
+  if (existing) return existing;
+  const task = refreshRemoteVideo(video);
+  activeVideoPolls.set(video.id, task);
+  void task.then(
+    () => activeVideoPolls.delete(video.id),
+    () => activeVideoPolls.delete(video.id),
+  );
+  return task;
+}
+
+export async function recoverInterruptedVideoGenerations(): Promise<number> {
+  const interrupted = await prisma.generatedVideo.findMany({
+    where: {
+      status: 'queued',
+      remoteTaskId: '',
+      remoteVideoId: '',
+    },
+    select: { id: true, userId: true },
+  });
+  let count = 0;
+  for (const video of interrupted) {
+    if (await markVideoAcceptanceUnknown(video.id, video.userId)) count += 1;
+  }
+  if (count > 0) logger.warn(`Marked ${count} interrupted video generation(s) for acceptance reconciliation`);
+  return count;
+}
+
+/** Accepts validated input; owns quota, idempotency and conservative unknown acceptance. */
+export async function submitVideo(userId: string, input: VideoSubmissionInput): Promise<GeneratedVideo> {
+  const mode = input.mode;
+  const requestKey = typeof input.requestKey === 'string' ? input.requestKey : null;
+  const requestHash = requestFingerprint({
+    provider: input.provider, model: input.model, mode,
+    prompt: input.prompt, negativePrompt: input.negativePrompt || '',
+    sourceImageUrl: input.sourceImageUrl || '', keyframeUrls: input.keyframeUrls || [],
+    width: input.width, height: input.height, numFrames: input.numFrames,
+    frameRate: input.frameRate, numInferenceSteps: input.numInferenceSteps, seed: input.seed,
+  });
+  const reuse = () => findVideoSubmission(userId, requestKey, requestHash);
+  const existing = await reuse();
+  if (existing) return existing;
+  const routes = await videoRoutes(input.provider, input.model, mode);
+  const first = await firstLoadableVideoRoute(routes, 0, mode);
+  if (!first) throw new HttpError(400, '所选视频模型当前没有可用渠道');
+  let { route, configured: configuredProvider, index: routeIndex } = first;
+  const id = randomUUID();
+  const options: CreateVideoOptions = {
+    model: route.model,
+    prompt: input.prompt,
+    negativePrompt: input.negativePrompt || '',
+    mode,
+    sourceImageUrl: input.sourceImageUrl,
+    keyframeUrls: input.keyframeUrls,
+    width: input.width,
+    height: input.height,
+    numFrames: input.numFrames,
+    frameRate: input.frameRate,
+    numInferenceSteps: input.numInferenceSteps,
+    seed: input.seed,
+  };
+
+  let queuedVideo: GeneratedVideo;
+  try {
+    queuedVideo = await queueVideoSubmission({
+        id,
+        requestKey,
+        requestHash,
+        userId,
+        provider: route.provider,
+        model: options.model,
+        prompt: options.prompt,
+        negativePrompt: options.negativePrompt || '',
+        mode,
+        sourceImageUrl: options.sourceImageUrl || '',
+        keyframeUrls: JSON.stringify(options.keyframeUrls || []),
+        width: options.width,
+        height: options.height,
+        numFrames: options.numFrames,
+        frameRate: options.frameRate,
+        numInferenceSteps: options.numInferenceSteps,
+        seed: options.seed,
+    });
+  } catch (error) {
+    const original = await reuse();
+    if (original) return original;
+    throw error;
+  }
+  if (!await claimVideoSubmission(id, userId)) {
+    return await prisma.generatedVideo.findUniqueOrThrow({ where: { id, userId } });
+  }
+
+  let remote: RemoteVideoResult;
+  let video = { ...queuedVideo, acceptanceState: 'submitting' };
+  let upstreamAccepted = false;
+  for (;;) {
+    try {
+      remote = await withAiConcurrencyLimit(() => (
+        videoProviderForProtocol(configuredProvider.apiProtocol, options.model)
+          .create(options, configuredProvider.credentials)
+      ));
+      upstreamAccepted = true;
+      if (!await acceptVideoSubmission(id, userId, remote)) {
+        return await prisma.generatedVideo.findUniqueOrThrow({ where: { id, userId } });
+      }
+      video = { ...video, acceptanceState: 'accepted', remoteTaskId: remote.taskId, remoteVideoId: remote.videoId };
+      break;
+    } catch (error) {
+      const definitiveRejection = !upstreamAccepted && (isPreWorkNetworkError(error)
+        || (error instanceof VideoProviderError && error.statusCode !== undefined && error.statusCode >= 400 && error.statusCode < 500 && error.statusCode !== 408));
+      if (!definitiveRejection) {
+        const unknown = await markVideoAcceptanceUnknown(id, userId);
+        return unknown || video;
+      }
+      const message = error instanceof VideoProviderError ? `视频供应商拒绝请求（HTTP ${error.statusCode || 'unknown'}）` : '视频请求在提交前被拒绝';
+      if (route.logical) {
+        const { isChannelHealthSignal, isFailoverEligible, recordChannelFailure } = await import('../../services/modelRouting');
+        const statusCode = error instanceof VideoProviderError ? error.statusCode : undefined;
+        const preWork = isPreWorkNetworkError(error);
+        if (preWork || isChannelHealthSignal({ status_code: statusCode })) await recordChannelFailure(route.provider, route.model, message);
+        // Only a rejection before the upstream accepted work may move to the next binding.
+        const next = preWork || isFailoverEligible({ status_code: statusCode })
+          ? await firstLoadableVideoRoute(routes, routeIndex + 1, mode).catch(() => null)
+          : null;
+        if (next) {
+          logger.warn(`Video route ${input.model} failed on ${route.provider}/${route.model}; retrying with ${next.route.provider}/${next.route.model}`);
+          ({ route, configured: configuredProvider, index: routeIndex } = next);
+          options.model = route.model;
+          video = await withSerializedDatabaseWrite('Reroute video generation', () => prisma.generatedVideo.update({
+            where: { id },
+            data: { provider: route.provider, model: route.model },
+          }));
+          continue;
+        }
+      }
+      await failVideoGeneration(id, message, {}, { userId, definitive: true });
+      throw new VideoSubmissionError(videoProviderClientStatus(error), message, error instanceof VideoProviderError ? error.retryAfter : undefined);
+    }
+  }
+
+  const lease = await acquireVideoPollLease(video);
+  if (!lease) return await prisma.generatedVideo.findUniqueOrThrow({ where: { id, userId } });
+  try {
+    const updated = await persistRemoteVideoResult(video, remote, configuredProvider.credentials, lease);
+    return updated;
+  } catch (error) {
+    logger.error(`Video provider accepted ${id}, but its result could not be persisted`, error);
+    const current = await prisma.generatedVideo.findFirst({ where: { id, userId } }).catch(() => null);
+    if (current) return current;
+    throw new HttpError(503, '视频任务已被供应商接受，请回读原任务，不要重新提交');
+  } finally {
+    await releaseVideoPollLease(id, lease);
+  }
+}

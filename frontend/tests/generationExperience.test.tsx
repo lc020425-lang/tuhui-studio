@@ -3,14 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GenerationFlow } from '../src/components/common/GenerationFlow';
 import { ProgressiveImage } from '../src/components/common/ProgressiveImage';
-import { noticeGenerationFinished as sendGenerationFinished, trackGenerationRequest } from '../src/services/completionNotice';
-
-let noticeRequest = 0;
-function noticeGenerationFinished(outcome: 'completed' | 'failed') {
-  const key = `fixture-request-${++noticeRequest}`;
-  trackGenerationRequest('fixture-user', key);
-  sendGenerationFinished(outcome, 'fixture-user', key);
-}
+import { noticeGenerationFinished } from '../src/services/completionNotice';
 
 afterEach(() => {
   cleanup();
@@ -73,7 +66,6 @@ describe('completion notice for a background tab', () => {
   beforeEach(() => {
     hidden = false;
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
-    vi.spyOn(document, 'hasFocus').mockImplementation(() => !hidden);
     document.title = 'AI 绘图平台';
   });
 

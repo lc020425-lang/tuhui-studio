@@ -1,13 +1,13 @@
-import { AlertCircle, Bookmark, BookmarkCheck, CheckCircle2, Columns2, Download, LoaderCircle, Maximize2 } from 'lucide-react';
+import { useState } from 'react';
+import { AlertCircle, Bookmark, BookmarkCheck, CheckCircle2, Columns2, Download, LoaderCircle, Maximize2, SlidersHorizontal } from 'lucide-react';
 import type { GenerateResult } from '../../store';
 import { formatGenerationTimings, GenerationFlow, generationPhaseLabel } from '../common/GenerationFlow';
+import { ImageCompareModal } from '../common/ImageCompareModal';
 import { ProgressiveImage } from '../common/ProgressiveImage';
 import { AssetActions } from './AssetActions';
 import { useGenerateStore } from '../../store';
 
 function ResultStatus({ result }: { result: GenerateResult }) {
-  if (result.status === 'unconfirmed') return <span className="badge badge-on-media"><AlertCircle size={11} />提交待确认</span>;
-  if (result.status === 'pending' && result.id.startsWith('pending-')) return <span className="badge badge-on-media"><LoaderCircle size={11} className="animate-spin" />{result.confirmationStartedAt ? '确认提交中' : '正在提交'}</span>;
   if (result.status === 'pending') return <span className="badge badge-on-media"><LoaderCircle size={11} className="animate-spin" />{generationPhaseLabel(result.phase)}</span>;
   if (result.status === 'failed') return <span className="badge badge-danger"><AlertCircle size={11} />失败</span>;
   if (result.kept) return <span className="badge badge-on-media is-kept"><BookmarkCheck size={11} />已保存</span>;
@@ -22,7 +22,7 @@ export function aspectRatioStyle(ratio?: string): string | undefined {
 
 export function ResultCard({
   result, index, selected, onToggleSelect, sourceImage, comparing, onToggleCompare,
-  keeping, onKeep, onDownload, onPreview, onVisible, placeholderRatio, fallbackPrompt, onRetrySubmission,
+  keeping, onKeep, onDownload, onPreview, onVisible, placeholderRatio, fallbackPrompt,
 }: {
   result: GenerateResult;
   index: number;
@@ -39,7 +39,6 @@ export function ResultCard({
   onVisible: () => void;
   placeholderRatio?: string;
   fallbackPrompt?: string;
-  onRetrySubmission?: () => void;
 }) {
   const params = useGenerateStore(state => state.params);
   const completed = result.status === 'completed' && Boolean(result.imageUrl);
@@ -48,6 +47,7 @@ export function ResultCard({
   const showPrompt = Boolean(prompt && (result.scene || result.sceneGoal));
   const timings = completed ? formatGenerationTimings(result.timings) : '';
   const label = result.scene || `#${index + 1}`;
+  const [compareModalOpen, setCompareModalOpen] = useState(false);
 
   return (
     <article id={'generation-result-' + result.id} className={'result-card is-' + result.status + (selected ? ' is-selected' : '')} aria-label={`第 ${index + 1} 张结果`}>
@@ -55,17 +55,8 @@ export function ResultCard({
         {result.status === 'pending' && (
           <div className="result-placeholder">
             {result.scene ? <span>正在生成「{result.scene}」</span> : null}
-            {result.id.startsWith('pending-')
-              ? <span>{result.confirmationStartedAt ? '正在确认服务器是否已接单…' : '正在提交图片请求…'}</span>
-              : <GenerationFlow phase={result.phase} attempt={result.attempt} timings={result.timings} phaseStartedAt={result.phaseStartedAt} startedAt={result.submittedAt} expectedMs={result.expectedMs} />}
+            <GenerationFlow phase={result.phase} attempt={result.attempt} timings={result.timings} phaseStartedAt={result.phaseStartedAt} startedAt={result.submittedAt} expectedMs={result.expectedMs} />
             {result.error ? <span className="result-placeholder-note">{result.error}</span> : null}
-          </div>
-        )}
-        {result.status === 'unconfirmed' && (
-          <div className="result-placeholder">
-            <AlertCircle size={20} />
-            <span>{result.error || '提交结果尚未确认，请检查网络后重试。'}</span>
-            {result.idempotencyKey && onRetrySubmission && <button type="button" className="btn-ghost btn-sm" onClick={onRetrySubmission} aria-label={`重试第 ${index + 1} 张提交`}>重试提交</button>}
           </div>
         )}
         {result.status === 'failed' && (
@@ -99,9 +90,20 @@ export function ResultCard({
         {completed && (
           <div className="result-actions">
             {sourceImage && (
-              <button type="button" onClick={onToggleCompare} className="result-action" aria-pressed={comparing} title={comparing ? '只看结果' : '与原图对比'}>
-                <Columns2 size={14} /><span>{comparing ? '结果' : '对比'}</span>
-              </button>
+              <>
+                <button type="button" onClick={onToggleCompare} className="result-action" aria-pressed={comparing} title={comparing ? '只看结果' : '与原图对比'}>
+                  <Columns2 size={14} /><span>{comparing ? '结果' : '对比'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCompareModalOpen(true)}
+                  className="result-action"
+                  title="滑杆对比原图与生成图"
+                  aria-label={'滑杆对比第 ' + (index + 1) + ' 张图片'}
+                >
+                  <SlidersHorizontal size={14} />
+                </button>
+              </>
             )}
             <button type="button" onClick={onKeep} disabled={keeping} className="result-action" title={result.kept ? '取消保存' : '保存作品'} aria-label={result.kept ? '取消保存' : '保存作品'}>
               {result.kept ? <BookmarkCheck size={14} /> : <Bookmark size={14} />}
@@ -120,13 +122,25 @@ export function ResultCard({
         <div className="result-meta-row">
           <span className="result-index">{label}</span>
           {timings && <span className="result-timings" title={timings}>{timings}</span>}
-          {result.status === 'pending' && <span className="result-timings">{result.id.startsWith('pending-') ? '等待服务器接单' : generationPhaseLabel(result.phase)}…</span>}
-          {result.status === 'unconfirmed' && <span className="result-timings">提交待确认</span>}
+          {result.status === 'pending' && <span className="result-timings">{generationPhaseLabel(result.phase)}…</span>}
         </div>
         {result.sceneGoal && <p className="result-goal">{result.sceneGoal}</p>}
         {showPrompt && <p className="result-prompt">{prompt}</p>}
         {completed && <AssetActions imageUrl={result.imageUrl} prompt={prompt || params.prompt} model={params.model} sourceRef={{ page: '/workspace', messageId: result.id }} />}
       </div>
+      {completed && sourceImage && (
+        <ImageCompareModal
+          open={compareModalOpen}
+          beforeUrl={sourceImage}
+          afterUrl={result.imageUrl}
+          beforeLabel="参考原图"
+          afterLabel={label}
+          title={`${label} · 原图与生成结果对比`}
+          subtitle={prompt}
+          onClose={() => setCompareModalOpen(false)}
+          onDownloadAfter={onDownload}
+        />
+      )}
     </article>
   );
 }

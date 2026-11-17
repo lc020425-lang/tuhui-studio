@@ -18,6 +18,8 @@ export interface GenerateOptions {
   steps?: number;
   /** Base64 data URI of the source image for img2img mode */
   sourceImage?: string;
+  /** Multiple reference image data URIs for multi-image edits (OpenAI edits / Chat / Responses / Gemini). */
+  sourceImages?: string[];
   /** PNG data URI mask for inpainting; transparent pixels are editable. */
   mask?: string;
   /** How much to transform the source image: 0.0 (keep) → 1.0 (ignore). Default 0.75 */
@@ -67,6 +69,16 @@ export interface GenerationDiagnostics {
   process_isolated?: boolean;
   isolation_bootstrap?: string | null;
   isolation_result_source?: string | null;
+  failure_code?: string | null;
+  failure_scope?: 'request' | 'account' | 'channel' | 'upstream' | null;
+  public_error?: string | null;
+  raw_error?: string | null;
+  upscaled?: boolean;
+  original_width?: number | null;
+  original_height?: number | null;
+  output_width?: number | null;
+  output_height?: number | null;
+  output_format?: string | null;
 }
 
 export interface GenerateResult {

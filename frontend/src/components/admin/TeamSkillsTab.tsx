@@ -97,60 +97,60 @@ export function TeamSkillsTab() {
 
 
 
-    <section className="card space-y-4 p-5">
+    <section className="card space-y-4 rounded-2xl p-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="flex items-center gap-2 text-base font-semibold"><Sparkles size={17} />Skill 库（{view.skills.length}）</h3>
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={busy} onClick={() => setEditing({ skill: emptySkill(), isNew: true })} className="btn-primary flex items-center gap-1.5 px-3 py-1.5 text-xs"><Plus size={13} />新建 Skill</button>
-          <button type="button" disabled={busy} onClick={() => setGithubOpen(true)} className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 text-xs"><Github size={13} />从 GitHub 导入</button>
+          <button type="button" disabled={busy} onClick={() => setEditing({ skill: emptySkill(), isNew: true })} className="btn-primary inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs"><Plus size={13} />新建 Skill</button>
+          <button type="button" disabled={busy} onClick={() => setGithubOpen(true)} className="btn-ghost inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs"><Github size={13} />从 GitHub 导入</button>
           <input ref={fileInput} type="file" accept="application/json,.json" hidden onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void importFile(file); }} />
-          <button type="button" disabled={busy} onClick={() => fileInput.current?.click()} className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 text-xs"><FileUp size={13} />导入 JSON</button>
-          <button type="button" disabled={busy} onClick={importUrl} className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 text-xs"><Link2 size={13} />从地址导入</button>
-          <button type="button" disabled={busy || !view.skills.length} onClick={() => void exportAll()} className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 text-xs"><Download size={13} />导出全部</button>
+          <button type="button" disabled={busy} onClick={() => fileInput.current?.click()} className="btn-ghost inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs"><FileUp size={13} />导入 JSON</button>
+          <button type="button" disabled={busy} onClick={importUrl} className="btn-ghost inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs"><Link2 size={13} />从地址导入</button>
+          <button type="button" disabled={busy || !view.skills.length} onClick={() => void exportAll()} className="btn-ghost inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs"><Download size={13} />导出全部</button>
         </div>
       </header>
-      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_180px]">
+      <div className="grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_188px]">
         <label className="relative block">
-          <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 opacity-60" />
-          <input className="input-field pl-8 text-sm" value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索名称、ID、说明或触发词" aria-label="搜索 Skill" />
+          <Search size={14} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 opacity-60" />
+          <input className="input-field settings-pill-input pl-9 text-sm" value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索名称、ID、说明或触发词" aria-label="搜索 Skill" />
         </label>
-        <select className="input-field text-sm" value={workspace} onChange={event => setWorkspace(event.target.value as SkillWorkspace | 'all')} aria-label="按使用位置筛选">
+        <select className="input-field settings-pill-input text-sm" value={workspace} onChange={event => setWorkspace(event.target.value as SkillWorkspace | 'all')} aria-label="按使用位置筛选">
           <option value="all">全部使用位置</option>
           {WORKSPACES.map(item => <option key={item} value={item}>{SKILL_WORKSPACE_LABELS[item]}</option>)}
         </select>
       </div>
       <RequestFeedback request={load} label="Skill 列表" onRetry={() => void reload()} />
       <RequestFeedback request={action} label="Skill 操作" />
-      <div className="space-y-2">
+      <div className="space-y-2.5">
         {visible.map(skill => {
           const builtin = view.builtinIds.includes(skill.id);
           const index = view.skills.findIndex(item => item.id === skill.id);
-          return <div key={skill.id} className="flex flex-col gap-3 rounded-lg border border-surface-border/60 p-3 lg:flex-row lg:items-center lg:justify-between">
+          return <div key={skill.id} className="flex flex-col gap-3 rounded-2xl border border-[var(--line)] bg-[var(--bg-panel)] p-3.5 transition-colors hover:border-[var(--line-strong)] lg:flex-row lg:items-center lg:justify-between">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-sm font-semibold">{skill.name}</span>
-                <span className="rounded-full border border-surface-border/70 px-2 py-0.5 text-[10px]">{SOURCE_LABELS[skill.source]}</span>
-                {skill.action === 'edit' && <span className="rounded-full border border-surface-border/70 px-2 py-0.5 text-[10px]">编辑类</span>}
-                {skill.requiresReference && <span className="rounded-full border border-amber-500/40 px-2 py-0.5 text-[10px] text-amber-500">需参考图</span>}
-                {skill.workspaces.map(item => <span key={item} className="rounded-full border border-sky-500/30 px-2 py-0.5 text-[10px] text-sky-500">{SKILL_WORKSPACE_LABELS[item]}</span>)}
+                <span className="rounded-full border border-[var(--line)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] text-[var(--fg-muted)]">{SOURCE_LABELS[skill.source]}</span>
+                {skill.action === 'edit' && <span className="rounded-full border border-[var(--line)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] text-[var(--fg-muted)]">编辑类</span>}
+                {skill.requiresReference && <span className="rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-600 dark:text-amber-400">需参考图</span>}
+                {skill.workspaces.map(item => <span key={item} className="rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[10px] text-sky-600 dark:text-sky-400">{SKILL_WORKSPACE_LABELS[item]}</span>)}
               </div>
-              <p className="mt-1 line-clamp-2 text-xs">{skill.description || skill.plannerSummary}</p>
-              <p className="mt-1 font-mono text-[10px] opacity-70">{skill.id}{skill.sourceRepository ? ` · ${skill.sourceRepository}@${skill.sourceCommit.slice(0, 7)}` : ''}{skill.license ? ` · ${skill.license}` : ''}</p>
+              <p className="mt-1 line-clamp-2 text-xs text-[var(--fg-muted)]">{skill.description || skill.plannerSummary}</p>
+              <p className="mt-1 font-mono text-[10.5px] text-[var(--fg-subtle)]">{skill.id}{skill.sourceRepository ? ` · ${skill.sourceRepository}@${skill.sourceCommit.slice(0, 7)}` : ''}{skill.license ? ` · ${skill.license}` : ''}</p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-              <button type="button" disabled={busy || index <= 0} onClick={() => move(skill, -1)} className="btn-ghost p-1.5" aria-label={`上移 ${skill.name}`}><ArrowUp size={13} /></button>
-              <button type="button" disabled={busy || index >= view.skills.length - 1} onClick={() => move(skill, 1)} className="btn-ghost p-1.5" aria-label={`下移 ${skill.name}`}><ArrowDown size={13} /></button>
+              <button type="button" disabled={busy || index <= 0} onClick={() => move(skill, -1)} className="btn-ghost h-8 w-8 rounded-full p-0" aria-label={`上移 ${skill.name}`}><ArrowUp size={13} /></button>
+              <button type="button" disabled={busy || index >= view.skills.length - 1} onClick={() => move(skill, 1)} className="btn-ghost h-8 w-8 rounded-full p-0" aria-label={`下移 ${skill.name}`}><ArrowDown size={13} /></button>
               <button type="button" disabled={busy} onClick={() => void run(() => setAdminSkillEnabled(skill.id, !skill.enabled), skill.enabled ? `已停用 ${skill.name}` : `已启用 ${skill.name}`)}
-                className={`rounded-lg border px-3 py-1 text-xs ${skill.enabled ? 'border-emerald-500/30 text-emerald-400' : 'border-red-500/30 text-red-400'}`}>{skill.enabled ? '已启用' : '已停用'}</button>
-              <button type="button" disabled={busy} onClick={() => setEditing({ skill: { ...skill }, isNew: false })} className="btn-ghost flex items-center gap-1 px-2.5 py-1 text-xs"><Pencil size={12} />编辑</button>
-              <button type="button" disabled={busy} onClick={() => void action.run(() => downloadAdminSkills(skill.id), blob => saveBlob(blob, `${skill.id}.json`))} className="btn-ghost p-1.5" aria-label={`下载 ${skill.name}`}><Download size={13} /></button>
+                className={`rounded-full border px-3 py-1 text-xs font-medium ${skill.enabled ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400'}`}>{skill.enabled ? '已启用' : '已停用'}</button>
+              <button type="button" disabled={busy} onClick={() => setEditing({ skill: { ...skill }, isNew: false })} className="btn-ghost inline-flex h-8 items-center gap-1 rounded-full px-3 text-xs"><Pencil size={12} />编辑</button>
+              <button type="button" disabled={busy} onClick={() => void action.run(() => downloadAdminSkills(skill.id), blob => saveBlob(blob, `${skill.id}.json`))} className="btn-ghost h-8 w-8 rounded-full p-0" aria-label={`下载 ${skill.name}`}><Download size={13} /></button>
               {builtin
-                ? <button type="button" disabled={busy} onClick={() => { if (window.confirm(`把「${skill.name}」恢复为内置版本？你的修改会被覆盖。`)) void run(() => resetAdminSkill(skill.id), '已恢复默认'); }} className="btn-ghost p-1.5" aria-label={`恢复默认 ${skill.name}`} title="恢复默认"><RotateCcw size={13} /></button>
-                : <button type="button" disabled={busy} onClick={() => { if (window.confirm(`删除 Skill「${skill.name}」？`)) void run(() => deleteAdminSkill(skill.id), '已删除'); }} className="p-1.5 text-red-400" aria-label={`删除 ${skill.name}`}><Trash2 size={13} /></button>}
+                ? <button type="button" disabled={busy} onClick={() => { if (window.confirm(`把「${skill.name}」恢复为内置版本？你的修改会被覆盖。`)) void run(() => resetAdminSkill(skill.id), '已恢复默认'); }} className="btn-ghost h-8 w-8 rounded-full p-0" aria-label={`恢复默认 ${skill.name}`} title="恢复默认"><RotateCcw size={13} /></button>
+                : <button type="button" disabled={busy} onClick={() => { if (window.confirm(`删除 Skill「${skill.name}」？`)) void run(() => deleteAdminSkill(skill.id), '已删除'); }} className="inline-flex h-8 w-8 items-center justify-center rounded-full text-rose-500 hover:bg-rose-500/10" aria-label={`删除 ${skill.name}`}><Trash2 size={13} /></button>}
             </div>
           </div>;
         })}
-        {!visible.length && !load.loading && <div className="rounded-lg border border-dashed border-surface-border/70 p-8 text-center text-sm">没有匹配的 Skill</div>}
+        {!visible.length && !load.loading && <div className="rounded-2xl border border-dashed border-[var(--line)] p-8 text-center text-sm text-[var(--fg-subtle)]">没有匹配的 Skill</div>}
       </div>
     </section>
 

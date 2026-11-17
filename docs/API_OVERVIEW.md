@@ -30,11 +30,12 @@
 
 | 方法 | 路径 | 权限 | 用途 |
 | --- | --- | --- | --- |
-| GET | `/api/config/site` | 公开 | 站点名、描述、默认模型、公告及 `app_edition` / `edition_label` / `team_name`；不返回拥有者用户名或凭据 |
+| GET | `/api/config/site` | 公开 | 站点名、描述、默认模型、公告、`infinite_canvas_enabled` / `infinite_canvas_url` 及 `app_edition` / `edition_label` / `team_name`；不返回拥有者用户名或凭据 |
+| GET | `/api/config/catalog` | 公开 | 统一模型目录（Schema v1），含语言/图片/视频已启用供应商、比例/画质预设与目录签名 `revision` |
 | GET | `/api/config/providers` | 公开 | 已启用供应商的公开模型信息，不返回密钥 |
 | GET | `/api/config/providers/image` | 公开 | 可用图片供应商与模型能力 |
 | GET | `/api/config/providers/video` | 公开 | 可用视频供应商与模型能力 |
-| GET | `/api/health` | 用户/管理员，或直接本机回环请求 | 健康信息；降级时返回 503 |
+| GET | `/api/health` | 用户/管理员，或直接本机回环请求 | 健康信息；降级时返回 503（经 Docker 端口转发访问时需携带 Bearer token） |
 | GET | `/api/runtime-status` | 用户/管理员，或直接本机回环请求 | 运行与队列状态 |
 | GET | `/api/maintenance-status` | 公开 | 当前维护与排空状态 |
 | GET | `/api/network/entry-points` | 用户且来自本机回环 | 可用访问入口信息 |
@@ -160,8 +161,9 @@ curl http://127.0.0.1:3001/api/chat-attachments \
 | PATCH | `/api/gallery/:id/favorite` | 画廊 | 收藏状态 |
 | GET | `/api/prompt/options`、`/api/prompt/text-models`、`/api/prompt/language-models` | 工作台 | 提示词与语言模型选项 |
 | GET | `/api/prompt/multimodal-models` | 用户及 `canUseProductTools` | 多模态模型选项 |
-| POST | `/api/prompt/generate`、`/api/prompt/img2img` | 工作台 | 提示词生成/视觉辅助 |
-| POST | `/api/prompt/product-suite` | 用户及 `canUseProductSuite` | 电商套图提示词规划 |
+| POST | `/api/prompt/generate`、`/api/prompt/img2img` | 工作台 | 提示词生成/视觉辅助（`img2img` 请求体上限 16 MiB） |
+| POST | `/api/prompt/product-understanding` | 工作台 | 商品图多模态需求识别（正文 `productImage`、`requirement`，请求体上限 16 MiB） |
+| POST | `/api/prompt/product-suite` | 用户及 `canUseProductSuite` | 电商套图提示词规划（请求体上限 40 MiB） |
 | GET | `/api/prompt/product-suite/presets`、`/api/prompt/product-suite/category-presets` | 用户及 `canUseProductSuite`、`canUseSharedPresets` | 管理员维护的套图/品类预设 |
 | GET | `/api/prompt-library` | 工作台 | 提示词库 |
 | POST | `/api/prompt-library/refresh` | 工作台 | 刷新提示词缓存，另有频率限制 |
@@ -170,11 +172,12 @@ curl http://127.0.0.1:3001/api/chat-attachments \
 | GET | `/api/skills` | 工作台 | 可用技能列表 |
 | GET | `/api/platforms` | 用户 | 电商平台配置 |
 | POST | `/api/feedback` | 用户 | 提交反馈 |
-| POST | `/api/videos/images` | 工作台 | 经已配置 ImgBB 上传视频参考图片 |
+| GET | `/api/tasks`、`/api/tasks/:kind/:id` | 用户 | 个人任务中心列表（游标分页，支持 `kind` / `status`）与单任务详情 |
+| POST | `/api/videos/images` | 工作台 | 经已配置 ImgBB 上传视频参考图片（请求体上限 8 MiB） |
 | POST | `/api/videos` | 工作台 | 创建视频任务 |
 | GET | `/api/videos`、`/api/videos/:id` | 工作台、本人记录 | 视频列表/状态与结果 |
 
-视频提交主要字段包括 `prompt`、`provider`、`model`、`mode`、`width`、`height`、`numFrames`、`frameRate`。`mode` 为 `text / image / keyframes`；图生视频需要公开可访问的 `sourceImageUrl`，关键帧模式需要 2–8 个 `keyframeUrls`。具体尺寸、帧数与模型能力限制由路由及供应商校验；本地图片转公网 URL 需要管理员配置 ImgBB。视频创建返回 202，并通过详情查询更新远端状态。
+视频提交主要字段包括 `prompt`、`provider`、`model`、`mode`、`width`、`height`、`numFrames`、`frameRate` 及可选幂等键 `requestKey`。`mode` 为 `text / image / keyframes`；图生视频需要公开可访问的 `sourceImageUrl`，关键帧模式需要 2–8 个 `keyframeUrls`。预设尺寸支持 **480p 档位**（`640x360`、`720x480`、`360x640`、`480x480`、`640x480`、`480x640`）与 **720p 档位**（`1152x648`、`1152x768`、`648x1152`、`768x768`、`1024x768`、`768x1024`）；本地图片转公网 URL 需要管理员配置 ImgBB。视频创建返回 202，并通过详情查询更新远端状态。
 
 ## 管理接口
 
@@ -182,13 +185,14 @@ curl http://127.0.0.1:3001/api/chat-attachments \
 
 | 路由组 | 主要能力 | 实现 |
 | --- | --- | --- |
-| `/api/admin/dashboard`、`/api/admin/usage/*`、`/api/admin/users/usage`、`/api/admin/generation-experience` | 仪表盘、模型/用户用量与体验统计 | `routes/admin.ts` |
-| `/api/admin/users`、`/api/admin/users/:id/*` | 创建用户、权限、配额、停用、密码及用户图片 API 密钥 | `routes/admin.ts` |
-| `/api/admin/site-config`、`/api/admin/storage-info`、`/api/admin/logs` | 站点配置、存储信息与日志 | `routes/admin.ts` |
-| `/api/admin/waste-images*`、`/api/admin/images/:id`、`/api/admin/videos/:id` | 清理预览、执行清理、删除媒体 | `routes/admin.ts` |
-| `/api/admin/outbound-proxy*` | 全局出站代理设置、测试与清除 | `routes/admin.ts` |
-| `/api/admin/product-suite-presets*`、`/api/admin/product-suite-category-presets*` | 电商套图模板与品类预设 | `routes/admin.ts` |
-| `/api/config/admin/*` | 供应商设置、连通性测试、自定义协议、语言模型与 Sub2API 导入 | `routes/config.ts` |
+| `/api/admin/dashboard`、`/api/admin/usage/*`、`/api/admin/users/usage`、`/api/admin/generation-experience` | 仪表盘、模型/用户用量与体验统计 | `modules/admin/analytics.http.ts` |
+| `/api/admin/monitor/realtime`、`/api/admin/monitor/realtime/:callId` | 进程内实时诊断快照、活跃请求与慢请求阶段耗时分析 | `modules/admin/monitoring.http.ts` |
+| `/api/admin/users`、`/api/admin/users/:id/*`、`/api/admin/user-groups*` | 创建用户、分组、备注、权限、配额、停用与密码重置 | `modules/admin/accounts.http.ts` |
+| `/api/admin/site-config`、`/api/admin/storage-info`、`/api/admin/logs` | 站点配置、存储信息与组合生成日志 | `modules/admin/siteConfig.http.ts`、`monitoring.http.ts` |
+| `/api/admin/waste-images*`、`/api/admin/images/:id`、`/api/admin/videos/:id` | 清理预览、执行清理、删除媒体 | `modules/admin/media.http.ts` |
+| `/api/admin/outbound-proxy*` | 全局出站代理设置、测试与清除 | `modules/admin/operations.http.ts` |
+| `/api/admin/product-suite-presets*`、`/api/admin/product-suite-category-presets*` | 电商套图模板与品类预设 | `modules/admin/presets.http.ts` |
+| `/api/config/admin/*` | 供应商设置、连通性测试、自定义协议、语言模型与 Sub2API 导入 | `modules/config/*.http.ts` |
 | `/api/admin/skills*` | 技能编辑、排序、导入、重置与下载 | `routes/skills.ts` |
 | `/api/platforms/admin*` | 电商平台配置 | `routes/commercePlatforms.ts` |
 | `/api/prompt-library/admin/*` | 提示词源、抓取代理与刷新 | `routes/promptLibrary.ts` |

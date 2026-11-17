@@ -30,7 +30,6 @@ import { useApplicationProfile } from '../contexts/ApplicationProfile';
 import { DIALOG_DURATION_SECONDS, EASE_OUT_STRONG, ENTER_DURATION_SECONDS } from '../utils/motion';
 import { downloadGalleryMedia, type GalleryDownload } from '../services/galleryDownloads';
 import { AssetActions } from '../components/workspace/AssetActions';
-import { isLocalVideoMediaUrl } from '../lib/videoMedia';
 
 function localDateKey(value: Date | string): string {
   const date = typeof value === 'string' ? new Date(value) : value;
@@ -219,8 +218,7 @@ export function GalleryPage() {
       if (isVideo) {
         const data = await getGalleryVideos(query);
         if (requestId !== requestVersion.current) return;
-        const local = data.items.filter(item => isLocalVideoMediaUrl(item.videoUrl));
-        setVideos(previous => reset ? local : [...new Map([...previous, ...local].map(item => [item.id, item])).values()]);
+        setVideos(previous => reset ? data.items : [...new Map([...previous, ...data.items].map(item => [item.id, item])).values()]);
         setTotal(data.total);
         setCursor(data.nextCursor);
       } else {
@@ -521,7 +519,10 @@ export function GalleryPage() {
       <PageToolbar>
         <span className="toolbar-note">{assetsOnly ? '本人保留资产' : '公共近 7 天'} {folderImageCount} {isVideo ? '个视频' : '张图片'}{currentFolder ? ' · ' + currentFolder.ownerName : personal ? ' · 个人画廊' : ' · ' + folders.length + ' 个用户'}</span>
       </PageToolbar>
-      <div className="gallery-intro"><Info size={15} aria-hidden="true" /><p>{isVideo ? '视频仅本人可见，展示近 7 天已完成作品。' : '公共画廊展示近 7 天作品。每 3 天清理一次完成超过 3 天的未收藏图片；「本人保留」不能阻止清理，需要长期保存请收藏或下载。'}</p></div>
+      <div className="gallery-intro">
+        <span className="gallery-intro-icon" aria-hidden="true"><Info size={15} /></span>
+        <p>{isVideo ? '视频仅本人可见，展示近 7 天已完成作品。' : '公共画廊仅展示近 7 天作品。已保存的图片可在「本人保留」中查看，不受 7 天限制。'}</p>
+      </div>
       {personal && !assetsOnly && <p className="gallery-privacy-note">这里仅展示你的近 7 天作品。个人版新作品默认不进入团队公开画廊；带访问凭据的图片链接仍可供持有链接者查看，请谨慎分享。</p>}
 
       {currentFolder && (
@@ -582,7 +583,7 @@ export function GalleryPage() {
                   {folder.isMine && <span className="badge">我</span>}<ChevronRight size={16} className="gallery-folder-chevron" aria-hidden="true" />
                 </button>
               ))}</div>
-                : <div className="empty-state py-20"><span className="empty-state-icon"><Folder size={24} /></span><h2 className="empty-state-title">暂无用户作品</h2><p className="empty-state-text">{filterCount ? '试试减少筛选条件，查看其他作品。' : '近 7 天还没有可查看的作品。'}</p>{filterCount > 0 && <button type="button" className="btn-ghost btn-sm" onClick={resetFilters}>清除筛选并重试</button>}</div>}
+                : <div className="empty-state gallery-empty-panel py-16"><span className="empty-state-icon"><Folder size={24} /></span><h2 className="empty-state-title">暂无用户作品</h2><p className="empty-state-text">{filterCount ? '试试减少筛选条件，查看其他作品。' : '近 7 天还没有可查看的作品。'}</p>{filterCount > 0 && <button type="button" className="btn-ghost btn-sm" onClick={resetFilters}>清除筛选并重试</button>}</div>}
         </section>
       )}
 
@@ -601,7 +602,7 @@ export function GalleryPage() {
       )}
 
       {!hasContent && !loading && !groupsLoading && !imagesError && !groupsError ? (
-        <div className="empty-state py-24">
+        <div className="empty-state gallery-empty-panel py-20">
           <span className="empty-state-icon"><Images size={20} /></span>
           <p className="empty-state-title">暂无作品</p>
           <p className="empty-state-text">{isVideo ? '当前筛选条件下还没有已完成的视频' : '当前筛选条件下还没有公开或收藏的作品'}</p>

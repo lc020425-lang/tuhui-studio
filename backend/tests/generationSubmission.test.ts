@@ -38,8 +38,6 @@ vi.mock('../src/queue/generationQueue', () => ({
   enqueueGenerationJob: mocks.enqueue,
   assertGenerationAvailable: mocks.assertAvailable,
   GENERATION_JOB_SCHEMA_VERSION: 1,
-  GENERATION_JOB_SCHEMA_VERSION_PAID: 2,
-  generationJobSchemaVersion: () => 1,
 }));
 vi.mock('../src/utils/prisma', () => ({
   prisma: {
@@ -185,22 +183,6 @@ describe('generation submission', () => {
     }));
   });
 
-  it('rejects saturated image capacity before quota reservation, task creation or enqueue', async () => {
-    vi.stubEnv('IMAGE_ADMISSION_LIMITS','true');vi.stubEnv('IMAGE_MAX_INFLIGHT','1');
-    try {
-      mocks.transaction.mockImplementation(async (action:any)=>action({generatedImage:{findMany:async()=>[{id:'existing'}],create:mocks.create}}));
-      await expect(generateImage(request,'','user-1')).rejects.toMatchObject({statusCode:503});
-      expect(mocks.reserveGenerationSlot).not.toHaveBeenCalled();expect(mocks.create).not.toHaveBeenCalled();expect(mocks.enqueue).not.toHaveBeenCalled();
-    } finally { vi.unstubAllEnvs(); }
-  });
-  it('rejects oversized task payload before opening reservation transaction',async()=>{
-    vi.stubEnv('IMAGE_ADMISSION_LIMITS','true');vi.stubEnv('IMAGE_MAX_TASK_BYTES','10');
-    try {
-      await expect(generateImage(request,'','user-1')).rejects.toMatchObject({statusCode:413});
-      expect(mocks.transaction).not.toHaveBeenCalled();expect(mocks.reserveGenerationSlot).not.toHaveBeenCalled();
-    } finally { vi.unstubAllEnvs(); }
-  });
-
   it('persists guided mask mode through the HTTP route without requiring native mask support', async () => {
     const source = await sharp({ create: { width: 32, height: 32, channels: 4, background: 'red' } }).png().toBuffer();
     const pixels = Buffer.alloc(32 * 32 * 4, 255); pixels[3] = 0;
@@ -283,7 +265,7 @@ describe('generation submission', () => {
     expect(mocks.enqueue).toHaveBeenCalledOnce();
   });
 
-  it('validates and persists the opt-in byte limit and enforces it during a worker replay', async () => {
+  it.each([true, false])('enforces the persisted byte limit with the current upscale policy (%s)', async upscale => {
     const response = await dispatchGenerate({ ...request, limitFileSize: true });
     expect(response.status).toBe(200);
     const record = mocks.create.mock.calls[0][0].data;
@@ -292,8 +274,9 @@ describe('generation submission', () => {
     mocks.updateMany.mockResolvedValue({ count: 1 });
     mocks.generate.mockResolvedValue({ imageUrl: 'data:image/png;base64,YQ==', duration: 10 });
     mocks.save.mockResolvedValue({ imageUrl: '/uploads/limited.jpg', thumbnailUrl: '/uploads/thumbnails/limited.webp' });
+    mocks.presetFind.mockResolvedValue({ value: String(upscale) });
     await runGenerationAttempt({ generationId: response.body.id, schemaVersion: 1 });
-    expect(mocks.save).toHaveBeenCalledWith(expect.any(String), expect.any(Object), { width: 1024, height: 1024, limitFileSize: true });
+    expect(mocks.save).toHaveBeenCalledWith(expect.any(String), expect.any(Object), { width: 1024, height: 1024, limitFileSize: true, upscale });
     expect(mocks.generate.mock.calls[0][0]).not.toHaveProperty('limitFileSize');
   });
 
@@ -393,7 +376,11 @@ describe('generation submission', () => {
     for (const [options] of mocks.generate.mock.calls) {
       expect(options).toMatchObject({ width, height, quality: 'high', strength: 0.65, seed: 4242 });
     }
-    expect(mocks.presetFind).not.toHaveBeenCalled();
+    // Output processing is live policy; generation tuning must remain the accepted snapshot.
+    expect(mocks.presetFind).toHaveBeenCalledExactlyOnceWith({
+      where: { key: 'image_upscale_enabled' }, select: { value: true },
+    });
+    expect(mocks.save).toHaveBeenCalledWith(expect.any(String), expect.any(Object), { width, height, upscale: true });
   });
 
   it.each([

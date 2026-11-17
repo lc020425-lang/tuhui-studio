@@ -4,7 +4,8 @@ const os = require('node:os');
 const { pathToFileURL } = require('node:url');
 const { fork } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
-const root = path.resolve(__dirname, '..');
+const fs = require('node:fs');
+const root = fs.realpathSync.native(path.resolve(__dirname, '..'));
 
 function isolatedEnvironment(source = process.env) {
   const env = {};

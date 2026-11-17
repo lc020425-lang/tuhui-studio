@@ -31,13 +31,7 @@ describe('companion weather', () => {
         current: { time: '2026-10-27T18:00', temperature_2m: 16.2, apparent_temperature: 15, relative_humidity_2m: 48, weather_code: 1, wind_speed_10m: 12 },
         daily: { weather_code: [2], temperature_2m_max: [18], temperature_2m_min: [8], precipitation_probability_max: [10] },
       }));
-    mocks.stream.mockImplementationOnce(async (input: { webSearch: string; onDelta: (text: string) => void }) => {
-      expect(input.webSearch).toBe('off');
-      expect(mocks.fetch).not.toHaveBeenCalled();
-      const content = '<<<WEB_SEARCH {"query":"北京今天天气"} >>>';
-      input.onDelta(content);
-      return { ok: true, content };
-    }).mockImplementationOnce(async (input: { messages: Array<{ content: string }> ; onDelta: (text: string) => void }) => {
+    mocks.stream.mockImplementationOnce(async (input: { messages: Array<{ content: string }> ; onDelta: (text: string) => void }) => {
       expect(input.messages.at(-1)?.content).toContain('Open-Meteo');
       expect(input.messages.at(-1)?.content).toContain('16.2°C');
       expect(input.messages.at(-1)?.content).not.toContain('116.4');
@@ -48,6 +42,5 @@ describe('companion weather', () => {
     expect(String(mocks.fetch.mock.calls[0][0])).toContain('geocoding-api.open-meteo.com');
     expect(String(mocks.fetch.mock.calls[1][0])).toContain('api.open-meteo.com');
     expect(mocks.research).not.toHaveBeenCalled();
-    expect(mocks.stream).toHaveBeenCalledTimes(2);
   });
 });

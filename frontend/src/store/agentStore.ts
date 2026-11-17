@@ -55,9 +55,6 @@ interface AgentState extends AgentStreamState {
   activeSessionId: string | null;
   session: AgentChatSession | null;
   messages: AgentChatMessage[];
-  /** If non-null, the visible tail is a bounded page, not the whole history. */
-  historyCursor: number | null;
-  historyLoading: boolean;
   imageModels: AgentImageModelOption[];
   defaultImageModel: AgentImageModelOption | null;
   selectedImageModel: string;
@@ -72,7 +69,6 @@ interface AgentState extends AgentStreamState {
   loadModels: () => Promise<void>;
   loadSessions: () => Promise<void>;
   openSession: (id: string | null) => Promise<void>;
-  loadEarlierMessages: () => Promise<void>;
   createSession: (title?: string) => Promise<AgentChatSession | null>;
   renameSession: (title: string) => Promise<void>;
   removeSession: (id: string) => Promise<void>;
@@ -86,8 +82,6 @@ interface AgentState extends AgentStreamState {
 }
 
 const SESSION_PREVIEW_LIMIT = 60;
-const MESSAGE_PAGE_SIZE = 40;
-let viewEpoch = 0;
 
 function previewOf(text: string): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, SESSION_PREVIEW_LIMIT);
@@ -138,8 +132,6 @@ function emptyAgentState() {
     activeSessionId: null as string | null,
     session: null as AgentChatSession | null,
     messages: [] as AgentChatMessage[],
-    historyCursor: null as number | null,
-    historyLoading: false,
     imageModels: [] as AgentImageModelOption[],
     defaultImageModel: null as AgentImageModelOption | null,
     selectedImageModel: '',
@@ -201,7 +193,6 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
       if (!valid()) return null;
       set(state => ({
         activeSessionId: detail.session.id, session: detail.session, messages: detail.messages,
-        historyCursor: detail.pagination?.nextBefore ?? null, historyLoading: false,
         imageModels: detail.imageModels, streamingMessageId: null, detailLoading: false,
         selectedModel: agentLanguageSelection(state.models, detail.session, state.selectedModel || state.defaultModel),
         sessions: [detail.session, ...state.sessions.filter(item => item.id !== detail.session.id)],
@@ -295,26 +286,21 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
   },
 
   openSession: async sessionId => {
-    const account = currentAccount();
-    if (sessionId !== get().activeSessionId) viewEpoch += 1;
-    const epoch = viewEpoch;
-    const current = () => account() && epoch === viewEpoch;
+    const current = currentAccount();
     if (!sessionId) {
-      set({ activeSessionId: null, session: null, messages: [], detailLoading: false, streamingMessageId: null, recoveryAction: null, error: '', historyCursor: null, historyLoading: false });
+      set({ activeSessionId: null, session: null, messages: [], detailLoading: false, streamingMessageId: null, recoveryAction: null, error: '' });
       return;
     }
     if (get().activeSessionId === sessionId && get().session) { await refreshDetail(sessionId); return; }
-    set({ activeSessionId: sessionId, detailLoading: true, session: null, messages: [], streamingMessageId: null, recoveryAction: null, error: '', historyCursor: null, historyLoading: false });
+    set({ activeSessionId: sessionId, detailLoading: true, session: null, messages: [], streamingMessageId: null, recoveryAction: null, error: '' });
     try {
-      const detail = await getAgentSession(sessionId,{limit:MESSAGE_PAGE_SIZE});
+      const detail = await getAgentSession(sessionId);
       // 期间用户可能已经切到别的会话，晚到的响应要丢掉。
       if (!current() || get().activeSessionId !== sessionId) return;
       set({
         session: detail.session,
         drafts: draftsWithBranch(get().drafts, detail),
         ...reconcileAgentMessageState(get().messages,detail.messages,get().streamingMessageId==='pending',true),
-        historyCursor: detail.pagination?.nextBefore ?? null,
-        historyLoading: false,
         imageModels: detail.imageModels,
         selectedModel: agentLanguageSelection(get().models, detail.session, get().selectedModel || get().defaultModel),
         detailLoading: false,
@@ -518,33 +504,15 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
       if(currentAccountActive() && get().activeSessionId===sessionId)set(current=>({messages:mergeAgentMessages(current.messages,[message],true),streamingMessageId:isAgentTerminal(message.status)?null:message.id}));
     } catch(error) { if(currentAccountActive() && get().activeSessionId===sessionId) {set({error:errorText(error,'取消未确认，正在核对服务端状态')});await refreshDetail(sessionId);} }
   },
-  loadEarlierMessages: async () => {
-    const account=currentAccount();const epoch=viewEpoch;
-    const current=()=>account()&&viewEpoch===epoch;
-    const {activeSessionId:sessionId,historyCursor,historyLoading}=get();
-    if(!sessionId||historyCursor===null||historyLoading)return;
-    set({historyLoading:true});
-    try {
-      const detail=await getAgentSession(sessionId,{limit:MESSAGE_PAGE_SIZE,before:historyCursor});
-      if(!current()||get().activeSessionId!==sessionId)return;
-      set(state=>({
-        ...reconcileAgentMessageState(state.messages,detail.messages,state.streamingMessageId==='pending',true),
-        historyCursor:detail.pagination?.hasOlder?detail.pagination.nextBefore:null,
-      }));
-    } catch(error){if(current()&&get().activeSessionId===sessionId)set({error:errorText(error,'更早消息加载失败，请重试')});}
-    finally {if(current()&&get().activeSessionId===sessionId)set({historyLoading:false});}
-  },
   observeSession: id => {
     if (!id) return () => undefined;
     const current = currentAccount();
     const disconnect = connectAgentSession(id,event=>{
       if(!current()||get().activeSessionId!==id||event.sessionId!==id||!event.payload.detail)return;
       const detail=event.payload.detail;
-      set(state=>({session:detail.session,drafts:draftsWithBranch(state.drafts,detail),...reconcileAgentMessageState(state.messages,detail.messages,state.streamingMessageId==='pending'),imageModels:detail.imageModels,
-        // SSE snapshots must not erase the indication that older local/remote history exists.
-        historyCursor:state.historyCursor}));
-      if (detail.refreshVisibleHistory || get().messages.some(message => message.needsDetail)) void refreshDetail(id,true);
-    },deep=>current() ? refreshDetail(id,deep) : Promise.resolve());
+      set(state=>({session:detail.session,drafts:draftsWithBranch(state.drafts,detail),...reconcileAgentMessageState(state.messages,detail.messages,state.streamingMessageId==='pending'),imageModels:detail.imageModels}));
+      if (get().messages.some(message => message.needsDetail)) void refreshDetail(id);
+    },()=>current() ? refreshDetail(id) : Promise.resolve());
     let closed = false;
     const stop = () => {
       if (closed) return;
@@ -571,47 +539,25 @@ useUserStore.subscribe((state, previous) => {
 });
 
 const detailReads = new Map<string, Promise<void>>();
-async function refreshDetail(sessionId: string, deep = false): Promise<void> {
-  const key = accountEpoch + ':' + viewEpoch + ':' + sessionId + ':' + deep;
+async function refreshDetail(sessionId: string): Promise<void> {
+  const key = accountEpoch + ':' + sessionId;
   const existing = detailReads.get(key);
   if (existing) return existing;
-  const read = readDetail(sessionId,deep).finally(() => detailReads.delete(key));
+  const read = readDetail(sessionId).finally(() => detailReads.delete(key));
   detailReads.set(key, read);
   return read;
 }
-async function readDetail(sessionId: string, deep: boolean): Promise<void> {
-  const account = currentAccount();
-  const epoch = viewEpoch;
-  const current = () => account() && epoch === viewEpoch;
+async function readDetail(sessionId: string): Promise<void> {
+  const current = currentAccount();
   const store = useAgentStore.getState();
   if (store.activeSessionId !== sessionId) return;
   try {
-    let detail = await getAgentSession(sessionId,{limit:MESSAGE_PAGE_SIZE});
+    const detail = await getAgentSession(sessionId);
     if (!current() || useAgentStore.getState().activeSessionId !== sessionId) return;
-    // No time-based watermark: commit times, reconnects, >40 new messages and
-    // out-of-window image updates are reconciled over the visible range. Each
-    // read is bounded and revision-merged; explicit older history stays lazy.
-    let floor: number | undefined;
-    for (const m of store.messages) if (m.position !== undefined) floor = floor === undefined ? m.position
-      : deep ? Math.min(floor, m.position) : Math.max(floor, m.position);
-    let page = detail;
-    const seen = new Set<number>();
-    const incoming = [...detail.messages];
-    while (floor !== undefined && page.pagination?.hasOlder && page.pagination.nextBefore !== null
-      && page.pagination.nextBefore > floor) {
-      const before = page.pagination.nextBefore;
-      if (seen.has(before)) throw new Error('会话分页游标未前进');
-      seen.add(before);
-      page = await getAgentSession(sessionId,{limit:MESSAGE_PAGE_SIZE,before});
-      if (!current() || useAgentStore.getState().activeSessionId !== sessionId) return;
-      incoming.push(...page.messages.filter(m => m.position === undefined || m.position >= floor));
-    }
-    detail = { ...detail, messages: incoming };
     useAgentStore.setState({
       session: detail.session,
       drafts: draftsWithBranch(useAgentStore.getState().drafts, detail),
       ...reconcileAgentMessageState(useAgentStore.getState().messages,detail.messages,useAgentStore.getState().streamingMessageId==='pending',true),
-      // Tail refresh never moves the history cursor: it would point below already loaded rows.
       imageModels: detail.imageModels,
       sessions: useAgentStore.getState().sessions.map(item => (
         item.id === detail.session.id ? detail.session : item
@@ -623,8 +569,7 @@ async function readDetail(sessionId: string, deep: boolean): Promise<void> {
     if (status === 401 || status === 403 || status === 404) {
       useAgentStore.setState(state => ({
         activeSessionId: null, session: null, messages: [], streamingMessageId: null,
-        detailLoading: false, historyLoading: false, historyCursor: null,
-        sessions: state.sessions.filter(item => item.id !== sessionId),
+        detailLoading: false, sessions: state.sessions.filter(item => item.id !== sessionId),
         error: errorText(error, '会话不可用，请重新选择'),
       }));
     }

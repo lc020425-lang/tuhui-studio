@@ -18,7 +18,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ version: '1.1.0' }) })));
 });
-afterEach(() => { cleanup(); useUserStore.setState({ token: null, permissions: null, quota: null }); useAdminStore.setState({ token: null }); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); useUserStore.setState({ token: null, userId: null, permissions: null, quota: null }); useAdminStore.setState({ token: null }); vi.unstubAllGlobals(); });
 
 describe('shared shell regression', () => {
   it('shows a personal workspace identity and personal gallery on desktop and mobile', async () => {
@@ -125,16 +125,19 @@ describe('shared shell regression', () => {
   });
 
   it.each([null, 'admin-token'])('keeps only creation modules in desktop and mobile navigation (admin token: %s)', token => {
+    useUserStore.setState({ token: 'user-token', userId: 'user-1' });
     useAdminStore.setState({ token });
     render(<MemoryRouter><AppLayout /></MemoryRouter>);
-    const names = within(screen.getByRole('navigation', { name: '创作工具' })).getAllByRole('link').map(link => link.textContent);
-    // Retiring continuous image chat keeps the remaining module order.
-    const modules = ['AI 助手', '商品出图', '蒙版改图', 'AI 视频', '浏览画廊', '图片压缩'];
+    const nav = screen.getByRole('navigation', { name: '创作工具' });
+    const names = within(nav).getAllByRole('link').map(link => link.textContent);
+    const modules = ['商品出图', 'AI 助手', '蒙版改图', 'AI 视频', '浏览画廊', '图片压缩'];
     expect(names).toEqual(modules);
     expect(screen.queryByRole('button', { name: '帮助', exact: true })).toBeNull();
-    expect(screen.getByRole('button', { name: '提示词', exact: true })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: '提示词', exact: true })).toBeInTheDocument();
+    expect(within(nav).queryByRole('button', { name: '大肥鱼' })).toBeNull();
+    expect(document.querySelector('.sidebar-footer [data-companion-toggle]')).not.toBeNull();
     const mobileNames = within(screen.getByRole('navigation', { name: '移动端主导航' })).getAllByRole('link').map(link => link.textContent);
-    expect(mobileNames).toEqual(['AI 助手', '商品出图', '蒙版改图', 'AI 视频', '浏览画廊']);
+    expect(mobileNames).toEqual(['商品出图', 'AI 助手', '蒙版改图', 'AI 视频', '浏览画廊']);
     expect(screen.queryByRole('link', { name: '主图＋子图' })).toBeNull();
     expect(screen.queryByText('管理后台')).toBeNull();
     expect(screen.queryByRole('link', { name: '管理控制台' })).toBeNull();
@@ -146,6 +149,13 @@ describe('shared shell regression', () => {
     } else {
       expect(screen.queryByRole('link', { name: '管理员后台' })).toBeNull();
     }
+  });
+
+  it('adds the 无限画布 module inside 创作 navigation when enabled in site config', async () => {
+    api.getPublicSiteConfig.mockResolvedValue({ infinite_canvas_enabled: 'true' });
+    render(<MemoryRouter><AppLayout /></MemoryRouter>);
+    const canvasLink = await screen.findByRole('link', { name: '无限画布' });
+    expect(canvasLink).toHaveAttribute('href', '/canvas');
   });
 
   it('offers image compression when generation permissions are disabled', () => {

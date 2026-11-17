@@ -89,10 +89,10 @@ describe('个人生图 Key 功能退役防回归', () => {
 
   it('删除个人密钥服务，生成与后台不再依赖历史密钥列', () => {
     expect(existsSync(new URL('../src/services/userImageApiKeys.ts', import.meta.url))).toBe(false);
-    for (const relativePath of ['../src/services/generationRunner.ts', '../src/routes/admin.ts']) {
+    for (const relativePath of ['../src/services/generationRunner.ts', '../src/routes/admin.ts', '../src/modules/admin/accounts.http.ts', '../src/modules/admin/account.view.ts']) {
       expect(source(relativePath)).not.toMatch(/userImageApiKeys|imageApiKeys|getUserImageApiKey|listUserImageApiKeys|saveUserImageApiKey|normalizeImageExecution/);
     }
-    expect(source('../src/routes/admin.ts')).toContain("imageExecution: 'server'");
+    expect(source('../src/modules/admin/account.view.ts')).toContain("imageExecution: 'server'");
   });
 
   it('保留数据库历史密钥列，不删除已有数据', () => {

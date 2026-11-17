@@ -15,11 +15,7 @@ import { migratePrivateImageAccessTokens } from './services/imageAccess';
 import { withDatabaseRetry } from './utils/databaseRetry';
 import { getAiConcurrencyStatus, initializeAiConcurrencyLimit } from './services/aiConcurrency';
 import { getVideoStorage, getVideoUploadDirectory, setVideoUploadDirectory } from './services/videoStorage';
-import { recoverInterruptedVideoGenerations, reconcileExistingVideo } from './routes/video';
-import { validateMediaSigningConfiguration } from './services/mediaSignature';
-import { assertVideoPinningReady } from './services/videoChannelPin';
-import { assertPaidProtectionReady } from './services/paidImageRuntime';
-import { startVideoRecovery } from './services/videoRecovery';
+import { recoverInterruptedVideoGenerations } from './routes/video';
 import { ensureAgentSkillsSeeded } from './services/agentSkills';
 import { applyOutboundProxyFromDatabase } from './services/outboundProxy';
 import { closeGenerationQueue, waitForGenerationQueueReady } from './queue/generationQueue';
@@ -29,7 +25,6 @@ import { beginMaintenance, maintenanceStatus } from './services/maintenance';
 
 let server: Server | undefined;
 let shuttingDown = false;
-let stopVideoRecovery: (() => void) | undefined;
 
 async function listen(): Promise<Server> {
   return new Promise((resolve, reject) => {
@@ -43,16 +38,10 @@ async function listen(): Promise<Server> {
 
 async function startServer(): Promise<Server> {
   const { warnings } = validateEnvironment();
-  validateMediaSigningConfiguration();
   warnings.forEach(warning => logger.warn(warning));
 
   const storageConfig = await withDatabaseRetry('Database startup', async () => {
     await prisma.$connect();
-    // Archive fields are used regardless of the pinning flag. Refuse to start
-    // with a partially migrated DB rather than fail on the first history read.
-    await prisma.$queryRaw`SELECT "archiveSourceUrl", "archiveAttempts", "archiveNextAttemptAt", "archiveReviewRequired", "archiveErrorCode" FROM "GeneratedVideo" LIMIT 0`;
-    await assertVideoPinningReady();
-    await assertPaidProtectionReady();
     const migratedSiteConfigSecrets = await migrateSiteConfigSecrets(prisma);
     if (migratedSiteConfigSecrets > 0) {
       logger.info(`Migrated ${migratedSiteConfigSecrets} split language-model site-config value(s)`);
@@ -109,7 +98,6 @@ async function startServer(): Promise<Server> {
   await getVideoStorage().ensureReady();
 
   server = await listen();
-  stopVideoRecovery = startVideoRecovery(reconcileExistingVideo);
   logger.info(`Server listening on ${environment.host}:${environment.port}`);
   logger.info(`Environment: ${process.env.NODE_ENV || 'development'}`);
   return server;
@@ -129,7 +117,6 @@ export async function shutdown(signal: string): Promise<void> {
   logger.info(`${signal} received; shutting down`);
 
   beginMaintenance();
-  stopVideoRecovery?.();
   stopAgentRecovery();
   closeAgentStreams();
   interruptAgentRuns();
@@ -164,9 +151,8 @@ if (require.main === module) {
       process.on('SIGTERM', () => void shutdown('SIGTERM'));
       process.on('SIGINT', () => void shutdown('SIGINT'));
     })
-    .catch((error: unknown) => {
-      // Keep the root cause: a generic message makes a failed release undiagnosable.
-      logger.error('Failed to start server; check database, queue and server configuration', error);
+    .catch(() => {
+      logger.error('Failed to start server; check database, queue and server configuration');
       process.exit(1);
     });
 }

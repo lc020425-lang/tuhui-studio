@@ -1,8 +1,6 @@
 import { pinAttachmentCleanup, removeAttachmentCleanup, type AttachmentCleanupEntry } from './chatAttachments';
 import { prisma } from '../utils/prisma';
 import { HttpError } from '../utils/httpError';
-import { assertPaidRowsResolved } from './paidCleanupGuard';
-import { videoArchiveExcludedIds } from './videoArchivePolicy';
 import { logger } from '../utils/logger';
 import { getVideoStorage, resolveVideoStorageDirectory } from './videoStorage';
 import { editionAllowsUsername, getPersonalOwnerUsername, isPersonalEdition } from '../config/applicationEdition';
@@ -115,17 +113,6 @@ export async function deleteAccount(userId: string, transferToUserId?: string) {
         await tx.creationScheme.updateMany(transfer);
       }
     }
-
-    // Images survive account deletion (userId becomes NULL). Their dispatch and
-    // review evidence must survive too, including accepted-but-unarchived work.
-    // Block unresolved work; never delete a journal to bypass its RESTRICT FK.
-    await assertPaidRowsResolved(tx, userId);
-    if (await tx.generatedVideo.findFirst({ where: { userId, OR: [
-      { status: { notIn: ['completed', 'failed'] } },
-      { archiveReviewRequired: true },
-      { status: 'completed', NOT: { videoUrl: { startsWith: '/videos/' } } },
-      ...(videoArchiveExcludedIds.length ? [{ id: { in: videoArchiveExcludedIds } }] : []),
-    ] }, select: {id:true} })) throw new HttpError(409, '账号有未结束或待核对的视频，不能删除');
 
     const [retainedImages, localVideos, attachments] = await Promise.all([
       tx.generatedImage.count({ where: { userId } }),

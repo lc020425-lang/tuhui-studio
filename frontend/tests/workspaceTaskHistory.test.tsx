@@ -17,14 +17,15 @@ describe('workspace-owned recent tasks', () => {
   it('opens recent tasks inside the module and restores the selected task', async () => {
     const first = useGenerateStore.getState().tasks.find(task => task.name === '春季杯子')!;
     render(<WorkspacePage />);
+    expect(screen.getByText('商品创作区')).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: '最近任务' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '最近任务', exact: true }));
     expect(screen.getByRole('dialog', { name: '最近任务' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /春季杯子 草稿/ }));
     expect(useGenerateStore.getState().activeTaskId).toBe(first.id);
     expect(screen.queryByRole('dialog', { name: '最近任务' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '商品创作', exact: true }));
-    await screen.findByText('商品创作区');
+    fireEvent.click(screen.getByRole('button', { name: '对话生图', exact: true }));
+    await screen.findByText('对话创作区');
     fireEvent.click(screen.getByRole('button', { name: '最近任务', exact: true }));
     expect(screen.getByRole('button', { name: /春季杯子 草稿/ })).toHaveAttribute('aria-current', 'page');
   });

@@ -22,8 +22,21 @@ beforeEach(() => {
   api.promptOptions.mockResolvedValue({ scenes: {}, categories: {}, styles: {}, productUnderstanding: { enabled: false, available: false } });
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); useUserStore.getState().logout(); });
-async function ready() { render(<WorkspacePage />); await waitFor(() => expect(screen.getByRole('button', { name: '生成图片' })).toBeEnabled()); }
+async function ready() {
+  render(<WorkspacePage />);
+  fireEvent.click(screen.getByRole('button', { name: '对话生图', exact: true }));
+  await waitFor(() => expect(screen.getByRole('button', { name: '生成图片' })).toBeEnabled());
+}
 describe('conversation image generation inside 商品出图', () => {
+  it('defaults to 商品创作 first and switches cleanly to 对话生图', async () => {
+    render(<WorkspacePage />);
+    const switcher = screen.getByRole('group', { name: '商品出图方式' });
+    const buttons = Array.from(switcher.querySelectorAll('button'));
+    expect(buttons.map(button => button.textContent)).toEqual(['商品创作', '对话生图']);
+    expect(screen.getByRole('button', { name: '商品创作', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    expect(await screen.findByRole('region', { name: '商品出图设置' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: '生成图片' })).toBeEnabled());
+  });
   it('直接显示输出格式且不提交历史背景和固定种子', async () => {
     useGenerateStore.getState().setParams({ outputFormat: 'webp', outputCompression: 64 });
     await ready();

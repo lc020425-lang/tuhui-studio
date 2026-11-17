@@ -1,0 +1,219 @@
+import sharp from 'sharp';
+import { describe, expect, it, vi } from 'vitest';
+import { classifyImageFailure } from '../src/services/imageFailurePolicy';
+import { alignMaskBufferToSource, postProcessGeneratedImage } from '../src/services/imagePostProcessor';
+import { cleanPromptDisplayText, PromptLibraryService } from '../src/services/promptLibrary';
+import { BUILTIN_PROMPT_LIBRARY_ITEMS } from '../src/services/builtinPromptCatalog';
+import { CustomOpenAICompatibleProvider } from '../src/services/aiProviders/customOpenAICompatible';
+import { ProviderGenerationError } from '../src/services/aiProviders/types';
+import { buildModelCatalogView } from '../src/modules/catalog/catalog.view';
+import { RealtimeMonitorService } from '../src/modules/monitor/monitor.service';
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const retention = require('../../maintenance/image-retention.cjs') as {
+  isRetainedGalleryAsset: (record: Record<string, unknown>) => boolean;
+};
+
+describe('chatgpt2api-inspired backend optimizations', () => {
+  it('classifies upstream failures into safe public messages and preserves raw diagnostics', () => {
+    const policyViolation = classifyImageFailure(
+      new ProviderGenerationError('{"error":{"code":"content_policy_violation","message":"Blocked by safety system"}}', {
+        status_code: 400,
+      }),
+    );
+    expect(policyViolation.code).toBe('content_policy_violation');
+    expect(policyViolation.retryable).toBe(false);
+    expect(policyViolation.publicMessage).toContain('内容安全策略');
+    expect(policyViolation.diagnostics.raw_error).toContain('content_policy_violation');
+
+    const rateLimit = classifyImageFailure(
+      new ProviderGenerationError('429 Too Many Requests: sk-secret1234567890abcdef', {
+        status_code: 429,
+      }),
+    );
+    expect(rateLimit.code).toBe('upstream_rate_limit');
+    expect(rateLimit.retryable).toBe(true);
+    expect(rateLimit.rawMessage).toContain('sk-[REDACTED]');
+  });
+
+  it('flattens alpha to white for JPEG conversion and upscales smaller images with Lanczos3 when requested', async () => {
+    const srcPng = await sharp({
+      create: {
+        width: 64,
+        height: 64,
+        channels: 4,
+        background: { r: 255, g: 0, b: 0, alpha: 0 },
+      },
+    })
+      .png()
+      .toBuffer();
+
+    const converted = await postProcessGeneratedImage(srcPng, 'image/png', {
+      targetWidth: 128,
+      targetHeight: 128,
+      outputFormat: 'jpeg',
+      outputCompression: 85,
+      upscaleIfSmaller: true,
+    });
+
+    expect(converted.mimeType).toBe('image/jpeg');
+    expect(converted.extension).toBe('jpg');
+    expect(converted.upscaled).toBe(true);
+    expect(converted.formatConverted).toBe(true);
+    expect([converted.outputWidth, converted.outputHeight]).toEqual([128, 128]);
+
+    const rawPixels = await sharp(converted.buffer).raw().toBuffer();
+    // Transparent pixels flattened onto white (#ffffff) should be near 255
+    expect(rawPixels[0]).toBeGreaterThan(245);
+    expect(rawPixels[1]).toBeGreaterThan(245);
+    expect(rawPixels[2]).toBeGreaterThan(245);
+  });
+
+  it('aligns mismatched mask dimensions to match the source image', async () => {
+    const source = await sharp({ create: { width: 120, height: 80, channels: 4, background: '#336699' } }).png().toBuffer();
+    const mask = await sharp({ create: { width: 60, height: 40, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 0 } } }).png().toBuffer();
+    const aligned = await alignMaskBufferToSource(source, mask);
+    const meta = await sharp(aligned).metadata();
+    expect([meta.width, meta.height, meta.format]).toEqual([120, 80, 'png']);
+  });
+
+  it('extracts images from non-first candidates and Responses image_generation_call payloads, and forwards multi-image edits', async () => {
+    const samplePng = await sharp({ create: { width: 8, height: 8, channels: 4, background: '#112233' } }).png().toBuffer();
+    const b64 = samplePng.toString('base64');
+    const dataUri1 = `data:image/png;base64,${b64}`;
+    const dataUri2 = `data:image/png;base64,${b64}`;
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          output: [
+            { type: 'reasoning', summary: [{ type: 'summary_text', text: 'thinking...' }] },
+            { type: 'image_generation_call', status: 'completed', output_format: 'png', result: b64 },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+
+    try {
+      const provider = new CustomOpenAICompatibleProvider(
+        { 'gpt-image-1': { textToImage: true, imageToImage: true, strength: false } },
+        'openai-images',
+      );
+      const result = await provider.generate(
+        {
+          model: 'gpt-image-1',
+          prompt: 'combine two reference images',
+          sourceImage: dataUri1,
+          sourceImages: [dataUri1, dataUri2],
+        },
+        { apiKey: 'test-key', baseUrl: 'https://relay.example.test/v1' },
+      );
+
+      expect(result.imageUrl).toBe(`data:image/png;base64,${b64}`);
+      const formBody = fetchSpy.mock.calls[0]?.[1]?.body as FormData;
+      expect(formBody).toBeInstanceOf(FormData);
+      expect(formBody.getAll('image')).toHaveLength(2);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('cleans HTML tags from prompt descriptions and falls back to built-in prompts when remote sources fail', async () => {
+    expect(cleanPromptDisplayText('<p>面部特征分析 &amp; <b>眼镜搭配</b><br/>指南</p>')).toBe(
+      '面部特征分析 & 眼镜搭配\n指南',
+    );
+    expect(BUILTIN_PROMPT_LIBRARY_ITEMS.length).toBeGreaterThanOrEqual(6);
+
+    let clock = 1_000_000;
+    const failingFetcher = vi.fn().mockRejectedValue(new Error('network offline'));
+    const service = new PromptLibraryService(
+      [{ id: 'banana-prompt-quicker', name: 'Banana', url: 'https://example.test/prompts.json', homepage: 'https://example.test' }],
+      failingFetcher as never,
+      () => clock,
+    );
+    // Avoid DB call in unit test by stubbing loadConfiguredSources
+    vi.spyOn(service, 'loadConfiguredSources').mockResolvedValue(service.getSources());
+
+    const first = await service.search({});
+    expect(first.items.length).toBe(BUILTIN_PROMPT_LIBRARY_ITEMS.length);
+    expect(first.sources[0]?.syncStatus).toBe('failed');
+    expect(failingFetcher).toHaveBeenCalledTimes(1);
+
+    // Advance 61 seconds (> 60s error retry cooldown, < 1h success TTL) -> should retry!
+    clock += 61_000;
+    await service.search({});
+    expect(failingFetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('protects kept and gallery-grouped images in maintenance/image-retention.cjs', () => {
+    expect(retention.isRetainedGalleryAsset({ kept: false, lifecycle: 'active', galleryGroupId: null })).toBe(false);
+    expect(retention.isRetainedGalleryAsset({ kept: true, lifecycle: 'active', galleryGroupId: null })).toBe(true);
+    expect(retention.isRetainedGalleryAsset({ kept: false, lifecycle: 'kept', galleryGroupId: null })).toBe(true);
+    expect(retention.isRetainedGalleryAsset({ kept: false, lifecycle: 'active', galleryGroupId: 'group-1' })).toBe(true);
+  });
+
+  it('builds a deterministic SHA-revisioned ModelCatalogView and tracks P50/P95 stage latencies in RealtimeMonitorService', () => {
+    const view1 = buildModelCatalogView({
+      defaultProvider: 'custom-c2a',
+      defaultModel: 'gpt-image-1',
+      generatedAt: '2026-11-16T00:00:00.000Z',
+      entries: [
+        {
+          provider: 'custom-c2a',
+          providerLabel: 'ChatGPT2API',
+          model: 'gpt-image-1',
+          displayName: 'GPT Image 1',
+          group: 'image',
+          capabilities: { textToImage: true, imageToImage: true, strength: false, maskEditing: true },
+          aspectRatios: ['1:1', '3:4', '4:3'],
+          qualities: ['low', 'medium', 'high'],
+          resolutions: ['1k', '2k', '4k'],
+          supportsMultiReference: true,
+          supportsNativeMask: true,
+          supportsHighResolution: true,
+        },
+      ],
+    });
+    const view2 = buildModelCatalogView({
+      defaultProvider: 'custom-c2a',
+      defaultModel: 'gpt-image-1',
+      generatedAt: '2026-11-16T01:00:00.000Z',
+      entries: view1.models,
+    });
+    expect(view1.revision).toBe(view2.revision);
+    expect(view1.capabilities.multiReferenceModels).toEqual(['custom-c2a/gpt-image-1']);
+    expect(view1.capabilities.nativeMaskModels).toEqual(['custom-c2a/gpt-image-1']);
+    expect(view1.capabilities.highResolutionImageModels).toEqual(['custom-c2a/gpt-image-1']);
+
+    const monitor = new RealtimeMonitorService();
+    monitor.recordStart({ id: 'call-1', provider: 'custom-c2a', model: 'gpt-image-1', attempt: 1 });
+    monitor.recordPhase('call-1', 'generate');
+    expect(monitor.snapshot().activeCount).toBe(1);
+    expect(monitor.snapshot().activeCalls[0]?.phase).toBe('generate');
+
+    monitor.recordFinish({
+      id: 'call-1',
+      provider: 'custom-c2a',
+      model: 'gpt-image-1',
+      status: 'completed',
+      durationMs: 4200,
+      timings: { request: 120, generate: 3800, download: 280 },
+    });
+    monitor.recordFinish({
+      id: 'call-2',
+      provider: 'custom-c2a',
+      model: 'gpt-image-1',
+      status: 'failed',
+      durationMs: 900,
+      timings: { request: 100, generate: 800 },
+      failureCode: 'upstream_rate_limit',
+    });
+
+    const snap = monitor.snapshot();
+    expect(snap.activeCount).toBe(0);
+    expect(snap.stageLatencies.total.p50Ms).toBe(4200);
+    expect(snap.stageLatencies.generate.sampleCount).toBe(2);
+    expect(snap.failureBreakdown).toEqual({ upstream_rate_limit: 1 });
+  });
+});

@@ -48,13 +48,13 @@ function ImagePresetFields({ provider, model, onChange }: {
       </div>
     </div>
     <div className="image-default-options">
-      <label><span>默认清晰度</span><select aria-label={model + ' 默认清晰度'} className="input-field" value={scale ?? 'existing'}
+      <label><span>默认清晰度</span><select aria-label={model + ' 默认清晰度'} className="input-field settings-pill-input" value={scale ?? 'existing'}
         onChange={event => { const value = event.target.value; if (value !== '1k' && value !== '2k' && value !== '4k') return;
           onChange(current => ({ ...current, resolution: value, sizes: imageSizesForScale(value, Object.keys(current.sizes) as ImageAspectRatio[]) })); }}>
         {scale === null && <option value="existing">沿用当前配置</option>}
         {IMAGE_SCALE_OPTIONS.filter(option => !resolutions.length || resolutions.includes(option.value)).map(option => <option key={option.value} value={option.value}>{option.value.toUpperCase()}</option>)}
       </select></label>
-      <label><span>默认画质</span><select aria-label={model + ' 默认画质'} className="input-field" value={preset.quality}
+      <label><span>默认画质</span><select aria-label={model + ' 默认画质'} className="input-field settings-pill-input" value={preset.quality}
         onChange={event => { const value = event.target.value as ImageOutputQuality; onChange(current => ({ ...current, quality: value, applyQuality: true })); }}>
         {IMAGE_PRESET_QUALITIES.filter(option => !qualities.length || qualities.includes(option.value)).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
       </select></label>
@@ -230,8 +230,8 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved, onCl
             <div><h4>基本信息</h4><p>列表里显示的名称，以及上游使用的调用协议。</p></div>
           </div>
           <div className="admin-field-grid">
-            <label className="admin-field"><span>供应商名称</span><input className="input-field text-sm" value={provider.displayName || ''} onChange={event => updateDraft({ displayName: event.target.value })} maxLength={80} placeholder="例如：公司模型网关" /></label>
-            <label className="admin-field"><span>API 协议</span><select className="input-field w-full text-sm" value={protocol} onChange={event => {
+            <label className="admin-field"><span>供应商名称</span><input className="input-field settings-pill-input text-sm" value={provider.displayName || ''} onChange={event => updateDraft({ displayName: event.target.value })} maxLength={80} placeholder="例如：公司模型网关" /></label>
+            <label className="admin-field"><span>API 协议</span><select className="input-field settings-pill-input w-full text-sm" value={protocol} onChange={event => {
               const apiProtocol = event.target.value as CustomApiProtocol;
               updateConnection({ apiProtocol, ...(group === 'image' && apiProtocol !== 'openai-images' ? { capabilities: Object.fromEntries(Object.entries(provider.capabilities || {}).map(([model, caps]) => [model, { ...caps, maskEditing: false }])) } : {}) });
             }}>{apiProtocolOptions(group).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
@@ -242,12 +242,12 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved, onCl
           <div className="admin-provider-section-head">
             <div><h4>连接</h4><p>凭据只保存在服务器；列表只显示是否已配置。</p></div>
           </div>
-          <label className="admin-field"><span>API Key</span><div className="relative"><input type={showKey ? 'text' : 'password'} className="input-field pr-10 font-mono text-sm" aria-label="API Key" name={`provider-api-key-${provider.provider || 'new'}`} autoComplete="new-password" data-lpignore="true" data-1p-ignore="true" value={provider.apiKey} onChange={event => updateConnection({ apiKey: event.target.value, clearApiKey: false })} placeholder={provider.apiKeyConfigured ? '已配置（' + provider.apiKeyHint + '），留空保持不变' : 'sk-...'} /><button type="button" onClick={() => setShowKey(value => !value)} className="admin-field-affix" aria-label={showKey ? '隐藏 API Key' : '显示 API Key'}>{showKey ? <EyeOff size={14} /> : <Eye size={14} />}</button></div></label>
+          <label className="admin-field"><span>API Key</span><div className="relative"><input type={showKey ? 'text' : 'password'} className="input-field settings-pill-input pr-10 font-mono text-sm" aria-label="API Key" name={`provider-api-key-${provider.provider || 'new'}`} autoComplete="new-password" data-lpignore="true" data-1p-ignore="true" value={provider.apiKey} onChange={event => updateConnection({ apiKey: event.target.value, clearApiKey: false })} placeholder={provider.apiKeyConfigured ? '已配置（' + provider.apiKeyHint + '），留空保持不变' : 'sk-...'} /><button type="button" onClick={() => setShowKey(value => !value)} className="admin-field-affix" aria-label={showKey ? '隐藏 API Key' : '显示 API Key'}>{showKey ? <EyeOff size={14} /> : <Eye size={14} />}</button></div></label>
           {provider.apiKeyConfigured && <label className="admin-check"><input type="checkbox" checked={provider.clearApiKey === true} onChange={event => updateConnection({ clearApiKey: event.target.checked, apiKey: '' })} />清除已保存的 API Key</label>}
-          <label className="admin-field"><span>Base URL {custom ? '(必填)' : '(可选)'}</span><input className="input-field text-sm" name={`provider-base-url-${provider.provider || 'new'}`} autoComplete="url" value={provider.baseUrl || ''} onChange={event => updateConnection({ baseUrl: event.target.value })} placeholder="https://api.example.com/v1" /></label>
-          {(gemini || custom && group !== 'language') && <div className="admin-field"><span>{gemini ? 'HTTP 代理（必填）' : '下载代理（可选，Grok 外链需要）'}<em className="admin-field-note">{provider.proxyConfigured && !provider.clearProxyUrl ? '已配置' : '未配置'}</em></span><div className="relative"><input type={showProxy ? 'text' : 'password'} className="input-field pr-10 font-mono text-sm" autoComplete="new-password" data-lpignore="true" data-1p-ignore="true" value={provider.proxyUrl || ''} onChange={event => updateConnection({ proxyUrl: event.target.value, clearProxyUrl: false })} placeholder={provider.proxyConfigured ? '留空保持现有代理' : 'http://user:password@host:port 或 socks5://host:port'} /><button type="button" onClick={() => setShowProxy(value => !value)} className="admin-field-affix" aria-label={showProxy ? '隐藏代理' : '显示代理'}>{showProxy ? <EyeOff size={14} /> : <Eye size={14} />}</button></div>{provider.proxyConfigured && <label className="admin-check"><input type="checkbox" checked={provider.clearProxyUrl === true} onChange={event => updateConnection({ clearProxyUrl: event.target.checked, proxyUrl: '' })} />清除已保存的代理</label>}</div>}
+          <label className="admin-field"><span>Base URL {custom ? '(必填)' : '(可选)'}</span><input className="input-field settings-pill-input text-sm" name={`provider-base-url-${provider.provider || 'new'}`} autoComplete="url" value={provider.baseUrl || ''} onChange={event => updateConnection({ baseUrl: event.target.value })} placeholder="https://api.example.com/v1" /></label>
+          {(gemini || custom && group !== 'language') && <div className="admin-field"><span>{gemini ? 'HTTP 代理（必填）' : '下载代理（可选，Grok 外链需要）'}<em className="admin-field-note">{provider.proxyConfigured && !provider.clearProxyUrl ? '已配置' : '未配置'}</em></span><div className="relative"><input type={showProxy ? 'text' : 'password'} className="input-field settings-pill-input pr-10 font-mono text-sm" autoComplete="new-password" data-lpignore="true" data-1p-ignore="true" value={provider.proxyUrl || ''} onChange={event => updateConnection({ proxyUrl: event.target.value, clearProxyUrl: false })} placeholder={provider.proxyConfigured ? '留空保持现有代理' : 'http://user:password@host:port 或 socks5://host:port'} /><button type="button" onClick={() => setShowProxy(value => !value)} className="admin-field-affix" aria-label={showProxy ? '隐藏代理' : '显示代理'}>{showProxy ? <EyeOff size={14} /> : <Eye size={14} />}</button></div>{provider.proxyConfigured && <label className="admin-check"><input type="checkbox" checked={provider.clearProxyUrl === true} onChange={event => updateConnection({ clearProxyUrl: event.target.checked, proxyUrl: '' })} />清除已保存的代理</label>}</div>}
           <div className="admin-connection-test">
-            <button type="button" disabled={discovery.loading || busy} onClick={() => void test()} className="admin-secondary-action">{discovery.loading ? <RefreshCw size={14} className="animate-spin" /> : <Wifi size={14} />}{discovery.loading ? '正在测试' : '测试连接'}</button>
+            <button type="button" disabled={discovery.loading || busy} onClick={() => void test()} className="btn-ghost inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs">{discovery.loading ? <RefreshCw size={13} className="animate-spin" /> : <Wifi size={13} />}{discovery.loading ? '正在测试' : '测试连接'}</button>
             <span className="admin-connection-hint">{discovered ? `已发现 ${discovered.length} 个可导入模型` : '测试通过后可以批量导入上游模型'}</span>
           </div>
           <RequestFeedback request={discovery} label="连接测试" onRetry={() => void test()} />
@@ -259,8 +259,8 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved, onCl
             <button type="button" disabled={!selectedModels.length} onClick={clearModels} className="admin-text-action is-danger">一键清空模型</button>
           </div>
           <div className="admin-model-add">
-            <input className="input-field min-w-0 flex-1 py-1.5 font-mono text-xs" value={manualModel} onChange={event => setManualModel(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); addManual(); } }} placeholder="手动添加模型 ID（保留完整前缀）" maxLength={128} />
-            <button type="button" onClick={addManual} className="admin-secondary-action" aria-label="添加模型"><Plus size={14} /></button>
+            <input className="input-field settings-pill-input min-w-0 flex-1 py-1.5 font-mono text-xs" value={manualModel} onChange={event => setManualModel(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); addManual(); } }} placeholder="手动添加模型 ID（保留完整前缀）" maxLength={128} />
+            <button type="button" onClick={addManual} className="btn-ghost inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full p-0" aria-label="添加模型"><Plus size={14} /></button>
           </div>
           {!!selectable.length && <div className="admin-model-import">
             <div className="admin-model-import-head">
@@ -270,8 +270,8 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved, onCl
                 <button type="button" onClick={() => setSelection([])} className="admin-text-action">取消全选</button>
               </div>
             </div>
-            <div className="model-import-list max-h-52 overflow-y-auto rounded-md border border-[var(--line)] p-2">{selectable.map(model => <label key={model} className="flex items-center gap-2 px-2 py-2 text-xs"><input type="checkbox" checked={selection.includes(model)} onChange={event => setSelection(current => event.target.checked ? [...current, model] : current.filter(item => item !== model))} disabled={provider.models.length + selection.length >= MAX_PROVIDER_MODELS && !selection.includes(model) && !provider.models.includes(model)} /><span className="min-w-0 flex-1 break-all font-mono">{model}</span>{discovered && !discovered.includes(model) && <span className="admin-model-known">已配置</span>}</label>)}</div>
-            <button type="button" disabled={!selection.length} onClick={() => { markDirty(); setProvider(current => selection.reduce((result, model) => toggleProviderModel(result, model, group), current)); setSelection([]); }} className="admin-secondary-action"><Plus size={13} />导入已勾选模型 ({selection.length})</button>
+            <div className="model-import-list max-h-52 overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--bg-panel)] p-2">{selectable.map(model => <label key={model} className="flex items-center gap-2 rounded-lg px-2 py-2 text-xs hover:bg-[var(--bg-subtle)]"><input type="checkbox" checked={selection.includes(model)} onChange={event => setSelection(current => event.target.checked ? [...current, model] : current.filter(item => item !== model))} disabled={provider.models.length + selection.length >= MAX_PROVIDER_MODELS && !selection.includes(model) && !provider.models.includes(model)} /><span className="min-w-0 flex-1 break-all font-mono">{model}</span>{discovered && !discovered.includes(model) && <span className="admin-model-known">已配置</span>}</label>)}</div>
+            <button type="button" disabled={!selection.length} onClick={() => { markDirty(); setProvider(current => selection.reduce((result, model) => toggleProviderModel(result, model, group), current)); setSelection([]); }} className="btn-ghost inline-flex h-8 w-fit items-center gap-1.5 rounded-full px-3.5 text-xs"><Plus size={13} />导入已勾选模型 ({selection.length})</button>
           </div>}
           <p className="admin-model-protocol-note">{group === 'language' ? '每个模型独立配置能力；未知与未验证能力不会自动启用联网。' : custom
             ? `图像与视频动作受 API 协议约束${protocolCapabilities.length ? `：${protocolCapabilities.join(' · ')}` : ''}`
@@ -309,8 +309,8 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved, onCl
     <footer className="admin-provider-editor-foot">
       <span className="admin-provider-dirty">{dirtyFlag ? '有未保存的修改' : '修改会先校验再保存'}</span>
       <div className="flex items-center gap-2">
-        {onClose && <button type="button" className="btn-ghost px-4 py-2" disabled={busy} onClick={onClose}>取消</button>}
-        <button type="button" disabled={busy || discovery.loading} onClick={() => void save()} className="btn-primary flex items-center gap-2 px-4 py-2 text-sm"><Save size={14} />保存配置</button>
+        {onClose && <button type="button" className="btn-ghost h-8 rounded-full px-4 text-xs" disabled={busy} onClick={onClose}>取消</button>}
+        <button type="button" disabled={busy || discovery.loading} onClick={() => void save()} className="btn-primary inline-flex h-8 items-center gap-1.5 rounded-full px-4 text-xs font-semibold"><Save size={13} />保存配置</button>
       </div>
     </footer>
   </section>;

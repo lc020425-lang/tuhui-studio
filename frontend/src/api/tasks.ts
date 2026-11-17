@@ -1,4 +1,4 @@
-import { apiClient } from './index';
+import { apiClient } from '../core/http/client';
 
 export type TaskKind = 'image' | 'video' | 'agent_text' | 'agent_image' | 'mask';
 export type TaskStatus = 'queued' | 'running' | 'saving' | 'completed' | 'failed' | 'cancelled';

@@ -49,8 +49,12 @@ function publicGenerationDiagnostics(value: string | undefined, attempts = 0) {
     const progress = generationProgressFromDiagnostics(value);
     return {
       errorType: typeof diagnostics.error_type === 'string' ? diagnostics.error_type : null,
+      failureCode: typeof diagnostics.failure_code === 'string' ? diagnostics.failure_code : null,
+      failureScope: typeof diagnostics.failure_scope === 'string' ? diagnostics.failure_scope : null,
+      publicError: typeof diagnostics.public_error === 'string' ? diagnostics.public_error : null,
       statusCode: typeof diagnostics.status_code === 'number' ? diagnostics.status_code : null,
       retryable: diagnostics.retryable === true,
+      upscaled: diagnostics.upscaled === true,
       phase: progress.phase ?? null,
       attempt: progress.attempt ?? empty.attempt,
       timings: progress.timings ?? null,
@@ -121,6 +125,28 @@ generateRouter.post(
       }
       return true;
     }),
+  body('sourceImages')
+    .optional()
+    .isArray({ min: 1, max: 16 }).withMessage('sourceImages must be an array of 1 to 16 images')
+    .custom((items: unknown[]) => {
+      let totalBytes = 0;
+      for (const item of items) {
+        if (typeof item !== 'string') throw new Error('Each item in sourceImages must be a string');
+        const normalized = item.replace(/^data:image\/jpg;/i, 'data:image/jpeg;');
+        if (!/^data:image\/(png|jpeg|webp|gif);base64,/i.test(normalized)) {
+          throw new Error('Each item in sourceImages must be a PNG, JPEG, WebP, or GIF data URI');
+        }
+        const len = Buffer.byteLength(normalized, 'utf8');
+        if (len > 14 * 1024 * 1024) {
+          throw new Error('A reference image in sourceImages exceeds the 10 MB size limit');
+        }
+        totalBytes += len;
+      }
+      if (totalBytes > 40 * 1024 * 1024) {
+        throw new Error('Total sourceImages size exceeds the 30 MB limit');
+      }
+      return true;
+    }),
   body('maskMode').optional().isIn(['native', 'guided']).withMessage('Invalid mask edit mode'),
   body('mask')
     .optional()
@@ -175,7 +201,10 @@ generateRouter.post(
       responseFormat: req.body.responseFormat,
       resolution:  req.body.resolution,
       limitFileSize: req.body.limitFileSize,
-      sourceImage: req.body.sourceImage,
+      sourceImage: req.body.sourceImage || (Array.isArray(req.body.sourceImages) && req.body.sourceImages.length > 0 ? String(req.body.sourceImages[0]).replace(/^data:image\/jpg;/i, 'data:image/jpeg;') : undefined),
+      ...(Array.isArray(req.body.sourceImages) && req.body.sourceImages.length > 0
+        ? { sourceImages: (req.body.sourceImages as string[]).map(item => item.replace(/^data:image\/jpg;/i, 'data:image/jpeg;')) }
+        : {}),
       mask:        req.body.mask,
       maskMode:    req.body.maskMode,
       strength:    req.body.strength,

@@ -40,7 +40,7 @@ export interface MaskEditTask {
   id: string;
   prompt: string;
   sourceName: string;
-  status: 'pending' | 'running' | 'completed' | 'failed' | 'needs_review';
+  status: 'pending' | 'running' | 'completed' | 'failed';
   imageUrl: string;
   thumbnailUrl?: string;
   error?: string;

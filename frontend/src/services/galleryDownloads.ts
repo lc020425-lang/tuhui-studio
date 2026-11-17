@@ -1,5 +1,4 @@
 import { saveAs } from 'file-saver';
-import { isLocalVideoMediaUrl } from '../lib/videoMedia';
 
 export interface GalleryDownload {
   id: string;
@@ -16,7 +15,6 @@ const extensions: Record<string, string> = {
 };
 
 async function readFile(item: GalleryDownload, remaining: number, signal?: AbortSignal) {
-  if (item.kind === 'video' && !isLocalVideoMediaUrl(item.url)) throw new Error('原视频尚未归档，暂不能下载，请回到视频任务核对');
   const url = new URL(item.url, window.location.origin);
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('下载地址无效');
   // Access URLs already carry the scoped media credential. Never forward session tokens to remote URLs.

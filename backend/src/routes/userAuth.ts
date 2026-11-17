@@ -29,7 +29,7 @@ const usernameValidation = body('username')
 
 const ordinaryUsernamePattern = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,31}$/;
 
-const tokenExpiry = () => (process.env.JWT_EXPIRES_IN || '3d') as jwt.SignOptions['expiresIn'];
+const tokenExpiry = () => (process.env.JWT_EXPIRES_IN || '7d') as jwt.SignOptions['expiresIn'];
 
 function createUserToken(user: { id: string; tokenVersion: number }): string {
   return jwt.sign(

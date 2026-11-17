@@ -19,9 +19,10 @@ interface PromptLibraryDialogProps {
   open: boolean;
   onClose: () => void;
   onSelect: (prompt: string) => void;
+  onSelectItem?: (item: PromptLibraryItem) => void;
 }
 
-export function PromptLibraryDialog({ open, onClose, onSelect }: PromptLibraryDialogProps) {
+export function PromptLibraryDialog({ open, onClose, onSelect, onSelectItem }: PromptLibraryDialogProps) {
   const [keyword, setKeyword] = useState('');
   const [debouncedKeyword, setDebouncedKeyword] = useState('');
   const [source, setSource] = useState('');
@@ -107,11 +108,14 @@ export function PromptLibraryDialog({ open, onClose, onSelect }: PromptLibraryDi
     }
   };
 
-  const applyPrompt = (prompt: string) => {
+  const applyPrompt = (item: PromptLibraryItem) => {
+    const prompt = item.prompt;
     const normalized = prompt.length > 4_000 ? prompt.slice(0, 4_000) : prompt;
     onSelect(normalized);
+    onSelectItem?.({ ...item, prompt: normalized });
     onClose();
     if (normalized.length !== prompt.length) toast('提示词超过 4000 字符，已按工作台限制截取');
+    else if (item.imageMode === 'edit') toast.success('已填入提示词（该模板建议配合上传参考图使用）');
     else toast.success('已填入提示词');
   };
 
@@ -137,41 +141,60 @@ export function PromptLibraryDialog({ open, onClose, onSelect }: PromptLibraryDi
         initial={{ opacity: 0, y: 14, scale: 0.985 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         exit={{ opacity: 0, y: 10, scale: 0.985 }}
-        className={'flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border bg-[var(--theme-panel)] shadow-2xl outline-none'}
+        className={'flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border bg-[var(--theme-panel)] shadow-2xl outline-none'}
         style={{ borderColor: 'var(--theme-border)' }}
       >
-        <header className={'flex shrink-0 items-center gap-3 border-b px-4 py-3 sm:px-5'} style={{ borderColor: 'var(--theme-border)' }}>
+        <header className={'flex shrink-0 items-center gap-3 border-b px-4 py-3.5 sm:px-6'} style={{ borderColor: 'var(--theme-border)' }}>
           <div className={'min-w-0 flex-1'}>
-            <h2 id={'prompt-library-title'} className={'text-base font-semibold'} style={{ color: 'var(--theme-text)' }}>提示词库</h2>
+            <div className={'flex items-center gap-2'}>
+              <h2 id={'prompt-library-title'} className={'text-base font-semibold'} style={{ color: 'var(--theme-text)' }}>提示词库</h2>
+              {data?.total !== undefined && data.total > 0 && (
+                <span className={'inline-flex items-center rounded-full border border-[var(--theme-border)] bg-[var(--theme-panel-strong)] px-2 py-0.5 text-[11px] font-medium tabular'} style={{ color: 'var(--theme-text-muted)' }}>
+                  {data.total} 条
+                </span>
+              )}
+            </div>
             <p className={'mt-0.5 text-xs'} style={{ color: 'var(--theme-text-subtle)' }}>从公开提示词仓库拉取并缓存，选择后直接填入工作台</p>
           </div>
           <button
             type={'button'}
             onClick={() => void load(1, true)}
             disabled={refreshing}
-            className={'app-icon-button'}
+            className={'app-icon-button rounded-full'}
             aria-label={'刷新全部提示词源'}
             title={'刷新全部提示词源'}
           >
             <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
           </button>
-          <button type={'button'} onClick={onClose} className={'app-icon-button'} aria-label={'关闭提示词库'} title={'关闭'}>
+          <button type={'button'} onClick={onClose} className={'app-icon-button rounded-full'} aria-label={'关闭提示词库'} title={'关闭'}>
             <X size={17} />
           </button>
         </header>
 
-        <div className={'shrink-0 space-y-3 border-b px-4 py-3 sm:px-5'} style={{ borderColor: 'var(--theme-border)' }}>
-          <label className={'relative block'}>
-            <Search size={15} className={'pointer-events-none absolute left-3 top-1/2 -translate-y-1/2'} style={{ color: 'var(--theme-text-subtle)' }} />
+        <div className={'shrink-0 space-y-3 border-b px-4 py-3.5 sm:px-6'} style={{ borderColor: 'var(--theme-border)' }}>
+          <div className={'relative flex items-center'}>
+            <Search size={15} className={'pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2'} style={{ color: 'var(--theme-text-subtle)' }} />
             <input
-              className={'input-field py-2.5 pl-9 text-sm'}
+              className={'input-field rounded-full py-2 pl-9 pr-9 text-sm'}
               value={keyword}
               onChange={event => setKeyword(event.target.value)}
               placeholder={'搜索标题、提示词、标签或作者'}
+              aria-label={'搜索提示词库'}
             />
-          </label>
+            {keyword && (
+              <button
+                type={'button'}
+                onClick={() => setKeyword('')}
+                className={'absolute right-2 flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-black/5 dark:hover:bg-white/10'}
+                style={{ color: 'var(--theme-text-subtle)' }}
+                aria-label={'清空关键词'}
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
 
-          <div className={'flex gap-2 overflow-x-auto pb-1'}>
+          <div className={'flex gap-2 overflow-x-auto pb-0.5'}>
             <FilterButton active={!source} onClick={() => setSource('')}>全部来源</FilterButton>
             {data?.sources.map(item => (
               <FilterButton key={item.id} active={source === item.id} onClick={() => setSource(item.id)}>
@@ -189,7 +212,7 @@ export function PromptLibraryDialog({ open, onClose, onSelect }: PromptLibraryDi
                   onClick={() => toggleTag(tag)}
                   className={'rounded-full border px-2.5 py-1 text-[11px] transition-colors'}
                   style={tags.includes(tag)
-                    ? { borderColor: 'var(--theme-primary)', background: 'color-mix(in srgb, var(--theme-primary) 12%, var(--theme-panel))', color: 'var(--theme-primary)' }
+                    ? { borderColor: 'var(--theme-primary)', background: 'color-mix(in srgb, var(--theme-primary) 12%, var(--theme-panel))', color: 'var(--theme-primary)', fontWeight: 600 }
                     : { borderColor: 'var(--theme-border)', color: 'var(--theme-text-muted)' }}
                 >
                   {tag}
@@ -199,14 +222,14 @@ export function PromptLibraryDialog({ open, onClose, onSelect }: PromptLibraryDi
           )}
 
           {data?.partial && (
-            <div className={'flex items-start gap-2 rounded-md border border-amber-500/25 bg-amber-500/8 px-3 py-2 text-xs text-amber-700 dark:text-amber-300'}>
+            <div className={'flex items-start gap-2 rounded-xl border border-amber-500/25 bg-amber-500/8 px-3 py-2 text-xs text-amber-700 dark:text-amber-300'}>
               <AlertTriangle size={14} className={'mt-0.5 shrink-0'} />
               <span>{failedSources.length} 个来源暂时拉取失败，当前继续展示其他来源或已有缓存。</span>
             </div>
           )}
         </div>
-        <main className={'min-h-0 flex-1 overflow-y-auto p-4 sm:p-5'}>
-          <PromptReferenceSection className="mb-5 border-b border-[var(--theme-border)] pb-5" />
+        <main className={'min-h-0 flex-1 overflow-y-auto bg-[var(--bg-inset)] p-4 sm:p-6'}>
+          <PromptReferenceSection className="mb-5 rounded-2xl border border-[var(--theme-border)] bg-[var(--theme-panel)] p-4 shadow-xs" />
           {loading ? (
             <div className={'flex min-h-64 items-center justify-center gap-2 text-sm'} style={{ color: 'var(--theme-text-muted)' }}>
               <LoaderCircle size={18} className={'animate-spin'} />正在拉取提示词库…
@@ -233,7 +256,7 @@ export function PromptLibraryDialog({ open, onClose, onSelect }: PromptLibraryDi
                   <PromptCard
                     key={`${item.sourceId}:${item.id}`}
                     item={item}
-                    onUse={() => applyPrompt(item.prompt)}
+                    onUse={() => applyPrompt(item)}
                     onCopy={() => void copyPrompt(item.prompt)}
                   />
                 ))}
@@ -265,9 +288,9 @@ function FilterButton({ active, onClick, children }: { active: boolean; onClick:
     <button
       type={'button'}
       onClick={onClick}
-      className={'shrink-0 rounded-md border px-3 py-1.5 text-xs transition-colors'}
+      className={'shrink-0 rounded-full border px-3.5 py-1.5 text-xs transition-colors'}
       style={active
-        ? { borderColor: 'var(--theme-primary)', background: 'color-mix(in srgb, var(--theme-primary) 10%, var(--theme-panel))', color: 'var(--theme-primary)' }
+        ? { borderColor: 'var(--theme-primary)', background: 'color-mix(in srgb, var(--theme-primary) 10%, var(--theme-panel))', color: 'var(--theme-primary)', fontWeight: 600 }
         : { borderColor: 'var(--theme-border)', color: 'var(--theme-text-muted)' }}
     >
       {children}
@@ -277,7 +300,7 @@ function FilterButton({ active, onClick, children }: { active: boolean; onClick:
 
 function PromptCard({ item, onUse, onCopy }: { item: PromptLibraryItem; onUse: () => void; onCopy: () => void }) {
   return (
-    <article className={'flex min-h-80 flex-col overflow-hidden rounded-lg border bg-[var(--theme-panel-strong)]'} style={{ borderColor: 'var(--theme-border)' }}>
+    <article className={'flex min-h-80 flex-col overflow-hidden rounded-2xl border bg-[var(--theme-panel)] transition-all hover:-translate-y-0.5 hover:shadow-md'} style={{ borderColor: 'var(--theme-border)' }}>
       <div className={'relative h-36 shrink-0 overflow-hidden bg-black/5'}>
         {item.coverUrl ? (
           <img
@@ -290,9 +313,16 @@ function PromptCard({ item, onUse, onCopy }: { item: PromptLibraryItem; onUse: (
         ) : (
           <div className={'flex h-full items-center justify-center'} style={{ color: 'var(--theme-text-faint)' }}><ImageIcon size={28} /></div>
         )}
-        <span className={'absolute left-2 top-2 max-w-[calc(100%-1rem)] truncate rounded bg-black/65 px-2 py-1 text-[10px] text-white/90'}>{item.category}</span>
+        <span className={'absolute left-2.5 top-2.5 max-w-[calc(100%-1.25rem)] truncate rounded-full bg-black/65 px-2.5 py-0.5 text-[10.5px] text-white/95 backdrop-blur-xs'}>{item.category}</span>
+        {(item.imageMode || item.imageSize) && (
+          <span className={'absolute bottom-2.5 right-2.5 flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[10.5px] text-white/95 backdrop-blur-xs'}>
+            {item.imageMode === 'edit' ? '图生图' : item.imageMode === 'generate' ? '文生图' : ''}
+            {item.imageMode && item.imageSize ? ' · ' : ''}
+            {item.imageSize || ''}
+          </span>
+        )}
       </div>
-      <div className={'flex min-h-0 flex-1 flex-col p-3'}>
+      <div className={'flex min-h-0 flex-1 flex-col p-3.5'}>
         <div className={'flex items-start gap-2'}>
           <h3 className={'line-clamp-2 min-w-0 flex-1 text-sm font-semibold leading-5'} style={{ color: 'var(--theme-text)' }}>{item.title}</h3>
           {item.sourceUrl && (
@@ -309,17 +339,17 @@ function PromptCard({ item, onUse, onCopy }: { item: PromptLibraryItem; onUse: (
           )}
         </div>
         <p className={'mt-2 line-clamp-4 whitespace-pre-line text-xs leading-5'} style={{ color: 'var(--theme-text-muted)' }}>{item.prompt}</p>
-        <div className={'mt-2 flex max-h-12 flex-wrap gap-1 overflow-hidden'}>
+        <div className={'mt-2.5 flex max-h-12 flex-wrap gap-1 overflow-hidden'}>
           {item.tags.slice(0, 5).map(tag => (
-            <span key={tag} className={'rounded bg-black/[0.04] px-1.5 py-0.5 text-[10px] dark:bg-white/[0.06]'} style={{ color: 'var(--theme-text-subtle)' }}>{tag}</span>
+            <span key={tag} className={'rounded-full bg-black/[0.04] px-2 py-0.5 text-[10px] dark:bg-white/[0.06]'} style={{ color: 'var(--theme-text-subtle)' }}>{tag}</span>
           ))}
         </div>
         <div className={'mt-auto flex gap-2 pt-3'}>
-          <button type={'button'} onClick={onUse} className={'btn-primary flex min-h-8 flex-1 items-center justify-center rounded-md px-3 py-1.5 text-xs'}>使用提示词</button>
+          <button type={'button'} onClick={onUse} className={'btn-primary flex min-h-8 flex-1 items-center justify-center rounded-full px-3 py-1.5 text-xs'}>使用提示词</button>
           <button
             type={'button'}
             onClick={onCopy}
-            className={'app-icon-button h-8 w-8 rounded-md border'}
+            className={'app-icon-button h-8 w-8 rounded-full border'}
             style={{ borderColor: 'var(--theme-border)' }}
             aria-label={`复制${item.title}提示词`}
             title={'复制提示词'}

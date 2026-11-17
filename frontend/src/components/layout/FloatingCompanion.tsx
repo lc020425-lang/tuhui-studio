@@ -7,7 +7,7 @@ import { createCompanionFetch } from '../../services/companion';
 import { cancelIdleUpdate, scheduleIdleUpdate } from '../../utils/performance';
 import type { DafeiyuAssistant } from '../../vendor/dafeiyu/widget';
 
-export function FloatingCompanion({ onOpen }: { onOpen?: () => void }) {
+export function FloatingCompanion({ onOpen, compact = false }: { onOpen?: () => void; compact?: boolean }) {
   const token = useUserStore(state => state.token);
   const userId = useUserStore(state => state.userId);
   const allowed = useUserStore(state => state.permissions?.canUseWorkspace);
@@ -108,7 +108,10 @@ export function FloatingCompanion({ onOpen }: { onOpen?: () => void }) {
   }, [busy, completed]);
 
   if (!token || !userId || !allowed) return null;
-  return <button type="button" className="nav-item" data-companion-toggle aria-label={loadError ? '重新加载' + companionName : companionName} aria-expanded={opened} disabled={!ready && !loadError} title={companionName + ' · 悬浮提问与桌宠互动'} onClick={() => {
+  const buttonClass = compact
+    ? 'sidebar-companion-pill' + (opened ? ' is-open' : '') + (loadError ? ' is-error' : '')
+    : 'nav-item';
+  return <button type="button" className={buttonClass} data-companion-toggle aria-label={loadError ? '重新加载' + companionName : companionName} aria-expanded={opened} disabled={!ready && !loadError} title={companionName + ' · 悬浮提问与桌宠互动'} onClick={() => {
     if (loadError) { setRevision(value => value + 1); return; }
     const pet = assistant.current;
     if (!pet) return;
@@ -116,5 +119,5 @@ export function FloatingCompanion({ onOpen }: { onOpen?: () => void }) {
     onOpen?.();
     // Let a closing mobile navigation drawer restore its focus before focusing the chat.
     window.requestAnimationFrame(() => window.requestAnimationFrame(() => { if (assistant.current === pet && pet.isConnected) pet.open(); }));
-  }}><Fish size={16} aria-hidden="true" /><span className="min-w-0 truncate">{loadError ? '重试' + companionName : companionName}</span></button>;
+  }}><Fish size={compact ? 14 : 16} aria-hidden="true" /><span className={compact ? 'sidebar-companion-label' : 'min-w-0 truncate'}>{loadError ? (compact ? '重试' : '重试' + companionName) : companionName}</span></button>;
 }

@@ -49,7 +49,7 @@ authRouter.post(
     const token = jwt.sign(
       { adminId: admin.id, tokenVersion: admin.tokenVersion },
       getJwtSecret(),
-      { expiresIn: (process.env.JWT_EXPIRES_IN || '3d') as jwt.SignOptions['expiresIn'] },
+      { expiresIn: (process.env.JWT_EXPIRES_IN || '7d') as jwt.SignOptions['expiresIn'] },
     );
     res.json({ token, username: admin.username });
   }),

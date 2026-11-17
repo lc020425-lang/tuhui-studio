@@ -12,6 +12,7 @@ import { environment } from '../config/environment';
 import { logger } from '../utils/logger';
 import { GenerateResult } from './aiProviders/types';
 import { storedImageMaxDimension } from './imageDimensions';
+import { postProcessGeneratedImage } from './imagePostProcessor';
 
 const ALLOWED_IMAGE_FORMATS = new Set(['png', 'jpeg', 'webp']);
 const ORIGINAL_EXTENSIONS: Record<string, string> = { png: 'png', jpeg: 'jpg', webp: 'webp' };
@@ -27,9 +28,19 @@ export interface StorageRemovalResult {
   failedPaths: string[];
 }
 
+export interface SaveImageOptions {
+  width?: number;
+  height?: number;
+  limitFileSize?: boolean;
+  preserveOriginal?: boolean;
+  outputFormat?: 'png' | 'jpeg' | 'webp';
+  outputCompression?: number;
+  upscale?: boolean;
+}
+
 interface ImageStorage {
   ensureReady(): Promise<void>;
-  save(id: string, result: GenerateResult, requestedSize?: { width?: number; height?: number; limitFileSize?: boolean; preserveOriginal?: boolean }): Promise<StoredImage>;
+  save(id: string, result: GenerateResult, requestedSize?: SaveImageOptions): Promise<StoredImage>;
   saveStudyReference(id: string, source: string): Promise<string | null>;
   remove(urls: Array<string | null | undefined>): Promise<StorageRemovalResult>;
 }
@@ -350,17 +361,42 @@ export class LocalImageStorage implements ImageStorage {
     ]);
   }
 
-  async save(id: string, result: GenerateResult, requestedSize?: { width?: number; height?: number; limitFileSize?: boolean; preserveOriginal?: boolean }): Promise<StoredImage> {
+  async save(id: string, result: GenerateResult, requestedSize?: SaveImageOptions): Promise<StoredImage> {
     await this.ensureReady();
-    const input = await readGeneratedImageBuffer(result.imageUrl);
+    let input = await readGeneratedImageBuffer(result.imageUrl);
 
-    const metadata = await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' }).metadata();
+    let metadata = await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' }).metadata();
     if (!metadata.format || !ALLOWED_IMAGE_FORMATS.has(metadata.format)) {
       throw new Error('Generated image format is not supported');
     }
 
-    // 按请求尺寸保留（最大 4096px，至少沿用 2048px 上限），不放大小图。
+    // 按请求尺寸保留（最大 4096px，至少沿用 2048px 上限），除非显式启用 upscale 否则不放大小图。
     const maxDimension = storedImageMaxDimension(requestedSize?.width, requestedSize?.height);
+    const wantsFormatConversion = Boolean(
+      !requestedSize?.limitFileSize
+      && !requestedSize?.preserveOriginal
+      && requestedSize?.outputFormat
+      && (requestedSize.outputFormat !== metadata.format || typeof requestedSize.outputCompression === 'number'),
+    );
+    const wantsUpscale = Boolean(
+      !requestedSize?.limitFileSize
+      && !requestedSize?.preserveOriginal
+      && requestedSize?.upscale === true
+      && requestedSize.width
+      && requestedSize.height,
+    );
+    if (wantsFormatConversion || wantsUpscale) {
+      const processed = await postProcessGeneratedImage(input, `image/${metadata.format}`, {
+        targetWidth: requestedSize?.width,
+        targetHeight: requestedSize?.height,
+        outputFormat: requestedSize?.outputFormat,
+        outputCompression: requestedSize?.outputCompression,
+        upscaleIfSmaller: wantsUpscale,
+        maxDimension,
+      });
+      input = processed.buffer;
+      metadata = await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' }).metadata();
+    }
     // Re-encoding a result that already fits only costs time and quality, so keep the provider's bytes.
     const keepOriginal = !requestedSize?.limitFileSize
       && (requestedSize?.preserveOriginal === true || (Boolean(metadata.width && metadata.height)

@@ -205,7 +205,7 @@ export class OpenAIProvider implements AIProvider {
       apiKey: credentials.apiKey,
       baseURL: credentials.baseUrl || undefined,
       timeout: 120_000,
-      maxRetries: process.env.PAID_IMAGE_PROTECTION === 'true' ? 0 : 2,
+      maxRetries: 2,
       fetch: outboundFetch as typeof fetch,
     });
     const resolved = resolveImageModel(opts.model);

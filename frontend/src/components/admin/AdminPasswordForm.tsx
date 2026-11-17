@@ -24,10 +24,22 @@ export function AdminPasswordForm() {
       toast.success('管理员密码已更新，请重新登录'); logout(); logoutUser(); navigate('/login', { replace: true });
     });
   };
-  return <form onSubmit={event => { event.preventDefault(); save(); }} className="card space-y-4 p-6">
-    <div className="flex items-start justify-between gap-3"><div><h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--theme-primary)]">账户安全</h3><p className="mt-1 text-xs">当前管理员：{username}</p></div><Key size={18} /></div>
-    <div className="grid gap-4 md:grid-cols-3"><label><span className="mb-1.5 block text-xs">当前密码</span><input type="password" value={currentPassword} onChange={event => setCurrentPassword(event.target.value)} maxLength={72} autoComplete="current-password" required disabled={request.loading} className="input-field h-10 text-sm" /></label><label><span className="mb-1.5 block text-xs">新密码</span><input type="password" value={newPassword} onChange={event => setNewPassword(event.target.value)} minLength={12} maxLength={72} autoComplete="new-password" required disabled={request.loading} className="input-field h-10 text-sm" /></label><label><span className="mb-1.5 block text-xs">确认新密码</span><input type="password" value={confirmation} onChange={event => setConfirmation(event.target.value)} minLength={12} maxLength={72} autoComplete="new-password" required disabled={request.loading} className="input-field h-10 text-sm" /></label></div>
+  return <form onSubmit={event => { event.preventDefault(); save(); }} className="card space-y-5 rounded-2xl p-5 sm:p-6">
+    <div className="flex items-start justify-between gap-3">
+      <div>
+        <h3 className="text-base font-semibold text-[var(--fg)]">账户安全</h3>
+        <p className="mt-0.5 text-xs text-[var(--fg-subtle)]">更新后台管理员登录密码，修改成功后将重新验证身份</p>
+      </div>
+      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--bg-subtle)] px-2.5 py-0.5 text-xs font-medium text-[var(--fg-muted)]">
+        <Key size={12} />
+        当前管理员：{username}
+      </span>
+    </div>
+    <div className="grid gap-4 md:grid-cols-3"><label className="block"><span className="mb-1.5 block text-xs font-medium text-[var(--fg)]">当前密码</span><input type="password" value={currentPassword} onChange={event => setCurrentPassword(event.target.value)} maxLength={72} autoComplete="current-password" required disabled={request.loading} className="input-field h-10 w-full text-sm" /></label><label className="block"><span className="mb-1.5 block text-xs font-medium text-[var(--fg)]">新密码</span><input type="password" value={newPassword} onChange={event => setNewPassword(event.target.value)} minLength={12} maxLength={72} autoComplete="new-password" required disabled={request.loading} className="input-field h-10 w-full text-sm" /></label><label className="block"><span className="mb-1.5 block text-xs font-medium text-[var(--fg)]">确认新密码</span><input type="password" value={confirmation} onChange={event => setConfirmation(event.target.value)} minLength={12} maxLength={72} autoComplete="new-password" required disabled={request.loading} className="input-field h-10 w-full text-sm" /></label></div>
     <RequestFeedback request={request} label="管理员密码" />
-    <div className="flex justify-end border-t border-surface-border/60 pt-4"><button type="submit" disabled={request.loading} className="btn-primary flex min-h-10 items-center gap-2 px-4 text-sm">{request.loading ? <RefreshCw size={14} className="animate-spin" /> : <Key size={14} />}修改管理员密码</button></div>
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-4">
+      <span className="text-xs text-[var(--fg-subtle)]">建议长度至少 12 位（不超过 72 个 UTF-8 字节）</span>
+      <button type="submit" disabled={request.loading} className="btn-primary flex min-h-9 items-center gap-2 rounded-full px-4 text-xs">{request.loading ? <RefreshCw size={14} className="animate-spin" /> : <Key size={14} />}修改管理员密码</button>
+    </div>
   </form>;
 }

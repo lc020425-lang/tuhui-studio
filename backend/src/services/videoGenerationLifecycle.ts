@@ -22,7 +22,7 @@ export async function acquireVideoPollLease(video: GeneratedVideo): Promise<Vide
       where: {
         id: video.id,
         userId: video.userId,
-        status: { in: ['queued', 'in_progress'] },
+        status: { in: ['queued', 'in_progress', 'completed'] },
         OR: [{ pollLeaseUntil: null }, { pollLeaseUntil: { lte: now } }],
       },
       data: { pollOwner, pollLeaseUntil: new Date(now.getTime() + 180_000), pollEpoch: { increment: 1 } },

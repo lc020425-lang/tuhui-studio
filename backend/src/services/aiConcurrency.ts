@@ -1,23 +1,25 @@
 import { prisma } from '../utils/prisma';
-import { BoundedAiPool } from './boundedAiPool';
 
 const DEFAULT_MAX_CONCURRENT_AI_REQUESTS = 4;
 const MAX_CONCURRENT_AI_REQUESTS = 100;
 
-function boundedSetting(name: string, fallback: number, max: number): number {
-  const value = Number(process.env[name]);
-  return Number.isInteger(value) && value >= 1 && value <= max ? value : fallback;
-}
-const pool = new BoundedAiPool(DEFAULT_MAX_CONCURRENT_AI_REQUESTS,
-  boundedSetting('AI_MAX_WAITING', 100, 1000), boundedSetting('AI_WAIT_TIMEOUT_MS', 30_000, 120_000));
-let configurationRevision = 0;
-let refreshAfter = 0;
-let refreshing: Promise<void> | undefined;
+let activeRequests = 0;
+let currentConcurrencyLimit = DEFAULT_MAX_CONCURRENT_AI_REQUESTS;
+const waitingRequests: Array<() => void> = [];
 
 export interface AiConcurrencyStatus {
   active: number;
   limit: number;
   queued: number;
+}
+
+function releaseNextRequests(): void {
+  while (waitingRequests.length > 0 && activeRequests < currentConcurrencyLimit) {
+    const next = waitingRequests.shift();
+    if (!next) return;
+    activeRequests += 1;
+    next();
+  }
 }
 
 async function configuredConcurrencyLimit(allowFallback = true): Promise<number> {
@@ -37,29 +39,37 @@ async function configuredConcurrencyLimit(allowFallback = true): Promise<number>
   return DEFAULT_MAX_CONCURRENT_AI_REQUESTS;
 }
 
-function refreshConfiguration(): void {
-  if (refreshing || Date.now() < refreshAfter) return;
-  const revision = configurationRevision;
-  // Startup already loads the limit. A periodic read must not create another
-  // unbounded queue of requests waiting on the configuration database.
-  refreshAfter = Date.now() + 5000;
-  refreshing = configuredConcurrencyLimit(false).then(limit => {
-    if (revision === configurationRevision) pool.setLimit(limit);
-  }).catch(() => undefined).finally(() => { refreshing = undefined; });
+async function acquireAiRequestSlot(): Promise<void> {
+  currentConcurrencyLimit = await configuredConcurrencyLimit();
+  await new Promise<void>(resolve => {
+    waitingRequests.push(resolve);
+    releaseNextRequests();
+  });
 }
 
-/** Bounded FIFO admission per API process. No claims of cross-replica limits. */
-export async function withAiConcurrencyLimit<T>(work: () => Promise<T>, options: { signal?: AbortSignal } = {}): Promise<T> {
-  refreshConfiguration();
-  return pool.run(work, options.signal);
+function releaseAiRequestSlot(): void {
+  activeRequests = Math.max(0, activeRequests - 1);
+  releaseNextRequests();
+}
+
+/**
+ * Applies the administrator-defined process-wide concurrent AI request limit.
+ * Excess work waits in memory and begins automatically as a slot is released.
+ */
+export async function withAiConcurrencyLimit<T>(work: () => Promise<T>): Promise<T> {
+  await acquireAiRequestSlot();
+  try {
+    return await work();
+  } finally {
+    releaseAiRequestSlot();
+  }
 }
 
 /** Applies an administrator change immediately, including to requests already waiting. */
 export function setAiConcurrencyLimit(limit: number): void {
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_CONCURRENT_AI_REQUESTS) return;
-  configurationRevision++;
-  refreshAfter = Date.now() + 5000;
-  pool.setLimit(limit);
+  currentConcurrencyLimit = limit;
+  releaseNextRequests();
 }
 
 /** Loads the persisted limit before the server begins accepting traffic. */
@@ -74,5 +84,9 @@ export async function loadConfiguredAiConcurrencyLimit(): Promise<number> {
 
 /** Returns an in-memory snapshot without adding database load to status polling. */
 export function getAiConcurrencyStatus(): AiConcurrencyStatus {
-  return pool.status();
+  return {
+    active: activeRequests,
+    limit: currentConcurrencyLimit,
+    queued: waitingRequests.length,
+  };
 }

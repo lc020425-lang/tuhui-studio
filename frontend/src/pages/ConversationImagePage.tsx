@@ -1,14 +1,17 @@
-import { GENERATION_SUBMISSION_RECOVERED, retryGenerationSubmission, submissionConfirmationPatch } from '../services/generationRecovery';
 import { ImageOutputControls } from '../components/workspace/ImageOutputControls';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import {
+  ArrowRight,
   ArrowUp,
   BookOpen,
   ClipboardPaste,
   Bookmark,
   ImagePlus,
+  Layers,
   LoaderCircle,
+  Sparkles,
+  Sun,
   Wand2,
   X,
 } from 'lucide-react';
@@ -18,18 +21,53 @@ import { ImageLightbox } from '../components/common/ImageLightbox';
 import { nextPollDelay } from '../utils/pollDelay';
 import toast from 'react-hot-toast';
 import { useGenerateStore, useUserStore, type GenerateResult } from '../store';
-import { noticeGenerationFinished } from '../services/completionNotice';
+import { noticeGenerationFinished, requestCompletionNotices } from '../services/completionNotice';
 import { imageOutputChoices, getGenerateStatus, getGenerationByIdempotencyKey, getCurrentUser, providerModelLabel, keepGeneratedImage, keepGeneratedImages, reportGenerationViewed, getImageModelProviders, getPublicSiteConfig, IMAGE_ASPECT_RATIOS, isCustomImageAspectRatio, type ImageAspectRatio, type GeneratePayload, type PublicProvider } from '../api';
-import { createIdempotencyKey, isAmbiguousGenerationError, isGenerationSubmissionActive, submitGenerationWithIdempotency } from '../services/generationSubmission';
+import { createIdempotencyKey, isAmbiguousGenerationError, submitGenerationWithIdempotency } from '../services/generationSubmission';
 import { PromptLibraryDialog } from '../components/workspace/PromptLibraryDialog';
 import { subscribeProviderCatalogUpdates } from '../providerCatalogEvents';
 import { AppleHelloOverlay } from '../components/auth/AppleHelloOverlay';
 import { useTaskLocation } from '../hooks/useTaskLocation';
+import { downloadWorkspaceSelection } from '../hooks/useWorkspaceBatchActions';
 
 const MAX_IMG2IMG_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_REFERENCE_IMAGES = 10;
 const ACCEPTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
 type Provider = PublicProvider;
+
+const STARTER_PRESETS: Array<{
+  id: string;
+  title: string;
+  tag: string;
+  ratio: ImageAspectRatio;
+  prompt: string;
+  icon: 'layers' | 'sun' | 'sparkles';
+}> = [
+  {
+    id: 'white-studio',
+    title: '电商白底精修',
+    tag: '1:1 主图',
+    ratio: '1:1',
+    icon: 'layers',
+    prompt: '将商品置于纯白无缝商业棚拍背景，保留真实材质纹理与自然接触投影，轮廓清晰，无多余文字',
+  },
+  {
+    id: 'lifestyle-scene',
+    title: '自然光场景图',
+    tag: '4:5 氛围',
+    ratio: '4:5',
+    icon: 'sun',
+    prompt: '将产品摆放在清晨温润木质桌面旁，窗边柔和自然光斑与浅景深虚化，干净高级生活方式商业摄影',
+  },
+  {
+    id: 'minimal-podium',
+    title: '极简几何陈列',
+    tag: '3:4 海报',
+    ratio: '3:4',
+    icon: 'sparkles',
+    prompt: '极简建筑石膏立体台面与细腻微光泽金属装饰搭配陈列，柔和棚拍顶光，大片级商品静物构图',
+  },
+];
 
 function supportsImg2Img(provider: Provider, model: string): boolean {
   return provider.capabilities?.[model]?.imageToImage === true;
@@ -288,7 +326,6 @@ export function ConversationImagePage() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
     let polling = false;
-    let pollRequested = false;
     const current = () => !disposed && useUserStore.getState().userId === userId;
     const poll = async () => {
       if (polling) return;
@@ -296,21 +333,16 @@ export function ConversationImagePage() {
       clearTimeout(timer);
       try {
         const pending = useGenerateStore.getState().tasks.flatMap(task => task.results
-          .filter(result => result.status === 'pending')
+          .filter(result => result.status === 'pending' && (!result.id.startsWith('pending-') || result.idempotencyKey))
           .map(result => ({ task, result })));
         for (const { task, result } of pending) {
           if (!current()) return;
           let generationId = result.id;
           try {
             if (generationId.startsWith('pending-')) {
-              if (isGenerationSubmissionActive(result.idempotencyKey)) continue;
-              if (!result.idempotencyKey) {
-                updateTaskResult(task.id, generationId, { status: 'unconfirmed', error: '旧提交缺少查询编号，请先检查作品记录再重新提交。' });
-                continue;
-              }
               const recovered = await getGenerationByIdempotencyKey(result.idempotencyKey!);
               if (!current()) return;
-              updateTaskResult(task.id, generationId, { id: recovered.id, error: undefined, retryPayload: undefined, needsReferenceImage: undefined, confirmationStartedAt: undefined });
+              updateTaskResult(task.id, generationId, { id: recovered.id, error: undefined });
               generationId = recovered.id;
             }
             watchedResultIds.current.add(generationId);
@@ -331,10 +363,10 @@ export function ConversationImagePage() {
               }
               updateTaskResult(task.id, generationId, { imageUrl: st.imageUrl, thumbnailUrl: st.thumbnailUrl || undefined, status: 'completed', phase: 'download', attempt: st.attempt, timings: st.timings, phaseStartedAt: null, error: undefined });
               pushHistory({ id: generationId, imageUrl: st.imageUrl, prompt: result.scenePrompt || task.params.prompt, createdAt: new Date().toISOString() });
-              noticeGenerationFinished('completed', userId, result.idempotencyKey);
-            } else if (st.status === 'failed' || st.status === 'needs_review') {
+              noticeGenerationFinished('completed');
+            } else if (st.status === 'failed') {
               updateTaskResult(task.id, generationId, { status: 'failed', error: st.error || '生成失败', phase: st.phase, attempt: st.attempt, timings: st.timings, phaseStartedAt: null });
-              noticeGenerationFinished('failed', userId, result.idempotencyKey);
+              noticeGenerationFinished('failed');
             } else {
               const waited = Date.now() - (result.submittedAt ?? Date.parse(task.createdAt));
               updateTaskResult(task.id, generationId, {
@@ -350,7 +382,7 @@ export function ConversationImagePage() {
             if (!current()) return;
             failures += 1;
             const status = error?.response?.status;
-            updateTaskResult(task.id, generationId, generationId.startsWith('pending-') ? submissionConfirmationPatch(result, task.createdAt) : { error: status === 404
+            updateTaskResult(task.id, generationId, { error: status === 404
               ? generationId.startsWith('pending-') ? '正在使用原幂等键确认提交结果，请勿重复提交' : '暂未找到任务，结果待确认，请勿重复提交'
               : status === 401 || status === 403
                 ? '查询权限不可用，请检查登录状态'
@@ -364,24 +396,17 @@ export function ConversationImagePage() {
       if (current()) {
         // Background tabs keep a short interval (browsers throttle it anyway) so a result
         // is ready the moment the user returns; returning also polls at once.
-        const delay = pollRequested ? 0 : nextPollDelay({ failures, visibleMs: 2_000, hiddenMs: 5_000 });
-        pollRequested = false;
+        const delay = nextPollDelay({ failures, visibleMs: 2_000, hiddenMs: 5_000 });
         timer = setTimeout(() => void poll(), delay);
       }
     };
-    const requestPoll = () => {
-      if (polling) { pollRequested = true; return; }
-      void poll();
-    };
-    const pollWhenVisible = () => { if (!document.hidden) requestPoll(); };
-    window.addEventListener(GENERATION_SUBMISSION_RECOVERED, requestPoll);
+    const pollWhenVisible = () => { if (!document.hidden) void poll(); };
     document.addEventListener('visibilitychange', pollWhenVisible);
     void poll();
     return () => {
       disposed = true;
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', pollWhenVisible);
-      window.removeEventListener(GENERATION_SUBMISSION_RECOVERED, requestPoll);
     };
   }, [userId, updateTaskResult, pushHistory]);
 
@@ -389,19 +414,9 @@ export function ConversationImagePage() {
   const handleGenerate = async () => {
     if (submittingRef.current || useGenerateStore.getState().isGenerating) return;
     submittingRef.current = true;
-    try {
-      const state = useGenerateStore.getState();
-      const unconfirmed = state.results.filter(result => result.status === 'unconfirmed');
-      if (unconfirmed.length) {
-        if (unconfirmed.every(result => !result.idempotencyKey)) {
-          toast.error('旧提交缺少查询编号，请先核对作品记录，再新建任务。');
-          return;
-        }
-        await Promise.all(unconfirmed.map(result => retryGenerationSubmission(state.activeTaskId, result.id, providers, composeReferenceImages)));
-        return;
-      }
-      await submitGeneration();
-    } finally { submittingRef.current = false; }
+    // Still inside the click, so browsers allow the one-time notification prompt.
+    requestCompletionNotices();
+    try { await submitGeneration(); } finally { submittingRef.current = false; }
   };
 
   const submitGeneration = async () => {
@@ -425,20 +440,22 @@ export function ConversationImagePage() {
       model: taskParams.model,
       ...imageOutputChoices(selectedProvider, taskParams.model, taskParams),
       ...(isCustomRatio ? { customAspectRatio: taskParams.customAspectRatio } : { aspectRatio }),
-      ...(taskMode === 'img2img' ? { sourceImage: composed } : {}),
+      ...(taskMode === 'img2img'
+        ? {
+            sourceImage: composed,
+            ...(refs.length > 1 ? { sourceImages: refs } : {}),
+          }
+        : {}),
     };
 
     if (useUserStore.getState().userId !== userId || useGenerateStore.getState().activeTaskId !== sourceTaskId) return;
     const taskId = results.length ? createTask(taskParams.prompt.trim().slice(0, 24) || '新对话') : sourceTaskId;
     if (taskId !== sourceTaskId) { setParams(taskParams); setMode(taskMode); }
-    const submittedPayload: GeneratePayload = { ...payload, prompt: taskParams.prompt, negPrompt: taskParams.negPrompt, style: 'default' };
     const ids = Array.from({ length: taskParams.count ?? 1 }, (_, index) => `pending-${Date.now()}-${index}`);
     const submittedAt = Date.now();
     const idempotencyKeys = ids.map(() => createIdempotencyKey());
     setTaskResults(taskId, ids.map((id, index) => ({
       idempotencyKey: idempotencyKeys[index],
-      retryPayload: submittedPayload,
-      needsReferenceImage: Boolean(submittedPayload.sourceImage),
       id,
       imageUrl: '',
       submittedAt,
@@ -452,13 +469,18 @@ export function ConversationImagePage() {
     await Promise.all(ids.map(async (cid, index) => {
       const scenePrompt = taskParams.prompt;
       try {
-        const sub = await submitGenerationWithIdempotency(submittedPayload, idempotencyKeys[index], () => { if (useUserStore.getState().userId !== userId) throw new DOMException('登录账号已切换', 'AbortError'); });
+        const sub = await submitGenerationWithIdempotency({
+          ...payload,
+          prompt: scenePrompt,
+          negPrompt: taskParams.negPrompt,
+          style: 'default',
+        }, idempotencyKeys[index], () => { if (useUserStore.getState().userId !== userId) throw new DOMException('登录账号已切换', 'AbortError'); });
         if (useUserStore.getState().userId !== userId) return;
-        updateTaskResult(taskId, cid, { id: sub.id, status: 'pending', error: undefined, scenePrompt, retryPayload: undefined, needsReferenceImage: undefined, confirmationStartedAt: undefined });
+        updateTaskResult(taskId, cid, { id: sub.id, status: 'pending', error: undefined, scenePrompt });
       } catch (e: any) {
         if (useUserStore.getState().userId !== userId) return;
         const rejected = !isAmbiguousGenerationError(e);
-        updateTaskResult(taskId, cid, { status: rejected ? 'failed' : 'pending', confirmationStartedAt: rejected ? undefined : Date.now(), error: rejected ? (e?.message || '提交被拒绝') : '提交结果待确认，正在使用原幂等键查询，请勿重复提交', scenePrompt });
+        updateTaskResult(taskId, cid, { status: rejected ? 'failed' : 'pending', error: rejected ? (e?.message || '提交被拒绝') : '提交结果待确认，正在使用原幂等键查询，请勿重复提交', scenePrompt });
       }
     }));
     const token = useUserStore.getState().token;
@@ -480,10 +502,7 @@ export function ConversationImagePage() {
     const a = document.createElement('a'); a.href = r.imageUrl; a.download = `ai-${i + 1}-${r.id}.${extension}`; document.body.appendChild(a); a.click(); a.remove();
   };
   const dlBatch = () => {
-    const sel = completedResults.filter(r => selectedResultIds.has(r.id));
-    if (!sel.length) { toast.error('请先选择'); return; }
-    sel.forEach((r, i) => dlOne(r, i));
-    toast.success(`已开始下载 ${sel.length} 张`);
+    void downloadWorkspaceSelection(completedResults, selectedResultIds);
   };
 
   const applyKeepState = (id: string, kept: boolean) => {
@@ -533,13 +552,12 @@ export function ConversationImagePage() {
     }
   };
 
-  const finished = results.filter(r => r.status === 'completed' || r.status === 'failed').length;
-  const unconfirmedCount = results.filter(r => r.status === 'unconfirmed').length;
+  const finished = results.filter(r => r.status !== 'pending').length;
   const failed = results.filter(r => r.status === 'failed').length;
 
   const clearTask = () => {
     if (!activeTaskId) return;
-    const hasP = results.some(r => r.status === 'pending' || r.status === 'unconfirmed');
+    const hasP = results.some(r => r.status === 'pending');
     if (!window.confirm(hasP ? '清空界面记录（后台继续）？' : '清空当前任务？')) return;
     deleteTask(activeTaskId);
   };
@@ -555,7 +573,6 @@ export function ConversationImagePage() {
           <div className="results-toolbar-info">
             <strong className="results-toolbar-title" title={activeTask?.name}>{activeTask?.name || '新对话'}</strong>
             <span className="badge tabular">{finished}/{results.length} 完成</span>
-            {unconfirmedCount > 0 && <span className="badge">{unconfirmedCount} 张提交待确认</span>}
             {failed > 0 && <span className="badge badge-danger">{failed} 张失败</span>}
           </div>
           <BatchSelectionBar allSelected={allSel} selectedCount={selectedResultIds.size} selectableCount={completedIds.length}
@@ -567,10 +584,75 @@ export function ConversationImagePage() {
       <div className="results-canvas">
         {results.length === 0 ? (
           <div className="studio-empty">
-            <span className="empty-state-icon"><Wand2 size={20} /></span>
+            <span className="empty-state-icon"><Wand2 size={22} /></span>
+            <span className="studio-hero-badge">创作工作台 · 支持文本生图与多图融合重绘</span>
             <h2 className="empty-state-title">描述想法，让画面成形</h2>
             <p className="empty-state-text">输入画面描述，或添加参考图开始重绘。选择模型、画幅、清晰度和画质，按自己的需求生成。</p>
+
+            <div className="studio-starter-grid" aria-label="灵感模板">
+              {STARTER_PRESETS.map(preset => {
+                const Icon = preset.icon === 'layers' ? Layers : preset.icon === 'sun' ? Sun : Sparkles;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className="studio-starter-card"
+                    onClick={() => {
+                      const nextRatio = aspectRatios.includes(preset.ratio) ? preset.ratio : aspectRatio;
+                      setParams({
+                        prompt: preset.prompt,
+                        ...(nextRatio ? { aspectRatio: nextRatio, customAspectRatio: undefined } : {}),
+                      });
+                      requestAnimationFrame(() => {
+                        resizePromptField();
+                        promptTextareaRef.current?.focus();
+                      });
+                    }}
+                  >
+                    <div className="studio-starter-head">
+                      <span className="studio-starter-icon" aria-hidden="true"><Icon size={15} /></span>
+                      <span className="studio-starter-tag">{preset.tag}</span>
+                    </div>
+                    <div>
+                      <p className="studio-starter-title">{preset.title}</p>
+                      <p className="studio-starter-desc">{preset.prompt}</p>
+                    </div>
+                    <span className="studio-starter-cta">
+                      <span>一键填入提示词</span>
+                      <ArrowRight size={12} aria-hidden="true" />
+                    </span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                className="studio-starter-card"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <div className="studio-starter-head">
+                  <span className="studio-starter-icon" aria-hidden="true"><ImagePlus size={15} /></span>
+                  <span className="studio-starter-tag">最多 {MAX_REFERENCE_IMAGES} 张</span>
+                </div>
+                <div>
+                  <p className="studio-starter-title">参考图融合重绘</p>
+                  <p className="studio-starter-desc">上传产品原图或构图参考，保持外观特征进行换景、换光或风格重绘。</p>
+                </div>
+                <span className="studio-starter-cta">
+                  <span>选择本地图片</span>
+                  <ArrowRight size={12} aria-hidden="true" />
+                </span>
+              </button>
+            </div>
+
             <div className="studio-empty-tips">
+              <button
+                type="button"
+                onClick={() => setPromptLibraryOpen(true)}
+                className="chip"
+              >
+                <BookOpen size={12} aria-hidden="true" />
+                <span>浏览提示词库</span>
+              </button>
               <span><span className="kbd">Enter</span>生成</span>
               <span><span className="kbd">Shift</span>+<span className="kbd">Enter</span>换行</span>
               <span><ImagePlus size={13} />拖入或粘贴参考图</span>
@@ -583,7 +665,6 @@ export function ConversationImagePage() {
               <ResultCard
                 key={result.id}
                 result={result}
-                onRetrySubmission={() => void retryGenerationSubmission(activeTaskId, result.id, providers, composeReferenceImages)}
                 index={index}
                 selected={selectedResultIds.has(result.id)}
                 onToggleSelect={() => toggleSel(result.id)}
@@ -613,7 +694,7 @@ export function ConversationImagePage() {
                   <button type="button" onClick={() => applySourceImages(sourceImages.filter((_, k) => k !== i))} aria-label={`移除参考图 ${i + 1}`} className="thumb-remove"><X size={11} /></button>
                 </div>
               ))}
-              <span className="composer-attachments-count tabular">{sourceImages.length}/{MAX_REFERENCE_IMAGES}</span>
+              <span className="composer-attachments-count tabular">{mode === 'img2img' ? '图生图 · ' : ''}{sourceImages.length}/{MAX_REFERENCE_IMAGES}</span>
             </div>
           )}
 
@@ -652,7 +733,7 @@ export function ConversationImagePage() {
               <ImageOutputControls provider={selectedProvider} />
               <ParamSelect value={String(params.count)} onChange={value => setParams({ count: Number(value) })} ariaLabel="数量">{[1, 2, 3, 4, 5, 6, 7, 8].map(count => <option key={count} value={count}>×{count}</option>)}</ParamSelect>
             </div>
-            <button type="button" onClick={() => void handleGenerate()} disabled={isGenerating || !modelAvailable || !!customRatioError || !params.prompt.trim()} aria-label={isGenerating ? '任务处理中' : unconfirmedCount ? '重试未确认提交' : '生成图片'} title="生成图片（Enter）" className="composer-send">
+            <button type="button" onClick={() => void handleGenerate()} disabled={isGenerating || !modelAvailable || !!customRatioError || !params.prompt.trim()} aria-label={isGenerating ? '任务处理中' : '生成图片'} title="生成图片（Enter）" className="composer-send">
               {isGenerating ? <LoaderCircle size={18} className="animate-spin" /> : <ArrowUp size={18} />}
             </button>
           </div>

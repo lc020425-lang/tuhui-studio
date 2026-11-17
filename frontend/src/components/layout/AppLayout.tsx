@@ -3,13 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowUpRight,
   BookOpen,
-  Bot,
-  Brush,
-  Film,
-  Images,
-  LayoutGrid,
   Menu,
-  Minimize2,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -22,7 +16,8 @@ import { BrandLogo } from '../common/BrandLogo';
 import { AnnouncementSheet } from './AnnouncementSheet';
 import { QueueBarTools } from './QueueBarTools';
 import { announcementSeen, markAnnouncementSeen, readAnnouncement } from './announcement';
-import { getServiceHealth, type UserPermissions } from '../../api';
+import { getServiceHealth } from '../../api';
+import { featureRegistry } from '../../modules';
 import {
   useAdminStore,
   useGenerateStore,
@@ -37,34 +32,8 @@ import { useRuntimeStatus } from '../../hooks/useRuntimeStatus';
 import { PageToolbarSlotProvider } from './PageToolbar';
 import { FloatingCompanion } from './FloatingCompanion';
 import { TaskDrawer } from '../../features/tasks/TaskDrawer';
-import { CompletionNoticeButton } from './CompletionNoticeButton';
 
 const PromptLibraryDialog = lazy(() => import('../workspace/PromptLibraryDialog').then(module => ({ default: module.PromptLibraryDialog })));
-const navItems = [
-  { to: '/agent', icon: Bot, label: 'AI 助手', group: 'core', permission: 'canUseWorkspace' },
-  { to: '/workspace', icon: LayoutGrid, label: '商品出图', group: 'core', permission: 'canUseWorkspace' },
-  { to: '/mask-edit', icon: Brush, label: '蒙版改图', group: 'core', permission: 'canUseWorkspace' },
-  { to: '/video', icon: Film, label: 'AI 视频', group: 'core', permission: 'canUseWorkspace' },
-  { to: '/gallery', icon: Images, label: '浏览画廊', group: 'utility', permission: 'canUseGallery' },
-  { to: '/image-compress', icon: Minimize2, label: '图片压缩', group: 'utility', permission: null },
-] satisfies Array<{
-  to: string;
-  icon: React.ElementType;
-  label: string;
-  group: 'core' | 'utility';
-  permission: keyof UserPermissions | null;
-}>;
-const mobilePrimaryPaths = ['/agent', '/workspace', '/mask-edit', '/video', '/gallery'] as const;
-
-const pageTitles: Record<string, string> = {
-  '/platform-admin': '平台管理',
-  '/workspace': '商品出图',
-  '/agent': 'AI 助手',
-  '/mask-edit': '蒙版改图',
-  '/video': 'AI 视频',
-  '/image-compress': '图片压缩',
-  '/gallery': '浏览画廊',
-};
 
 export function AppLayout() {
   const location = useLocation();
@@ -72,7 +41,6 @@ export function AppLayout() {
   const site = usePublicSiteConfig();
   const siteConfig = site.config;
   const personal = site.profile?.edition === 'personal';
-  const labelFor = (item: typeof navItems[number]) => personal && item.to === '/gallery' ? '个人画廊' : item.label;
   const [announcementOpen, setAnnouncementOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [releaseVersion, setReleaseVersion] = useState('');
@@ -85,10 +53,13 @@ export function AppLayout() {
   const isAdmin = useAdminStore(state => Boolean(state.token));
   const permissions = useUserStore(state => state.permissions);
   const siteName = platformName(siteConfig.site_name);
-  const currentNav = navItems.find(item => item.to === location.pathname);
-  const currentTitle = currentNav ? labelFor(currentNav) : pageTitles[location.pathname] || siteName;
-  const coreNavItems = navItems.filter(item => item.group === 'core' && (!item.permission || permissions?.[item.permission]));
-  const utilityNavItems = navItems.filter(item => item.group === 'utility' && (!item.permission || permissions?.[item.permission]));
+  const infiniteCanvasEnabled = siteConfig.infinite_canvas_enabled === 'true';
+  const navigationContext = { permissions, personal, canvasEnabled: infiniteCanvasEnabled, isAdmin };
+  const navItems = featureRegistry.navigation(navigationContext);
+  const mobileNavItems = featureRegistry.navigation(navigationContext, true);
+  const currentTitle = featureRegistry.title(location.pathname, siteName, personal);
+  const coreNavItems = navItems.filter(item => item.group === 'core');
+  const utilityNavItems = navItems.filter(item => item.group === 'utility');
   const mobileNavRef = useDialogFocus<HTMLElement>(mobileNavOpen, () => setMobileNavOpen(false));
   const runtimeStatus = useRuntimeStatus();
   const quota = useUserStore(state => state.quota);
@@ -130,7 +101,7 @@ export function AppLayout() {
     return (
     <NavLink key={to} to={to} className={({ isActive }) => 'nav-item' + (isActive ? ' active' : '')}>
       <Icon size={16} aria-hidden="true" />
-      <span>{labelFor(item)}</span>
+      <span>{item.label}</span>
     </NavLink>
     );
   };
@@ -186,14 +157,13 @@ export function AppLayout() {
                 <BookOpen size={16} aria-hidden="true" />
                 <span>提示词</span>
               </button>
-              <FloatingCompanion onOpen={() => setMobileNavOpen(false)} />
             </div>
           </nav>
         </div>
 
         <div className="sidebar-footer">
           {isAdmin && (
-            <NavLink to="/admin/dashboard" className="nav-item">
+            <NavLink to="/admin/dashboard" className="nav-item sidebar-admin-link">
               <ShieldCheck size={16} aria-hidden="true" />
               <span>管理员后台</span>
               <ArrowUpRight size={14} className="nav-item-trailing" aria-hidden="true" />
@@ -201,6 +171,7 @@ export function AppLayout() {
           )}
           <div className="sidebar-appearance">
             <ThemeModeControl />
+            <FloatingCompanion compact onOpen={() => setMobileNavOpen(false)} />
           </div>
         </div>
       </aside>
@@ -220,8 +191,7 @@ export function AppLayout() {
           <div ref={setToolbarSlot} className="topbar-slot" />
           <div className="topbar-actions">
             {quotaLabel && <span className="topbar-chip hidden lg:inline-flex">{quotaLabel}</span>}
-            <CompletionNoticeButton />
-            <button type="button" className="btn-ghost btn-sm shrink-0" onClick={() => setTasksOpen(true)} aria-haspopup="dialog" aria-expanded={tasksOpen}>我的任务</button>
+            <button type="button" className="btn-ghost btn-sm h-[30px] shrink-0 rounded-full border border-[var(--line)] bg-[var(--bg-panel)] px-3 text-xs" onClick={() => setTasksOpen(true)} aria-haspopup="dialog" aria-expanded={tasksOpen}>我的任务</button>
             <span className="hidden min-[390px]:inline-flex md:hidden"><GlobalImageGenerationStatus status={runtimeStatus} compact /></span>
             <span className="hidden md:inline-flex"><GlobalImageGenerationStatus status={runtimeStatus} /></span>
             <QueueBarTools announcement={replayAnnouncement} onOpenAnnouncement={() => setAnnouncementOpen(true)} />
@@ -237,8 +207,8 @@ export function AppLayout() {
         </div>
 
         <nav className="mobile-tabbar" aria-label="移动端主导航">
-          {mobilePrimaryPaths.flatMap(to => navItems.filter(item => item.to === to)).filter(item => !item.permission || permissions?.[item.permission]).map(item => (
-            <NavLink key={item.to} to={item.to} className={({ isActive }) => (isActive ? 'active' : '')}><item.icon size={19} /><span>{labelFor(item)}</span></NavLink>
+          {mobileNavItems.map(item => (
+            <NavLink key={item.to} to={item.to} className={({ isActive }) => (isActive ? 'active' : '')}><item.icon size={19} /><span>{item.label}</span></NavLink>
           ))}
         </nav>
       </main>
@@ -252,6 +222,17 @@ export function AppLayout() {
         store.setParams({ prompt });
         setPromptLibraryOpen(false);
         navigate('/workspace');
+      }} onSelectItem={item => {
+        const store = useGenerateStore.getState();
+        const validRatios = new Set(['1:1', '3:4', '4:3', '9:16', '16:9']);
+        const nextAspect = item.imageSize && validRatios.has(item.imageSize) ? (item.imageSize as '1:1' | '3:4' | '4:3' | '9:16' | '16:9') : undefined;
+        const nextCount = typeof item.imageCount === 'number' && [1, 2, 3, 4].includes(item.imageCount) ? (item.imageCount as 1 | 2 | 3 | 4) : undefined;
+        if (nextAspect || nextCount) {
+          store.setParams({
+            ...(nextAspect ? { aspectRatio: nextAspect, customAspectRatio: '' } : {}),
+            ...(nextCount ? { count: nextCount } : {}),
+          });
+        }
       }} /></Suspense>}
     </div></ApplicationProfileContext.Provider>
   );
