@@ -46,7 +46,10 @@ import { realtimeMonitorService } from '../modules/monitor/monitor.service';
  * GeneratedImage.jobPayload and what the worker replays on every attempt, so a
  * task survives API restarts, worker restarts and queue loss.
  */
+import { loadTaskReferences } from './workspaceReferences';
+
 export interface GenerationTaskRequest {
+  referenceIds?: string[];
   action?: import('./generationQuota').GenerationAction;
   resolution?: '1k' | '2k' | '4k';
   qualityOverride?: boolean;
@@ -305,6 +308,8 @@ export function taskRequestFromRecord(record: StoredGenerationRecord): Generatio
     ...(payload.outputFormat ? { outputFormat: payload.outputFormat } : {}),
     ...(typeof payload.outputCompression === 'number' ? { outputCompression: payload.outputCompression } : {}),
     ...(payload.responseFormat ? { responseFormat: payload.responseFormat } : {}),
+    referenceIds: payload.referenceIds,
+    action: payload.action,
     sourceImage: payload.sourceImage,
     ...(Array.isArray(payload.sourceImages) && payload.sourceImages.length > 0 ? { sourceImages: payload.sourceImages } : {}),
     mask: payload.mask,
@@ -402,10 +407,11 @@ function generationPhaseClock(id: string, attempt: number) {
     timings: { ...timings },
   });
   const write = () => {
-    const body = JSON.stringify(snapshot());
+    const persisted = snapshot();
+    const body = JSON.stringify(persisted);
     chain = chain.then(() => prisma.generatedImage.updateMany({
       where: { id, status: { in: ['pending', 'running'] }, attempts: attempt },
-      data: { diagnostics: body },
+      data: { diagnostics: body, phase: persisted.phase },
     })).then(() => undefined).catch(error => {
       logger.warn(`Failed to record generation phase ${phase} for ${id}: ${error instanceof Error ? error.message : error}`);
     });
@@ -460,6 +466,11 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
   }
 
   const request = taskRequestFromRecord(record);
+  if (request.referenceIds?.length) {
+    const images = await loadTaskReferences(record.id, record.userId, request.referenceIds);
+    request.sourceImage = images[0];
+    if (images.length > 1) request.sourceImages = images;
+  }
   const mode: ImageGenerationMode = {
     hasSourceImage: Boolean(request.sourceImage),
     hasMask: Boolean(request.mask),

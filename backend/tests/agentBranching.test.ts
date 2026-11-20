@@ -358,7 +358,9 @@ describe('Agent 无损分支', () => {
     let targetId = '';
     for (let index = 0; index <= 500; index += 1) { const row = seedMessage(index, { status: 'completed' }); targetId = row.id; }
     const result = await createAgentBranch(OWNER, SOURCE, { ...input('edit'), sourceMessageId: targetId });
-    expect(result.messages).toHaveLength(500);
+    expect([...fixture.messages.values()].filter(row=>row.sessionId===result.session.id)).toHaveLength(500);
+    expect(result.messages).toHaveLength(50);
+    expect(result.olderCursor).not.toBeNull();
     expect(result.session.branch?.draft).toBeDefined();
     expect(fixture.db.$queryRaw.mock.calls[0][1]).toBe(SOURCE);
   });

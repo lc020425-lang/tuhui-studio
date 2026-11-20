@@ -37,6 +37,25 @@ export async function listAgentModels(): Promise<AgentModelCatalog> {
   }
 }
 
+export async function agentSessionVersions(userId:string, sessionId:string) {
+  const session=await prisma.agentChatSession.findFirst({where:{id:sessionId,userId},select:{updatedAt:true}});
+  if (!session) throw new HttpError(404,'会话不存在');
+  const messages=await prisma.agentChatMessage.findMany({where:{sessionId},orderBy:{position:'desc'},take:50,select:{id:true,revision:true}});
+  return { updatedAt:session.updatedAt.toISOString(), messages };
+}
+
+/** Scope every notification to its owner. Include the preceding user message on another tab's new turn. */
+export async function changedAgentMessages(userId:string, sessionId:string, ids:string[], seen: Map<string,number>) {
+  const versions = await prisma.agentChatMessage.findMany({where:{sessionId, session:{userId}, id:{in:ids}},select:{id:true,revision:true,position:true}});
+  const positions = versions.filter(r=>seen.get(r.id)!==r.revision).flatMap(r=>[r.position,r.position-1]);
+  if (!positions.length) return [];
+  const records = await prisma.agentChatMessage.findMany({where:{sessionId,session:{userId},position:{in:positions}},orderBy:{position:'asc'},select:MESSAGE_SELECT});
+  const messages=await messageViews(records,userId);
+  for (const m of messages) seen.set(m.id,m.revision);
+  if (seen.size>256) for (const key of [...seen.keys()].slice(0,seen.size-128)) seen.delete(key);
+  return messages;
+}
+
 export async function loadLanguageConfigOrThrow(): Promise<LanguageModelConfig> {
   try {
     return await loadLanguageModelConfig();
@@ -287,7 +306,7 @@ export async function messageViews(messages: MessageRecord[], ownerUserId: strin
     const trace = readAgentTrace(message.trace);
     return ({
 
-    id: message.id,
+    id: message.id, position: message.position,
     role: message.role === 'user' ? 'user' : 'assistant',
     content: message.content,
     status: normalizeMessageStatus(message.status),
@@ -333,17 +352,18 @@ async function reconcileKeptImages(userId: string, generationIds: string[]): Pro
   await keepAgentImages(userId, generationIds);
 }
 
-export async function getAgentSession(userId: string, sessionId: string): Promise<AgentChatSessionDetail> {
+export async function getAgentSession(userId: string, sessionId: string, before?: number): Promise<AgentChatSessionDetail> {
   const session = await findOwnedSession(userId, sessionId);
   await reconcileAgentTurns(session.id);
 
   const records = await withDatabaseRetry('Load agent chat messages', () => prisma.agentChatMessage.findMany({
-    where: { sessionId: session.id },
-    orderBy: { position: 'asc' },
+    where: { sessionId: session.id, ...(before !== undefined ? {position:{lt:before}} : {}) },
+    orderBy: { position: 'desc' }, take:51,
     select: MESSAGE_SELECT,
   }));
 
-  const messages = await messageViews(records as MessageRecord[], userId);
+  const page = records.slice(0,50).sort((a,b)=>a.position-b.position);
+  const messages = await messageViews(page as MessageRecord[], userId);
   const completedGenerationIds = messages
     .flatMap(message => message.images)
     .filter(image => image.status === 'completed' && image.generationId)
@@ -352,7 +372,8 @@ export async function getAgentSession(userId: string, sessionId: string): Promis
 
   const { models } = await loadImageToolModelsSafe();
   return {
-    session: sessionView(session, await branchInfo({ ...session, _count: { messages: records.length } }, userId)),
+    olderCursor: records.length>50 ? page[0].position : null,
+    session: sessionView(session, await branchInfo(session, userId)),
     messages,
     imageModels: models,
   };

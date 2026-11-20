@@ -1,3 +1,5 @@
+import { pruneStagedReferences } from './workspaceReferences';
+import { imageArtifacts } from './imageArtifacts';
 import { promises as fs } from 'fs';
 import sharp from 'sharp';
 import { Prisma } from '@prisma/client';
@@ -273,14 +275,14 @@ export async function previewMediaCleanup(
       where,
       take: WASTE_IMAGE_CLEANUP_LIMIT,
       orderBy: { createdAt: 'asc' },
-      select: { imageUrl: true, thumbnailUrl: true, storageDir: true },
+      select: { id: true, imageUrl: true, thumbnailUrl: true, storageDir: true },
     }),
     logWhere ? prisma.generatedImage.count({ where: logWhere }) : Promise.resolve(0),
   ]);
 
   let estimatedBytes = 0;
   for (const row of sampleRows) {
-    estimatedBytes += await statCandidateBytes(row.storageDir, [row.imageUrl, row.thumbnailUrl]);
+    estimatedBytes += await statCandidateBytes(row.storageDir, imageArtifacts(row));
   }
 
   return {
@@ -367,10 +369,10 @@ export async function executeMediaCleanup(
 
           const storageDirectory = await resolveImageStorageDirectory(
             image.storageDir,
-            [image.imageUrl, image.thumbnailUrl],
+            imageArtifacts(image),
           );
-          const candidateBytes = await statCandidateBytes(storageDirectory, [image.imageUrl, image.thumbnailUrl]);
-          const removal = await getImageStorage(storageDirectory).remove([image.imageUrl, image.thumbnailUrl]);
+          const candidateBytes = await statCandidateBytes(storageDirectory, imageArtifacts(image));
+          const removal = await getImageStorage(storageDirectory).remove(imageArtifacts(image));
           if (removal.failedPaths.length > 0) {
             failed += 1;
             continue;
@@ -414,8 +416,17 @@ export async function executeMediaCleanup(
     if (trigger === 'auto' || scope === 'policy') {
       const logWhere = prunableLogWhere(now, policy.logRetentionHours);
       if (logWhere) {
-        const deleted = await prisma.generatedImage.deleteMany({ where: logWhere }).catch(() => ({ count: 0 }));
-        prunableLogsDeleted = deleted.count;
+        // A failed attempt or older cleanup may have left its study preview behind.
+        const rows = await prisma.generatedImage.findMany({ where: logWhere, take: WASTE_IMAGE_CLEANUP_LIMIT,
+          orderBy: { createdAt: 'asc' }, select: { id: true, storageDir: true, imageUrl: true, thumbnailUrl: true } });
+        const cleared: string[] = [];
+        for (const row of rows) {
+          const urls = imageArtifacts(row);
+          const dir = await resolveImageStorageDirectory(row.storageDir, urls);
+          if (!(await getImageStorage(dir).remove(urls)).failedPaths.length) cleared.push(row.id);
+          else failed++;
+        }
+        if (cleared.length) prunableLogsDeleted = (await prisma.generatedImage.deleteMany({ where: { ...logWhere, id: { in: cleared } } })).count;
       }
     }
 
@@ -454,6 +465,7 @@ export function startMediaRetentionScheduler(): void {
   if (schedulerTimer || initialTimer) return;
 
   const runSafe = () => {
+    void pruneStagedReferences().catch(() => logger.warn('Staged reference pruning deferred'));
     void executeMediaCleanup({ scope: 'policy', trigger: 'auto' }).catch(error => {
       logger.warn(`Automatic media retention cleanup skipped: ${error instanceof Error ? error.message : String(error)}`);
     });

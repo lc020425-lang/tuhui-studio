@@ -21,6 +21,7 @@ model Admin {
 }
 
 model User {
+  workspaceReferences WorkspaceReference[]
   id                    String                     @id @default(uuid())
   username              String                     @unique
   password              String // bcrypt hash
@@ -308,6 +309,10 @@ model GeneratedImage {
   idempotencyKey  String? // optional client-supplied key; scoped to the submitting user
   requestHash     String?
   jobPayload      String            @default("{}") // durable task payload; the queue only carries the task id
+  action          String            @default("workspace")
+  phase           String?
+  agentMessageId  String?
+  inputReferences GenerationInputReference[]
   completedAt     DateTime? // when the stored result became available
   firstViewMs     Int? // client-reported time from submission until the image was first visible
   favorites       GalleryFavorite[]
@@ -332,6 +337,32 @@ model GeneratedImage {
   @@index([userId, style, status])
   @@index([lifecycle])
   @@index([status, lifecycle, createdAt])
+  @@index([userId, action, status, createdAt])
+}
+
+model WorkspaceReference {
+  id        String   @id @default(uuid())
+  userId    String
+  digest    String
+  mime      String
+  size      Int
+  bytes     Bytes
+  expiresAt DateTime
+  tasks     GenerationInputReference[]
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, digest])
+  @@index([expiresAt])
+}
+
+model GenerationInputReference {
+  generationId String
+  referenceId  String
+  generation GeneratedImage @relation(fields: [generationId], references: [id], onDelete: Cascade)
+  reference  WorkspaceReference @relation(fields: [referenceId], references: [id], onDelete: Cascade)
+
+  @@id([generationId, referenceId])
+  @@index([referenceId])
 }
 
 model GeneratedVideo {
@@ -350,6 +381,8 @@ model GeneratedVideo {
   requestHash       String?
   providerRequestId String?
   acceptanceState   String    @default("not_submitted")
+  submissionOwner   String?
+  submissionLeaseUntil DateTime?
   pollOwner         String?
   pollLeaseUntil    DateTime?
   pollEpoch         Int       @default(0)
@@ -373,6 +406,7 @@ model GeneratedVideo {
   @@index([userId, createdAt])
   @@index([userId, status])
   @@index([status, pollLeaseUntil])
+  @@index([acceptanceState, submissionLeaseUntil])
   @@index([remoteVideoId])
 }
 

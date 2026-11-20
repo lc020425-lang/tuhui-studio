@@ -11,7 +11,7 @@ import { RealtimeMonitorService } from '../src/modules/monitor/monitor.service';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const retention = require('../../maintenance/image-retention.cjs') as {
-  isRetainedGalleryAsset: (record: Record<string, unknown>) => boolean;
+  runRetention: (options: {apply:boolean}, service: {previewMediaCleanup:(scope:string)=>unknown;executeMediaCleanup:(options:{scope:string;trigger:string})=>unknown}) => Promise<unknown>;
 };
 
 describe('chatgpt2api-inspired backend optimizations', () => {
@@ -146,11 +146,10 @@ describe('chatgpt2api-inspired backend optimizations', () => {
     expect(failingFetcher).toHaveBeenCalledTimes(2);
   });
 
-  it('protects kept and gallery-grouped images in maintenance/image-retention.cjs', () => {
-    expect(retention.isRetainedGalleryAsset({ kept: false, lifecycle: 'active', galleryGroupId: null })).toBe(false);
-    expect(retention.isRetainedGalleryAsset({ kept: true, lifecycle: 'active', galleryGroupId: null })).toBe(true);
-    expect(retention.isRetainedGalleryAsset({ kept: false, lifecycle: 'kept', galleryGroupId: null })).toBe(true);
-    expect(retention.isRetainedGalleryAsset({ kept: false, lifecycle: 'active', galleryGroupId: 'group-1' })).toBe(true);
+  it('uses the same protected retention policy for the legacy CLI', async () => {
+    const service={previewMediaCleanup:vi.fn(),executeMediaCleanup:vi.fn()};
+    await retention.runRetention({apply:true},service);
+    expect(service.executeMediaCleanup).toHaveBeenCalledWith({scope:'policy',trigger:'auto'});
   });
 
   it('builds a deterministic SHA-revisioned ModelCatalogView and tracks P50/P95 stage latencies in RealtimeMonitorService', () => {

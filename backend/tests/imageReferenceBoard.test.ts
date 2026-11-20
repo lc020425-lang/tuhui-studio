@@ -3,7 +3,7 @@ import sharp from 'sharp';
 import { composeImageReferenceBoard } from '../src/services/imageReferenceBoard';
 
 const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
-const viewColours = [[220, 40, 40], [40, 160, 60], [40, 80, 220], [240, 190, 20], [150, 60, 170], [20, 170, 170]];
+const viewColours = [[220, 40, 40], [40, 160, 60], [40, 80, 220], [240, 190, 20], [150, 60, 170], [20, 170, 170], [10,90,70], [40,140,240], [80,50,120], [210,80,130]];
 
 async function solidView([r, g, b]: number[]): Promise<string> {
   const bytes = await sharp({ create: { width: 300, height: 400, channels: 3, background: { r, g, b } } }).png().toBuffer();
@@ -34,7 +34,7 @@ describe('image reference board', () => {
     expect(metadata.width).toBe(1024);
   });
 
-  it.each([2, 3, 4, 5, 6])('draws all %i views inside the board', async count => {
+  it.each([2, 3, 4, 5, 6, 10])('draws all %i views inside the board', async count => {
     const colours = viewColours.slice(0, count);
     const visible = await boardColours(await composeImageReferenceBoard(await Promise.all(colours.map(solidView))));
     for (const colour of colours) expect(visible).toContain(colour.join(','));

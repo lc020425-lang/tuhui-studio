@@ -73,6 +73,19 @@ const payload = () => ({ provider: 'custom-fixture', model: 'fixture-video', pro
 beforeEach(() => { vi.clearAllMocks(); state.records = []; state.loseAcceptance = false; state.createRemote.mockResolvedValue({ taskId: 'remote-one', videoId: '', status: 'in_progress', progress: 1, videoUrl: '', error: '' }); });
 
 describe('视频提交故障注入', () => {
+  it('does not steal a committed but not yet dispatched submission during rolling startup', async () => {
+    const { prisma } = await import('../src/utils/prisma');
+    const writes = vi.mocked(prisma.generatedVideo.updateMany);
+    const original = writes.getMockImplementation()!;
+    writes.mockImplementationOnce(async (arg: any) => {
+      await recoverInterruptedVideoGenerations();
+      return original(arg);
+    });
+    const result = await dispatch('POST', '/', payload());
+    expect(result.body.acceptanceState).toBe('accepted');
+    expect(state.createRemote).toHaveBeenCalledTimes(1);
+    expect(state.reserve).toHaveBeenCalledTimes(1);
+  });
   it('相同键相同全参仅一次远端提交，异参409', async () => {
     const first = await dispatch('POST', '/', payload());
     expect(first.status).toBe(202); expect(first.body.acceptanceState).toBe('accepted');
@@ -107,4 +120,13 @@ describe('视频提交故障注入', () => {
     await dispatch('POST', '/', old); await dispatch('POST', '/', old);
     expect(state.createRemote).toHaveBeenCalledTimes(2); expect(state.records).toHaveLength(2);
   });
+});
+
+it('finishes an accepted remote video without a browser and never dispatches unknown work',async()=>{
+  const {advanceStoredVideo}=await import('../src/modules/video/videoExecution.service');
+  const res=await dispatch('POST','/',payload());expect(res.body.acceptanceState).toBe('accepted');
+  state.statusRemote.mockResolvedValue({taskId:'remote-one',videoId:'',status:'failed',progress:0,videoUrl:'',error:'fixture'});
+  const done=await advanceStoredVideo(state.records[0]);expect(done.status).toBe('failed');expect(state.release).toHaveBeenCalledTimes(1);
+  await advanceStoredVideo({...state.records[0],status:'queued',acceptanceState:'unknown_acceptance',remoteTaskId:'',remoteVideoId:''});
+  expect(state.createRemote).toHaveBeenCalledTimes(1);
 });

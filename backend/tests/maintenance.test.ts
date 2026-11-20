@@ -15,6 +15,19 @@ function response() {
   return res;
 }
 describe('maintenance admission and conservative drain', () => {
+  it('drains a disconnected session subscription only after its in-flight work finishes', async () => {
+    vi.useFakeTimers(); const m = await fresh(); const res = response();
+    const { createAgentSse } = await import('../src/services/agent/sse');
+    res.flushHeaders = vi.fn(); res.write = vi.fn();
+    m.maintenanceGate({ method: 'GET', path: '/api/agent/sessions/00000000-0000-4000-8000-000000000001/events' } as any, res, () => createAgentSse(res));
+    let finish!: () => void;
+    const work = m.trackMaintenanceWork(() => new Promise<void>(resolve => { finish = resolve; }));
+    res.destroyed = true; res.emit('close'); m.beginMaintenance();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(m.maintenanceStatus()).toMatchObject({ uncertain: false, drained: false, jobs: 1 });
+    finish(); await work; await vi.advanceTimersByTimeAsync(6000);
+    expect(m.maintenanceStatus().drained).toBe(true);
+  });
   beforeEach(() => { vi.useRealTimers(); });
   it('blocks submissions and side-effecting video reads, keeps pure status queries', async () => {
     const m = await fresh();

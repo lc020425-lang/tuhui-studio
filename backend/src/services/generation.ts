@@ -1,3 +1,4 @@
+import { attachReferences } from './workspaceReferences';
 import { publishGenerationState } from '../queue/generationEvents';
 import { validateGuidedMaskEditInput } from './guidedMaskEdit';
 import { v4 as uuidv4 } from 'uuid';
@@ -64,6 +65,7 @@ export async function failGeneration(
       },
       data: {
         status: 'failed',
+        completedAt: new Date(),
         error,
         diagnostics: JSON.stringify({ ...generationProgressFromDiagnostics(record.diagnostics), ...diagnostics }),
         // A failed task never runs again; drop its source image instead of keeping it forever.
@@ -116,7 +118,8 @@ async function createQueuedGeneration(input: QueuedGenerationInput): Promise<voi
           width: request.width,
           height: request.height,
           quality: request.quality,
-          mode: request.sourceImage ? 'img2img' : 'txt2img',
+          mode: request.sourceImage || request.referenceIds?.length ? 'img2img' : 'txt2img',
+          action: input.action, agentMessageId: request.agentTurnId,
           sourceImageUrl: '',
           status: 'pending',
           ipAddress: input.ipAddress,
@@ -132,6 +135,7 @@ async function createQueuedGeneration(input: QueuedGenerationInput): Promise<voi
           jobPayload: JSON.stringify(request),
         },
       });
+      if (request.referenceIds?.length) await attachReferences(tx,id,input.userId,request.referenceIds);
       if (request.chatTurnId) {
         const linked = await tx.imageChatTurn.updateMany({
           where: { id: request.chatTurnId, session: { userId: input.userId }, generationId: null, status: 'pending' },
@@ -236,7 +240,7 @@ export async function generateImage(
   const ratioMode = aspectRatio !== undefined || customAspectRatio !== undefined || request.resolution !== undefined
     || (request.width === undefined && request.height === undefined);
   const mode = {
-    hasSourceImage: Boolean(primarySourceImage),
+    hasSourceImage: Boolean(primarySourceImage || request.referenceIds?.length),
     hasMask: Boolean(request.mask),
     maskMode: request.maskMode,
     hasStrength: request.strength !== undefined,

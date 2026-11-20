@@ -552,11 +552,23 @@ class Docker:
             with source.open("rb") as src, target.open("xb") as dst:
                 os.chmod(target, 0o600)
                 shutil.copyfileobj(src, dst)
+        # app and worker have been drained and stopped; no live media writers remain.
+        media = destination / "media.tar"
+        with media.open("xb") as output:
+            os.chmod(media, 0o600)
+            self.run(["cp", self.container("app") + ":/data/.", "-"], timeout=1800, output=output)
+            output.flush()
+            os.fsync(output.fileno())
+        require(media.stat().st_size >= 1024, "MEDIA_BACKUP_EMPTY")
+        media_checksum = hashlib.sha256()
+        with media.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                media_checksum.update(block)
         checksum = hashlib.sha256()
         with dump.open("rb") as source:
             for chunk in iter(lambda: source.read(1024 * 1024), b""):
                 checksum.update(chunk)
-        atomic_json(destination / "snapshot.json", {"format": 1, "operationId": identifier, "databaseSha256": checksum.hexdigest(), "media": "preserved-in-place", "restore": "manual-only"})
+        atomic_json(destination / "snapshot.json", {"format": 2, "operationId": identifier, "databaseSha256": checksum.hexdigest(), "media": "media.tar", "mediaSha256": media_checksum.hexdigest(), "restore": "manual-only"})
 
     def stop(self):
         self.compose(["stop", "app", "worker"])

@@ -136,6 +136,7 @@
   "updateSiteConfig",
   "updateUserProfile",
   "uploadVideoImage",
+  "uploadWorkspaceReference",
   "upsertProvider",
   "userLogin",
   "verifyProviderWebSearch"

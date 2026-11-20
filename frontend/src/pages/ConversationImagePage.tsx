@@ -18,12 +18,12 @@ import {
 import { BatchSelectionBar, ResultCard } from '../components/workspace/ResultCard';
 import { ParamSelect } from '../components/workspace/ParamSelect';
 import { ImageLightbox } from '../components/common/ImageLightbox';
-import { nextPollDelay } from '../utils/pollDelay';
+import { useWorkspaceResults } from '../features/studio/useWorkspaceResults';
 import toast from 'react-hot-toast';
 import { useGenerateStore, useUserStore, type GenerateResult } from '../store';
-import { noticeGenerationFinished, requestCompletionNotices } from '../services/completionNotice';
-import { imageOutputChoices, getGenerateStatus, getGenerationByIdempotencyKey, getCurrentUser, providerModelLabel, keepGeneratedImage, keepGeneratedImages, reportGenerationViewed, getImageModelProviders, getPublicSiteConfig, IMAGE_ASPECT_RATIOS, isCustomImageAspectRatio, type ImageAspectRatio, type GeneratePayload, type PublicProvider } from '../api';
-import { createIdempotencyKey, isAmbiguousGenerationError, submitGenerationWithIdempotency } from '../services/generationSubmission';
+import { requestCompletionNotices } from '../services/completionNotice';
+import { imageOutputChoices, getCurrentUser, providerModelLabel, keepGeneratedImage, keepGeneratedImages, getImageModelProviders, getPublicSiteConfig, IMAGE_ASPECT_RATIOS, isCustomImageAspectRatio, type ImageAspectRatio, type GeneratePayload, type PublicProvider } from '../api';
+import { stageWorkspaceReferences, submitWorkspaceBatch } from '../features/studio/workspaceBatch';
 import { PromptLibraryDialog } from '../components/workspace/PromptLibraryDialog';
 import { subscribeProviderCatalogUpdates } from '../providerCatalogEvents';
 import { AppleHelloOverlay } from '../components/auth/AppleHelloOverlay';
@@ -110,45 +110,13 @@ function readImageFile(file: File): Promise<string> {
   });
 }
 
-function loadImage(dataUri: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const image = new Image();
-    image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error('参考图合成失败'));
-    image.src = dataUri;
-  });
-}
-
-async function composeReferenceImages(images: string[]): Promise<string> {
-  if (images.length <= 1) return images[0] || '';
-  const loaded = await Promise.all(images.map(loadImage));
-  const canvas = document.createElement('canvas');
-  const columns = images.length > 4 ? 3 : 2;
-  const cellSize = 640;
-  const rows = Math.ceil(loaded.length / columns);
-  canvas.width = columns * cellSize;
-  canvas.height = rows * cellSize;
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('参考图合成失败');
-  context.fillStyle = '#f4f1eb';
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  loaded.forEach((image, index) => {
-    const scale = Math.min(cellSize / image.width, cellSize / image.height);
-    const width = image.width * scale;
-    const height = image.height * scale;
-    const x = (index % columns) * cellSize + (cellSize - width) / 2;
-    const y = Math.floor(index / columns) * cellSize + (cellSize - height) / 2;
-    context.drawImage(image, x, y, width, height);
-  });
-  return canvas.toDataURL('image/jpeg', 0.9);
-}
 
 export function ConversationImagePage() {
   useTaskLocation();
   const userId = useUserStore(state => state.userId);
   const {
     tasks, activeTaskId, params, mode, isGenerating, results,
-    setParams, setMode, setTaskResults, updateTaskResult, setTaskStatus, pushHistory, deleteTask, createTask,
+    setParams, setMode, updateTaskResult, deleteTask, createTask,
   } = useGenerateStore();
 
   const [providers, setProviders] = useState<Provider[]>([]);
@@ -311,104 +279,7 @@ export function ConversationImagePage() {
 
   // Results seen pending in this page session; only these report a submit-to-visible time,
   // so reopening the page later never records hours of waiting that nobody did.
-  const watchedResultIds = useRef(new Set<string>());
-  const reportedViewIds = useRef(new Set<string>());
-  const reportView = useCallback((result: GenerateResult) => {
-    if (!result.submittedAt || !watchedResultIds.current.has(result.id) || reportedViewIds.current.has(result.id)) return;
-    reportedViewIds.current.add(result.id);
-    void reportGenerationViewed(result.id, Date.now() - result.submittedAt).catch(() => undefined);
-  }, []);
-
-  // One polling loop owns all persisted tasks; submission never owns their lifetime.
-  useEffect(() => {
-    if (!userId) return;
-    let disposed = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let failures = 0;
-    let polling = false;
-    const current = () => !disposed && useUserStore.getState().userId === userId;
-    const poll = async () => {
-      if (polling) return;
-      polling = true;
-      clearTimeout(timer);
-      try {
-        const pending = useGenerateStore.getState().tasks.flatMap(task => task.results
-          .filter(result => result.status === 'pending' && (!result.id.startsWith('pending-') || result.idempotencyKey))
-          .map(result => ({ task, result })));
-        for (const { task, result } of pending) {
-          if (!current()) return;
-          let generationId = result.id;
-          try {
-            if (generationId.startsWith('pending-')) {
-              const recovered = await getGenerationByIdempotencyKey(result.idempotencyKey!);
-              if (!current()) return;
-              updateTaskResult(task.id, generationId, { id: recovered.id, error: undefined });
-              generationId = recovered.id;
-            }
-            watchedResultIds.current.add(generationId);
-            const st = await getGenerateStatus(generationId);
-            if (!current()) return;
-            failures = 0;
-            if (st.status === 'completed' && st.imageUrl) {
-              if (result.phase !== 'download') {
-                updateTaskResult(task.id, generationId, {
-                  phase: 'download',
-                  attempt: st.attempt,
-                  timings: st.timings,
-                  phaseStartedAt: null,
-                  error: undefined,
-                });
-                await new Promise(resolve => setTimeout(resolve, 450));
-                if (!current()) return;
-              }
-              updateTaskResult(task.id, generationId, { imageUrl: st.imageUrl, thumbnailUrl: st.thumbnailUrl || undefined, status: 'completed', phase: 'download', attempt: st.attempt, timings: st.timings, phaseStartedAt: null, error: undefined });
-              pushHistory({ id: generationId, imageUrl: st.imageUrl, prompt: result.scenePrompt || task.params.prompt, createdAt: new Date().toISOString() });
-              noticeGenerationFinished('completed');
-            } else if (st.status === 'failed') {
-              updateTaskResult(task.id, generationId, { status: 'failed', error: st.error || '生成失败', phase: st.phase, attempt: st.attempt, timings: st.timings, phaseStartedAt: null });
-              noticeGenerationFinished('failed');
-            } else {
-              const waited = Date.now() - (result.submittedAt ?? Date.parse(task.createdAt));
-              updateTaskResult(task.id, generationId, {
-                phase: st.phase || 'request',
-                attempt: st.attempt,
-                timings: st.timings,
-                phaseStartedAt: st.phaseStartedAt,
-                ...(st.expectedMs ? { expectedMs: st.expectedMs } : {}),
-                error: waited <= 120_000 ? undefined : '本次生成耗时较长，可离开页面，稍后查看',
-              });
-            }
-          } catch (error: any) {
-            if (!current()) return;
-            failures += 1;
-            const status = error?.response?.status;
-            updateTaskResult(task.id, generationId, { error: status === 404
-              ? generationId.startsWith('pending-') ? '正在使用原幂等键确认提交结果，请勿重复提交' : '暂未找到任务，结果待确认，请勿重复提交'
-              : status === 401 || status === 403
-                ? '查询权限不可用，请检查登录状态'
-                : '连接暂时中断，正在恢复查询；后台任务可能仍在执行' });
-            if (status === 401) return;
-          }
-        }
-      } finally {
-        polling = false;
-      }
-      if (current()) {
-        // Background tabs keep a short interval (browsers throttle it anyway) so a result
-        // is ready the moment the user returns; returning also polls at once.
-        const delay = nextPollDelay({ failures, visibleMs: 2_000, hiddenMs: 5_000 });
-        timer = setTimeout(() => void poll(), delay);
-      }
-    };
-    const pollWhenVisible = () => { if (!document.hidden) void poll(); };
-    document.addEventListener('visibilitychange', pollWhenVisible);
-    void poll();
-    return () => {
-      disposed = true;
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', pollWhenVisible);
-    };
-  }, [userId, updateTaskResult, pushHistory]);
+  const reportView = useWorkspaceResults(userId);
 
   const submittingRef = useRef(false);
   const handleGenerate = async () => {
@@ -429,9 +300,10 @@ export function ConversationImagePage() {
     const taskParams = { ...params };
     const taskMode = mode;
     const refs = taskParams.sourceImages?.length ? taskParams.sourceImages : (taskParams.sourceImage ? [taskParams.sourceImage] : []);
-    let composed = refs[0];
-    if (taskMode === 'img2img' && refs.length > 1) {
-      try { composed = await composeReferenceImages(refs); } catch (e: any) { toast.error(e?.message || '参考图合成失败'); return; }
+    let referenceIds: string[] = [];
+    if (taskMode === 'img2img') {
+      try { referenceIds = await stageWorkspaceReferences(refs, () => useUserStore.getState().userId === userId && useGenerateStore.getState().activeTaskId === activeTaskId); }
+      catch (error) { toast.error(error instanceof Error ? error.message : '参考图上传失败'); return; }
     }
     const payload: GeneratePayload = {
       prompt: taskParams.prompt,
@@ -440,49 +312,13 @@ export function ConversationImagePage() {
       model: taskParams.model,
       ...imageOutputChoices(selectedProvider, taskParams.model, taskParams),
       ...(isCustomRatio ? { customAspectRatio: taskParams.customAspectRatio } : { aspectRatio }),
-      ...(taskMode === 'img2img'
-        ? {
-            sourceImage: composed,
-            ...(refs.length > 1 ? { sourceImages: refs } : {}),
-          }
-        : {}),
+      ...(referenceIds.length ? { referenceIds } : {}),
     };
 
     if (useUserStore.getState().userId !== userId || useGenerateStore.getState().activeTaskId !== sourceTaskId) return;
-    const taskId = results.length ? createTask(taskParams.prompt.trim().slice(0, 24) || '新对话') : sourceTaskId;
-    if (taskId !== sourceTaskId) { setParams(taskParams); setMode(taskMode); }
-    const ids = Array.from({ length: taskParams.count ?? 1 }, (_, index) => `pending-${Date.now()}-${index}`);
-    const submittedAt = Date.now();
-    const idempotencyKeys = ids.map(() => createIdempotencyKey());
-    setTaskResults(taskId, ids.map((id, index) => ({
-      idempotencyKey: idempotencyKeys[index],
-      id,
-      imageUrl: '',
-      submittedAt,
-      status: 'pending' as const,
-      scenePrompt: taskParams.prompt,
-    })));
-    setTaskStatus(taskId, 'generating');
-    setSelectedResultIds(new Set());
-    setCompareResultIds(new Set());
-
-    await Promise.all(ids.map(async (cid, index) => {
-      const scenePrompt = taskParams.prompt;
-      try {
-        const sub = await submitGenerationWithIdempotency({
-          ...payload,
-          prompt: scenePrompt,
-          negPrompt: taskParams.negPrompt,
-          style: 'default',
-        }, idempotencyKeys[index], () => { if (useUserStore.getState().userId !== userId) throw new DOMException('登录账号已切换', 'AbortError'); });
-        if (useUserStore.getState().userId !== userId) return;
-        updateTaskResult(taskId, cid, { id: sub.id, status: 'pending', error: undefined, scenePrompt });
-      } catch (e: any) {
-        if (useUserStore.getState().userId !== userId) return;
-        const rejected = !isAmbiguousGenerationError(e);
-        updateTaskResult(taskId, cid, { status: rejected ? 'failed' : 'pending', error: rejected ? (e?.message || '提交被拒绝') : '提交结果待确认，正在使用原幂等键查询，请勿重复提交', scenePrompt });
-      }
-    }));
+    setSelectedResultIds(new Set()); setCompareResultIds(new Set());
+    await submitWorkspaceBatch({userId, activeId:activeTaskId, params:taskParams, mode:taskMode,
+      payload:payload, label:taskParams.prompt.trim().slice(0,24), prompt:taskParams.prompt });
     const token = useUserStore.getState().token;
     if (token && useUserStore.getState().userId === userId) {
       void getCurrentUser().then(profile => useUserStore.getState().applyProfile(token, profile)).catch(() => undefined);

@@ -9,11 +9,11 @@ import { configureSharpMemoryBounds } from './services/mediaRetention';
 import { loadConfiguredAiConcurrencyLimit } from './services/aiConcurrency';
 import { applyOutboundProxyFromDatabase, subscribeOutboundProxy } from './services/outboundProxy';
 import {
-  closeGenerationQueue, getGenerationQueue, GENERATION_QUEUE_NAME,
+  closeGenerationQueue, GENERATION_QUEUE_NAME,
   setGenerationGlobalConcurrency, waitForGenerationQueueReady, type GenerationJobData,
 } from './queue/generationQueue';
 import { createGenerationWorker, drainGenerationWorker } from './queue/generationWorker';
-import { reconcilePendingGenerations } from './queue/generationReconciler';
+import { reconcileAsLeader } from './queue/reconciliationLeader';
 import { subscribeGenerationConcurrency } from './queue/concurrencyChannel';
 import { startWorkerHeartbeat } from './queue/workerHeartbeat';
 import { withQueueDeadline } from './queue/redis';
@@ -22,6 +22,7 @@ export const WORKER_REFRESH_INTERVAL_MS = 15_000;
 let worker: Worker<GenerationJobData> | undefined;
 let cleanups: Array<() => Promise<void>> = [];
 let refreshTimer: NodeJS.Timeout | undefined;
+let repairing: Promise<void> | undefined;
 let refreshing: Promise<void> | undefined;
 let shutdownPromise: Promise<void> | undefined;
 let stopping = false;
@@ -64,7 +65,7 @@ export async function bootstrapWorker(): Promise<Worker<GenerationJobData>> {
         await setGenerationGlobalConcurrency(limit);
         if (stopping) return;
         current.concurrency = limit;
-        await reconcilePendingGenerations(getGenerationQueue(), { shouldStop: () => stopping });
+
         controlHealthy = true;
         lastRefreshAt = Date.now();
       })().catch(() => {
@@ -99,7 +100,9 @@ export async function bootstrapWorker(): Promise<Worker<GenerationJobData>> {
         .finally(() => { consumerProbe = undefined; });
       await consumerProbe;
     }));
-    refreshTimer = setInterval(() => { void refresh(); }, WORKER_REFRESH_INTERVAL_MS);
+    const repair = () => { if (!repairing && !stopping) repairing = reconcileAsLeader(() => stopping).catch(() => { logger.warn('Image queue reconciliation deferred'); }).finally(()=>{repairing=undefined;}); };
+    repair();
+    refreshTimer = setInterval(() => { void refresh(); repair(); }, WORKER_REFRESH_INTERVAL_MS);
     refreshTimer.unref();
     logger.info(`Generation worker listening on "${GENERATION_QUEUE_NAME}" (image queue global limit=${concurrency})`);
     return current;
@@ -128,6 +131,7 @@ export function shutdownWorker(signal: string, drainTimeoutMs = 20_000): Promise
       if (!await draining) {
         logger.warn('Worker drain deadline exceeded; unacknowledged jobs remain recoverable by BullMQ');
       }
+      if (repairing) await withQueueDeadline(repairing, 5_000).catch(() => undefined);
       if (refreshing) await withQueueDeadline(refreshing).catch(() => undefined);
     } finally {
       await Promise.allSettled([closeGenerationQueue(), withQueueDeadline(prisma.$disconnect())]);

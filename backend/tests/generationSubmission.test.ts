@@ -90,7 +90,7 @@ vi.mock('../src/services/aiProviders', () => ({
     getModelCapabilities = mocks.providerCapabilities;
   },
 }));
-vi.mock('../src/middleware/rateLimits', () => ({ generateRateLimit: (_req: unknown, _res: unknown, next: () => void) => next() }));
+vi.mock('../src/middleware/rateLimits', () => ({ videoImageUploadRateLimit: (_req: unknown,_res:unknown,next:()=>void)=>next(), generateRateLimit: (_req: unknown, _res: unknown, next: () => void) => next() }));
 vi.mock('../src/middleware/auth', () => ({
   userAuthMiddleware: (req: any, _res: unknown, next: () => void) => { req.userId = 'user-1'; next(); },
   requireAnyUserPermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),

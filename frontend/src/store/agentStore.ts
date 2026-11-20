@@ -4,7 +4,7 @@ import { reduceAgentMessages, mergeAgentMessages, isAgentTerminal, reconcileAgen
 import { connectAgentSession, detachAgentMessageTransports, startAgentMessageTransport, finishAgentMessageTransport } from './agentTurnController';
 import { create } from 'zustand';
 import { useUserStore } from './index';
-import { cancelAgentMessage, createAgentSession, createAgentBranch, type AgentBranchMode, type AgentChatSessionDetail, deleteAgentSession, getAgentModels, getAgentSession, getAgentSessions, streamAgentMessage, updateAgentSession, type AgentChatMessage, type AgentChatSession, type AgentLanguageModelOption, type AgentImageModelOption } from '../api/agent';
+import { cancelAgentMessage, createAgentSession, createAgentBranch, type AgentBranchMode, type AgentChatSessionDetail, deleteAgentSession, getAgentSessionVersions, getAgentModels, getAgentSession, getAgentSessions, streamAgentMessage, updateAgentSession, type AgentChatMessage, type AgentChatSession, type AgentLanguageModelOption, type AgentImageModelOption } from '../api/agent';
 
 /**
  * Agent 页面独立 store。刻意与 `useGenerateStore` 隔离：
@@ -67,6 +67,8 @@ interface AgentState extends AgentStreamState {
   error: string;
 
   loadModels: () => Promise<void>;
+  olderCursor: number | null;
+  loadOlder: () => Promise<void>;
   loadSessions: () => Promise<void>;
   openSession: (id: string | null) => Promise<void>;
   createSession: (title?: string) => Promise<AgentChatSession | null>;
@@ -130,6 +132,7 @@ function emptyAgentState() {
     sessionsLoaded: false,
 
     activeSessionId: null as string | null,
+    olderCursor: null as number | null,
     session: null as AgentChatSession | null,
     messages: [] as AgentChatMessage[],
     imageModels: [] as AgentImageModelOption[],
@@ -157,8 +160,14 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
     set({ recoveryAction: action, error: '' });
     const valid = () => current() && get().activeSessionId === sessionId && get().recoveryAction === action;
     try {
-      const detail = await getAgentSession(sessionId);
+      let detail = await getAgentSession(sessionId);
       if (!valid()) return;
+      const localTarget = state.messages.find(m=>m.id===messageId);
+      if (!detail.messages.some(m=>m.id===messageId) && detail.olderCursor != null && localTarget?.position != null) {
+        const page = await getAgentSession(sessionId, localTarget.position+1);
+        if (!valid()) return;
+        detail = {...detail,messages:[...detail.messages,...page.messages]};
+      }
       const reconciled = reconcileAgentMessageState(get().messages, detail.messages, false, true);
       set({ session: detail.session, ...reconciled, imageModels: detail.imageModels, drafts: draftsWithBranch(get().drafts, detail) });
       const problem = recoveryProblem(detail, messageId, mode) || recoveryProblem({ ...detail, messages: reconciled.messages }, messageId, mode) || (reconciled.streamingMessageId ? '原会话仍在运行，请先核对最新状态。' : '');
@@ -192,7 +201,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
       });
       if (!valid()) return null;
       set(state => ({
-        activeSessionId: detail.session.id, session: detail.session, messages: detail.messages,
+        activeSessionId: detail.session.id, olderCursor:detail.olderCursor??null, session: detail.session, messages: detail.messages,
         imageModels: detail.imageModels, streamingMessageId: null, detailLoading: false,
         selectedModel: agentLanguageSelection(state.models, detail.session, state.selectedModel || state.defaultModel),
         sessions: [detail.session, ...state.sessions.filter(item => item.id !== detail.session.id)],
@@ -285,20 +294,29 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
     }
   },
 
+  loadOlder: async () => {
+    const {activeSessionId:id,olderCursor:cursor,detailLoading}=get();
+    if(!id || cursor==null || detailLoading) return;
+    const account=currentAccount(); const current=()=>account() && get().activeSessionId===id;
+    set({detailLoading:true});
+    try { const detail=await getAgentSession(id,cursor); if(current()) set(state=>({olderCursor:detail.olderCursor??null,messages:mergeAgentMessages(state.messages,detail.messages,true)})); }
+    catch(error){ if(current())set({error:errorText(error,'较早消息读取失败')}); }
+    finally{if(current())set({detailLoading:false});}
+  },
   openSession: async sessionId => {
     const current = currentAccount();
     if (!sessionId) {
-      set({ activeSessionId: null, session: null, messages: [], detailLoading: false, streamingMessageId: null, recoveryAction: null, error: '' });
+      set({ activeSessionId: null, olderCursor:null, session: null, messages: [], detailLoading: false, streamingMessageId: null, recoveryAction: null, error: '' });
       return;
     }
     if (get().activeSessionId === sessionId && get().session) { await refreshDetail(sessionId); return; }
-    set({ activeSessionId: sessionId, detailLoading: true, session: null, messages: [], streamingMessageId: null, recoveryAction: null, error: '' });
+    set({ activeSessionId: sessionId, olderCursor:null, detailLoading: true, session: null, messages: [], streamingMessageId: null, recoveryAction: null, error: '' });
     try {
       const detail = await getAgentSession(sessionId);
       // 期间用户可能已经切到别的会话，晚到的响应要丢掉。
       if (!current() || get().activeSessionId !== sessionId) return;
       set({
-        session: detail.session,
+        session: detail.session, olderCursor:detail.olderCursor??null,
         drafts: draftsWithBranch(get().drafts, detail),
         ...reconcileAgentMessageState(get().messages,detail.messages,get().streamingMessageId==='pending',true),
         imageModels: detail.imageModels,
@@ -368,7 +386,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
       set(state => ({
         sessions: state.sessions.filter(item => item.id !== id),
         ...(state.activeSessionId === id
-          ? { activeSessionId: null, session: null, messages: [] }
+          ? { activeSessionId: null, olderCursor:null, session: null, messages: [] }
           : {}),
       }));
     } catch (error) {
@@ -508,11 +526,21 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
     if (!id) return () => undefined;
     const current = currentAccount();
     const disconnect = connectAgentSession(id,event=>{
-      if(!current()||get().activeSessionId!==id||event.sessionId!==id||!event.payload.detail)return;
+      if(!current()||get().activeSessionId!==id||event.sessionId!==id)return;
+      if(event.payload.messages) {const changed=event.payload.messages;set(state=>reconcileAgentMessageState(state.messages,changed,state.streamingMessageId==='pending',true));return;}
+      if(!event.payload.detail)return;
       const detail=event.payload.detail;
       set(state=>({session:detail.session,drafts:draftsWithBranch(state.drafts,detail),...reconcileAgentMessageState(state.messages,detail.messages,state.streamingMessageId==='pending'),imageModels:detail.imageModels}));
       if (get().messages.some(message => message.needsDetail)) void refreshDetail(id);
-    },()=>current() ? refreshDetail(id) : Promise.resolve());
+    },()=>current() ? refreshDetail(id) : Promise.resolve(),async()=>{
+      if(!current()||get().activeSessionId!==id)return;
+      try {
+        const head=await getAgentSessionVersions(id);
+        if(!current()||get().activeSessionId!==id)return;
+        const state=get();const local=new Map(state.messages.map(m=>[m.id,m]));
+        if(head.updatedAt!==state.session?.updatedAt || head.messages.some(m=>local.get(m.id)?.revision!==m.revision) || state.messages.some(m=>m.needsDetail || m.images.some(i=>i.status==='pending'||i.status==='running'))) await refreshDetail(id);
+      }catch{if(current())await refreshDetail(id);}
+    });
     let closed = false;
     const stop = () => {
       if (closed) return;
@@ -568,7 +596,7 @@ async function readDetail(sessionId: string): Promise<void> {
     const status = (error as { response?: { status?: number } })?.response?.status;
     if (status === 401 || status === 403 || status === 404) {
       useAgentStore.setState(state => ({
-        activeSessionId: null, session: null, messages: [], streamingMessageId: null,
+        activeSessionId: null, olderCursor:null, session: null, messages: [], streamingMessageId: null,
         detailLoading: false, sessions: state.sessions.filter(item => item.id !== sessionId),
         error: errorText(error, '会话不可用，请重新选择'),
       }));

@@ -224,6 +224,7 @@ export class RealtimeMonitorService {
   }
 
   recordStart(input: {
+    startedAtMs?: number;
     id: string;
     provider: string;
     providerLabel?: string;
@@ -232,7 +233,7 @@ export class RealtimeMonitorService {
     promptPreview?: string;
     attempt?: number;
   }): void {
-    const nowIso = new Date().toISOString();
+    const nowIso = new Date(input.startedAtMs ?? Date.now()).toISOString();
     const attempt = input.attempt ?? 1;
     this.activeCalls.set(input.id, {
       id: input.id,
@@ -243,7 +244,7 @@ export class RealtimeMonitorService {
       promptPreview: input.promptPreview,
       phase: 'request',
       attempt,
-      startedAtMs: Date.now(),
+      startedAtMs: input.startedAtMs ?? Date.now(),
       events: [
         {
           event: 'request',

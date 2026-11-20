@@ -32,6 +32,7 @@ export interface GeneratePayload {
   limitFileSize?: boolean;
   sourceImage?: string;
   sourceImages?: string[];
+  referenceIds?: string[];
   mask?: string; maskMode?: 'guided' | 'native'; strength?: number; seed?: number;
   outputFormat?: ImageOutputFormat;
   outputCompression?: number;

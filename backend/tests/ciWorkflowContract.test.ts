@@ -20,10 +20,10 @@ describe('CI workflow contract', () => {
   it.each(['quality.yml', 'docker-image.yml'])('pins every action to an immutable commit in %s', file => {
     const actions = [...workflow(file).matchAll(/uses:\s+(\S+)/g)].map(match => match[1]);
     expect(actions.length).toBeGreaterThan(0);
-    for (const action of actions) expect(action).toMatch(pinnedAction);
+    for (const action of actions) { if (action === './.github/workflows/quality.yml') continue; expect(action).toMatch(pinnedAction); }
   });
 
-  it.each(['quality.yml', 'docker-image.yml'])('runs the backend release checks in %s', file => {
+  it.each(['quality.yml'])('runs the backend release checks in %s', file => {
     const backend = workflowJobs(file).backend;
     const runs = backend.steps.map((step: any) => step.run).filter(Boolean);
     expect(runs).toContain('npm ci');
@@ -34,7 +34,7 @@ describe('CI workflow contract', () => {
     expect(backend.services.postgres.image).toBe('postgres:16-alpine');
   });
 
-  it.each(['quality.yml', 'docker-image.yml'])('runs the frontend release checks in %s', file => {
+  it.each(['quality.yml'])('runs the frontend release checks in %s', file => {
     const frontend = workflowJobs(file).frontend;
     const runs = frontend.steps.map((step: any) => step.run).filter(Boolean);
     expect(runs).toContain('npm ci');
@@ -70,7 +70,7 @@ describe('CI workflow contract', () => {
     }
   });
 
-  it.each(['quality.yml', 'docker-image.yml'])('keeps secret scanning and private-repository static analysis enabled in %s', file => {
+  it.each(['quality.yml'])('keeps secret scanning and private-repository static analysis enabled in %s', file => {
     const steps = workflowJobs(file).security.steps;
     const scan = steps.find((step: any) => step.name === 'Scan committed secrets');
     expect(scan.uses).toMatch(/^gitleaks\/gitleaks-action@[0-9a-f]{40}$/);
@@ -104,7 +104,7 @@ describe('CI workflow contract', () => {
     }
   });
 
-  it.each(['quality.yml', 'docker-image.yml'])('grants scanner metadata reads without PR comment writes in %s', file => {
+  it.each(['quality.yml'])('grants scanner metadata reads without PR comment writes in %s', file => {
     const document = parseDocument(workflow(file)).toJS();
     const job = document.jobs.security;
     const scan = job.steps.find((step: any) => step.name === 'Scan committed secrets');
@@ -145,7 +145,9 @@ describe('CI workflow contract', () => {
 
   it('gates the release image behind quality and security and signs immutable digests', () => {
     const jobs = workflowJobs('docker-image.yml');
-    expect(jobs.build.needs).toEqual(['backend', 'frontend', 'security', 'meta']);
+    expect(jobs.build.needs).toEqual(['quality','meta']);
+    expect(jobs.quality.uses).toBe('./.github/workflows/quality.yml');
+    expect(parseDocument(workflow('quality.yml')).toJS().on).toHaveProperty('workflow_call');
     const source = workflow('docker-image.yml');
     expect(source).toContain('anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610');
     expect(source).toContain('cosign sign --yes');
@@ -179,8 +181,7 @@ describe('CI workflow contract', () => {
     for (const file of ['quality.yml', 'docker-image.yml']) {
       const source = workflow(file);
       expect(source).toContain('node-version: 22');
-      expect(source).toContain('cache-dependency-path: backend/package-lock.json');
-      expect(source).toContain('cache-dependency-path: frontend/package-lock.json');
+      if(file === 'quality.yml') {expect(source).toContain('cache-dependency-path: backend/package-lock.json');expect(source).toContain('cache-dependency-path: frontend/package-lock.json');}
     }
   });
 });

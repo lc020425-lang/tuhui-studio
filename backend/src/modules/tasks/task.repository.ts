@@ -14,28 +14,24 @@ export function taskCursorWhere(kind: TaskKind, cursor?: TaskCursor) {
   ] };
 }
 
-const maskWhere: Prisma.GeneratedImageWhereInput = { OR: [{ jobPayload: { contains: '"action":"mask"' } }, { jobPayload: { contains: '"mask":' } }] };
-const agentImageWhere: Prisma.GeneratedImageWhereInput = { OR: [{ agentChatImages: { some: {} } }, { jobPayload: { contains: '"action":"agent"' } }, { jobPayload: { contains: '"agentTurnId":' } }] };
 export function imageKindWhere(kind: TaskKind): Prisma.GeneratedImageWhereInput {
-  if (kind === 'agent_image') return agentImageWhere;
-  if (kind === 'mask') return { AND: [maskWhere, { NOT: agentImageWhere }] };
-  return { AND: [{ NOT: maskWhere }, { NOT: agentImageWhere }] };
+  return { action: kind === 'agent_image' ? 'agent' : kind === 'mask' ? 'mask' : {in:['workspace','product-suite']} };
 }
 
 function imageStatusWhere(status?: TaskStatus): Prisma.GeneratedImageWhereInput {
   if (!status) return {};
-  if (status === 'saving') return { status: 'running', diagnostics: { contains: '"phase":"download"' } };
-  if (status === 'running') return { status: 'running', NOT: { diagnostics: { contains: '"phase":"download"' } } };
+  if (status === 'saving') return { status: 'running', phase: 'download' };
+  if (status === 'running') return { status: 'running', OR: [{phase:null},{phase:{not:'download'}}] };
   return { status: status === 'queued' ? 'pending' : status };
 }
 
 export function listImages(userId: string, kind: TaskKind, query: TaskQuery, id?: string) {
   return prisma.generatedImage.findMany({
     where: { userId, ...(id ? { id } : {}), AND: [imageKindWhere(kind), imageStatusWhere(query.status), taskCursorWhere(kind, query.cursor),
-      ...(!query.workspace ? [{ jobPayload: { contains: '"action":"product-suite"' } }] : []),
-      ...(!query.suite ? [{ NOT: { jobPayload: { contains: '"action":"product-suite"' } } }] : [])] },
+      ...(!query.workspace ? [{ action: 'product-suite' }] : []),
+      ...(!query.suite ? [{ NOT: { action: 'product-suite' } }] : [])] },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: query.limit + 1,
-    select: { id: true, createdAt: true, completedAt: true, status: true, prompt: true, model: true, mode: true, width: true, height: true, attempts: true, diagnostics: true, jobPayload: true,
+    select: { id: true, createdAt: true, completedAt: true, status: true, prompt: true, model: true, mode: true, width: true, height: true, attempts: true, diagnostics: true, phase:true, agentMessageId:true,
       agentChatImages: { where: { message: { session: { userId } } }, take: 1, select: { messageId: true, message: { select: { sessionId: true } } } } },
   });
 }

@@ -1,6 +1,7 @@
 import { existsSync } from 'fs';
 import { resolve } from 'path';
 import type { RequestHandler } from 'express';
+import type { Response } from 'express';
 
 // The same project-relative path is used from src/services and dist/services.
 const marker = process.env.UPDATE_MAINTENANCE_FILE?.trim()
@@ -10,6 +11,10 @@ let requests = 0;
 let jobs = 0;
 let uncertainRequests = 0;
 let quietSince = Date.now();
+const trackedResponses = new WeakMap<Response, () => void>();
+
+/** The transport no longer owns work. Detached business operations must be tracked separately. */
+export function detachMaintenanceTransport(res: Response): void { trackedResponses.get(res)?.(); }
 
 export function isMaintenanceActive(): boolean {
   return stopping || existsSync(marker);
@@ -59,9 +64,11 @@ export const maintenanceGate: RequestHandler = (req, res, next) => {
     quietSince = Date.now();
   };
   const confirmCompletion = () => {
+    trackedResponses.delete(res);
     if (uncertain) { uncertainRequests -= 1; uncertain = false; quietSince = Date.now(); }
     release();
   };
+  trackedResponses.set(res, confirmCompletion);
   // After a socket close Node may never emit `finish`, but an async handler can
   // still complete and call end/json. This is an observed completion boundary,
   // not a timeout that silently abandons unknown in-process work.

@@ -1,8 +1,8 @@
 import { openAgentSessionEvents } from '../services/agent/session-events';
-import { trackMaintenanceWork } from '../services/maintenance';
+import { detachMaintenanceTransport, trackMaintenanceWork } from '../services/maintenance';
 import { acceptAgentTurn } from '../services/agent/turn-repository';
 import { Router, type Response } from 'express';
-import { body, param } from 'express-validator';
+import { body, param, query } from 'express-validator';
 import { asyncHandler } from '../utils/asyncHandler';
 import { logger } from '../utils/logger';
 import { requireUserPermission, userAuthMiddleware, type UserAuthRequest } from '../middleware/auth';
@@ -16,6 +16,7 @@ import {
   createAgentBranch,
   deleteAgentSession,
   getAgentSession,
+  agentSessionVersions,
   listAgentModels,
   listAgentSessions,
   prepareAgentTurn,
@@ -81,15 +82,19 @@ agentRouter.post(
 
 agentRouter.get(
   '/sessions/:id',
-  sessionId,
+  sessionId, query('before').optional().isInt({min:0,max:2147483647}),
   handleValidationErrors,
   ...signedIn,
   asyncHandler<UserAuthRequest>(async (req, res: Response) => {
-    res.set('Cache-Control', 'no-store').json(await getAgentSession(req.userId!, req.params.id));
+    res.set('Cache-Control', 'no-store').json(await getAgentSession(req.userId!, req.params.id, req.query.before === undefined ? undefined : Number(req.query.before)));
   }),
 );
 
-agentRouter.get('/sessions/:id/events', sessionId, handleValidationErrors, ...signedIn, asyncHandler<UserAuthRequest>(async (req, res) => { await openAgentSessionEvents(req.userId!, req.params.id, res); }));
+agentRouter.get('/sessions/:id/versions', sessionId, handleValidationErrors, ...signedIn, asyncHandler<UserAuthRequest>(async(req,res)=>{
+  res.set('Cache-Control','no-store').json(await agentSessionVersions(req.userId!,req.params.id));
+}));
+
+agentRouter.get('/sessions/:id/events', sessionId, handleValidationErrors, ...signedIn, asyncHandler<UserAuthRequest>(async (req, res) => { try { await trackMaintenanceWork(() => openAgentSessionEvents(req.userId!, req.params.id, res)); } finally { detachMaintenanceTransport(res); } }));
 
 agentRouter.post(
   '/sessions/:id/branches',

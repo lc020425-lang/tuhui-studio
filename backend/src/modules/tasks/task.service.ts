@@ -54,9 +54,7 @@ async function readKind(userId: string, kind: TaskKind, query: TaskQuery, id?: s
   }
   if (!query.workspace && (kind !== 'image' || !query.suite)) return [];
   const imageRows = await repository.listImages(userId, kind, query, id);
-  const sourceIds = imageRows.filter(row => kind === 'agent_image' && !row.agentChatImages.length).flatMap(row => {
-    try { const source = JSON.parse(row.jobPayload).agentTurnId; return typeof source === 'string' ? [source] : []; } catch { return []; }
-  });
+  const sourceIds = imageRows.flatMap(row => kind === 'agent_image' && !row.agentChatImages.length && row.agentMessageId ? [row.agentMessageId] : []);
   const sources = sourceIds.length ? await repository.findAgentSources(userId, sourceIds) : [];
   return imageRows.map(row => {
     let diagnostics: Record<string, unknown> = {};
@@ -69,8 +67,7 @@ async function readKind(userId: string, kind: TaskKind, query: TaskQuery, id?: s
     if (!row.completedAt && view.phaseStartedAt) view.updatedAt = view.phaseStartedAt;
     view.attempt = row.attempts;
     const source = row.agentChatImages[0];
-    let payloadSource: { id: string; sessionId: string } | undefined;
-    try { payloadSource = sources.find(source => source.id === JSON.parse(row.jobPayload).agentTurnId); } catch { /* 历史payload无关联。 */ }
+    const payloadSource = sources.find(source => source.id === row.agentMessageId);
     view.sourceRef = source ? { page: '/agent', sessionId: source.message.sessionId, messageId: source.messageId }
       : payloadSource ? { page: '/agent', sessionId: payloadSource.sessionId, messageId: payloadSource.id }
         : { page: kind === 'agent_image' ? '/agent' : kind === 'mask' ? '/mask-edit' : '/workspace' };

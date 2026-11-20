@@ -94,6 +94,7 @@ function normalizedGeneratePayload(data: GeneratePayload): GeneratePayload {
     ...(data.resolution ? { resolution: data.resolution } : {}),
     ...(ratioMode && data.quality !== undefined ? { quality: data.quality } : {}),
     ...(data.limitFileSize === true ? { limitFileSize: true } : {}),
+    ...(data.referenceIds?.length ? { referenceIds:data.referenceIds } : {}),
     ...(sourceImage ? { sourceImage } : {}),
     ...(sourceImages && sourceImages.length > 0 ? { sourceImages } : {}),
     ...(mask ? { mask, ...(data.maskMode ? { maskMode: data.maskMode } : {}) } : {}),
@@ -153,3 +154,5 @@ export const keepGeneratedImage = (id: string, keep = true) =>
 
 export const keepGeneratedImages = (ids: string[], keep = true) =>
   api.post<{ items: KeepImageResult[] }>('/generate/keep', { ids, keep }).then(r => r.data);
+
+export const uploadWorkspaceReference = (image: string) => api.post<{id:string}>('/generate/references', { image }, { timeout:30_000 }).then(r=>r.data);

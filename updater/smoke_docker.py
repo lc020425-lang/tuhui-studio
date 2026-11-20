@@ -9,6 +9,9 @@ same-schema rollback and database restoration, not GitHub/signature transport.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import tarfile
+from urllib.parse import urlsplit
 import json
 import os
 from pathlib import Path
@@ -297,10 +300,10 @@ class Fixture:
         backup = self.root / "state" / "backups" / status["operation"]["id"] / "postgres.dump"
         require(backup.is_file() and backup.stat().st_size > 32, "SMOKE_NO_DATABASE_BACKUP")
         self.step("restore-postgres-backup")
-        self.verify_restore(backup)
-        return {"rollback": "passed", "versions": ["1.1.0", "1.1.1", "1.1.0"], "edition": "personal", "legacyPersonalRollbackBlocked": True, "realUnixSocket": True, "machineAuthorization": True, "apiAndWorkerReplaced": True, "postgresBackupAndRestore": True, "userAndImageRowsPreserved": True, "mediaBytesPreserved": True, "encryptedProviderStillDecrypts": True, "storageAndSecretsPreserved": True, "maintenanceReleased": True, "githubAndSignatureTransport": "not part of this isolated test"}
+        self.verify_restore(backup, before)
+        return {"rollback": "passed", "versions": ["1.1.0", "1.1.1", "1.1.0"], "edition": "personal", "legacyPersonalRollbackBlocked": True, "realUnixSocket": True, "machineAuthorization": True, "apiAndWorkerReplaced": True, "postgresBackupAndRestore": True, "mediaAndKeyRestore": True, "userAndImageRowsPreserved": True, "mediaBytesPreserved": True, "encryptedProviderStillDecrypts": True, "storageAndSecretsPreserved": True, "maintenanceReleased": True, "githubAndSignatureTransport": "not part of this isolated test"}
 
-    def verify_restore(self, backup):
+    def verify_restore(self, backup, expected):
         postgres = self.docker.container("postgres")
         self.docker.run(["exec", postgres, "sh", "-c", 'exec createdb -U "$POSTGRES_USER" tuhui_smoke_restore'])
         with backup.open("rb") as source:
@@ -308,6 +311,26 @@ class Fixture:
         sql = 'SELECT (SELECT count(*) FROM "User" WHERE id=\'' + USER_ID + '\')::text || \':\' || (SELECT count(*) FROM "GeneratedImage" WHERE id=\'' + IMAGE_ID + '\')::text'
         value = self.docker.run(["exec", postgres, "sh", "-c", 'exec psql -X -A -t -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d tuhui_smoke_restore -c "$1"', "sh", sql])
         require(value.strip() == b"1:1", "SMOKE_BACKUP_RESTORE_DATA_MISSING")
+        manifest = json.loads((backup.parent / "snapshot.json").read_text())
+        media = backup.parent / "media.tar"
+        for target, field in ((media, "mediaSha256"), (backup, "databaseSha256")):
+            with target.open("rb") as src:
+                require(hashlib.file_digest(src, "sha256").hexdigest() == manifest[field], "SMOKE_BACKUP_CHECKSUM")
+        restored = self.root / "restored-media"
+        restored.mkdir(mode=0o755)
+        # Only the synthetic fixture archive is extracted; links/devices are never accepted.
+        with tarfile.open(media, "r:") as archive:
+            require(all(m.isfile() or m.isdir() for m in archive), "SMOKE_UNSAFE_MEDIA_ENTRY")
+            archive.extractall(restored, filter="data")
+        os.chmod(restored, 0o755)
+        sealed, = backup.parent.glob("*-compose.lock.json")
+        saved = json.loads(sealed.read_text())["services"]["app"]["environment"]
+        db_url = urlsplit(saved["DATABASE_URL"])._replace(path="/tuhui_smoke_restore").geturl()
+        envfile = self.root / "restore.env"
+        envfile.write_text("DATABASE_URL=" + db_url + "\nAPI_CONFIG_ENCRYPTION_KEY=" + saved["API_CONFIG_ENCRYPTION_KEY"] + "\n", encoding="utf8")
+        envfile.chmod(0o600)
+        result = self.docker.json(["run", "--rm", "--read-only", "--network", self.project + "_default", "--env-file", str(envfile), "--volume", str(restored) + ":/data:ro", "--entrypoint", "node", self.image_ids[0], "-e", VERIFY_SCRIPT])
+        require(result == expected, "SMOKE_INDEPENDENT_RESTORE_MISMATCH")
         self.docker.run(["exec", postgres, "sh", "-c", 'exec dropdb -U "$POSTGRES_USER" tuhui_smoke_restore'])
 
     def cleanup(self):

@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import type { Response } from 'express';
+import { detachMaintenanceTransport, isMaintenanceActive } from '../maintenance';
 /** SSE 事件名（前端唯一契约）。 */
 export type AgentSseEvent = 'ready' | 'update' | 'start' | 'status' | 'delta' | 'image' | 'image-update' | 'done' | 'error';
 export type AgentSseEmitter = (event: AgentSseEvent, data: unknown) => void;
@@ -25,10 +26,12 @@ export function createAgentSse(res: Response, sessionId?: string): AgentSse {
   res.setHeader('Connection', 'keep-alive');
   res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders();
+  detachMaintenanceTransport(res);
 
   let closed = false;
   const heartbeat = setInterval(() => {
     if (closed) return;
+    if (isMaintenanceActive()) { close(); return; }
     try {
       res.write(': ping\n\n');
     } catch {

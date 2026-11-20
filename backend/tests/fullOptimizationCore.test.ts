@@ -146,7 +146,7 @@ describe('动作权限和本人任务边界', () => {
   it('任务查询始终限定本人且不以gallery权限作为模块权限', async () => {
     await listTasks('owner', { workspace: true, suite: false, limit: 3, kind: 'mask' });
     expect(state.query.where.userId).toBe('owner');
-    expect(state.query.where.AND).toEqual(expect.arrayContaining([expect.objectContaining({ AND: expect.any(Array) })]));
+    expect(state.query.where.AND).toEqual(expect.arrayContaining([{ action: 'mask' }, { NOT: { action: 'product-suite' } }]));
     await expect(getTask('other', 'image', id, { workspace: true, suite: false, limit: 1 })).rejects.toMatchObject({ statusCode: 404 });
     await expect(getTask('owner', 'unknown', id, { workspace: true, suite: false, limit: 1 })).rejects.toMatchObject({ statusCode: 404 });
   });

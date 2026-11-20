@@ -78,6 +78,7 @@ export interface AgentCancelSummary {
 }
 
 export interface AgentChatMessage extends AgentVersion {
+  position?: number;
   sources?: SourceRecord[];
   activities?: AgentActivity[];
   publicSummaries?: AgentPublicSummary[];
@@ -135,6 +136,7 @@ export interface AgentImageModelOption {
 }
 
 export interface AgentChatSessionDetail {
+  olderCursor?: number | null;
   session: AgentChatSession;
   messages: AgentChatMessage[];
   imageModels: AgentImageModelOption[];
@@ -174,8 +176,8 @@ export const getAgentSessions = (limit = 50) =>
 export const createAgentSession = (payload: CreateAgentSessionPayload = {}) =>
   apiClient.post<AgentChatSession>(`${AGENT_API_PREFIX}/sessions`, payload).then(response => response.data);
 
-export const getAgentSession = (id: string) =>
-  apiClient.get<AgentChatSessionDetail>(`${AGENT_API_PREFIX}/sessions/${encodeURIComponent(id)}`, { timeout: 20_000 })
+export const getAgentSession = (id: string, before?: number) =>
+  apiClient.get<AgentChatSessionDetail>(`${AGENT_API_PREFIX}/sessions/${encodeURIComponent(id)}`, { params: before === undefined ? undefined : {before}, timeout: 20_000 })
     .then(response => response.data);
 
 export const createAgentBranch = (id: string, payload: CreateAgentBranchPayload) =>
@@ -197,7 +199,7 @@ export const cancelAgentMessage = (sessionId: string, messageId: string) =>
 
 // ─── SSE ─────────────────────────────────────────────────────────────────────
 
-export interface AgentSessionEvent { eventId: string; sessionId: string; type: string; occurredAt: string; payload: { detail?: AgentChatSessionDetail } }
+export interface AgentSessionEvent { eventId: string; sessionId: string; type: string; occurredAt: string; payload: { detail?: AgentChatSessionDetail; messages?: AgentChatMessage[] } }
 export interface AgentSseHandlers {
   onUpdate?: (payload: AgentSessionEvent) => void;
   onStart?: (payload: AgentVersion & {
@@ -410,3 +412,5 @@ export async function streamAgentSession(sessionId: string, onUpdate: (event: Ag
 }
 import type { ChatAttachment } from '../services/chatAttachments';
 
+
+export const getAgentSessionVersions = (id:string) => apiClient.get<{updatedAt:string;messages:Array<{id:string;revision:number}>}>(AGENT_API_PREFIX+'/sessions/'+encodeURIComponent(id)+'/versions', {timeout:10_000}).then(r=>r.data);

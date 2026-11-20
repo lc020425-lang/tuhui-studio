@@ -1,0 +1,110 @@
+import { useCallback, useEffect, useRef } from 'react';
+import { getGenerateStatus, getGenerationByIdempotencyKey, reportGenerationViewed } from '../../api';
+import { useGenerateStore, useUserStore, type GenerateResult } from '../../store';
+import { nextPollDelay } from '../../utils/pollDelay';
+import { noticeGenerationFinished } from '../../services/completionNotice';
+
+export function useWorkspaceResults(userId: string | null) {
+  const updateTaskResult = useGenerateStore(s => s.updateTaskResult);
+  const pushHistory = useGenerateStore(s => s.pushHistory);
+  const watchedResultIds = useRef(new Set<string>());
+  const reportedViewIds = useRef(new Set<string>());
+  const reportView = useCallback((result: GenerateResult) => {
+    if (!result.submittedAt || !watchedResultIds.current.has(result.id) || reportedViewIds.current.has(result.id)) return;
+    reportedViewIds.current.add(result.id);
+    void reportGenerationViewed(result.id, Date.now() - result.submittedAt).catch(() => undefined);
+  }, []);
+
+  // One polling loop owns all persisted tasks; submission never owns their lifetime.
+  useEffect(() => {
+    if (!userId) return;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
+    let polling = false;
+    const current = () => !disposed && useUserStore.getState().userId === userId;
+    const poll = async () => {
+      if (polling) return;
+      polling = true;
+      clearTimeout(timer);
+      try {
+        const pending = useGenerateStore.getState().tasks.flatMap(task => task.results
+          .filter(result => result.status === 'pending' && (!result.id.startsWith('pending-') || result.idempotencyKey))
+          .map(result => ({ task, result })));
+        for (const { task, result } of pending) {
+          if (!current()) return;
+          let generationId = result.id;
+          try {
+            if (generationId.startsWith('pending-')) {
+              const recovered = await getGenerationByIdempotencyKey(result.idempotencyKey!);
+              if (!current()) return;
+              updateTaskResult(task.id, generationId, { id: recovered.id, error: undefined });
+              generationId = recovered.id;
+            }
+            watchedResultIds.current.add(generationId);
+            const st = await getGenerateStatus(generationId);
+            if (!current()) return;
+            failures = 0;
+            if (st.status === 'completed' && st.imageUrl) {
+              if (result.phase !== 'download') {
+                updateTaskResult(task.id, generationId, {
+                  phase: 'download',
+                  attempt: st.attempt,
+                  timings: st.timings,
+                  phaseStartedAt: null,
+                  error: undefined,
+                });
+                await new Promise(resolve => setTimeout(resolve, 450));
+                if (!current()) return;
+              }
+              updateTaskResult(task.id, generationId, { imageUrl: st.imageUrl, thumbnailUrl: st.thumbnailUrl || undefined, status: 'completed', phase: 'download', attempt: st.attempt, timings: st.timings, phaseStartedAt: null, error: undefined });
+              pushHistory({ id: generationId, imageUrl: st.imageUrl, prompt: result.scenePrompt || task.params.prompt, createdAt: new Date().toISOString() });
+              noticeGenerationFinished('completed');
+            } else if (st.status === 'failed') {
+              updateTaskResult(task.id, generationId, { status: 'failed', error: st.error || '生成失败', phase: st.phase, attempt: st.attempt, timings: st.timings, phaseStartedAt: null });
+              noticeGenerationFinished('failed');
+            } else {
+              const waited = Date.now() - (result.submittedAt ?? Date.parse(task.createdAt));
+              updateTaskResult(task.id, generationId, {
+                phase: st.phase || 'request',
+                attempt: st.attempt,
+                timings: st.timings,
+                phaseStartedAt: st.phaseStartedAt,
+                ...(st.expectedMs ? { expectedMs: st.expectedMs } : {}),
+                error: waited <= 120_000 ? undefined : '本次生成耗时较长，可离开页面，稍后查看',
+              });
+            }
+          } catch (error: any) {
+            if (!current()) return;
+            failures += 1;
+            const status = error?.response?.status;
+            updateTaskResult(task.id, generationId, { error: status === 404
+              ? generationId.startsWith('pending-') ? '正在使用原幂等键确认提交结果，请勿重复提交' : '暂未找到任务，结果待确认，请勿重复提交'
+              : status === 401 || status === 403
+                ? '查询权限不可用，请检查登录状态'
+                : '连接暂时中断，正在恢复查询；后台任务可能仍在执行' });
+            if (status === 401) return;
+          }
+        }
+      } finally {
+        polling = false;
+      }
+      if (current()) {
+        // Background tabs keep a short interval (browsers throttle it anyway) so a result
+        // is ready the moment the user returns; returning also polls at once.
+        const delay = nextPollDelay({ failures, visibleMs: 2_000, hiddenMs: 5_000 });
+        timer = setTimeout(() => void poll(), delay);
+      }
+    };
+    const pollWhenVisible = () => { if (!document.hidden) void poll(); };
+    document.addEventListener('visibilitychange', pollWhenVisible);
+    void poll();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', pollWhenVisible);
+    };
+  }, [userId, updateTaskResult, pushHistory]);
+
+  return reportView;
+}

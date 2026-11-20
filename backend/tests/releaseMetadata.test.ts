@@ -109,7 +109,8 @@ describe('PostgreSQL release metadata', () => {
     expect(document.errors).toEqual([]);
     const workflow = document.toJS();
     const jobs = workflow.jobs;
-    expect(jobs.build.needs).toEqual(['backend', 'frontend', 'security', 'meta']);
+    expect(jobs.build.needs).toEqual(['quality', 'meta']);
+    expect(jobs.quality.uses).toBe('./.github/workflows/quality.yml');
     expect(jobs.merge.needs).toEqual(['meta', 'build']);
     expect(jobs.attest.needs).toBe('merge');
     expect(jobs.release.needs).toEqual(['meta', 'merge', 'attest']);

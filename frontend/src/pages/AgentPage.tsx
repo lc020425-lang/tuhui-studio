@@ -31,6 +31,8 @@ export function AgentPage() {
   const sessionsLoaded = useAgentStore(state => state.sessionsLoaded);
   const session = useAgentStore(state => state.session);
   const messages = useAgentStore(state => state.messages);
+  const olderCursor = useAgentStore(state => state.olderCursor);
+  const loadOlder = useAgentStore(state => state.loadOlder);
   const detailLoading = useAgentStore(state => state.detailLoading);
   const models = useAgentStore(state => state.models);
   const modelsLoaded = useAgentStore(state => state.modelsLoaded);
@@ -370,6 +372,7 @@ export function AgentPage() {
         )}
 
         <div className="agent-messages">
+          {olderCursor != null && <button type="button" className="btn-quiet btn-sm" disabled={detailLoading} onClick={()=>void loadOlder()}>加载较早消息</button>}
           <AgentMessageList
             messages={messages}
             loading={detailLoading}

@@ -19,18 +19,18 @@ export async function queueVideoSubmission(data: Prisma.GeneratedVideoUncheckedC
   });
 }
 
-export async function claimVideoSubmission(id: string, userId: string): Promise<boolean> {
+export async function claimVideoSubmission(id: string, userId: string, owner: string): Promise<boolean> {
   const claimed = await withDatabaseRetry('Claim video submission', () => prisma.generatedVideo.updateMany({
     where: { id, userId, acceptanceState: 'not_submitted', status: 'queued' },
-    data: { acceptanceState: 'submitting' },
+    data: { acceptanceState: 'submitting', submissionOwner: owner, submissionLeaseUntil: new Date(Date.now() + 5 * 60_000) },
   }));
   return claimed.count === 1;
 }
 
-export async function acceptVideoSubmission(id: string, userId: string, remote: { taskId: string; videoId: string }): Promise<boolean> {
+export async function acceptVideoSubmission(id: string, userId: string, owner: string, remote: { taskId: string; videoId: string }): Promise<boolean> {
   const accepted = await withDatabaseRetry('Persist video acceptance identifiers', () => prisma.generatedVideo.updateMany({
-    where: { id, userId, acceptanceState: { in: ['submitting', 'unknown_acceptance'] }, status: { in: ['queued', 'in_progress'] } },
-    data: { acceptanceState: 'accepted', providerRequestId: remote.taskId || remote.videoId || null, remoteTaskId: remote.taskId, remoteVideoId: remote.videoId },
+    where: { id, userId, submissionOwner: owner, acceptanceState: { in: ['submitting', 'unknown_acceptance'] }, status: { in: ['queued', 'in_progress'] } },
+    data: { acceptanceState: 'accepted', submissionOwner: null, submissionLeaseUntil: null, providerRequestId: remote.taskId || remote.videoId || null, remoteTaskId: remote.taskId, remoteVideoId: remote.videoId },
   }));
   return accepted.count === 1;
 }

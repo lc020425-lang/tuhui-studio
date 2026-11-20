@@ -56,7 +56,8 @@ vi.mock('../src/utils/prisma', () => ({
         }).length;
       }),
       findFirst: vi.fn(async () => state.images[0] ? { createdAt: state.images[0].createdAt } : null),
-      findMany: vi.fn(async ({ where }: { where: { OR?: Array<{ createdAt?: { lt?: Date } }> } }) => {
+      findMany: vi.fn(async ({ where }: { where: { createdAt?:{lt:Date}; OR?: Array<{ createdAt?: { lt?: Date } }> } }) => {
+        if(where.createdAt) return state.images.filter(row => row.createdAt < where.createdAt!.lt && row.keptAt === null && row.galleryGroupId === null && (row.status==='failed' || row.lifecycle==='discarded' && !row.imageUrl));
         const cutoff = where.OR?.[0]?.createdAt?.lt ?? new Date(0);
         return state.images.filter(
           row =>
@@ -73,12 +74,12 @@ vi.mock('../src/utils/prisma', () => ({
         Object.assign(found, data);
         return { count: 1 };
       }),
-      deleteMany: vi.fn(async ({ where }: { where: { createdAt: { lt: Date } } }) => {
+      deleteMany: vi.fn(async ({ where }: { where: { id?:{in:string[]}; createdAt: { lt: Date } } }) => {
         const before = state.images.length;
         state.images = state.images.filter(
           row =>
             !(
-              row.createdAt < where.createdAt.lt
+              (!where.id || where.id.in.includes(row.id)) && row.createdAt < where.createdAt.lt
               && row.keptAt === null
               && row.lifecycle !== 'kept'
               && row.galleryGroupId === null

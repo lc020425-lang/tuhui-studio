@@ -1,3 +1,4 @@
+import { imageArtifacts } from './imageArtifacts';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../utils/prisma';
 import { HttpError } from '../utils/httpError';
@@ -225,9 +226,9 @@ export async function cleanupWasteImages(now = Date.now()): Promise<WasteImageCl
       }
       const storageDirectory = await resolveImageStorageDirectory(
         image.storageDir,
-        [image.imageUrl, image.thumbnailUrl],
+        imageArtifacts(image),
       );
-      const removal = await getImageStorage(storageDirectory).remove([image.imageUrl, image.thumbnailUrl]);
+      const removal = await getImageStorage(storageDirectory).remove(imageArtifacts(image));
       if (removal.failedPaths.length > 0) {
         failed += 1;
         continue;

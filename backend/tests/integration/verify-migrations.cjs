@@ -19,7 +19,7 @@ function stagePrisma(destination, includeExpansion) {
     .map(entry => entry.name).sort();
   if (!names.includes(expansion)) throw new Error('缺少指定扩展迁移');
   for (const name of names) {
-    if (!includeExpansion && name === expansion) continue;
+    if (!includeExpansion && name >= expansion) continue;
     const target = path.join(migrations, name);
     fs.mkdirSync(target);
     fs.copyFileSync(path.join(source, name, 'migration.sql'), path.join(target, 'migration.sql'));
@@ -96,6 +96,7 @@ async function main() {
       ['AgentChatMessage', 'textOffset'], ['AgentChatMessage', 'requestHash'],
       ['GeneratedImage', 'requestHash'], ['GeneratedVideo', 'requestKey'],
       ['GeneratedVideo', 'requestHash'], ['GeneratedVideo', 'acceptanceState'],
+      ['WorkspaceReference','digest'], ['GenerationInputReference','referenceId'], ['GeneratedImage','action'], ['GeneratedImage','phase'], ['GeneratedVideo','submissionLeaseUntil'],
       ['GeneratedVideo', 'pollOwner'], ['GeneratedVideo', 'pollLeaseUntil'], ['GeneratedVideo', 'pollEpoch'],
     ]) assert.ok(fields.some(row => row.table_name === table && row.column_name === column), `${table}.${column} 缺失`);
     const applied = await db.$queryRawUnsafe('SELECT migration_name FROM "_prisma_migrations" WHERE migration_name = $1 AND finished_at IS NOT NULL AND rolled_back_at IS NULL', expansion);

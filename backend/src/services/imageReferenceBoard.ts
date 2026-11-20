@@ -11,13 +11,13 @@ function decodeImage(source: string): { mime: string; bytes: Buffer } {
 }
 
 const BOARD_SIZE = 1024;
-const MAX_BOARD_VIEWS = 6;
+const MAX_BOARD_VIEWS = 16;
 
 /**
  * Existing image providers accept one source image. Build a square reference
  * board so every authoritative product view (and the optional selected style
  * sample) reaches that provider instead of silently dropping all but view 1.
- * The grid follows the view count (2 → 2×1, 3–4 → 2×2, 5–6 → 3×2) so every
+ * The grid follows the view count (up to sixteen views) so every
  * cell stays on the canvas; a short last row is centred.
  */
 export async function composeImageReferenceBoard(images: string[]): Promise<string> {

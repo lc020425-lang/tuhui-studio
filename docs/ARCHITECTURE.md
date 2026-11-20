@@ -2,6 +2,8 @@
 
 本文描述 2026-10-26 源码快照的实际运行结构。功能是否对外可用，以 `backend/src/app.ts` 的路由挂载和 `frontend/src/App.tsx` 的页面入口为准；数据库中的历史表、兼容导出和旧设计稿不代表现行功能。
 
+**后续架构变更：** 图片使用共享素材和分批对账，视频新增后台恢复，Agent 使用分页和增量事件；本页为历史快照，当前行为见[架构修复与上线核对](ARCHITECTURE_REPAIR_2026-11-18.md)。
+
 ## 系统组成
 
 项目采用 React 前端、Express API、独立图片 Worker、PostgreSQL 与 Redis。生产 Compose 使用同一个应用镜像分别启动 API 和 Worker；API 可通过 `FRONTEND_DIST_DIR` 同时提供前端构建产物。

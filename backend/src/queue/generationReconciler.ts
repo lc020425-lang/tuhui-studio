@@ -7,6 +7,7 @@ import { withQueueDeadline } from './redis';
 
 export const DEFAULT_ABANDON_AGE_MS = 24 * 60 * 60 * 1_000;
 
+const PAGE_SIZE = 32;
 export interface GenerationReconciliationResult {
   requeued: number;
   abandoned: number;
@@ -19,12 +20,13 @@ export interface GenerationReconciliationResult {
  */
 export async function reconcilePendingGenerations(
   queue: Queue<GenerationJobData>,
-  options: { maxAgeMs?: number; now?: number; shouldStop?: () => boolean } = {},
+  options: { maxAgeMs?: number; now?: number; shouldStop?: () => boolean; afterId?: string; onPage?: (lastId:string)=>void } = {},
 ): Promise<GenerationReconciliationResult> {
   const maxAgeMs = options.maxAgeMs ?? DEFAULT_ABANDON_AGE_MS;
   const now = options.now ?? Date.now();
   const records = await prisma.generatedImage.findMany({
-    where: { status: { in: ['pending', 'running'] }, execution: 'server' },
+    where: { status: { in: ['pending', 'running'] }, execution: 'server', ...(options.afterId ? {id:{gt:options.afterId}} : {}) },
+    orderBy:{id:'asc'}, take:PAGE_SIZE,
     select: { id: true, createdAt: true, attempts: true, schemaVersion: true, execution: true },
   });
 
@@ -75,6 +77,7 @@ export async function reconcilePendingGenerations(
   if (requeued > 0 || abandoned > 0) {
     logger.warn(`Generation reconciliation: ${requeued} re-queued, ${abandoned} abandoned`);
   }
+  options.onPage?.(records.length === PAGE_SIZE ? records[records.length - 1].id : '');
   if (failures) throw new Error(`Generation reconciliation will retry ${failures} unresolved task(s)`);
   return { requeued, abandoned };
 }

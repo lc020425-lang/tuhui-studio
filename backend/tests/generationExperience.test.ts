@@ -8,7 +8,7 @@ vi.mock('../src/utils/prisma', () => ({ prisma: {
 vi.mock('../src/utils/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('../src/services/generation', () => ({ generateImage: vi.fn() }));
 vi.mock('../src/services/imageLifecycle', () => ({ setImagesKept: vi.fn() }));
-vi.mock('../src/middleware/rateLimits', () => ({ generateRateLimit: (_req: unknown, _res: unknown, next: () => void) => next() }));
+vi.mock('../src/middleware/rateLimits', () => ({ videoImageUploadRateLimit: (_req: unknown,_res:unknown,next:()=>void)=>next(), generateRateLimit: (_req: unknown, _res: unknown, next: () => void) => next() }));
 vi.mock('../src/middleware/auth', () => ({
   userAuthMiddleware: (req: any, _res: unknown, next: () => void) => { req.userId = 'owner-1'; next(); },
   requireAnyUserPermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),

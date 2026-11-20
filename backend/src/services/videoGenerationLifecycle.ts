@@ -40,10 +40,10 @@ export async function releaseVideoPollLease(id: string, lease: VideoPollLease): 
   }));
 }
 
-export async function markVideoAcceptanceUnknown(id: string, userId: string): Promise<GeneratedVideo | null> {
+export async function markVideoAcceptanceUnknown(id: string, userId: string, submissionOwner: string): Promise<GeneratedVideo | null> {
   try {
     await withDatabaseRetry('Record unknown video acceptance', () => prisma.generatedVideo.updateMany({
-      where: { id, userId, status: { in: ['queued', 'in_progress'] }, acceptanceState: { in: ['not_submitted', 'submitting', 'unknown_acceptance'] } },
+      where: { id, userId, status: { in: ['queued', 'in_progress'] }, submissionOwner, acceptanceState: { in: ['submitting', 'unknown_acceptance'] } },
       data: { acceptanceState: 'unknown_acceptance', error: '供应商受理结果暂不确定，请等待核对，不要重新提交' },
     }));
   } catch {
@@ -59,17 +59,17 @@ export async function failVideoGeneration(
   id: string,
   message: string,
   remote: { remoteTaskId?: string; remoteVideoId?: string; progress?: number } = {},
-  guard: { userId?: string; lease?: VideoPollLease; definitive?: boolean } = {},
+  guard: { userId?: string; lease?: VideoPollLease; definitive?: boolean; onlyUnsubmitted?: boolean } = {},
 ): Promise<GeneratedVideo | null> {
   return withDatabaseRetry('Compensate failed video generation', () => prisma.$transaction(async tx => {
     const video = await tx.generatedVideo.findFirst({
       where: { id, ...(guard.userId ? { userId: guard.userId } : {}), ...(guard.lease ? videoLeaseWhere(guard.lease) : {}) },
       select: { status: true, userId: true, createdAt: true, acceptanceState: true },
     });
-    if (!video || !['queued', 'in_progress'].includes(video.status)) return null;
+    if (!video || !['queued', 'in_progress'].includes(video.status) || guard.onlyUnsubmitted && video.acceptanceState !== 'not_submitted') return null;
     if (!guard.definitive && ['submitting', 'unknown_acceptance'].includes(video.acceptanceState)) return null;
     const changed = await tx.generatedVideo.updateMany({
-      where: { id, userId: video.userId, status: video.status, ...(guard.lease ? videoLeaseWhere(guard.lease) : {}) },
+      where: { id, userId: video.userId, status: video.status, ...(guard.onlyUnsubmitted ? {acceptanceState:'not_submitted'} : {}), ...(guard.lease ? videoLeaseWhere(guard.lease) : {}) },
       data: { ...remote, status: 'failed', acceptanceState: remote.remoteTaskId || remote.remoteVideoId ? 'reconciled' : 'rejected', error: message, completedAt: new Date() },
     });
     if (!changed.count) return null;

@@ -3,8 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGenerateStore, useUserStore } from '../src/store';
 import toast from 'react-hot-toast';
-const api = vi.hoisted(() => ({ providers: vi.fn(), config: vi.fn(), skills: vi.fn(), generate: vi.fn(), status: vi.fn(), profile: vi.fn(), lookup: vi.fn(), promptOptions: vi.fn() }));
-vi.mock('../src/api', async original => ({ ...await original<typeof ActualApi>(), getImageModelProviders: api.providers, getPublicSiteConfig: api.config, getAgentSkills: api.skills, generate: api.generate, getGenerateStatus: api.status, getCurrentUser: api.profile, getGenerationByIdempotencyKey: api.lookup, getPromptOptions: api.promptOptions }));
+const api = vi.hoisted(() => ({ providers: vi.fn(), config: vi.fn(), skills: vi.fn(), generate: vi.fn(), status: vi.fn(), profile: vi.fn(), lookup: vi.fn(), upload: vi.fn(), recognize: vi.fn(), promptOptions: vi.fn() }));
+vi.mock('../src/api', async original => ({ ...await original<typeof ActualApi>(), getImageModelProviders: api.providers, getPublicSiteConfig: api.config, getAgentSkills: api.skills, generate: api.generate, getGenerateStatus: api.status, getCurrentUser: api.profile, getGenerationByIdempotencyKey: api.lookup, uploadWorkspaceReference:api.upload, understandProductRequest:api.recognize, getPromptOptions: api.promptOptions }));
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }));
 import { ProductImagePage as WorkspacePage } from '../src/pages/ProductImagePage';
 import { productCreationPrompt } from '../src/services/productCreation';
@@ -116,6 +116,18 @@ describe('product creation workspace', () => {
   });
 });
 
+it('re-recognition cannot submit a paid request; all batch slots share staged asset ids',async()=>{
+  api.promptOptions.mockResolvedValue({productUnderstanding:{enabled:true,available:true}});
+  api.providers.mockResolvedValue([{provider:'mock',models:['test-model'],capabilities:{'test-model':{imageToImage:true,textToImage:true}}}]);
+  api.recognize.mockResolvedValue({prompt:'optimized',negativePrompt:'',understanding:{productName:'cup',category:'',materials:[],colors:[],sellingPoints:[],mustKeep:[],targetAudience:'',scene:''}});
+  api.upload.mockResolvedValue({id:'asset'});
+  useGenerateStore.getState().setParams({sourceImage:'data:image/png;base64,AA==',count:2});useGenerateStore.getState().setMode('img2img');
+  await ready();fireEvent.click(await screen.findByLabelText('开启 AI 需求识别'));fireEvent.click(screen.getByRole('button',{name:'生成图片'}));
+  fireEvent.click(await screen.findByText('重新识别'));await waitFor(()=>expect(api.recognize).toHaveBeenCalledTimes(2));expect(api.generate).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByText('按识别结果生成 2 张'));await waitFor(()=>expect(api.generate).toHaveBeenCalledTimes(2));expect(api.upload).toHaveBeenCalledTimes(1);
+  for (const [payload] of api.generate.mock.calls) {expect(payload.referenceIds).toEqual(['asset']);expect(payload.sourceImage).toBeUndefined();}
+});
+
 describe('reference image model capability gate', () => {
   it('keeps generation unavailable when all three custom models are text-only', async () => {
     const models = ['grok-a', 'grok-b', 'grok-c'];
@@ -138,19 +150,19 @@ describe('workspace submission recovery', () => {
     api.skills.mockResolvedValue([{ id: 'needs-ref', name: '参考图规则', requiresReference: true, promptSuffix: '', defaultConfig: {} }]);
     await ready(); fireEvent.change(screen.getByRole('combobox', { name: '创作 Skill' }), { target: { value: 'needs-ref' } });
     fireEvent.click(screen.getByRole('button', { name: '生成图片' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: '生成图片' })).toBeEnabled());
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('需要先上传参考图')));
     expect(useGenerateStore.getState().activeTaskId).toBe(oldId); expect(useGenerateStore.getState().tasks).toHaveLength(before);
     expect(api.generate).not.toHaveBeenCalled();
   });
-  it('keeps the current batch when reference composition fails', async () => {
+  it('keeps the current batch when reference upload fails', async () => {
     const oldId = useGenerateStore.getState().activeTaskId;
     useGenerateStore.getState().setTaskResults(oldId, [{ id: 'old', imageUrl: '/old.png', status: 'completed' }]);
     const before = useGenerateStore.getState().tasks.length;
     useGenerateStore.getState().setParams({ sourceImages: ['bad-one', 'bad-two'] }); useGenerateStore.getState().setMode('img2img');
     api.providers.mockResolvedValue([{ provider: 'mock', models: ['test-model'], capabilities: { 'test-model': { textToImage: true, imageToImage: true, strength: false } } }]);
-    vi.stubGlobal('Image', class { onerror?: () => void; set src(_value: string) { queueMicrotask(() => this.onerror?.()); } });
+    api.upload.mockRejectedValue(new Error('参考图上传失败'));
     await ready(); fireEvent.click(screen.getByRole('button', { name: '生成图片' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: '生成图片' })).toBeEnabled());
+    await waitFor(() => expect(api.upload).toHaveBeenCalled());
     expect(useGenerateStore.getState().activeTaskId).toBe(oldId); expect(useGenerateStore.getState().tasks).toHaveLength(before);
     expect(api.generate).not.toHaveBeenCalled();
   });

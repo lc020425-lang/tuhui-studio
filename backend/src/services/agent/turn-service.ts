@@ -199,7 +199,8 @@ export async function runAgentTurn(
   const accepted = plan.accepted ?? await acceptAgentTurn(plan);
   const userMessage = { id: accepted.userMessageId }, assistantMessage = { id: accepted.assistantMessageId };
   if (accepted.replay) {
-    const detail = await getAgentSession(plan.userId, plan.sessionId);
+    const position = await prisma.agentChatMessage.findFirst({where:{id:accepted.assistantMessageId,sessionId:plan.sessionId,session:{userId:plan.userId}},select:{position:true}});
+    const detail = await getAgentSession(plan.userId, plan.sessionId, position ? position.position + 1 : undefined);
     const message = detail.messages.find(m => m.id === assistantMessage.id)!;
     context.emit('start', { messageId: assistantMessage.id, userMessageId: userMessage.id, position: plan.nextUserPosition, provider: plan.resolved.provider, model: plan.resolved.model });
     context.emit('done', { messageId: assistantMessage.id, content: message.content, status: message.status, imageCount: message.imageCount });

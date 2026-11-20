@@ -18,7 +18,7 @@ function main() {
   environment.UPLOAD_DIR = path.join(root, 'uploads');
   environment.VIDEO_UPLOAD_DIR = path.join(root, 'videos');
   for (const name of ['attachments', 'uploads', 'videos']) fs.mkdirSync(path.join(root, name));
-  for (const script of ['agent-runtime.cjs', 'agent-workflow.cjs', 'optimization-postgres.cjs']) {
+  for (const script of ['agent-runtime.cjs', 'agent-workflow.cjs', 'optimization-postgres.cjs', 'architecture-runtime.cjs']) {
     const target = path.join(__dirname, script);
     if (!fs.existsSync(target)) throw new Error(`缺少必需集成验收入口 ${script}`);
     const result = spawnSync(process.execPath, [target], { cwd: backend, env: environment, stdio: 'inherit' });

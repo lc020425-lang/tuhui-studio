@@ -1,3 +1,4 @@
+import { imageArtifacts } from '../../services/imageArtifacts';
 import { Router, Response } from 'express';
 import { param } from 'express-validator';
 import { AuthRequest } from '../../middleware/auth';
@@ -20,7 +21,7 @@ export function registerMediaRoutes(adminRouter: Router): void {
           status: { in: ['completed', 'failed', 'deleting'] },
         },
         data: { status: 'deleting', isPublic: false },
-        select: { imageUrl: true, thumbnailUrl: true, storageDir: true },
+        select: { id: true, imageUrl: true, thumbnailUrl: true, storageDir: true },
       }).catch(async error => {
         if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') {
           const existing = await prisma.generatedImage.findUnique({
@@ -34,10 +35,10 @@ export function registerMediaRoutes(adminRouter: Router): void {
       });
       const storageDirectory = await resolveImageStorageDirectory(
         image.storageDir,
-        [image.imageUrl, image.thumbnailUrl],
+        imageArtifacts(image),
       );
       const removal = await getImageStorage(storageDirectory)
-        .remove([image.imageUrl, image.thumbnailUrl]);
+        .remove(imageArtifacts(image));
       if (removal.failedPaths.length > 0) {
         throw new HttpError(503, 'Unable to delete stored image files; retry the request');
       }

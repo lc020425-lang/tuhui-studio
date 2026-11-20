@@ -15,6 +15,7 @@ import { migratePrivateImageAccessTokens } from './services/imageAccess';
 import { withDatabaseRetry } from './utils/databaseRetry';
 import { getAiConcurrencyStatus, initializeAiConcurrencyLimit } from './services/aiConcurrency';
 import { getVideoStorage, getVideoUploadDirectory, setVideoUploadDirectory } from './services/videoStorage';
+import { startVideoScheduler, stopVideoScheduler } from './modules/video/videoScheduler';
 import { recoverInterruptedVideoGenerations } from './routes/video';
 import { ensureAgentSkillsSeeded } from './services/agentSkills';
 import { applyOutboundProxyFromDatabase } from './services/outboundProxy';
@@ -98,6 +99,7 @@ async function startServer(): Promise<Server> {
   await getImageStorage().ensureReady();
   await getVideoStorage().ensureReady();
   startMediaRetentionScheduler();
+  startVideoScheduler();
 
   server = await listen();
   logger.info(`Server listening on ${environment.host}:${environment.port}`);
@@ -120,6 +122,7 @@ export async function shutdown(signal: string): Promise<void> {
 
   beginMaintenance();
   stopMediaRetentionScheduler();
+  stopVideoScheduler();
   stopAgentRecovery();
   closeAgentStreams();
   interruptAgentRuns();

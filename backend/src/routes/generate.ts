@@ -23,6 +23,9 @@ import { withDatabaseRetry } from '../utils/databaseRetry';
 import { setImagesKept } from '../services/imageLifecycle';
 import { aspectRatioError, customAspectRatioError, isCustomImageAspectRatio, isImageAspectRatio } from '../services/imageModelPresets';
 
+import { stageReference } from '../services/workspaceReferences';
+import { videoImageUploadRateLimit } from '../middleware/rateLimits';
+
 export const generateRouter = Router();
 
 // 注意：/api/generate 的 JSON body 上限(20MB)在 app.ts 里单独挂载，
@@ -64,6 +67,10 @@ function publicGenerationDiagnostics(value: string | undefined, attempts = 0) {
     return empty;
   }
 }
+
+generateRouter.post('/references', userAuthMiddleware, requireAnyUserPermission('canUseWorkspace'), videoImageUploadRateLimit, asyncHandler<UserAuthRequest>(async (req,res) => {
+  res.json(await stageReference(req.userId!, req.body.image));
+}));
 
 generateRouter.post(
   '/',
@@ -125,6 +132,9 @@ generateRouter.post(
       }
       return true;
     }),
+  body('referenceIds').optional().isArray({min:1,max:10}),
+  body('referenceIds.*').isUUID(),
+  body().custom((_value,{req}) => !req.body.referenceIds || !(req.body.sourceImages || req.body.sourceImage || req.body.mask)).withMessage('referenceIds cannot be combined with inline images'),
   body('sourceImages')
     .optional()
     .isArray({ min: 1, max: 16 }).withMessage('sourceImages must be an array of 1 to 16 images')
@@ -185,6 +195,7 @@ generateRouter.post(
   requireAnyUserPermission('canUseWorkspace', 'canUseProductSuite'),
   asyncHandler<UserAuthRequest>(async (req, res: Response) => {
     const request: GenerateImageRequest = {
+      ...(req.body.referenceIds ? {referenceIds:req.body.referenceIds} : {}),
       prompt:      req.body.prompt,
       negPrompt:   req.body.negPrompt || '',
       provider:    req.body.provider,
