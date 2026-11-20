@@ -128,4 +128,10 @@ describe('administrator version operation admission', () => {
       .send({ version: '0.9.0', expectedCurrentVersion: '1.1.0' });
     expect(response.status).toBe(409); expect(mocks.call).not.toHaveBeenCalled();
   });
+  it('rejects legacy simulated repo-start with 501 instead of fabricating a succeeded update', async () => {
+    const response = await request(app).post('/api/admin/updates/repo-start').set('Authorization', auth())
+      .send({ targetTag: 'v1.2.4' });
+    expect(response.status).toBe(501);
+    expect(response.body.error).toContain('宿主机更新服务');
+  });
 });

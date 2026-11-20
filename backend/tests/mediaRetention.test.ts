@@ -56,12 +56,14 @@ vi.mock('../src/utils/prisma', () => ({
         }).length;
       }),
       findFirst: vi.fn(async () => state.images[0] ? { createdAt: state.images[0].createdAt } : null),
-      findMany: vi.fn(async ({ where }: { where: { createdAt?:{lt:Date}; OR?: Array<{ createdAt?: { lt?: Date } }> } }) => {
-        if(where.createdAt) return state.images.filter(row => row.createdAt < where.createdAt!.lt && row.keptAt === null && row.galleryGroupId === null && (row.status==='failed' || row.lifecycle==='discarded' && !row.imageUrl));
+      findMany: vi.fn(async ({ where }: { where: { id?: { notIn?: string[] }; createdAt?:{lt:Date}; OR?: Array<{ createdAt?: { lt?: Date } }> } }) => {
+        const excluded = new Set(where.id?.notIn || []);
+        if(where.createdAt) return state.images.filter(row => !excluded.has(row.id) && row.createdAt < where.createdAt!.lt && row.keptAt === null && row.galleryGroupId === null && (row.status==='failed' || row.lifecycle==='discarded' && !row.imageUrl));
         const cutoff = where.OR?.[0]?.createdAt?.lt ?? new Date(0);
         return state.images.filter(
           row =>
-            row.status === 'completed'
+            !excluded.has(row.id)
+            && row.status === 'completed'
             && row.keptAt === null
             && row.galleryGroupId === null
             && ((row.lifecycle === 'active' && row.imageUrl !== '' && row.createdAt < cutoff)
@@ -98,7 +100,7 @@ vi.mock('../src/utils/prisma', () => ({
   },
 }));
 
-import { setUploadDirectory } from '../src/services/imageStorage';
+import { LocalImageStorage, setUploadDirectory } from '../src/services/imageStorage';
 import {
   executeMediaCleanup,
   loadRetentionPolicy,
@@ -212,5 +214,107 @@ describe('automated and manual media retention & memory cleanup', () => {
     expect(existsSync(expiredFile)).toBe(false);
     expect(existsSync(keptFile)).toBe(true);
     expect(state.shotClearedIds).toEqual(['expired-1']);
+  });
+
+  it('respects image_retention_hours=0 in policy preview and manual policy cleanup without falling back to 168h', async () => {
+    const now = Date.now();
+    const oldFile = path.join(tempDir, 'old-unkept.png');
+    writeFileSync(oldFile, Buffer.alloc(2048, 3));
+    state.configs = [
+      { key: 'image_retention_hours', value: '0' },
+      { key: 'log_retention_hours', value: '0' },
+    ];
+    state.images = [
+      {
+        id: 'old-unkept',
+        status: 'completed',
+        keptAt: null,
+        lifecycle: 'active',
+        galleryGroupId: null,
+        imageUrl: '/uploads/old-unkept.png',
+        thumbnailUrl: '',
+        storageDir: tempDir,
+        createdAt: new Date(now - 300 * 3600_000),
+        discardedAt: null,
+      },
+    ];
+
+    const preview = await previewMediaCleanup('policy', now);
+    expect(preview).toMatchObject({ eligibleCount: 0, estimatedBytes: 0, minAgeMinutes: 0 });
+    const execResult = await executeMediaCleanup({ scope: 'policy', trigger: 'manual' }, now);
+    expect(execResult).toMatchObject({ scanned: 0, discarded: 0 });
+    expect(existsSync(oldFile)).toBe(true);
+  });
+
+  it('backs off persistently failing image deletions so newer expired images are never head-of-line blocked', async () => {
+    const now = Date.now();
+    const poisonFile = path.join(tempDir, 'poison-pill.png');
+    const goodFile = path.join(tempDir, 'good-expired.png');
+    writeFileSync(poisonFile, Buffer.alloc(1024, 1));
+    writeFileSync(goodFile, Buffer.alloc(1024, 4));
+    state.configs = [{ key: 'image_retention_hours', value: '24' }];
+    state.images = [
+      {
+        id: 'poison-pill',
+        status: 'completed',
+        keptAt: null,
+        lifecycle: 'active',
+        galleryGroupId: null,
+        imageUrl: '/uploads/poison-pill.png',
+        thumbnailUrl: '',
+        storageDir: tempDir,
+        createdAt: new Date(now - 60 * 3600_000),
+        discardedAt: null,
+      },
+      {
+        id: 'good-expired',
+        status: 'completed',
+        keptAt: null,
+        lifecycle: 'active',
+        galleryGroupId: null,
+        imageUrl: '/uploads/good-expired.png',
+        thumbnailUrl: '',
+        storageDir: tempDir,
+        createdAt: new Date(now - 40 * 3600_000),
+        discardedAt: null,
+      },
+    ];
+
+    const originalRemove = LocalImageStorage.prototype.remove;
+    const removeSpy = vi.spyOn(LocalImageStorage.prototype, 'remove').mockImplementation(async function (this: LocalImageStorage, urls) {
+      if (urls.includes('/uploads/poison-pill.png')) {
+        return { removed: 0, missing: 0, failedPaths: ['/uploads/poison-pill.png'] };
+      }
+      return originalRemove.call(this, urls);
+    });
+    try {
+      const first = await executeMediaCleanup({ scope: 'policy', trigger: 'auto' }, now);
+      expect(first.failed).toBe(1);
+      expect(first.discarded).toBe(1);
+      expect(existsSync(goodFile)).toBe(false);
+
+      const newerFile = path.join(tempDir, 'newer-expired.png');
+      writeFileSync(newerFile, Buffer.alloc(512, 5));
+      state.images.push({
+        id: 'newer-expired',
+        status: 'completed',
+        keptAt: null,
+        lifecycle: 'active',
+        galleryGroupId: null,
+        imageUrl: '/uploads/newer-expired.png',
+        thumbnailUrl: '',
+        storageDir: tempDir,
+        createdAt: new Date(now - 30 * 3600_000),
+        discardedAt: null,
+      });
+
+      const second = await executeMediaCleanup({ scope: 'policy', trigger: 'auto' }, now + 60_000);
+      expect(second.scanned).toBe(1);
+      expect(second.failed).toBe(0);
+      expect(second.discarded).toBe(1);
+      expect(existsSync(newerFile)).toBe(false);
+    } finally {
+      removeSpy.mockRestore();
+    }
   });
 });

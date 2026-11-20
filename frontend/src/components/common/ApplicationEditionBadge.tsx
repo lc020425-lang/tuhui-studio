@@ -12,7 +12,6 @@ export function ApplicationEditionBadge({ profile, loading, error, onRetry }: {
     <div className="application-edition-heading">
       <Icon size={14} aria-hidden="true" />
       <span>{profile?.label || (loading ? '模式读取中' : '模式未确认')}</span>
-      {profile?.edition === 'team' && <strong title={profile.teamName}>{profile.teamName}</strong>}
     </div>
     {error && <div className="application-edition-error" role="note">
       <span>{error}{profile ? '，显示上次结果' : ''}</span>

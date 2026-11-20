@@ -5,6 +5,7 @@ import { asyncHandler } from '../utils/asyncHandler';
 import { HttpError } from '../utils/httpError';
 import { attachmentPath, ownedChatAttachments, parseAttachmentIds, saveChatAttachment } from '../services/chatAttachments';
 import { ATTACHMENT_MAX_BYTES } from '../services/chatAttachmentParser';
+import { detachMaintenanceTransport } from '../services/maintenance';
 
 export const chatAttachmentsRouter = Router();
 chatAttachmentsRouter.use(userAuthMiddleware, requireUserPermission('canUseWorkspace'));
@@ -25,7 +26,10 @@ chatAttachmentsRouter.post('/', agentChatRateLimit, (req: UserAuthRequest, res, 
     try { name = decodeURIComponent(req.get('X-File-Name') || ''); } catch { throw new HttpError(400, '文件名无效'); }
     const attachment = await saveChatAttachment(req.userId!, req.body, name);
     if (!res.destroyed) res.status(201).set('Cache-Control', 'no-store').json(attachment);
-  } finally { res.locals.releaseAttachmentUpload(); }
+  } finally {
+    res.locals.releaseAttachmentUpload();
+    if (res.destroyed) detachMaintenanceTransport(res);
+  }
 }));
 chatAttachmentsRouter.get('/:id/:variant', asyncHandler<UserAuthRequest>(async (req, res) => {
   const ids = parseAttachmentIds([req.params.id]);
@@ -36,5 +40,6 @@ chatAttachmentsRouter.get('/:id/:variant', asyncHandler<UserAuthRequest>(async (
   if (!preview) res.attachment(record.name);
   res.sendFile(attachmentPath(record, preview), error => {
     if (error && !res.headersSent) res.status(404).json({ error: '附件文件已不可用，请重新上传' });
+    else if (error) detachMaintenanceTransport(res);
   });
 }));

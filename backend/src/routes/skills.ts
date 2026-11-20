@@ -1,10 +1,11 @@
 import { Router, Response } from 'express';
 import { body, param, query } from 'express-validator';
-import { fetch as undiciFetch } from 'undici';
 import { asyncHandler } from '../utils/asyncHandler';
 import { handleValidationErrors } from '../middleware/validation';
 import { authMiddleware, AuthRequest, requireUserPermission, userAuthMiddleware, UserAuthRequest } from '../middleware/auth';
 import { HttpError } from '../utils/httpError';
+import { outboundFetch } from '../services/aiProviders/proxyFetch';
+import { fetchSafeRemoteBytes } from '../utils/safeRemoteUrl';
 import { previewGitHubSkill } from '../services/skillImport';
 import {
   BUILTIN_AGENT_SKILLS,
@@ -136,15 +137,24 @@ adminSkillsRouter.post(
   body('url').isURL({ protocols: ['https', 'http'], require_protocol: true }),
   handleValidationErrors,
   asyncHandler<AuthRequest>(async (req, res) => {
-    let response: Awaited<ReturnType<typeof undiciFetch>>;
+    let response: globalThis.Response;
+    let bytes: Buffer;
     try {
-      response = await undiciFetch(req.body.url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
-    } catch {
+      ({ response, bytes } = await fetchSafeRemoteBytes(req.body.url, {
+        headers: { accept: 'application/json' },
+        signal: AbortSignal.timeout(15_000),
+        maxRedirects: 3,
+        maxBytes: 4_000_000,
+        tooLargeMessage: 'Skill 文件过大',
+        unsafeUrlMessage: '不允许从内网或受限地址导入 Skill',
+        fetcher: (url, init) => outboundFetch(url, init),
+      }));
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
       throw new HttpError(502, 'Skill 地址无法访问');
     }
     if (!response.ok) throw new HttpError(502, `Skill 地址返回 HTTP ${response.status}`);
-    const text = await response.text();
-    if (text.length > 4_000_000) throw new HttpError(400, 'Skill 文件过大');
+    const text = bytes.toString('utf8');
     let parsed: unknown;
     try { parsed = JSON.parse(text); } catch { throw new HttpError(400, 'Skill 地址返回的不是 JSON'); }
     // Remote JSON is untrusted input: normalized before it can reach persisted configuration.

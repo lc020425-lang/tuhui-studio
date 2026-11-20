@@ -6,7 +6,7 @@ import { promises as fs } from 'fs';
 import { HttpError } from '../../utils/httpError';
 import { environment } from '../../config/environment';
 import { ACCOUNT_CLEANUP_PREFIX } from '../../services/accountDeletion';
-import { decryptSiteConfigSecret, encryptSiteConfigSecret, IMAGE_HOSTING_KEYS, MULTIMODAL_MODEL_KEYS, TEXT_MODEL_KEYS, WEB_SEARCH_KEYS } from '../../utils/siteConfigSecret';
+import { decryptSiteConfigSecret, encryptSiteConfigSecret, IMAGE_HOSTING_KEYS, MULTIMODAL_MODEL_KEYS, SITE_CONFIG_SECRET_KEYS, TEXT_MODEL_KEYS, WEB_SEARCH_KEYS } from '../../utils/siteConfigSecret';
 import { isCustomProviderName, isSupportedProvider, normalizeProviderName } from '../../services/aiProviders';
 import { setAiConcurrencyLimit } from '../../services/aiConcurrency';
 import { publishGenerationConcurrency } from '../../queue/concurrencyChannel';
@@ -220,17 +220,15 @@ export async function readSiteConfig(): Promise<Record<string, string>> {
     .map(config => [config.key, config.value]));
   response.effective_login_rate_limit = response.login_rate_limit || String(environment.loginRateLimit);
   response.effective_generate_rate_limit = response.generate_rate_limit || String(environment.generateRateLimit);
-  const secretKeys = [
-    'doubao_api_key',
-    'doubao_text_api_key',
-    'doubao_vision_api_key',
-    TEXT_MODEL_KEYS.apiKey,
-    MULTIMODAL_MODEL_KEYS.apiKey,
-    IMAGE_HOSTING_KEYS.apiKey,
-    WEB_SEARCH_KEYS.apiKey,
-  ];
-  for (const key of secretKeys) {
-    const configured = Boolean(decryptSiteConfigSecret(response[key] || '', key));
+  for (const key of SITE_CONFIG_SECRET_KEYS) {
+    let configured = false;
+    if (response[key]) {
+      try {
+        configured = Boolean(decryptSiteConfigSecret(response[key], key));
+      } catch {
+        configured = true;
+      }
+    }
     response[`${key}_configured`] = String(configured);
     response[key] = '';
   }

@@ -7,7 +7,7 @@ import { validateEnvironment } from './config/environment';
 import { getImageStorage, setUploadDirectory } from './services/imageStorage';
 import { configureSharpMemoryBounds } from './services/mediaRetention';
 import { loadConfiguredAiConcurrencyLimit } from './services/aiConcurrency';
-import { applyOutboundProxyFromDatabase, subscribeOutboundProxy } from './services/outboundProxy';
+import { subscribeOutboundProxy, syncOutboundProxyFromDatabase } from './services/outboundProxy';
 import {
   closeGenerationQueue, GENERATION_QUEUE_NAME,
   setGenerationGlobalConcurrency, waitForGenerationQueueReady, type GenerationJobData,
@@ -41,14 +41,14 @@ export async function bootstrapWorker(): Promise<Worker<GenerationJobData>> {
     });
     if (uploadDir) setUploadDirectory(uploadDir);
     await getImageStorage().ensureReady();
-    await applyOutboundProxyFromDatabase();
+    await syncOutboundProxyFromDatabase();
     const concurrency = await loadConfiguredAiConcurrencyLimit();
     await waitForGenerationQueueReady();
     await setGenerationGlobalConcurrency(concurrency);
     const current = createGenerationWorker(concurrency, {
       autorun: false,
       // Even if pubsub was missed, each new provider attempt uses current proxy settings.
-      beforeAttempt: applyOutboundProxyFromDatabase,
+      beforeAttempt: syncOutboundProxyFromDatabase,
     });
     worker = current;
     await withQueueDeadline(current.waitUntilReady(), 15_000);
@@ -60,7 +60,7 @@ export async function bootstrapWorker(): Promise<Worker<GenerationJobData>> {
       if (refreshing) return refreshing;
       refreshing = (async () => {
         const limit = await loadConfiguredAiConcurrencyLimit();
-        await applyOutboundProxyFromDatabase();
+        await syncOutboundProxyFromDatabase();
         if (stopping) return;
         await setGenerationGlobalConcurrency(limit);
         if (stopping) return;

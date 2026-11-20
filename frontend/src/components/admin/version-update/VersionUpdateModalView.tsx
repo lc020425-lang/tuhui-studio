@@ -2,16 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   CircleAlert,
   ExternalLink,
-  GitBranch,
   History,
   RefreshCw,
   Rocket,
   Settings2,
   X,
 } from 'lucide-react';
-import type { UpdatesController } from '../UpdatesTab';
+import { compareReleaseVersions, type UpdatesController } from '../UpdatesTab';
 import { OverlayPortal } from '../../common/OverlayPortal';
-import { OperationProgressDrawer } from '../OperationProgressDrawer';
 import {
   changelogTagClass,
   parseStructuredChangelog,
@@ -22,7 +20,7 @@ import type { RepoUpdateController } from './useRepoUpdateController';
 export function VersionUpdateModal({
   controller,
   hostUpdates,
-  fallbackVersion = 'v1.2.2',
+  fallbackVersion = 'v1.2.4',
 }: {
   controller: RepoUpdateController;
   hostUpdates?: UpdatesController;
@@ -30,16 +28,11 @@ export function VersionUpdateModal({
 }) {
   const {
     repoStatus,
-    repoTask,
     checking,
-    starting,
     savingConfig,
     modalOpen,
     setModalOpen,
-    progressOpen,
-    setProgressOpen,
     checkStatus,
-    triggerUpdate,
     updateConfig,
   } = controller;
 
@@ -47,6 +40,8 @@ export function VersionUpdateModal({
   const [repoInput, setRepoInput] = useState('');
   const [branchInput, setBranchInput] = useState('main');
   const [proxyInput, setProxyInput] = useState('');
+  const [pendingAction, setPendingAction] = useState<{ kind: 'upgrade' | 'rollback'; version: string } | null>(null);
+  const [confirmVersionInput, setConfirmVersionInput] = useState('');
 
   useEffect(() => {
     if (repoStatus?.config) {
@@ -56,6 +51,12 @@ export function VersionUpdateModal({
     }
   }, [repoStatus?.config]);
 
+  const closeModal = () => {
+    setPendingAction(null);
+    setConfirmVersionInput('');
+    setModalOpen(false);
+  };
+
   const currentTag = repoStatus?.current_tag || fallbackVersion;
   const latestTag = repoStatus?.latest_tag || currentTag;
   const sections = useMemo(
@@ -63,19 +64,39 @@ export function VersionUpdateModal({
     [repoStatus?.changelog],
   );
 
-  const summaryItems = useMemo(
-    () => [
-      { key: 'current-version', label: '当前版本', value: repoTask?.current_tag || currentTag },
-      { key: 'target-version', label: '目标版本', value: repoTask?.latest_tag || latestTag },
-    ],
-    [repoTask?.current_tag, repoTask?.latest_tag, currentTag, latestTag],
-  );
-
   const hostStatus = hostUpdates?.status;
+  const hostLatest = hostStatus?.catalog.latest;
   const hostRollback = hostStatus?.updater.rollback;
-  const showHostUpdater = Boolean(
-    hostStatus && (hostStatus.updater.available || hostStatus.updater.recoveryRequired || hostRollback?.available),
+  const hostOperation = hostStatus?.updater.operation;
+  const hostUpgradeVersion = hostLatest?.version || '';
+  const hostHasNewerVersion = Boolean(
+    hostStatus
+    && hostUpgradeVersion
+    && compareReleaseVersions(hostUpgradeVersion, hostStatus.current.version) === 1,
   );
+  const canHostUpgrade = Boolean(
+    hostUpdates
+    && hostStatus
+    && hostHasNewerVersion
+    && hostStatus.catalog.state === 'ready'
+    && !hostStatus.catalog.stale
+    && hostLatest?.compatible
+    && hostStatus.updater.available
+    && !hostStatus.updater.recoveryRequired
+    && !hostUpdates.busy,
+  );
+  const hostUpgradeBlockReason = !hostStatus
+    ? '尚未获取到宿主机更新服务状态'
+    : !hostStatus.updater.available
+      ? (hostStatus.updater.reason || '尚未连接宿主机更新服务')
+      : hostStatus.updater.recoveryRequired
+        ? '宿主机更新服务需要先确认恢复状态'
+        : hostStatus.catalog.state === 'error'
+          ? (hostStatus.catalog.error || '发布清单检查失败')
+          : hostHasNewerVersion && hostLatest && !hostLatest.compatible
+            ? (hostLatest.reason || '目标版本包含不兼容迁移，需人工升级')
+            : '';
+  const showHostUpdater = Boolean(hostStatus);
 
   return (
     <>
@@ -84,7 +105,7 @@ export function VersionUpdateModal({
           <div
             className="fixed inset-0 z-[125] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
             onMouseDown={e => {
-              if (e.target === e.currentTarget) setModalOpen(false);
+              if (e.target === e.currentTarget) closeModal();
             }}
           >
             <div
@@ -117,7 +138,7 @@ export function VersionUpdateModal({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setModalOpen(false)}
+                    onClick={closeModal}
                     className="app-icon-button h-8 w-8 rounded-full"
                     aria-label="关闭版本更新弹窗"
                   >
@@ -324,74 +345,134 @@ export function VersionUpdateModal({
 
               {showHostUpdater && (
                 <div
-                  className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-xs"
+                  className="mt-4 space-y-2.5 rounded-2xl border px-3.5 py-3 text-xs"
                   style={{ borderColor: 'var(--line)', background: 'var(--theme-panel-muted)' }}
                 >
-                  <div className="flex items-center gap-2">
-                    {hostStatus?.updater.recoveryRequired ? (
-                      <CircleAlert size={14} className="text-rose-500" />
-                    ) : (
-                      <History size={14} className="text-[var(--accent-text)]" />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      {hostStatus?.updater.recoveryRequired || !hostStatus?.updater.available ? (
+                        <CircleAlert size={14} className="text-rose-500" />
+                      ) : (
+                        <History size={14} className="text-[var(--accent-text)]" />
+                      )}
+                      <span className="font-medium" style={{ color: 'var(--fg)' }}>
+                        {hostUpgradeBlockReason
+                          || (hostRollback?.available && hostRollback.version
+                            ? `宿主机更新服务已连接 · 可回退至 v${hostRollback.version.replace(/^v/, '')}`
+                            : '宿主机镜像更新服务已连接')}
+                      </span>
+                    </div>
+                    {hostRollback?.available && hostRollback.version && hostUpdates && (
+                      <button
+                        type="button"
+                        disabled={hostUpdates.busy}
+                        onClick={() => {
+                          setPendingAction({ kind: 'rollback', version: hostRollback.version! });
+                          setConfirmVersionInput('');
+                        }}
+                        className="btn-ghost inline-flex h-7 items-center gap-1 rounded-full px-3 text-[11px]"
+                      >
+                        <History size={12} />
+                        <span>回退至上一版本</span>
+                      </button>
                     )}
-                    <span className="font-medium" style={{ color: 'var(--fg)' }}>
-                      {hostStatus?.updater.recoveryRequired
-                        ? '宿主更新服务需要确认恢复状态'
-                        : hostRollback?.available && hostRollback.version
-                          ? `宿主镜像可回退版本：v${hostRollback.version.replace(/^v/, '')}`
-                          : '宿主镜像更新服务已连接'}
-                    </span>
                   </div>
-                  {hostRollback?.available && hostRollback.version && hostUpdates && (
-                    <button
-                      type="button"
-                      disabled={hostUpdates.busy}
-                      onClick={() => {
-                        const targetVer = hostRollback.version!;
-                        if (window.confirm(`确认通过宿主更新服务回退至 v${targetVer.replace(/^v/, '')}？`)) {
-                          void hostUpdates.perform('rollback', targetVer, hostStatus!.current.version);
-                        }
-                      }}
-                      className="btn-ghost inline-flex h-7 items-center gap-1 rounded-full px-3 text-[11px]"
-                    >
-                      <History size={12} />
-                      <span>回退至上一版本</span>
-                    </button>
+
+                  {(hostUpdates?.actionError || hostUpdates?.error) && (
+                    <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-700 dark:text-rose-300">
+                      {hostUpdates.actionError || hostUpdates.error}
+                    </div>
+                  )}
+
+                  {hostOperation && (
+                    <div className="rounded-xl border px-3 py-2" style={{ borderColor: 'var(--line)', background: 'var(--bg-panel)' }}>
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-medium" style={{ color: 'var(--fg)' }}>
+                        <span>
+                          {hostOperation.kind === 'rollback' ? '回退' : '更新'} v{hostOperation.version.replace(/^v/, '')} · 阶段：{hostOperation.phase}
+                        </span>
+                        <span style={{ color: 'var(--fg-subtle)' }}>
+                          {hostOperation.active ? '执行中...' : hostOperation.errorCode ? `失败 (${hostOperation.errorCode})` : '已结束'}
+                        </span>
+                      </div>
+                      {hostOperation.logs.length > 0 && (
+                        <ul className="mt-1.5 max-h-24 space-y-1 overflow-y-auto font-mono text-[11px]" style={{ color: 'var(--fg-muted)' }}>
+                          {hostOperation.logs.slice(-6).map((entry, idx) => (
+                            <li key={`${entry.at}-${idx}`}>[{entry.phase}] {entry.message}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+
+                  {pendingAction && hostUpdates && hostStatus && (
+                    <div className="rounded-xl border px-3 py-2.5" style={{ borderColor: 'var(--line-strong)', background: 'var(--bg-panel)' }}>
+                      <p className="font-medium" style={{ color: 'var(--fg)' }}>
+                        {pendingAction.kind === 'upgrade'
+                          ? `确认通过宿主机更新服务升级到 v${pendingAction.version}？升级前将自动停写备份数据库与媒体。`
+                          : `确认回退程序版本至 v${pendingAction.version}？回退仅切换程序镜像，保留当前业务数据。`}
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={confirmVersionInput}
+                          onChange={e => setConfirmVersionInput(e.target.value)}
+                          placeholder={`输入 ${pendingAction.version} 确认`}
+                          aria-label="确认目标版本"
+                          className="input-field h-8 min-w-[10rem] flex-1 rounded-full px-3 font-mono text-xs"
+                        />
+                        <button
+                          type="button"
+                          disabled={hostUpdates.busy || confirmVersionInput.trim() !== pendingAction.version}
+                          onClick={() => {
+                            const action = pendingAction;
+                            setPendingAction(null);
+                            setConfirmVersionInput('');
+                            void hostUpdates.perform(action.kind, action.version, hostStatus.current.version);
+                          }}
+                          className="btn-primary h-8 rounded-full px-3.5 text-xs font-semibold disabled:opacity-50"
+                        >
+                          {pendingAction.kind === 'upgrade' ? '确认更新' : '确认回退'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPendingAction(null);
+                            setConfirmVersionInput('');
+                          }}
+                          className="btn-ghost h-8 rounded-full px-3 text-xs"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
                   )}
                 </div>
               )}
 
               <div className="mt-5 flex flex-wrap items-center justify-between gap-2 pt-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  {repoTask && repoTask.events.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setModalOpen(false);
-                        setProgressOpen(true);
-                      }}
-                      className="btn-ghost inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs"
-                    >
-                      <GitBranch size={12} />
-                      <span>更新进度 ({repoTask.current}/{repoTask.total})</span>
-                    </button>
-                  )}
                   <button
                     type="button"
-                    disabled={starting || repoTask?.busy}
-                    onClick={() => void triggerUpdate(latestTag)}
+                    disabled={!canHostUpgrade}
+                    title={hostUpgradeBlockReason || undefined}
+                    onClick={() => {
+                      if (!canHostUpgrade || !hostUpgradeVersion) return;
+                      setPendingAction({ kind: 'upgrade', version: hostUpgradeVersion });
+                      setConfirmVersionInput('');
+                    }}
                     className={
-                      repoStatus?.update_available
+                      canHostUpgrade
                         ? 'btn-primary inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold'
-                        : 'btn-ghost inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs'
+                        : 'btn-ghost inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs opacity-60'
                     }
                   >
                     <Rocket size={12} />
                     <span>
-                      {repoTask?.busy
-                        ? '正在同步...'
-                        : repoStatus?.update_available
-                          ? `立即更新 (${latestTag})`
-                          : '立即同步仓库'}
+                      {hostUpdates?.busy
+                        ? '宿主机更新执行中...'
+                        : hostHasNewerVersion
+                          ? `通过宿主机更新至 v${hostUpgradeVersion}`
+                          : '暂无可执行宿主更新'}
                     </span>
                   </button>
                 </div>
@@ -408,9 +489,9 @@ export function VersionUpdateModal({
                   </a>
                   <button
                     type="button"
-                    onClick={() => setModalOpen(false)}
+                    onClick={closeModal}
                     className={
-                      repoStatus?.update_available
+                      canHostUpgrade
                         ? 'btn-ghost h-8 rounded-full px-3.5 text-xs'
                         : 'btn-primary h-8 rounded-full px-4 text-xs font-semibold'
                     }
@@ -423,21 +504,6 @@ export function VersionUpdateModal({
           </div>
         </OverlayPortal>
       )}
-
-      <OperationProgressDrawer
-        open={progressOpen}
-        title={repoTask?.busy ? '正在同步更新图绘仓库' : '图绘仓库在线更新'}
-        subtitle={repoTask?.latest_tag ? `目标版本 ${repoTask.latest_tag}` : `目标版本 ${latestTag}`}
-        total={repoTask?.total || 6}
-        current={repoTask?.current || 0}
-        statusLabel={repoTask?.status_label || '准备中'}
-        error={repoTask?.error || ''}
-        busy={Boolean(repoTask?.busy)}
-        tone={repoTask?.tone || 'info'}
-        events={repoTask?.events || []}
-        summaryItems={summaryItems}
-        onClose={() => setProgressOpen(false)}
-      />
     </>
   );
 }

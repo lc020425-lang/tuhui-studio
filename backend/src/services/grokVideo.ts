@@ -9,8 +9,12 @@ import { VideoProviderError, videoProviderResponseError } from './videoProviderE
 
 function endpoint(baseUrl: string | null | undefined, path: string): URL {
   const trimmed = baseUrl?.trim();
-  if (!trimmed) throw new Error('A Base URL is required for Grok video generation');
-  return new URL(`${trimmed.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`);
+  if (!trimmed) throw new VideoProviderError('A Base URL is required for Grok video generation', { statusCode: 400, retryable: false });
+  try {
+    return new URL(`${trimmed.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`);
+  } catch {
+    throw new VideoProviderError('Invalid Base URL for Grok video generation', { statusCode: 400, retryable: false });
+  }
 }
 
 export function resolveGrokVideoAssetUrl(assetUrl: string, baseUrl: string | null | undefined): string {
@@ -68,7 +72,7 @@ async function requestJson(url: URL, init: RequestInit, proxyUrl?: string | null
     if (!(error instanceof VideoProviderError)) {
       throw new VideoProviderError(
         error instanceof Error ? error.message : 'Grok video provider request failed',
-        { retryable: true },
+        { retryable: true, cause: error },
       );
     }
     throw error;
@@ -144,7 +148,7 @@ function durationSeconds(options: CreateVideoOptions): number {
 
 export function createGrokVideoPayload(options: CreateVideoOptions): Record<string, unknown> {
   if (options.mode === 'keyframes') {
-    throw new Error('The Grok video protocol does not support keyframe generation');
+    throw new VideoProviderError('The Grok video protocol does not support keyframe generation', { statusCode: 400, retryable: false });
   }
   const prompt = options.negativePrompt
     ? `${options.prompt}\nAvoid these elements: ${options.negativePrompt}`

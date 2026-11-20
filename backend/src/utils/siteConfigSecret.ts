@@ -29,12 +29,14 @@ export const SUB2API_MODEL_SYNC_KEYS = {
   models: 'sub2api_models', bindings: 'sub2api_model_bindings', catalog: 'sub2api_model_catalog',
 } as const;
 
-const SECRET_KEYS = new Set<string>([
+export const SITE_CONFIG_SECRET_KEYS: readonly string[] = Object.freeze([
   'doubao_api_key', TEXT_LANGUAGE_MODEL_KEYS.apiKey, VISION_LANGUAGE_MODEL_KEYS.apiKey,
   TEXT_MODEL_KEYS.apiKey, MULTIMODAL_MODEL_KEYS.apiKey, IMAGE_HOSTING_KEYS.apiKey, WEB_SEARCH_KEYS.apiKey,
   'outbound_proxy_password', SUB2API_MODEL_SYNC_KEYS.adminKey,
   SUB2API_MODEL_SYNC_KEYS.bindings, SUB2API_MODEL_SYNC_KEYS.catalog,
 ]);
+
+const SECRET_KEYS = new Set<string>(SITE_CONFIG_SECRET_KEYS);
 
 // Reuse the existing authenticated encryption, but isolate each SiteConfig key
 // from API-provider credentials and from every other SiteConfig field.

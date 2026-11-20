@@ -37,6 +37,7 @@ export interface GenerateImageResponse {
   imageUrl: string;
   duration: number;
   pending: boolean;
+  status?: 'pending' | 'running' | 'completed' | 'failed';
   execution?: 'server';
 }
 
@@ -47,7 +48,7 @@ export interface GenerateImageResponse {
  */
 export async function failGeneration(
   id: string, error: string, diagnostics: object = {},
-  guard: { onlyUnstarted?: boolean; expectedAttempts?: number; canFail?: () => Promise<boolean> } = {},
+  guard: { onlyUnstarted?: boolean; expectedAttempts?: number; canFail?: () => Promise<boolean>; releaseIdempotencyKey?: boolean } = {},
 ): Promise<boolean> {
   let agentTurnId: string | undefined;
   const failed = await withDatabaseRetry('Compensate failed generation', () => prisma.$transaction(async tx => {
@@ -67,6 +68,7 @@ export async function failGeneration(
         status: 'failed',
         completedAt: new Date(),
         error,
+        ...(guard.releaseIdempotencyKey ? { idempotencyKey: null } : {}),
         diagnostics: JSON.stringify({ ...generationProgressFromDiagnostics(record.diagnostics), ...diagnostics }),
         // A failed task never runs again; drop its source image instead of keeping it forever.
         jobPayload: JSON.stringify({ action: (() => { try { return JSON.parse(record.jobPayload || '{}').action; } catch { return undefined; } })(), agentTurnId }),
@@ -183,6 +185,7 @@ function idempotentResponse(record: GenerationStatusRecord): GenerateImageRespon
     imageUrl: record.status === 'completed' ? imageUrlForAccess(record) : '',
     duration: record.duration,
     pending: !terminal,
+    ...(record.status === 'failed' ? { status: 'failed' as const } : {}),
   };
 }
 
@@ -334,7 +337,14 @@ export async function generateImage(
     try {
       // An add timeout can mean Redis committed the command but lost its reply.
       // Do not race a worker that has already claimed this accepted job.
-      await failGeneration(id, 'Generation queue is unavailable; the task was not accepted', {}, { onlyUnstarted: true });
+      // When the task was never started, release its idempotencyKey so the
+      // client's immediate retry after this 503 creates a fresh queued task.
+      await failGeneration(
+        id,
+        'Generation queue is unavailable; the task was not accepted',
+        {},
+        { onlyUnstarted: true, releaseIdempotencyKey: true },
+      );
     } catch (persistenceError) {
       logger.error(`Failed to release the unaccepted generation [${id}]`, persistenceError);
     }

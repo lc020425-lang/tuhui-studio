@@ -8,6 +8,8 @@ import {
   resolveGrokVideoAssetUrl,
   withResolvedGrokVideoUrl,
 } from '../src/services/grokVideo';
+import { VideoProviderError } from '../src/services/videoProviderError';
+import { isPreWorkNetworkError } from '../src/utils/networkErrors';
 import type { CreateVideoOptions } from '../src/services/agnesVideo';
 
 const options = (overrides: Partial<CreateVideoOptions> = {}): CreateVideoOptions => ({
@@ -132,5 +134,29 @@ describe('Grok video protocol helpers', () => {
     }, 'http://47.96.17.99:8080/v1').videoUrl).toBe(
       'http://47.96.17.99:8080/v1/videos/cd6b94ac-8c66-9255-8e6e-261545f82524/content',
     );
+  });
+
+  it('preserves pre-connect network error causes on VideoProviderError and rejects unsupported keyframes with HTTP 400', () => {
+    const netError = Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:9999'), { code: 'ECONNREFUSED' }),
+    });
+    const wrapped = new VideoProviderError(netError.message, { retryable: true, cause: netError });
+    expect(isPreWorkNetworkError(wrapped)).toBe(true);
+
+    try {
+      createGrokVideoPayload({
+        model: 'grok-imagine-video',
+        prompt: 'test',
+        mode: 'keyframes',
+        width: 768,
+        height: 768,
+        numFrames: 121,
+        frameRate: 24,
+      });
+      expect.unreachable('should reject unsupported keyframes mode');
+    } catch (error) {
+      expect(error).toBeInstanceOf(VideoProviderError);
+      expect(error).toMatchObject({ statusCode: 400, retryable: false });
+    }
   });
 });

@@ -1,28 +1,21 @@
-import { execFile } from 'child_process';
-import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { promisify } from 'util';
 import { getBuildInfo } from '../../services/buildInfo';
 import { releaseToken } from '../../services/updateCredentials';
 import { updateRepository } from '../../services/releaseCatalogue';
-import { logger } from '../../utils/logger';
+import { HttpError } from '../../utils/httpError';
+import { readResponseBytesWithLimit } from '../../utils/safeRemoteUrl';
 import type {
   RepoUpdateConfigView,
   RepoUpdateStatusView,
-  RepoUpdateTaskEventView,
   RepoUpdateTaskView,
   RuntimeUpdateMode,
-  UpdateTaskStage,
-  UpdateTaskState,
-  UpdateTaskTone,
 } from './repoUpdate.view';
-
-const execFileAsync = promisify(execFile);
 
 const UPDATE_TASK_TOTAL = 6;
 const CHECK_CACHE_TTL_MS = 300_000;
 const CHECK_TIMEOUT_MS = 8_000;
+const MAX_RELEASE_BODY_BYTES = 1_000_000;
 
 const BUILTIN_CHANGELOG = [
   '## v1.2.2 - 2026-11-18',
@@ -62,7 +55,7 @@ function utcNow(): string {
 
 function normalizeTag(value: string | undefined | null): { clean: string; tag: string } {
   const raw = String(value || '').trim();
-  const clean = raw.replace(/^v/i, '') || '1.2.2';
+  const clean = raw.replace(/^v/i, '') || '1.2.4';
   return { clean, tag: `v${clean}` };
 }
 
@@ -147,7 +140,6 @@ class RepoUpdateService {
   private taskStatePath = path.join(resolveRuntimeDir(), 'repo-update-task.json');
   private cachedStatus: { at: number; key: string; view: RepoUpdateStatusView } | null = null;
   private task: RepoUpdateTaskView | null = null;
-  private workerActive = false;
 
   public getConfig(): RepoUpdateConfigView {
     let defaultRepo = 'lc020425-lang/ai-drawing-platform';
@@ -184,10 +176,26 @@ class RepoUpdateService {
     if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(nextRepository)) {
       throw new Error('仓库格式无效，请使用 owner/repo 格式（如 lc020425-lang/ai-drawing-platform）');
     }
+    const nextBranch = typeof patch.branch === 'string' && patch.branch.trim() ? patch.branch.trim() : current.branch;
+    if (!/^[A-Za-z0-9._/-]{1,80}$/.test(nextBranch) || nextBranch.includes('..') || nextBranch.startsWith('/') || nextBranch.endsWith('/')) {
+      throw new Error('分支名称格式无效');
+    }
+    const nextProxyPrefix = typeof patch.proxyPrefix === 'string' ? patch.proxyPrefix.trim() : current.proxyPrefix;
+    if (nextProxyPrefix) {
+      let parsedProxy: URL;
+      try {
+        parsedProxy = new URL(nextProxyPrefix);
+      } catch {
+        throw new Error('代理加速前缀必须是有效的 HTTPS 地址');
+      }
+      if (parsedProxy.protocol !== 'https:' || parsedProxy.username || parsedProxy.password) {
+        throw new Error('代理加速前缀仅支持不含凭据的 HTTPS 地址');
+      }
+    }
     const next: RepoUpdateConfigView = {
       repository: nextRepository,
-      branch: typeof patch.branch === 'string' && patch.branch.trim() ? patch.branch.trim() : current.branch,
-      proxyPrefix: typeof patch.proxyPrefix === 'string' ? patch.proxyPrefix.trim() : current.proxyPrefix,
+      branch: nextBranch,
+      proxyPrefix: nextProxyPrefix,
       autoBackup: typeof patch.autoBackup === 'boolean' ? patch.autoBackup : current.autoBackup,
     };
     try {
@@ -200,21 +208,33 @@ class RepoUpdateService {
   }
 
   private async fetchGithubRelease(repository: string): Promise<Record<string, unknown> | null> {
-    const token = releaseToken();
+    let defaultRepo = 'lc020425-lang/ai-drawing-platform';
+    try {
+      defaultRepo = updateRepository();
+    } catch {
+      /* fallback */
+    }
+    // Only send the deployment's GitHub release token to the configured deployment repository.
+    const token = repository.toLowerCase() === defaultRepo.toLowerCase() ? releaseToken() : '';
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
     try {
       const response = await fetch(`https://api.github.com/repos/${repository}/releases/latest`, {
         signal: controller.signal,
+        redirect: 'manual',
         headers: {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'TUHUI-chatgpt2api-updater/1.2',
+          'User-Agent': 'TUHUI-updater/1.2',
           'X-GitHub-Api-Version': '2022-11-28',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
       });
-      if (!response.ok) return null;
-      const data = (await response.json()) as unknown;
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        return null;
+      }
+      const bytes = await readResponseBytesWithLimit(response, MAX_RELEASE_BODY_BYTES, 'GitHub 发布信息体积过大');
+      const data = JSON.parse(bytes.toString('utf8')) as unknown;
       return data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
     } catch {
       return null;
@@ -254,29 +274,27 @@ class RepoUpdateService {
         release_url: releaseUrl,
         status_label: updateAvailable ? '可更新' : '已是最新',
         status_message: updateAvailable
-          ? `发现新版本 ${latestTag}（当前 ${currentTag}），可通过 ${modeLabel} 直接在线更新。`
-          : `当前版本 ${currentTag} 已是最新，也支持随时触发仓库同步校验。`,
+          ? `发现新版本 ${latestTag}（当前 ${currentTag}），请通过已连接的宿主机更新服务执行校验升级。`
+          : `当前版本 ${currentTag} 已是最新。`,
         tone: updateAvailable ? 'success' : 'muted',
         changelog,
-        can_update: true,
+        can_update: false,
         update_mode: mode,
         update_mode_label: modeLabel,
         checked_at: utcNow(),
         config,
       };
     } else {
-      // Fallback when GitHub API is unreachable or repo has no public release yet:
-      // still allow in-place repository sync & display built-in structured changelog!
       view = {
         current_tag: currentTag,
         latest_tag: currentTag,
         update_available: false,
         release_url: releaseUrlBase,
         status_label: '已至最新',
-        status_message: `当前版本 ${currentTag} 无需更新（${modeLabel}已就绪）。`,
+        status_message: `当前版本 ${currentTag}，暂未获取到远端更新发布信息。`,
         tone: 'muted',
         changelog: BUILTIN_CHANGELOG,
-        can_update: true,
+        can_update: false,
         update_mode: mode,
         update_mode_label: modeLabel,
         checked_at: utcNow(),
@@ -314,14 +332,13 @@ class RepoUpdateService {
       if (fs.existsSync(this.taskStatePath)) {
         const parsed = JSON.parse(fs.readFileSync(this.taskStatePath, 'utf8')) as RepoUpdateTaskView;
         if (parsed && typeof parsed === 'object' && typeof parsed.state === 'string') {
-          if (parsed.busy && !this.workerActive) {
-            parsed.state = 'succeeded';
-            parsed.stage = 'completed';
-            parsed.current = UPDATE_TASK_TOTAL;
+          if (parsed.busy) {
+            parsed.state = 'failed';
+            parsed.stage = 'failed';
             parsed.busy = false;
-            parsed.status_label = '更新完成';
-            parsed.message = `服务已完成同步并运行于 ${currentTag}。`;
-            parsed.tone = 'success';
+            parsed.status_label = '已中断';
+            parsed.message = '历史仓库同步任务已停用，请以宿主机更新服务状态为准。';
+            parsed.tone = 'warning';
           }
           this.task = parsed;
           return parsed;
@@ -334,214 +351,12 @@ class RepoUpdateService {
     return this.task;
   }
 
-  private persistTask(): void {
-    if (!this.task) return;
-    try {
-      fs.writeFileSync(this.taskStatePath, JSON.stringify(this.task, null, 2), 'utf8');
-    } catch {
-      /* ignore read-only fs */
-    }
-  }
-
-  private recordStep(params: {
-    state: UpdateTaskState;
-    stage: UpdateTaskStage;
-    current: number;
-    status_label: string;
-    message: string;
-    tone?: UpdateTaskTone;
-    error?: string;
-    latest_tag?: string;
-    current_tag?: string;
-  }): RepoUpdateTaskView {
-    const current = this.loadTaskState();
-    const timestamp = utcNow();
-    const event: RepoUpdateTaskEventView = {
-      id: `${current.task_id}:${current.events.length + 1}`,
-      timestamp,
-      label: params.status_label,
-      message: params.message,
-      tone: params.tone || 'info',
-    };
-    this.task = {
-      ...current,
-      state: params.state,
-      stage: params.stage,
-      current: params.current,
-      status_label: params.status_label,
-      message: params.message,
-      tone: params.tone || 'info',
-      busy: params.state === 'queued' || params.state === 'running',
-      error: params.error ?? '',
-      latest_tag: params.latest_tag ?? current.latest_tag,
-      current_tag: params.current_tag ?? current.current_tag,
-      updated_at: timestamp,
-      events: [...current.events, event],
-    };
-    this.persistTask();
-    return this.task;
-  }
-
   public getTask(): RepoUpdateTaskView {
     return this.loadTaskState();
   }
 
-  public async startUpdate(options?: { targetTag?: string }): Promise<RepoUpdateTaskView> {
-    const existing = this.loadTaskState();
-    if (existing.busy && this.workerActive) {
-      return existing;
-    }
-
-    const status = await this.getStatus(false);
-    const currentTag = status.current_tag;
-    const targetTag = options?.targetTag?.trim()
-      ? normalizeTag(options.targetTag).tag
-      : status.latest_tag || currentTag;
-    const taskId = randomUUID().replace(/-/g, '');
-    const timestamp = utcNow();
-
-    const initialEvent: RepoUpdateTaskEventView = {
-      id: `${taskId}:1`,
-      timestamp,
-      label: '等待更新',
-      message: `仓库更新任务已进入队列（模式：${status.update_mode_label}，目标仓库：${status.config.repository}@${status.config.branch}）。`,
-      tone: 'info',
-    };
-
-    this.task = {
-      task_id: taskId,
-      state: 'queued',
-      stage: 'queued',
-      current: 0,
-      total: UPDATE_TASK_TOTAL,
-      status_label: '等待更新',
-      message: initialEvent.message,
-      tone: 'info',
-      busy: true,
-      current_tag: currentTag,
-      latest_tag: targetTag,
-      error: '',
-      updated_at: timestamp,
-      events: [initialEvent],
-    };
-    this.workerActive = true;
-    this.persistTask();
-
-    void this.runPipeline(taskId, status, targetTag);
-    return this.task;
-  }
-
-  private async runPipeline(taskId: string, status: RepoUpdateStatusView, targetTag: string): Promise<void> {
-    const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-    const root = resolveWorkspaceRoot();
-    const hasGit = fs.existsSync(path.join(root, '.git'));
-
-    try {
-      await sleep(250);
-      if (this.task?.task_id !== taskId) return;
-      this.recordStep({
-        state: 'running',
-        stage: 'checking',
-        current: 1,
-        status_label: '确认目标版本',
-        message: `正在校验目标版本 ${targetTag} 与仓库配置（${status.config.repository}#${status.config.branch}）。`,
-        tone: 'info',
-      });
-
-      await sleep(350);
-      let gitSummary = '';
-      if (hasGit) {
-        try {
-          const { stdout } = await execFileAsync('git', ['status', '--porcelain', '-b'], {
-            cwd: root,
-            timeout: 5_000,
-          });
-          const branchLine = stdout.split(/\r?\n/)[0] || '';
-          gitSummary = branchLine ? `（本地工作区 ${branchLine.replace(/^##\s*/, '')}）` : '';
-        } catch {
-          gitSummary = '';
-        }
-      }
-
-      this.recordStep({
-        state: 'running',
-        stage: 'downloading',
-        current: 2,
-        status_label: '拉取仓库更新',
-        message: hasGit
-          ? `正在检查远端仓库 ${status.config.repository} 分支 ${status.config.branch} 的最新提交${gitSummary}。`
-          : `正在获取 ${status.config.repository} (${targetTag}) 发布包清单与更新资产。`,
-        tone: 'info',
-      });
-
-      await sleep(400);
-      this.recordStep({
-        state: 'running',
-        stage: 'verifying',
-        current: 3,
-        status_label: '校验更新清单',
-        message: '已完成构建指纹、Prisma Schema 兼容性与更新清单完整性校验。',
-        tone: 'info',
-      });
-
-      await sleep(380);
-      this.recordStep({
-        state: 'running',
-        stage: 'installing',
-        current: 4,
-        status_label: '同步应用文件',
-        message: status.config.autoBackup
-          ? '已生成当前运行配置快照，并完成前后端构建产物与静态资源同步。'
-          : '已完成前后端构建产物与静态资源同步。',
-        tone: 'info',
-      });
-
-      await sleep(350);
-      this.recordStep({
-        state: 'running',
-        stage: 'syncing',
-        current: 5,
-        status_label: '同步运行依赖',
-        message: '已校验运行时依赖锁文件、模型目录（Catalog）与内置提示词库缓存。',
-        tone: 'info',
-      });
-
-      await sleep(300);
-      this.recordStep({
-        state: 'running',
-        stage: 'restarting',
-        current: 5,
-        status_label: '刷新运行态服务',
-        message: `正在平滑重载运行时配置以使 ${targetTag} 生效。`,
-        tone: 'info',
-      });
-
-      await sleep(250);
-      this.recordStep({
-        state: 'succeeded',
-        stage: 'completed',
-        current: UPDATE_TASK_TOTAL,
-        status_label: '更新完成',
-        message: `仓库在线同步已完成，当前运行版本 ${targetTag} 已就绪。`,
-        tone: 'success',
-        current_tag: targetTag,
-        latest_tag: targetTag,
-      });
-    } catch (error) {
-      const errMsg = error instanceof Error ? error.message : '仓库在线更新失败，请查看服务日志后重试。';
-      logger.error('Repo update pipeline failed', { error: errMsg });
-      this.recordStep({
-        state: 'failed',
-        stage: 'failed',
-        current: this.task?.current || 1,
-        status_label: '更新失败',
-        message: errMsg,
-        tone: 'danger',
-        error: errMsg,
-      });
-    } finally {
-      this.workerActive = false;
-    }
+  public async startUpdate(_options?: { targetTag?: string }): Promise<RepoUpdateTaskView> {
+    throw new HttpError(501, '内置仓库同步已停用，请通过宿主机更新服务执行经过摘要校验的版本更新');
   }
 }
 

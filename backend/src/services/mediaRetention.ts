@@ -1,3 +1,4 @@
+import { isMaintenanceActive, trackMaintenanceWork } from './maintenance';
 import { pruneStagedReferences } from './workspaceReferences';
 import { imageArtifacts } from './imageArtifacts';
 import { promises as fs } from 'fs';
@@ -68,9 +69,33 @@ export interface MediaCleanupExecutionResult {
   memoryAfter: ProcessMemorySnapshot;
 }
 
+const FAILED_CLEANUP_BACKOFF_MS = 60 * 60_000;
+const MAX_DEFERRED_CLEANUP_IDS = 5_000;
+
 let schedulerTimer: NodeJS.Timeout | undefined;
 let initialTimer: NodeJS.Timeout | undefined;
 let activeCleanupPromise: Promise<MediaCleanupExecutionResult> | null = null;
+let activeCleanupScope: CleanupScope | null = null;
+const deferredCleanupUntil = new Map<string, number>();
+
+function activeDeferredCleanupIds(now: number): string[] {
+  const ids: string[] = [];
+  for (const [id, until] of deferredCleanupUntil) {
+    if (until <= now) deferredCleanupUntil.delete(id);
+    else ids.push(id);
+  }
+  return ids;
+}
+
+function deferFailedCleanup(id: string, now: number): void {
+  deferredCleanupUntil.delete(id);
+  deferredCleanupUntil.set(id, now + FAILED_CLEANUP_BACKOFF_MS);
+  while (deferredCleanupUntil.size > MAX_DEFERRED_CLEANUP_IDS) {
+    const oldest = deferredCleanupUntil.keys().next().value;
+    if (oldest === undefined) break;
+    deferredCleanupUntil.delete(oldest);
+  }
+}
 
 const runtimeStats = {
   lastRunAt: null as string | null,
@@ -200,11 +225,11 @@ async function statCandidateBytes(storageDir: string | null | undefined, urls: s
   return bytes;
 }
 
-function resolveScopeMinAgeMs(scope: CleanupScope, policy: RetentionPolicyConfig): number {
+function resolveScopeMinAgeMs(scope: CleanupScope, policy: RetentionPolicyConfig): number | null {
   if (scope === '24h') return 24 * 3600_000;
   if (scope === 'policy') {
-    const hours = policy.imageRetentionHours > 0 ? policy.imageRetentionHours : DEFAULT_IMAGE_RETENTION_HOURS;
-    return hours * 3600_000;
+    if (policy.imageRetentionHours <= 0) return null;
+    return policy.imageRetentionHours * 3600_000;
   }
   return WASTE_IMAGE_MIN_AGE_MS;
 }
@@ -264,8 +289,20 @@ export async function previewMediaCleanup(
 ): Promise<MediaCleanupPreview> {
   const policy = await loadRetentionPolicy();
   const minAgeMs = resolveScopeMinAgeMs(scope, policy);
-  const where = unkeptEligibleWhere(now - minAgeMs);
   const logWhere = scope === 'policy' ? prunableLogWhere(now, policy.logRetentionHours) : null;
+  if (minAgeMs === null) {
+    const prunableLogCount = logWhere ? await prisma.generatedImage.count({ where: logWhere }) : 0;
+    return {
+      scope,
+      eligibleCount: 0,
+      estimatedBytes: 0,
+      prunableLogCount,
+      oldestCreatedAt: null,
+      newestCreatedAt: null,
+      minAgeMinutes: 0,
+    };
+  }
+  const where = unkeptEligibleWhere(now - minAgeMs);
 
   const [eligibleCount, oldest, newest, sampleRows, prunableLogCount] = await Promise.all([
     prisma.generatedImage.count({ where }),
@@ -300,15 +337,20 @@ export async function executeMediaCleanup(
   options: { scope?: CleanupScope; trigger?: 'auto' | 'manual' } = {},
   now = Date.now(),
 ): Promise<MediaCleanupExecutionResult> {
-  if (activeCleanupPromise) return activeCleanupPromise;
-
   const scope = options.scope || 'all_unkept';
   const trigger = options.trigger || 'manual';
 
-  activeCleanupPromise = (async () => {
+  if (activeCleanupPromise) {
+    if (trigger === 'auto' || activeCleanupScope === scope) return activeCleanupPromise;
+    await activeCleanupPromise.catch(() => undefined);
+  }
+
+  activeCleanupScope = scope;
+  const run = (async () => {
     const policy = await loadRetentionPolicy();
-    const shouldCleanImages = trigger === 'manual' || policy.imageRetentionHours > 0;
     const minAgeMs = resolveScopeMinAgeMs(scope, policy);
+    const shouldCleanImages = minAgeMs !== null;
+    const deferredIds = activeDeferredCleanupIds(now);
 
     let scanned = 0;
     let discarded = 0;
@@ -318,8 +360,12 @@ export async function executeMediaCleanup(
     const discardedIds: string[] = [];
 
     if (shouldCleanImages) {
+      const baseWhere = unkeptEligibleWhere(now - minAgeMs);
+      const imageWhere: Prisma.GeneratedImageWhereInput = deferredIds.length > 0
+        ? { ...baseWhere, id: { notIn: deferredIds } }
+        : baseWhere;
       const images = await prisma.generatedImage.findMany({
-        where: unkeptEligibleWhere(now - minAgeMs),
+        where: imageWhere,
         take: WASTE_IMAGE_CLEANUP_LIMIT,
         orderBy: { createdAt: 'asc' },
         select: {
@@ -375,6 +421,7 @@ export async function executeMediaCleanup(
           const removal = await getImageStorage(storageDirectory).remove(imageArtifacts(image));
           if (removal.failedPaths.length > 0) {
             failed += 1;
+            deferFailedCleanup(image.id, now);
             continue;
           }
 
@@ -397,11 +444,13 @@ export async function executeMediaCleanup(
             skipped += 1;
             continue;
           }
+          deferredCleanupUntil.delete(image.id);
           discarded += 1;
           freedBytes += candidateBytes;
           discardedIds.push(image.id);
         } catch {
           failed += 1;
+          deferFailedCleanup(image.id, now);
         }
       }
 
@@ -416,15 +465,24 @@ export async function executeMediaCleanup(
     if (trigger === 'auto' || scope === 'policy') {
       const logWhere = prunableLogWhere(now, policy.logRetentionHours);
       if (logWhere) {
+        const logDeferredIds = activeDeferredCleanupIds(now);
+        const queryLogWhere: Prisma.GeneratedImageWhereInput = logDeferredIds.length > 0
+          ? { ...logWhere, id: { notIn: logDeferredIds } }
+          : logWhere;
         // A failed attempt or older cleanup may have left its study preview behind.
-        const rows = await prisma.generatedImage.findMany({ where: logWhere, take: WASTE_IMAGE_CLEANUP_LIMIT,
+        const rows = await prisma.generatedImage.findMany({ where: queryLogWhere, take: WASTE_IMAGE_CLEANUP_LIMIT,
           orderBy: { createdAt: 'asc' }, select: { id: true, storageDir: true, imageUrl: true, thumbnailUrl: true } });
         const cleared: string[] = [];
         for (const row of rows) {
           const urls = imageArtifacts(row);
           const dir = await resolveImageStorageDirectory(row.storageDir, urls);
-          if (!(await getImageStorage(dir).remove(urls)).failedPaths.length) cleared.push(row.id);
-          else failed++;
+          if (!(await getImageStorage(dir).remove(urls)).failedPaths.length) {
+            deferredCleanupUntil.delete(row.id);
+            cleared.push(row.id);
+          } else {
+            failed++;
+            deferFailedCleanup(row.id, now);
+          }
         }
         if (cleared.length) prunableLogsDeleted = (await prisma.generatedImage.deleteMany({ where: { ...logWhere, id: { in: cleared } } })).count;
       }
@@ -454,10 +512,14 @@ export async function executeMediaCleanup(
       memoryAfter,
     };
   })().finally(() => {
-    activeCleanupPromise = null;
+    if (activeCleanupPromise === run) {
+      activeCleanupPromise = null;
+      activeCleanupScope = null;
+    }
   });
 
-  return activeCleanupPromise;
+  activeCleanupPromise = run;
+  return run;
 }
 
 export function startMediaRetentionScheduler(): void {
@@ -465,9 +527,12 @@ export function startMediaRetentionScheduler(): void {
   if (schedulerTimer || initialTimer) return;
 
   const runSafe = () => {
-    void pruneStagedReferences().catch(() => logger.warn('Staged reference pruning deferred'));
-    void executeMediaCleanup({ scope: 'policy', trigger: 'auto' }).catch(error => {
-      logger.warn(`Automatic media retention cleanup skipped: ${error instanceof Error ? error.message : String(error)}`);
+    if (isMaintenanceActive()) return;
+    void trackMaintenanceWork(async () => {
+      await pruneStagedReferences().catch(() => logger.warn('Staged reference pruning deferred'));
+      await executeMediaCleanup({ scope: 'policy', trigger: 'auto' }).catch(error => {
+        logger.warn(`Automatic media retention cleanup skipped: ${error instanceof Error ? error.message : String(error)}`);
+      });
     });
   };
 
@@ -490,4 +555,5 @@ export function stopMediaRetentionScheduler(): void {
     clearInterval(schedulerTimer);
     schedulerTimer = undefined;
   }
+  deferredCleanupUntil.clear();
 }

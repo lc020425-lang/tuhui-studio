@@ -31,14 +31,23 @@ export interface RemoteVideoTask {
 
 function endpoint(baseUrl: string | null | undefined, path: string): URL {
   const trimmed = baseUrl?.trim();
-  if (!trimmed) throw new Error('A Base URL is required for video generation');
-  return new URL(`${trimmed.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`);
+  if (!trimmed) throw new VideoProviderError('A Base URL is required for video generation', { statusCode: 400, retryable: false });
+  try {
+    return new URL(`${trimmed.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`);
+  } catch {
+    throw new VideoProviderError('Invalid Base URL for video generation', { statusCode: 400, retryable: false });
+  }
 }
 
 function recommendedStatusEndpoint(baseUrl: string | null | undefined, videoId: string): URL {
   const trimmed = baseUrl?.trim();
-  if (!trimmed) throw new Error('A Base URL is required for video generation');
-  const url = new URL(trimmed);
+  if (!trimmed) throw new VideoProviderError('A Base URL is required for video generation', { statusCode: 400, retryable: false });
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    throw new VideoProviderError('Invalid Base URL for video generation', { statusCode: 400, retryable: false });
+  }
   url.pathname = `${url.pathname.replace(/\/+$/, '').replace(/\/v1$/i, '')}/agnesapi`;
   url.search = '';
   url.searchParams.set('video_id', videoId);
@@ -66,7 +75,7 @@ async function requestJson(url: URL, init: RequestInit, proxyUrl?: string | null
     if (!(error instanceof VideoProviderError)) {
       throw new VideoProviderError(
         error instanceof Error ? error.message : 'Video provider request failed',
-        { retryable: true },
+        { retryable: true, cause: error },
       );
     }
     throw error;

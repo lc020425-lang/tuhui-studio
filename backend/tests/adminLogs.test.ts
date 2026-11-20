@@ -85,6 +85,23 @@ describe('acceptance dashboard and effective settings', () => {
     mocks.site.mockResolvedValue([{ key: 'login_rate_limit', value: '9' }, { key: 'generate_rate_limit', value: '40' }]);
     expect(await routeResult('/site-config')).toMatchObject({ effective_login_rate_limit: '9', effective_generate_rate_limit: '40' });
   });
+  it('redacts outbound proxy password and sub2api secrets from GET /site-config', async () => {
+    mocks.site.mockResolvedValue([
+      { key: 'outbound_proxy_password', value: 'enc:v1:secret-proxy' },
+      { key: 'sub2api_admin_key', value: 'enc:v1:secret-admin' },
+      { key: 'sub2api_model_bindings', value: 'enc:v1:secret-bindings' },
+      { key: 'sub2api_model_catalog', value: 'enc:v1:secret-catalog' },
+    ]);
+    const setHeader = vi.fn();
+    const route = adminRouter.stack.find(layer => layer.route?.path === '/site-config')!.route;
+    const response: any = await new Promise((resolve, reject) => route.stack.at(-1)!.handle({ query: {} }, { json: resolve, setHeader }, reject));
+    expect(setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+    for (const key of ['outbound_proxy_password', 'sub2api_admin_key', 'sub2api_model_bindings', 'sub2api_model_catalog']) {
+      expect(response[key]).toBe('');
+      expect(response[`${key}_configured`]).toBe('true');
+    }
+    expect(JSON.stringify(response)).not.toContain('enc:v1:secret');
+  });
 });
 
 describe('bounded combined image and video log pages', () => {

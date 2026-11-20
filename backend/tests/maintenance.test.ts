@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-vi.mock('fs', () => ({ existsSync: () => false }));
+const fsMock = vi.hoisted(() => ({ exists: false }));
+vi.mock('fs', () => ({ default: { mkdirSync: vi.fn() }, existsSync: () => fsMock.exists }));
 
 async function fresh() {
   vi.resetModules();
@@ -28,7 +29,7 @@ describe('maintenance admission and conservative drain', () => {
     finish(); await work; await vi.advanceTimersByTimeAsync(6000);
     expect(m.maintenanceStatus().drained).toBe(true);
   });
-  beforeEach(() => { vi.useRealTimers(); });
+  beforeEach(() => { fsMock.exists = false; vi.useRealTimers(); });
   it('blocks submissions and side-effecting video reads, keeps pure status queries', async () => {
     const m = await fresh();
     m.beginMaintenance();
@@ -104,5 +105,32 @@ describe('maintenance admission and conservative drain', () => {
     b.end();
     await vi.advanceTimersByTimeAsync(5000);
     expect(m.maintenanceStatus().drained).toBe(true);
+  });
+  it('enforces the full quiet period when an external maintenance lock file first appears', async () => {
+    vi.useFakeTimers();
+    const m = await fresh();
+    await vi.advanceTimersByTimeAsync(10_000);
+    fsMock.exists = true;
+    expect(m.maintenanceStatus()).toMatchObject({ enabled: true, drained: false });
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(m.maintenanceStatus().drained).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(m.maintenanceStatus().drained).toBe(true);
+  });
+  it('clears disconnected uncertainty when errorHandler handles a post-headersSent error', async () => {
+    vi.useFakeTimers();
+    const m = await fresh();
+    const { errorHandler } = await import('../src/middleware/errorHandler');
+    const res = response();
+    res.headersSent = true;
+    m.maintenanceGate({ method: 'POST', path: '/api/prompt/generate' } as any, res, vi.fn());
+    res.emit('close');
+    expect(m.maintenanceStatus().uncertain).toBe(true);
+    const next = vi.fn();
+    errorHandler(new Error('stream aborted'), {} as any, res, next);
+    expect(next).toHaveBeenCalledTimes(1);
+    m.beginMaintenance();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(m.maintenanceStatus()).toMatchObject({ uncertain: false, drained: true });
   });
 });

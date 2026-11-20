@@ -5,6 +5,8 @@ import { modelListEndpoint, requestAvailableModels } from './modelDiscovery';
 import { fetchThroughProxy, outboundFetch } from './proxyFetch';
 import { geminiImageConfig } from './gemini';
 import { finalImagePartIndex } from '../imageChatHistory';
+import { environment } from '../../config/environment';
+import { fetchSafeRemoteBytes } from '../../utils/safeRemoteUrl';
 import type { GeminiContentPart } from './types';
 
 import { LANGUAGE_GROUP_CAPABILITY_KEY, isCustomVideoApiProtocol, isCustomLanguageApiProtocol, type CustomApiProtocol } from './protocols';
@@ -554,20 +556,34 @@ async function hydrateGrokImageResult(
     ? rewriteProviderLoopbackUrl(result.imageUrl, credentials.baseUrl)
     : result.imageUrl;
 
-  const requestInit: RequestInit = {
-    headers: {
-      Authorization: `Bearer ${credentials.apiKey}`,
-      Accept: 'image/png,image/jpeg,image/webp,application/octet-stream',
-    },
-    redirect: 'follow',
-    signal: AbortSignal.timeout(20_000),
-  };
+  let trustedOrigin: string | undefined;
+  if (credentials.baseUrl) {
+    try {
+      const providerUrl = new URL(credentials.baseUrl);
+      trustedOrigin = fetchUrl !== result.imageUrl
+        ? new URL(fetchUrl).origin
+        : providerUrl.origin;
+    } catch {
+      trustedOrigin = undefined;
+    }
+  }
+
   const proxyUrl = credentials.proxyUrl?.trim();
   try {
-    const response = proxyUrl
-      ? await fetchThroughProxy(proxyUrl, fetchUrl, requestInit)
-      : await outboundFetch(fetchUrl, requestInit);
-    const bytes = Buffer.from(await response.arrayBuffer());
+    const { response, bytes } = await fetchSafeRemoteBytes(fetchUrl, {
+      headers: {
+        Accept: 'image/png,image/jpeg,image/webp,application/octet-stream',
+      },
+      signal: AbortSignal.timeout(20_000),
+      maxRedirects: 3,
+      maxBytes: environment.maxImageBytes,
+      tooLargeMessage: 'Grok 上游返回的图片体积超过限制',
+      unsafeUrlMessage: 'Grok 上游返回了不允许的图片地址',
+      allowTrustedOrigin: trustedOrigin,
+      authHeaderForTrustedOrigin: credentials.apiKey ? `Bearer ${credentials.apiKey}` : undefined,
+      skipDnsLookup: Boolean(proxyUrl),
+      fetcher: (url, init) => (proxyUrl ? fetchThroughProxy(proxyUrl, url, init) : outboundFetch(url, init)),
+    });
     if (!response.ok) {
       throw new Error(`Grok 图片下载失败（HTTP ${response.status}）`);
     }

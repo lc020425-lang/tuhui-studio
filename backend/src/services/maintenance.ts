@@ -7,6 +7,7 @@ import type { Response } from 'express';
 const marker = process.env.UPDATE_MAINTENANCE_FILE?.trim()
   || resolve(__dirname, '../../../.aiproject/maintenance.lock');
 let stopping = false;
+let lockObserved = false;
 let requests = 0;
 let jobs = 0;
 let uncertainRequests = 0;
@@ -17,7 +18,14 @@ const trackedResponses = new WeakMap<Response, () => void>();
 export function detachMaintenanceTransport(res: Response): void { trackedResponses.get(res)?.(); }
 
 export function isMaintenanceActive(): boolean {
-  return stopping || existsSync(marker);
+  const fileLocked = existsSync(marker);
+  if (fileLocked && !lockObserved) {
+    lockObserved = true;
+    quietSince = Date.now();
+  } else if (!fileLocked && lockObserved) {
+    lockObserved = false;
+  }
+  return stopping || fileLocked;
 }
 export function beginMaintenance(): void { stopping = true; quietSince = Date.now(); }
 export function maintenanceStatus() {

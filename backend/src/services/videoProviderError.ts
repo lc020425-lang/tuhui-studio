@@ -2,6 +2,8 @@ export interface VideoProviderErrorOptions {
   statusCode?: number;
   retryAfter?: string;
   retryable?: boolean;
+  cause?: unknown;
+  code?: string;
 }
 
 function retryableStatus(statusCode: number | undefined): boolean {
@@ -16,6 +18,8 @@ export class VideoProviderError extends Error {
   readonly statusCode?: number;
   readonly retryAfter?: string;
   readonly retryable: boolean;
+  readonly code?: string;
+  readonly cause?: unknown;
 
   constructor(message: string, options: VideoProviderErrorOptions = {}) {
     super(message);
@@ -23,6 +27,12 @@ export class VideoProviderError extends Error {
     this.statusCode = options.statusCode;
     this.retryAfter = options.retryAfter;
     this.retryable = options.retryable ?? retryableStatus(options.statusCode);
+    if (options.cause !== undefined) this.cause = options.cause;
+    const causeCode = options.cause && typeof options.cause === 'object' && 'code' in options.cause
+      && typeof (options.cause as { code?: unknown }).code === 'string'
+      ? (options.cause as { code: string }).code
+      : undefined;
+    this.code = options.code ?? causeCode;
   }
 }
 

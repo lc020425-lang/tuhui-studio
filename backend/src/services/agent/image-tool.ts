@@ -109,8 +109,11 @@ export async function submitAgentImage(input: SubmitAgentImageInput): Promise<Su
     const linked = await withDatabaseRetry('Link agent chat image', () => prisma.agentChatImage.update({
       where: { id: placeholder.id },
       // generateImage 是非阻塞的：返回即代表已入队，因此按响应判断初始状态。
-      // 已完成的任务（同步返回 imageUrl）直接标记 completed。
-      data: { generationId: generation.id, status: generation.pending === false ? 'completed' : 'pending' },
+      // 幂等重放若命中终态，需区分 completed 与 failed，避免把失败任务误标为已完成。
+      data: {
+        generationId: generation.id,
+        status: generation.status === 'failed' ? 'failed' : generation.pending === false ? 'completed' : 'pending',
+      },
       select: { id: true, generationId: true, position: true, prompt: true, status: true },
     }));
     await mutateAgentMessage(input.messageId, () => ({ imageCount: { increment: 0 } }));

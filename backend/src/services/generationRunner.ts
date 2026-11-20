@@ -517,6 +517,7 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
   // provider idempotency stays tied to the durable task id across retries.
   const attemptId = `${record.id}-${randomUUID()}`;
   const extraImages: string[] = [];
+  let studyReferenceUrl: string | null = null;
 
   try {
     let chatOptions: Partial<GenerateOptions> = {};
@@ -637,7 +638,7 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
       }));
     }
     assertOwned();
-    const studyReferenceUrl = request.sourceImage
+    studyReferenceUrl = request.sourceImage
       ? await storage.saveStudyReference(record.id, request.sourceImage)
       : null;
     assertOwned();
@@ -732,6 +733,7 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
       const removal = await storage.remove([
         ...[stored.imageUrl, stored.thumbnailUrl].filter(url => !referenced.has(url)),
         ...(persisted?.imageUrl === stored.imageUrl ? [] : extraImages),
+        ...(persisted?.imageUrl === stored.imageUrl || !studyReferenceUrl ? [] : [studyReferenceUrl]),
       ]);
       if (removal.failedPaths.length > 0) {
         logger.warn(`Failed to clean up ${removal.failedPaths.length} generated file(s) for ${record.id}`);

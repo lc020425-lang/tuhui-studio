@@ -169,6 +169,7 @@ type PersistedGenerateState = Pick<GenerateState, 'tasks' | 'activeTaskId'>;
 
 const stripTaskForPersistence = (task: GenerateTask): GenerateTask => ({
   ...task,
+  mode: 'txt2img',
   params: { ...sanitizeGenerateParams(task.params), sourceImage: undefined, sourceImages: undefined },
   results: task.results.filter(result => !result.imageUrl.startsWith('data:')).map(result => {
     const { previewImageUrl: _legacyPreview, ...stored } = result as GenerateResult & { previewImageUrl?: string };
@@ -263,6 +264,7 @@ function compactInactiveTasksInMemory(tasks: GenerateTask[], activeTaskId: strin
       if (inactiveWithRefs >= MAX_INACTIVE_REFERENCE_TASKS) {
         trimmedRev.push({
           ...item,
+          mode: 'txt2img',
           params: { ...item.params, sourceImage: undefined, sourceImages: undefined },
         });
         continue;

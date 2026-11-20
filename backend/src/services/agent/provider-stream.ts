@@ -28,7 +28,7 @@ export interface StreamLanguageChatInput {
   /** Off by default. Auto lets the model decide; required forces one search. */
   webSearch?: 'off' | 'auto' | 'required';
   trace?: { sessionId: string; messageId: string; agentTurnId: string; traceId: string };
-  /** 超过这个时间没有任何增量就回退到一次性请求。 */
+  /** 等待上游产出首字或首个有效活动（思考/搜索/阅读）的超时上限。 */
   firstTokenTimeoutMs?: number;
   /** 整条流的总时长上限。 */
   timeoutMs?: number;
@@ -38,11 +38,11 @@ export interface StreamLanguageChatResult {
   ok: boolean;
   status: number;
   content: string;
-  /** true 表示本次内容来自一次性请求（上游不支持流式或流式失败）。 */
+  /** true 表示本次内容来自一次性请求（上游忽略 stream:true 直接返回 JSON）。 */
   degraded: boolean;
 }
 
-const DEFAULT_FIRST_TOKEN_TIMEOUT_MS = 3_000;
+const DEFAULT_FIRST_TOKEN_TIMEOUT_MS = 30_000;
 const DEFAULT_STREAM_TIMEOUT_MS = 120_000;
 /** 上游流式协议里，单次读取允许的最长等待，避免半开连接挂死整轮。 */
 const READ_IDLE_TIMEOUT_MS = 45_000;

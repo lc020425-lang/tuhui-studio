@@ -43,4 +43,32 @@ describe('persisted generation recovery', () => {
     expect(persisted.tasks[0].results[0]).not.toHaveProperty('previewImageUrl');
     expect(JSON.stringify(persisted)).not.toContain('base64');
   });
+
+  it('resets img2img mode back to txt2img when reference images are stripped for persistence or memory compaction', () => {
+    const img2imgTask: GenerateTask = {
+      ...task,
+      mode: 'img2img',
+      params: { ...task.params, sourceImage: 'data:image/png;base64,AA==', sourceImages: ['data:image/png;base64,AA=='] },
+    };
+    const persisted = useGenerateStore.persist.getOptions().partialize!({
+      ...state,
+      tasks: [img2imgTask],
+      activeTaskId: img2imgTask.id,
+    });
+    expect(persisted.tasks[0].mode).toBe('txt2img');
+    expect(persisted.tasks[0].params.sourceImage).toBeUndefined();
+    expect(persisted.tasks[0].params.sourceImages).toBeUndefined();
+
+    // Verify memory compaction resets mode when stripping reference images on older inactive tasks
+    useGenerateStore.setState({ tasks: [img2imgTask], activeTaskId: img2imgTask.id, mode: 'img2img', params: img2imgTask.params, results: [] });
+    for (let index = 0; index < 4; index += 1) {
+      const nextId = useGenerateStore.getState().createTask();
+      useGenerateStore.getState().setMode('img2img');
+      useGenerateStore.getState().setParams({ sourceImage: `data:image/png;base64,REF${index}`, sourceImages: [`data:image/png;base64,REF${index}`] });
+      expect(nextId).toBeTruthy();
+    }
+    const oldest = useGenerateStore.getState().tasks.find(item => item.id === img2imgTask.id);
+    expect(oldest?.params.sourceImage).toBeUndefined();
+    expect(oldest?.mode).toBe('txt2img');
+  });
 });

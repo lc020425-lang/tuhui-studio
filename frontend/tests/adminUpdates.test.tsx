@@ -5,6 +5,7 @@ import type { UpdatesStatus, UpdateOperation } from '../src/api/updates';
 const api = vi.hoisted(() => ({ status: vi.fn(), check: vi.fn(), start: vi.fn() }));
 vi.mock('../src/api/updates', () => ({ getUpdatesStatus: api.status, checkUpdates: api.check, startUpdate: api.start }));
 import { UpdatesTab, VersionBadge, compareReleaseVersions, safeGitHubReleaseUrl, useUpdatesStatus } from '../src/components/admin/UpdatesTab';
+import { VersionUpdateModal } from '../src/components/admin/VersionUpdateModal';
 import { useAdminStore } from '../src/store';
 
 function status(): UpdatesStatus {
@@ -323,5 +324,65 @@ describe('version and release display boundaries', () => {
     const repository = 'lc020425-lang/ai-drawing-platform';
     expect(safeGitHubReleaseUrl(`https://github.com/${repository}/releases/tag/v1.1.0`, repository)).toContain('/releases/tag/');
     for (const value of ['javascript:alert(1)', `https://github.com.evil.example/${repository}/releases`, `https://github.com@evil.example/${repository}/releases`, 'https://github.com/other/repo/releases', `http://github.com/${repository}/releases`, `https://github.com/${repository}/settings`]) expect(safeGitHubReleaseUrl(value, repository)).toBeUndefined();
+  });
+
+  it('wires VersionUpdateModal directly to the verified host updater with version confirmation', async () => {
+    const perform = vi.fn().mockResolvedValue(undefined);
+    const triggerUpdate = vi.fn();
+    render(
+      <VersionUpdateModal
+        controller={{
+          repoStatus: {
+            current_tag: 'v1.1.0',
+            latest_tag: 'v1.2.0',
+            update_available: true,
+            release_url: 'https://github.com/lc020425-lang/ai-drawing-platform/releases/tag/v1.2.0',
+            status_label: '可更新',
+            status_message: '发现新版本 v1.2.0',
+            tone: 'success',
+            changelog: '## v1.2.0 - 2026-10-26\n\n- [修复] 修复生成任务',
+            can_update: false,
+            update_mode: 'managed_container',
+            update_mode_label: 'Docker 容器',
+            checked_at: '2026-10-26T11:00:00Z',
+            config: { repository: 'lc020425-lang/ai-drawing-platform', branch: 'main', proxyPrefix: '', autoBackup: true },
+          },
+          repoTask: null,
+          checking: false,
+          starting: false,
+          savingConfig: false,
+          modalOpen: true,
+          setModalOpen: vi.fn(),
+          progressOpen: false,
+          setProgressOpen: vi.fn(),
+          checkStatus: vi.fn(),
+          triggerUpdate,
+          updateConfig: vi.fn(),
+        }}
+        hostUpdates={{
+          status: status(),
+          loading: false,
+          checking: false,
+          submitting: false,
+          error: '',
+          actionError: '',
+          uncertain: false,
+          busy: false,
+          reload: vi.fn(),
+          perform,
+        }}
+      />,
+    );
+
+    const upgradeBtn = screen.getByRole('button', { name: '通过宿主机更新至 v1.2.0' });
+    expect(upgradeBtn).toBeEnabled();
+    fireEvent.click(upgradeBtn);
+    const confirmBtn = screen.getByRole('button', { name: '确认更新' });
+    expect(confirmBtn).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('确认目标版本'), { target: { value: '1.2.0' } });
+    expect(confirmBtn).toBeEnabled();
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(perform).toHaveBeenCalledWith('upgrade', '1.2.0', '1.1.0'));
+    expect(triggerUpdate).not.toHaveBeenCalled();
   });
 });

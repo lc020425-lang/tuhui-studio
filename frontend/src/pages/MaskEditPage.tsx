@@ -184,11 +184,23 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
         ...advanced,
       }, lastRequest.current.key);
       if (!ownsPage()) return;
-      setTasks(current => [{ id: result.id, prompt: edit.prompt, sourceName: source.title,
-        status: result.pending ? 'pending' : 'completed', imageUrl: result.imageUrl || '', createdAt: new Date().toISOString() } as MaskEditTask,
-        ...current.filter(task => task.id !== result.id)].slice(0, 20));
+      const nextStatus: MaskEditTask['status'] = result.status === 'failed'
+        ? 'failed'
+        : result.pending
+          ? 'pending'
+          : 'completed';
+      setTasks(current => [{
+        id: result.id,
+        prompt: edit.prompt,
+        sourceName: source.title,
+        status: nextStatus,
+        imageUrl: nextStatus === 'completed' ? (result.imageUrl || '') : '',
+        ...(nextStatus === 'failed' ? { error: '该改图任务已失败，请调整参数后重新提交' } : {}),
+        createdAt: new Date().toISOString(),
+      } as MaskEditTask, ...current.filter(task => task.id !== result.id)].slice(0, 20));
       lastRequest.current = null;
-      toast.success('蒙版改图已提交');
+      if (nextStatus === 'failed') toast.error('该改图任务已失败，请重新提交');
+      else toast.success('蒙版改图已提交');
     } catch (error) { if (ownsPage() && version === sourceVersion.current) setSubmitError(message(error, '提交失败，请重试')); }
     finally { sending.current = false; if (ownsPage()) setSubmitting(false); }
   };

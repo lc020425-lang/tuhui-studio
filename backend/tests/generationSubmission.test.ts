@@ -590,4 +590,40 @@ describe('generation submission', () => {
     expect(mocks.create).toHaveBeenCalledTimes(1);
     expect(mocks.enqueue).not.toHaveBeenCalled();
   });
+
+  it('releases idempotencyKey on enqueue 503 failure so an immediate retry is not poisoned', async () => {
+    mocks.enqueue.mockRejectedValueOnce(new Error('Redis timeout'));
+    mocks.findUnique.mockResolvedValueOnce({
+      status: 'pending',
+      userId: 'user-1',
+      createdAt: new Date('2026-09-18T09:00:00Z'),
+      provider: 'custom-demo-provider',
+      attempts: 0,
+      diagnostics: '{}',
+      jobPayload: '{}',
+      imageChatTurn: null,
+    });
+    mocks.updateMany.mockResolvedValueOnce({ count: 1 });
+
+    await expect(generateImage({ ...request, idempotencyKey: 'retry-after-503' }, '127.0.0.1', 'user-1'))
+      .rejects.toMatchObject({ statusCode: 503 });
+    expect(mocks.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'failed', idempotencyKey: null }),
+    }));
+  });
+
+  it('includes status=failed when an idempotent lookup hits a failed task', async () => {
+    mocks.findFirst.mockResolvedValueOnce({
+      id: 'failed-task',
+      requestHash: fixtureRequestHash(),
+      status: 'failed',
+      imageUrl: '',
+      isPublic: true,
+      accessToken: '',
+      duration: 0,
+    });
+
+    const result = await generateImage({ ...request, idempotencyKey: 'dead-key' }, '127.0.0.1', 'user-1');
+    expect(result).toMatchObject({ id: 'failed-task', pending: false, status: 'failed', imageUrl: '' });
+  });
 });

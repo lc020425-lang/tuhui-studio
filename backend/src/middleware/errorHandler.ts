@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { environment } from '../config/environment';
 import { HttpError } from '../utils/httpError';
 import { logger } from '../utils/logger';
+import { detachMaintenanceTransport } from '../services/maintenance';
 
 interface ErrorWithStatus extends Error {
   status?: number;
@@ -16,6 +17,7 @@ export function errorHandler(
   next: NextFunction,
 ): void {
   if (res.headersSent) {
+    detachMaintenanceTransport(res);
     next(error);
     return;
   }

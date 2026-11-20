@@ -98,6 +98,19 @@ export async function getOutboundProxyConfig(): Promise<OutboundProxyPublicConfi
   return publicOutboundProxy(await loadOutboundProxyValues());
 }
 
+/**
+ * Loads the persisted outbound proxy configuration without probing external
+ * hosts or mutating database state. Used by periodic worker refreshes and
+ * per-attempt hooks so transient external probe errors cannot silently disable
+ * the administrator's proxy.
+ */
+export async function syncOutboundProxyFromDatabase(): Promise<string | null> {
+  const values = await loadOutboundProxyValues();
+  const composed = composedOutboundProxyUrl(values);
+  setGlobalOutboundProxyUrl(composed);
+  return composed;
+}
+
 export async function applyOutboundProxyFromDatabase(): Promise<string | null> {
   const values = await loadOutboundProxyValues();
   const composed = composedOutboundProxyUrl(values);

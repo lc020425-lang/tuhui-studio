@@ -739,30 +739,7 @@
   .compress-settings { position: static; }
 }
 
-/* Sign-in shares the application shell, field and action styles. */
-.user-login-shell { display: grid; min-height: 100dvh; grid-template-rows: auto 1fr auto; justify-items: center; gap: 32px; padding: 0 24px; background: var(--bg); color: var(--fg); }
-.login-header { display: flex; width: min(100%, 960px); min-height: 72px; align-items: center; justify-content: space-between; gap: 16px; }
-.login-brand { display: inline-flex; align-items: center; gap: 10px; font-size: var(--text-lg); font-weight: 650; }
-.login-card { width: 100%; max-width: 420px; align-self: center; padding: 36px; border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--bg-panel); box-shadow: var(--shadow-sm); }
-.login-intro { margin-bottom: 28px; }
-.login-mark { display: inline-flex; width: 40px; height: 40px; align-items: center; justify-content: center; border-radius: var(--radius-md); background: var(--accent-soft); color: var(--accent-text); }
-.login-title { margin: 18px 0 8px; font-size: clamp(24px, 3vw, 30px); line-height: 1.2; font-weight: 650; letter-spacing: -0.025em; }
-.login-description { max-width: 34ch; margin: 0; color: var(--fg-muted); font-size: var(--text-sm); line-height: 1.65; }
-.login-entry-switcher { display: flex; width: 100%; margin-top: 24px; }
-.login-entry-switcher > button { flex: 1; }
-.login-card .input-field { min-height: 42px; }
-.login-submit-button { width: 100%; min-height: 42px; margin-top: 8px; }
-.login-footer { padding: 0 0 24px; color: var(--fg-subtle); font-size: var(--text-xs); }
-@media (max-width: 479px) {
-  .user-login-shell { gap: 20px; padding-inline: 16px; }
-  .login-header { min-height: 64px; }
-  .login-card { padding: 24px 20px; }
-}
-
-@media (min-width: 480px) and (max-width: 767px) {
-  .user-login-shell { gap: 24px; padding-inline: 20px; }
-  .login-card { padding: 30px 28px; }
-}
+/* Sign-in layout & editorial styles live in src/styles/login.css. */
 
 /* Gallery entry: automatic folders keyed by owner, with images loaded on demand. */
 .gallery-folder-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(248px, 1fr)); gap: 14px; }

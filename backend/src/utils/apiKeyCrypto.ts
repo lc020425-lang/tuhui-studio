@@ -80,8 +80,9 @@ export function decryptProxyUrl(value: string, provider: string): string {
 
 export function maskApiKey(value: string): string {
   if (!value) return '';
-  if (value.length <= 4) return '*'.repeat(8);
-  return `${value.slice(0, Math.min(4, value.length - 4))}${'*'.repeat(8)}${value.slice(-4)}`;
+  if (value.length <= 8) return '*'.repeat(8);
+  const edge = value.length <= 12 ? 2 : 4;
+  return `${value.slice(0, edge)}${'*'.repeat(8)}${value.slice(-edge)}`;
 }
 
 export async function migrateApiConfigSecrets(prisma: PrismaClient): Promise<{ apiKeys: number; proxyUrls: number }> {

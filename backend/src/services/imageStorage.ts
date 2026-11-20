@@ -465,13 +465,14 @@ export class LocalImageStorage implements ImageStorage {
   }
 
   async saveStudyReference(id: string, source: string): Promise<string | null> {
-    const input = await readGeneratedImageBuffer(source);
-    await this.ensureReady();
-    const directory = path.join(this.root, 'study-references');
-    await fs.mkdir(directory, { recursive: true });
-    const target = path.join(directory, `${id}.webp`);
-    const temporary = `${target}.${randomUUID()}.tmp`;
+    let temporary = '';
     try {
+      const input = await readGeneratedImageBuffer(source);
+      await this.ensureReady();
+      const directory = path.join(this.root, 'study-references');
+      await fs.mkdir(directory, { recursive: true });
+      const target = path.join(directory, `${id}.webp`);
+      temporary = `${target}.${randomUUID()}.tmp`;
       await sharp(input, { limitInputPixels: 25_000_000, failOn: 'error' })
         .rotate()
         .resize({ width: 768, height: 768, fit: 'inside', withoutEnlargement: true })
@@ -480,7 +481,7 @@ export class LocalImageStorage implements ImageStorage {
       await fs.rename(temporary, target);
       return `${PUBLIC_PREFIX}study-references/${id}.webp`;
     } catch (error) {
-      await fs.rm(temporary, { force: true }).catch(() => undefined);
+      if (temporary) await fs.rm(temporary, { force: true }).catch(() => undefined);
       logger.warn(`Unable to keep study reference for ${id}: ${String(error)}`);
       return null;
     }

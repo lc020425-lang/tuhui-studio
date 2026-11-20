@@ -100,7 +100,7 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
   };
 
   const currentVersionLabel = repoUpdate.repoStatus?.current_tag
-    || (updates.status?.current.version ? `v${updates.status.current.version.replace(/^v/, '')}` : 'v1.2.2');
+    || (updates.status?.current.version ? `v${updates.status.current.version.replace(/^v/, '')}` : 'v1.2.4');
   const hasNewRepoVersion = Boolean(repoUpdate.repoStatus?.update_available);
 
   return <ApplicationProfileContext.Provider value={site.profile}><div className={'admin-shell admin-redesign chatgpt2api-admin-shell' + (embedded ? ' admin-shell-embedded' : '') + (sidebarCollapsed ? ' admin-sidebar-rail' : '')} data-mode={mode}>
@@ -174,7 +174,7 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
             aria-label="查看版本更新"
             title={`查看仓库版本更新，当前 ${currentVersionLabel}`}
           >
-            {repoUpdate.repoTask?.busy ? (
+            {updates.busy || repoUpdate.repoTask?.busy ? (
               <LoaderCircle size={13} className="animate-spin" aria-hidden="true" />
             ) : (
               <GitBranch size={13} aria-hidden="true" />

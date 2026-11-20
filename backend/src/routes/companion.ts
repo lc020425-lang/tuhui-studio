@@ -6,6 +6,7 @@ import { HttpError } from '../utils/httpError';
 import { logger } from '../utils/logger';
 import { answerCompanion, getCompanionConfig, parseCompanionInput } from '../services/companionChat';
 import { getCompanionCareBrief } from '../services/companionCare';
+import { detachMaintenanceTransport, trackMaintenanceWork } from '../services/maintenance';
 
 export const companionRouter = Router();
 companionRouter.use(userAuthMiddleware, requireUserPermission('canUseWorkspace'));
@@ -33,15 +34,18 @@ companionRouter.post('/chat', agentChatRateLimit, asyncHandler<UserAuthRequest>(
   };
   res.status(200).set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'Connection': 'keep-alive', 'X-Accel-Buffering': 'no' });
   res.flushHeaders();
+  detachMaintenanceTransport(res);
   const heartbeat = setInterval(() => { if (!closed && !res.writableEnded) res.write(': keep-alive\n\n'); }, 15000);
   heartbeat.unref();
   try {
-    let modeSent = false;
-    await answerCompanion(input, controller.signal, content => {
-      if (!modeSent) { emit('mode', { mode: 'ai' }); modeSent = true; }
-      emit('delta', { content });
-    }, userId);
-    emit('done', {});
+    await trackMaintenanceWork(async () => {
+      let modeSent = false;
+      await answerCompanion(input, controller.signal, content => {
+        if (!modeSent) { emit('mode', { mode: 'ai' }); modeSent = true; }
+        emit('delta', { content });
+      }, userId);
+      emit('done', {});
+    });
   } catch (error) {
     if (!closed) {
       const status = error instanceof HttpError ? error.statusCode : 500;

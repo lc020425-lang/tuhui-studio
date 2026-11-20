@@ -103,7 +103,7 @@ function normalizedGeneratePayload(data: GeneratePayload): GeneratePayload {
 }
 
 export const generate = (data: GeneratePayload) =>
-  api.post<{ id: string; imageUrl: string; duration: number; pending: boolean; execution?: 'server' }>(
+  api.post<{ id: string; imageUrl: string; duration: number; pending: boolean; status?: 'pending' | 'running' | 'completed' | 'failed'; execution?: 'server' }>(
     '/generate', normalizedGeneratePayload(data), { timeout: 30_000 },
   ).then(r => r.data);
 

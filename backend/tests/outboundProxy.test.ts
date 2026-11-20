@@ -108,4 +108,17 @@ describe('unreachable outbound proxy recovery', () => {
     expect(logged).not.toContain('proxy-secret');
     expect(logged).not.toContain('proxy-user');
   });
+
+  it('syncOutboundProxyFromDatabase applies saved proxy without probing external hosts or mutating DB', async () => {
+    records.set('outbound_proxy_url', 'http://proxy.example.com:8080');
+    records.set('outbound_proxy_enabled', 'true');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const outboundProxy = await import('../src/services/outboundProxy');
+    const { getGlobalOutboundProxyUrl } = await import('../src/services/aiProviders/proxyFetch');
+
+    await expect(outboundProxy.syncOutboundProxyFromDatabase()).resolves.toBe('http://proxy.example.com:8080/');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(records.get('outbound_proxy_enabled')).toBe('true');
+    expect(getGlobalOutboundProxyUrl()).toBe('http://proxy.example.com:8080/');
+  });
 });
