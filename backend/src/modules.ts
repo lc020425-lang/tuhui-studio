@@ -15,12 +15,13 @@ import { manifest as feedback } from './modules/feedback/manifest';
 import { manifest as agent } from './modules/agent/manifest';
 import { manifest as companion } from './modules/companion/manifest';
 import { manifest as skills } from './modules/skills/manifest';
+import { manifest as modelDesign } from './modules/model-design/manifest';
 
 // Preserve the historical mount order, including admin before admin/skills.
 // Ordinary modules cannot register recovery, maintenance, media or terminal handlers.
 export const backendModules = createBackendModuleRegistry([
   auth, generation, video, tasks, gallery, admin, config, network, prompt,
-  promptLibrary, platforms, suitePacks, feedback, agent, companion, skills,
+  promptLibrary, platforms, suitePacks, feedback, agent, companion, skills, modelDesign,
 ], {
   reservedPaths: [
     '/api/admin/updates', '/api/internal', '/api/maintenance-status',

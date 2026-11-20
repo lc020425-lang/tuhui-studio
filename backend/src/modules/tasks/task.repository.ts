@@ -15,7 +15,7 @@ export function taskCursorWhere(kind: TaskKind, cursor?: TaskCursor) {
 }
 
 export function imageKindWhere(kind: TaskKind): Prisma.GeneratedImageWhereInput {
-  return { action: kind === 'agent_image' ? 'agent' : kind === 'mask' ? 'mask' : {in:['workspace','product-suite']} };
+  return { action: kind === 'agent_image' ? 'agent' : kind === 'mask' ? 'mask' : { in: ['workspace', 'product-suite', 'model-design'] } };
 }
 
 function imageStatusWhere(status?: TaskStatus): Prisma.GeneratedImageWhereInput {
@@ -31,7 +31,7 @@ export function listImages(userId: string, kind: TaskKind, query: TaskQuery, id?
       ...(!query.workspace ? [{ action: 'product-suite' }] : []),
       ...(!query.suite ? [{ NOT: { action: 'product-suite' } }] : [])] },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: query.limit + 1,
-    select: { id: true, createdAt: true, completedAt: true, status: true, prompt: true, model: true, mode: true, width: true, height: true, attempts: true, diagnostics: true, phase:true, agentMessageId:true,
+    select: { id: true, action: true, createdAt: true, completedAt: true, status: true, prompt: true, model: true, mode: true, width: true, height: true, attempts: true, diagnostics: true, phase:true, agentMessageId:true,
       agentChatImages: { where: { message: { session: { userId } } }, take: 1, select: { messageId: true, message: { select: { sessionId: true } } } } },
   });
 }

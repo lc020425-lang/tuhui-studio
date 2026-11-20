@@ -6,6 +6,59 @@ import { HttpError } from '../utils/httpError';
 const MAX_BYTES = 5 * 1024 * 1024;
 const TTL = 24 * 3600_000;
 
+async function persistReferenceBytes(userId: string, bytes: Buffer, mime: string) {
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  const expiresAt = new Date(Date.now() + TTL);
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'workspace-ref:' + userId}, 0))::text`;
+    const key = { userId_digest: { userId, digest } };
+    const existing = await tx.workspaceReference.findUnique({ where: key, select: { id: true } });
+    if (existing)
+      return tx.workspaceReference.update({ where: key, data: { expiresAt }, select: { id: true } });
+    const used = await tx.workspaceReference.aggregate({ where: { userId }, _sum: { size: true } });
+    if ((used._sum.size || 0) + bytes.length > 250 * 1024 * 1024)
+      throw new HttpError(429, '参考图暂存空间已满');
+    return tx.workspaceReference.create({
+      data: { userId, digest, bytes, size: bytes.length, mime, expiresAt },
+      select: { id: true },
+    });
+  });
+}
+
+export async function stageReferenceBuffer(userId: string, rawBytes: Buffer) {
+  if (!Buffer.isBuffer(rawBytes) || !rawBytes.length) {
+    throw new HttpError(400, '参考图内容为空');
+  }
+  const metadata = await sharp(rawBytes, { limitInputPixels: 25_000_000 })
+    .metadata()
+    .catch(() => null);
+  if (!metadata?.width || !metadata.height) {
+    throw new HttpError(400, '无法读取参考图');
+  }
+  let bytes = rawBytes;
+  let format = metadata.format;
+  const supported = format === 'png' || format === 'jpeg' || format === 'webp';
+  if (!supported || bytes.length > MAX_BYTES) {
+    bytes = await sharp(rawBytes, { limitInputPixels: 25_000_000 })
+      .rotate()
+      .resize({ width: 2048, height: 2048, fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 90 })
+      .toBuffer();
+    format = 'jpeg';
+  }
+  if (bytes.length > MAX_BYTES) {
+    bytes = await sharp(bytes, { limitInputPixels: 25_000_000 })
+      .resize({ width: 1536, height: 1536, fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 82 })
+      .toBuffer();
+    format = 'jpeg';
+  }
+  if (!bytes.length || bytes.length > MAX_BYTES) {
+    throw new HttpError(400, '参考图压缩后仍超过 5 MiB');
+  }
+  return persistReferenceBytes(userId, bytes, 'image/' + format);
+}
+
 export async function stageReference(userId: string, data: unknown) {
   if (typeof data !== 'string' || data.length > Math.ceil(MAX_BYTES / 3) * 4 + 32)
     throw new HttpError(400, '参考图不能超过 5 MiB');
@@ -19,22 +72,7 @@ export async function stageReference(userId: string, data: unknown) {
     .catch(() => null);
   if (!metadata?.width || metadata.format !== type[1].toLowerCase())
     throw new HttpError(400, '无法读取参考图');
-  const digest = createHash('sha256').update(bytes).digest('hex');
-  const expiresAt = new Date(Date.now() + TTL);
-  return prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'workspace-ref:' + userId}, 0))::text`;
-    const key = { userId_digest: { userId, digest } };
-    const existing = await tx.workspaceReference.findUnique({ where: key, select: { id: true } });
-    if (existing)
-      return tx.workspaceReference.update({ where: key, data: { expiresAt }, select: { id: true } });
-    const used = await tx.workspaceReference.aggregate({ where: { userId }, _sum: { size: true } });
-    if ((used._sum.size || 0) + bytes.length > 250 * 1024 * 1024)
-      throw new HttpError(429, '参考图暂存空间已满');
-    return tx.workspaceReference.create({
-      data: { userId, digest, bytes, size: bytes.length, mime: 'image/' + metadata.format, expiresAt },
-      select: { id: true },
-    });
-  });
+  return persistReferenceBytes(userId, bytes, 'image/' + metadata.format);
 }
 export async function attachReferences(
   tx: Prisma.TransactionClient,

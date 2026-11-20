@@ -184,6 +184,9 @@ generateRouter.post(
     .isString().withMessage('idempotencyKey must be a string')
     .trim()
     .isLength({ max: 128 }).withMessage('idempotencyKey must contain at most 128 characters'),
+  body('action')
+    .optional()
+    .isIn(['workspace', 'model-design']).withMessage('action must be workspace or model-design'),
   body().custom((_value, { req }) => {
     if (req.body.aspectRatio !== undefined || req.body.customAspectRatio !== undefined) return true;
     const width = req.body.width ?? 1024;
@@ -224,7 +227,8 @@ generateRouter.post(
         ? req.body.idempotencyKey.trim()
         : req.get('Idempotency-Key') || undefined,
     };
-    const result = await generateImage(request, req.ip || '', req.userId!);
+    const action = req.body.action === 'model-design' ? 'model-design' : undefined;
+    const result = await generateImage(request, req.ip || '', req.userId!, action ? { action } : {});
     res.json(result);
   }),
 );

@@ -31,6 +31,7 @@ const largePaths = [
   '/api/prompt/product-suite',
   '/api/admin/product-suite-presets',
   '/api/admin/skills',
+  '/api/model-design/assets',
 ];
 
 beforeEach(() => {
@@ -48,11 +49,13 @@ describe('application composition with real module routers', () => {
       '/api/auth', '/api/user-auth', '/api/generate', '/api/videos', '/api/tasks', '/api/gallery',
       '/api/admin', '/api/config', '/api/network', '/api/prompt', '/api/prompt-library', '/api/platforms',
       '/api/suite-packs', '/api/feedback', '/api/agent', '/api/companion', '/api/skills', '/api/admin/skills',
+      '/api/model-design',
     ]);
     expect(backendModules.modules.flatMap(module => module.bodyPolicies).sort((a, b) => a.path.localeCompare(b.path))).toEqual([
       { path: '/api/admin/product-suite-presets', session: 'admin', jsonLimit: '32mb' },
       { path: '/api/admin/skills', session: 'admin', jsonLimit: '4mb' },
       { path: '/api/generate', session: 'user', jsonLimit: '24mb' },
+      { path: '/api/model-design/assets', session: 'user', jsonLimit: '24mb' },
       { path: '/api/prompt/img2img', session: 'user', jsonLimit: '16mb' },
       { path: '/api/prompt/product-suite', session: 'user', jsonLimit: '40mb' },
       { path: '/api/prompt/product-understanding', session: 'user', jsonLimit: '16mb' },

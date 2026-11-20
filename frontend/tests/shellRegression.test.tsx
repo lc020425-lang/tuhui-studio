@@ -130,7 +130,7 @@ describe('shared shell regression', () => {
     render(<MemoryRouter><AppLayout /></MemoryRouter>);
     const nav = screen.getByRole('navigation', { name: '创作工具' });
     const names = within(nav).getAllByRole('link').map(link => link.textContent);
-    const modules = ['商品出图', 'AI 助手', '蒙版改图', 'AI 视频', '浏览画廊', '图片压缩'];
+    const modules = ['商品出图', '模特设计', 'AI 助手', '蒙版改图', 'AI 视频', '浏览画廊', '图片压缩'];
     expect(names).toEqual(modules);
     expect(screen.queryByRole('button', { name: '帮助', exact: true })).toBeNull();
     expect(within(nav).getByRole('button', { name: '提示词', exact: true })).toBeInTheDocument();

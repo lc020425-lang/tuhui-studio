@@ -37,4 +37,5 @@ export interface GeneratePayload {
   outputFormat?: ImageOutputFormat;
   outputCompression?: number;
   idempotencyKey?: string;
+  action?: 'workspace' | 'model-design';
 }

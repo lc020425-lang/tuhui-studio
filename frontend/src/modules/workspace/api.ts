@@ -99,6 +99,7 @@ function normalizedGeneratePayload(data: GeneratePayload): GeneratePayload {
     ...(sourceImages && sourceImages.length > 0 ? { sourceImages } : {}),
     ...(mask ? { mask, ...(data.maskMode ? { maskMode: data.maskMode } : {}) } : {}),
     ...(data.idempotencyKey?.trim() ? { idempotencyKey: data.idempotencyKey.trim() } : {}),
+    ...(data.action ? { action: data.action } : {}),
   };
 }
 

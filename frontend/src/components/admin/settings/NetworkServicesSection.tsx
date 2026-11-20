@@ -12,6 +12,7 @@ export function NetworkServicesSection({
   const imgbbConfigured = config.imgbb_api_key_configured === 'true';
   const searchConfigured = config.web_search_api_key_configured === 'true';
   const infiniteCanvasEnabled = config.infinite_canvas_enabled === 'true';
+  const modelLibraryEnabled = config.model_library_enabled !== 'false';
   const resolvedCanvasUrl = /^https?:\/\/\S+$/i.test((config.infinite_canvas_url || '').trim())
     ? config.infinite_canvas_url.trim()
     : 'https://canvas.best';
@@ -81,6 +82,38 @@ export function NetworkServicesSection({
             </div>
             <p className="text-[11px] leading-4 text-[var(--fg-subtle)]">
               勾选并保存后，创作主页左侧「创作」区会添加「无限画布」模块；地址留空时默认使用 https://canvas.best。
+            </p>
+          </div>
+
+          <div className="space-y-2.5 rounded-xl border border-[var(--line)] bg-[var(--theme-panel-muted)] p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[var(--fg)]">
+                <input
+                  type="checkbox"
+                  checked={modelLibraryEnabled}
+                  onChange={event => onUpdate({ model_library_enabled: String(event.target.checked) })}
+                />
+                <span>启用模特设计外部参考图库（ai-pose-gallery-zh）</span>
+              </label>
+              <span
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                  modelLibraryEnabled
+                    ? 'border-emerald-500/30 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
+                    : 'border-[var(--line)] bg-[var(--bg-panel)] text-[var(--fg-subtle)]'
+                }`}
+              >
+                {modelLibraryEnabled ? '双轨模式已启用' : '仅用团队自有库'}
+              </span>
+            </div>
+            <input
+              aria-label="模特参考图库源地址"
+              className="input-field settings-pill-input w-full text-sm"
+              placeholder="https://ai-pose-gallery.anhao.app（留空默认）"
+              value={config.model_library_source_url ?? ''}
+              onChange={event => onUpdate({ model_library_source_url: event.target.value })}
+            />
+            <p className="text-[11px] leading-4 text-[var(--fg-subtle)]">
+              若宿主机已挂载本地目录 /data/pose-gallery（或环境变量 MODEL_LIBRARY_DIR），将自动优先离线读取本地图库；关闭后模特设计页仅展示团队自有上传素材。
             </p>
           </div>
 

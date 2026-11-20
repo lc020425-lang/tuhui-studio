@@ -11,6 +11,7 @@ import { isCustomProviderName, isSupportedProvider, normalizeProviderName } from
 import { setAiConcurrencyLimit } from '../../services/aiConcurrency';
 import { publishGenerationConcurrency } from '../../queue/concurrencyChannel';
 import { getVideoStorage, setVideoUploadDirectory } from '../../services/videoStorage';
+import { invalidateExternalLibraryCache } from '../model-design/externalLibrary.service';
 
 const RETIRED_SITE_CONFIG_KEYS = new Set(['jev_api_key', 'clear_jev_api_key', 'agent_review_default']);
 
@@ -31,6 +32,7 @@ const SITE_CONFIG_KEYS = new Set([
   'product_understanding_enabled',
   'image_upscale_enabled', 'image_retention_hours', 'log_retention_hours',
   'infinite_canvas_enabled', 'infinite_canvas_url',
+  'model_library_enabled', 'model_library_source_url',
   'global_system_prompt',
 ]);
 
@@ -116,7 +118,7 @@ export function validateSiteConfigPatch(input: unknown): boolean {
   if ('product_understanding_enabled' in value && !['true', 'false'].includes(String(value.product_understanding_enabled))) {
     throw new Error('product_understanding_enabled must be true or false');
   }
-  for (const boolKey of ['image_upscale_enabled', 'infinite_canvas_enabled'] as const) {
+  for (const boolKey of ['image_upscale_enabled', 'infinite_canvas_enabled', 'model_library_enabled'] as const) {
     if (boolKey in value && !['true', 'false'].includes(String(value[boolKey]))) {
       throw new Error(`${boolKey} must be true or false`);
     }
@@ -132,13 +134,15 @@ export function validateSiteConfigPatch(input: unknown): boolean {
       }
     }
   }
-  if ('infinite_canvas_url' in value) {
-    const canvasUrl = String(value.infinite_canvas_url || '').trim();
-    if (canvasUrl) {
-      let parsed: URL;
-      try { parsed = new URL(canvasUrl); } catch { throw new Error('infinite_canvas_url must be an absolute HTTP(S) URL'); }
-      if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
-        throw new Error('infinite_canvas_url must be an absolute HTTP(S) URL without credentials');
+  for (const urlKey of ['infinite_canvas_url', 'model_library_source_url'] as const) {
+    if (urlKey in value) {
+      const candidateUrl = String(value[urlKey] || '').trim();
+      if (candidateUrl) {
+        let parsed: URL;
+        try { parsed = new URL(candidateUrl); } catch { throw new Error(`${urlKey} must be an absolute HTTP(S) URL`); }
+        if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+          throw new Error(`${urlKey} must be an absolute HTTP(S) URL without credentials`);
+        }
       }
     }
   }
@@ -298,6 +302,9 @@ export async function saveSiteConfig(input: Record<string, string>): Promise<voi
   if ('video_upload_dir' in updates) {
     setVideoUploadDirectory(updates.video_upload_dir);
     await getVideoStorage().ensureReady();
+  }
+  if ('model_library_enabled' in updates || 'model_library_source_url' in updates) {
+    invalidateExternalLibraryCache();
   }
   if ('max_ai_concurrency' in updates) {
     const limit = Number(updates.max_ai_concurrency);

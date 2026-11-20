@@ -70,7 +70,7 @@ async function readKind(userId: string, kind: TaskKind, query: TaskQuery, id?: s
     const payloadSource = sources.find(source => source.id === row.agentMessageId);
     view.sourceRef = source ? { page: '/agent', sessionId: source.message.sessionId, messageId: source.messageId }
       : payloadSource ? { page: '/agent', sessionId: payloadSource.sessionId, messageId: payloadSource.id }
-        : { page: kind === 'agent_image' ? '/agent' : kind === 'mask' ? '/mask-edit' : '/workspace' };
+        : { page: kind === 'agent_image' ? '/agent' : kind === 'mask' ? '/mask-edit' : row.action === 'model-design' ? '/model-design' : '/workspace' };
     view.safeParams = { prompt: safePrompt(row.prompt), model: row.model, mode: row.mode, width: row.width, height: row.height };
     return { createdAt: row.createdAt.toISOString(), view };
   });

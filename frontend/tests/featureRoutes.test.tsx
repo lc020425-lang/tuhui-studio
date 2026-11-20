@@ -6,6 +6,7 @@ const api = vi.hoisted(() => ({ getCurrentUser: vi.fn() }));
 vi.mock('../src/api', () => api);
 vi.mock('../src/components/layout/AppLayout', () => ({ AppLayout: () => <Outlet /> }));
 vi.mock('../src/pages/WorkspacePage', () => ({ WorkspacePage: () => <p>page-workspace</p> }));
+vi.mock('../src/pages/ModelDesignPage', () => ({ ModelDesignPage: () => <p>page-model-design</p> }));
 vi.mock('../src/pages/AgentPage', () => ({ AgentPage: () => <p>page-agent</p> }));
 vi.mock('../src/pages/MaskEditPage', () => ({ MaskEditPage: () => <p>page-mask</p> }));
 vi.mock('../src/pages/VideoPage', () => ({ VideoPage: () => <p>page-video</p> }));
@@ -32,12 +33,12 @@ function user(workspace = true, gallery = true) {
 }
 
 describe('registered pages through real shell guards', () => {
-  it.each(['/workspace', '/agent', '/mask-edit', '/video', '/canvas', '/gallery', '/image-compress', '/platform-admin'])('requires a user session for %s', async path => {
+  it.each(['/workspace', '/model-design', '/agent', '/mask-edit', '/video', '/canvas', '/gallery', '/image-compress', '/platform-admin'])('requires a user session for %s', async path => {
     at(path);
     expect(await screen.findByText('page-login')).toBeInTheDocument();
     expect(screen.getByTestId('location').textContent).toBe('/login?redirect=' + encodeURIComponent(path));
   });
-  it.each(['/workspace', '/agent', '/mask-edit', '/video', '/canvas'])('enforces workspace permission on %s', async path => {
+  it.each(['/workspace', '/model-design', '/agent', '/mask-edit', '/video', '/canvas'])('enforces workspace permission on %s', async path => {
     user(false); at(path);
     expect(await screen.findByText('page-gallery')).toBeInTheDocument();
     expect(screen.getByTestId('location')).toHaveTextContent('/gallery');

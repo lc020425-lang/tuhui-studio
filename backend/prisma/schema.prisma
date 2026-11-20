@@ -51,7 +51,8 @@ model User {
   imageChatSessions     ImageChatSession[]
   creativeConversations CreativeConversation[]
   agentChatSessions     AgentChatSession[]
-  chatAttachments      ChatAttachment[]
+  chatAttachments       ChatAttachment[]
+  modelDesignAssets     ModelDesignAsset[]
   adminNote             AdminUserNote?
   groupId               String?
   group                 AdminUserGroup?            @relation(fields: [groupId], references: [id], onDelete: SetNull)
@@ -773,4 +774,33 @@ model ChatAttachment {
   messages     AgentChatMessage[]
 
   @@index([userId, createdAt])
+}
+
+// 模特设计自有资产库（团队共享或个人私有）：人像 / 服装 / 姿势（可选深度图）/ 商品道具
+model ModelDesignAsset {
+  id          String   @id @default(uuid())
+  userId      String
+  kind        String // "portrait" | "costume" | "pose" | "product"
+  name        String
+  category    String   @default("")
+  subCategory String   @default("")
+  tags        String   @default("[]") // JSON string[]
+  promptHint  String   @default("")
+  imageFile   String
+  thumbFile   String   @default("")
+  depthFile   String   @default("")
+  mimeType    String   @default("image/webp")
+  width       Int      @default(0)
+  height      Int      @default(0)
+  sizeBytes   Int      @default(0)
+  storageDir  String   @default("")
+  scope       String   @default("team") // "team" | "private"
+  isNsfw      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([kind, createdAt])
+  @@index([userId, kind, createdAt])
+  @@index([scope, kind, isNsfw])
 }

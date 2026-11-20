@@ -4,7 +4,7 @@ import { isPersonalEdition } from '../config/applicationEdition';
 import { prisma } from '../utils/prisma';
 import { isTransientDatabaseError, withDatabaseRetry } from '../utils/databaseRetry';
 
-export type GenerationAction = 'workspace' | 'agent' | 'mask' | 'video' | 'product-suite';
+export type GenerationAction = 'workspace' | 'agent' | 'mask' | 'video' | 'product-suite' | 'model-design';
 
 export function withGenerationQuotaTransaction<T>(operation: string, action: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
   return withDatabaseRetry(operation, () => prisma.$transaction(action, { isolationLevel: 'Serializable' }), {

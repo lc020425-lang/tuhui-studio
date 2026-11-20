@@ -24,6 +24,8 @@ export const ALLOWED_SITE_CONFIG_KEYS = [
   'log_retention_hours',
   'infinite_canvas_enabled',
   'infinite_canvas_url',
+  'model_library_enabled',
+  'model_library_source_url',
   'global_system_prompt',
 ] as const;
 
