@@ -329,8 +329,8 @@ class Fixture:
         with tarfile.open(media, "r:") as archive:
             require(all(m.isfile() or m.isdir() for m in archive), "SMOKE_UNSAFE_MEDIA_ENTRY")
             archive.extractall(restored, filter="data")
-        os.chown(restored, 1000, 1000)
-        os.chmod(restored, 0o700)
+        os.chown(restored, 0, 1000)
+        os.chmod(restored, 0o750)
         sealed, = backup.parent.glob("*-compose.lock.json")
         saved = json.loads(sealed.read_text())["services"]["app"]["environment"]
         db_url = urlsplit(saved["DATABASE_URL"])._replace(path="/tuhui_smoke_restore").geturl()
