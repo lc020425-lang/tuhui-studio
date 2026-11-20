@@ -119,6 +119,52 @@ const fixtures = {
   '/api/admin/feedback': { items: [{ id: 'f1', username: 'designer', content: '希望结果卡片能直接看到比例。', createdAt: iso(300) }] },
   '/api/prompt-library/sources': [], '/api/prompt-library/admin/sources': { sources: [{ id: 'src1', name: '社区提示词', url: 'https://example.test/prompts.json', homepage: 'https://example.test', enabled: true, custom: false }], fetchProxy: { enabled: false, prefix: 'https://ghfast.top/' } },
   '/api/config/admin/sub2api': { baseUrl: '', adminKey: '', adminKeyConfigured: false, userId: 1, models: [], catalog: [] },
+  '/api/model-design/status': {
+    external: { enabled: true, mode: 'remote', sourceUrl: 'https://ai-pose-gallery.anhao.app', counts: { poses: 3254, costumes: 2538, portraits: 370 }, lastError: '' },
+    team: { counts: { portrait: 2, costume: 2, pose: 1, product: 2 } },
+  },
+  '/api/model-design/catalog/portraits': {
+    total: 4, page: 1, pageSize: 36, totalPages: 1, externalMode: 'remote', externalError: '',
+    facets: { zones: [{ value: '正脸参考', count: 3 }, { value: '自有模特', count: 1 }], hairLengths: [{ value: '短发', count: 2 }, { value: '中长发', count: 2 }], hairstyles: [{ value: '波波头', count: 2 }, { value: '法式微卷', count: 2 }] },
+    items: [
+      { id: 'team:pt1', source: 'team', assetId: 'pt1', number: 'T-01', title: '品牌签约女模 · 清冷高级感', zone: '自有模特', hairLength: '中长发', hairstyle: '法式微卷', popular: true, featured: true, isNsfw: false, promptHint: '清冷高级感亚洲女模，自然裸妆', thumbUrl: image(1), imageUrl: image(1) },
+      { id: 'ext:p1', source: 'external', number: '001', title: '短发 · 清爽商业款', zone: '正脸参考', hairLength: '短发', hairstyle: '波波头', popular: true, featured: false, isNsfw: false, promptHint: '清爽商业短发女模，柔和棚拍光', thumbUrl: image(2), imageUrl: image(2), rawImageRef: 'img/p1.webp' },
+      { id: 'ext:p2', source: 'external', number: '014', title: '中长发 · 都市通勤款', zone: '正脸参考', hairLength: '中长发', hairstyle: '法式微卷', popular: false, featured: true, isNsfw: false, promptHint: '都市通勤气质女模，自然光感', thumbUrl: image(4), imageUrl: image(4), rawImageRef: 'img/p2.webp' },
+      { id: 'ext:p3', source: 'external', number: '028', title: '短发 · 少年感运动款', zone: '正脸参考', hairLength: '短发', hairstyle: '层次短发', popular: false, featured: false, isNsfw: false, promptHint: '清爽运动感模特', thumbUrl: image(6), imageUrl: image(6), rawImageRef: 'img/p3.webp' },
+    ],
+  },
+  '/api/model-design/catalog/costumes': {
+    total: 4, page: 1, pageSize: 36, totalPages: 1, externalMode: 'remote', externalError: '',
+    facets: { primaryCategories: [{ value: '现实', count: 3 }, { value: '二次元', count: 1 }], catalogSources: [{ value: 'realistic', count: 2 }, { value: 'shisei', count: 1 }, { value: 'team', count: 1 }], categories: [{ value: '通勤西装', count: 2 }, { value: '针织连衣裙', count: 1 }, { value: '明制汉服', count: 1 }], tags: [{ value: '秋冬', count: 2 }, { value: '极简', count: 2 }, { value: '高级灰', count: 1 }] },
+    items: [
+      { id: 'team:cs1', source: 'team', assetId: 'cs1', name: '26秋冬羊毛廓形大衣套装', primaryCategory: '现实', catalogSource: 'team', category: '通勤西装', tags: ['秋冬', '极简', '高级灰'], isNsfw: false, promptHint: '米灰色双面羊绒廓形大衣配高领针织衫', thumbUrl: image(0), imageUrl: image(0) },
+      { id: 'ext:c1', source: 'external', name: '法式米白粗花呢小香风外套', primaryCategory: '现实', catalogSource: 'realistic', category: '通勤西装', tags: ['法式', '秋冬'], isNsfw: false, promptHint: 'cream tweed jacket ensemble', thumbUrl: image(2), imageUrl: image(2), rawImageRef: 'img/c1.webp' },
+      { id: 'ext:c2', source: 'external', name: '明 · 立领对襟长衫配马面裙', primaryCategory: '现实', catalogSource: 'shisei', category: '明制汉服', tags: ['国风', '织金'], isNsfw: false, promptHint: 'Ming dynasty mamianqun ensemble', thumbUrl: image(4), imageUrl: image(4), rawImageRef: 'img/c2-front.webp', views: [{ id: 'front', label: '正面', thumbUrl: image(4), imageUrl: image(4), rawImageRef: 'img/c2-front.webp' }, { id: 'back', label: '背面', thumbUrl: image(6), imageUrl: image(6), rawImageRef: 'img/c2-back.webp' }] },
+      { id: 'ext:c3', source: 'external', name: '极简亚麻无袖修身长裙', primaryCategory: '现实', catalogSource: 'realistic', category: '针织连衣裙', tags: ['极简', '春夏'], isNsfw: false, promptHint: 'minimalist linen maxi dress', thumbUrl: image(1), imageUrl: image(1), rawImageRef: 'img/c3.webp' },
+    ],
+  },
+  '/api/model-design/catalog/poses': {
+    total: 3, page: 1, pageSize: 36, totalPages: 1, grouped: true, externalMode: 'remote', externalError: '',
+    facets: { systems: [{ value: '通用素体', count: 2 }, { value: '电商手持', count: 1 }], categories: [{ value: '站姿', count: 2 }, { value: '坐姿', count: 1 }], angles: [{ value: '正面', count: 3 }, { value: '斜前', count: 2 }] },
+    items: [
+      { key: 'g-pose-1', name: '自然垂手微侧站姿', category: '站姿', system: '通用素体', poseNumber: 'P-012', variants: [
+        { id: 'pose-1a', source: 'external', groupKey: 'g-pose-1', name: '自然垂手微侧站姿', category: '站姿', system: '通用素体', angle: '正面', poseNumber: 'P-012', isNsfw: false, promptHint: '自然微侧商业站姿（正面）', thumbUrl: image(1), imageUrl: image(1), rawImageRef: 'img/pose1a.png', hasDepth: true, depthThumbUrl: image(5), depthImageUrl: image(5), rawDepthRef: 'img/depth1a.webp' },
+        { id: 'pose-1b', source: 'external', groupKey: 'g-pose-1', name: '自然垂手微侧站姿', category: '站姿', system: '通用素体', angle: '斜前', poseNumber: 'P-012', isNsfw: false, promptHint: '自然微侧商业站姿（斜前45度）', thumbUrl: image(6), imageUrl: image(6), rawImageRef: 'img/pose1b.png', hasDepth: true, depthThumbUrl: image(7), depthImageUrl: image(7), rawDepthRef: 'img/depth1b.webp' },
+      ] },
+      { key: 'g-pose-2', name: '胸前轻托商品展示姿', category: '站姿', system: '电商手持', poseNumber: 'P-048', variants: [
+        { id: 'pose-2a', source: 'external', groupKey: 'g-pose-2', name: '胸前轻托商品展示姿', category: '站姿', system: '电商手持', angle: '正面', poseNumber: 'P-048', isNsfw: false, promptHint: '双手自然托举展示商品（正面）', thumbUrl: image(2), imageUrl: image(2), rawImageRef: 'img/pose2a.png', hasDepth: true, depthThumbUrl: image(3), depthImageUrl: image(3), rawDepthRef: 'img/depth2a.webp' },
+      ] },
+      { key: 'g-pose-3', name: '高脚凳松弛穿搭坐姿', category: '坐姿', system: '通用素体', poseNumber: 'P-105', variants: [
+        { id: 'pose-3a', source: 'external', groupKey: 'g-pose-3', name: '高脚凳松弛穿搭坐姿', category: '坐姿', system: '通用素体', angle: '斜前', poseNumber: 'P-105', isNsfw: false, promptHint: '高脚凳自然穿搭展示坐姿', thumbUrl: image(4), imageUrl: image(4), rawImageRef: 'img/pose3a.png', hasDepth: false },
+      ] },
+    ],
+  },
+  '/api/model-design/assets': {
+    items: [
+      { id: 'pt1', kind: 'portrait', scope: 'team', name: '品牌签约女模 · 清冷高级感', category: '签约模特', subCategory: '中长发', tags: ['女装', '高级感'], promptHint: '清冷高级感亚洲女模', isNsfw: false, hasDepth: false, width: 768, height: 1024, thumbUrl: image(1), imageUrl: image(1), userId: profile.id, ownerName: 'preview', isMine: true, createdAt: iso(120) },
+      { id: 'pr1', kind: 'product', scope: 'team', name: '米白磨砂随行保温杯 350ml', category: '水杯器具', subCategory: '', tags: ['爆款', '手持道具'], promptHint: '米白色磨砂不锈钢保温杯，杯身极简无字', isNsfw: false, hasDepth: false, width: 1024, height: 1024, thumbUrl: image(0), imageUrl: image(0), userId: profile.id, ownerName: 'preview', isMine: true, createdAt: iso(45) },
+    ],
+  },
 };
 
 const server = http.createServer(async (req, res) => {

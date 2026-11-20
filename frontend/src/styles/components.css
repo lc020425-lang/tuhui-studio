@@ -39,18 +39,32 @@
   }
 
   .btn-primary {
-    background: var(--accent-solid);
+    border-color: var(--btn-primary-border);
+    background: var(--btn-primary-bg);
     color: var(--accent-fg);
     font-weight: 600;
-    box-shadow: var(--shadow-xs);
+    letter-spacing: -0.005em;
+    box-shadow: var(--btn-primary-shadow);
   }
-  .btn-primary:hover:not(:disabled) { background: var(--accent-solid-hover); }
+  .btn-primary:hover:not(:disabled) {
+    background: var(--btn-primary-hover-bg);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28), 0 4px 12px -2px var(--theme-glow), var(--shadow-xs);
+  }
+  .btn-primary:disabled,
+  .btn-primary[aria-disabled='true'] {
+    border-color: transparent;
+    background: var(--accent-solid);
+  }
 
   .btn-secondary,
   .btn-ghost {
     border-color: var(--line);
     background: var(--bg-panel);
     color: var(--fg);
+    box-shadow: 0 1px 2px rgb(15 23 42 / 0.025);
+  }
+  :root[data-color-mode='dark'] :is(.btn-secondary, .btn-ghost) {
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.03);
   }
   .btn-secondary:hover:not(:disabled),
   .btn-ghost:hover:not(:disabled) {
@@ -104,15 +118,19 @@
     min-height: var(--input-height);
     padding: 7px 11px;
     border: 1px solid var(--line);
-    border-radius: var(--radius-md);
+    border-radius: 9px;
     background: var(--bg-panel);
     color: var(--fg);
     font-size: var(--text-md);
     line-height: 20px;
     outline: none;
-    transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease, background-color var(--motion-fast) ease;
+    box-shadow: inset 0 1px 2px rgb(15 23 42 / 0.02);
+    transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
   }
-  :root[data-color-mode='dark'] :is(.input, .input-field) { background: var(--bg-inset); }
+  :root[data-color-mode='dark'] :is(.input, .input-field) {
+    background: var(--bg-inset);
+    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.2);
+  }
   :is(.input, .input-field)::placeholder { color: var(--fg-subtle); opacity: 1; }
   :is(.input, .input-field):hover:not(:disabled):not(:focus) { border-color: var(--line-strong); }
   :is(.input, .input-field):focus,
@@ -141,7 +159,7 @@
     height: var(--control-height);
     padding: 0 28px 0 10px;
     border: 1px solid var(--line);
-    border-radius: var(--radius-md);
+    border-radius: 9px;
     background: var(--bg-panel);
     color: var(--fg);
     font-size: var(--text-sm);
@@ -151,7 +169,7 @@
     appearance: none;
     cursor: pointer;
     outline: none;
-    transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+    transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
   }
   :root[data-color-mode='dark'] :is(.select-wrap, .workspace-composer-select) > select { background: var(--bg-inset); }
   :is(.select-wrap, .workspace-composer-select) > select:hover:not(:disabled) { border-color: var(--line-strong); }
@@ -188,13 +206,14 @@
   .card,
   .panel {
     border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
+    border-radius: 14px;
     background: var(--bg-panel);
     color: var(--fg);
+    box-shadow: var(--card-shadow);
   }
-  .card-interactive { transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease; }
+  .card-interactive { transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease, transform var(--motion-fast) ease; }
   .card-interactive:hover { border-color: var(--line-strong); box-shadow: var(--shadow-sm); }
-  .glass { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg-panel); }
+  .glass { border: 1px solid var(--line); border-radius: 14px; background: var(--bg-panel); box-shadow: var(--card-shadow); }
 
   .panel { display: flex; min-width: 0; flex-direction: column; }
   .panel-header {
@@ -281,11 +300,11 @@
     flex: none;
     align-items: center;
     gap: 2px;
-    padding: 2px;
+    padding: 3px;
     overflow-x: auto;
     border: 1px solid var(--line);
-    border-radius: var(--radius-md);
-    background: var(--bg-subtle);
+    border-radius: 10px;
+    background: var(--bg-inset);
     scrollbar-width: none;
   }
   .segmented::-webkit-scrollbar { display: none; }
@@ -296,26 +315,29 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    height: 28px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: var(--radius-sm);
+    height: 26px;
+    padding: 0 11px;
+    border: 1px solid transparent;
+    border-radius: 7px;
     background: transparent;
     color: var(--fg-muted);
-    font-size: var(--text-sm);
+    font-size: 13px;
     font-weight: 500;
     white-space: nowrap;
     cursor: pointer;
-    transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
+    transition: color var(--motion-fast) ease, border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
   }
   .segmented > :is(button, a):hover:not(:disabled) { color: var(--fg); }
   .segmented > :is(button, a):is([aria-pressed='true'], [aria-current='page'], .active) {
+    border-color: var(--line-subtle);
     background: var(--bg-panel);
     color: var(--fg);
-    box-shadow: var(--shadow-xs), 0 0 0 1px var(--line-subtle);
+    font-weight: 600;
+    box-shadow: var(--shadow-xs);
   }
   :root[data-color-mode='dark'] .segmented > :is(button, a):is([aria-pressed='true'], [aria-current='page'], .active) {
-    background: color-mix(in srgb, var(--fg) 12%, var(--bg-panel));
+    border-color: rgb(255 255 255 / 0.10);
+    background: color-mix(in srgb, var(--fg) 10%, var(--bg-panel));
   }
   .segmented-sm > :is(button, a) { height: 24px; padding: 0 9px; font-size: var(--text-xs); }
   .segmented-block { display: flex; width: 100%; }

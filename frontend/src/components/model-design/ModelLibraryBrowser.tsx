@@ -10,9 +10,12 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Shield,
+  ShieldAlert,
   Sparkles,
   Trash2,
   Upload,
+  Wand2,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import {
@@ -37,6 +40,7 @@ import {
   type PoseCatalogItem,
   type RecipeSlotRef,
 } from '../../modules/model-design/types';
+import { recipeSlotCount } from '../../modules/model-design/promptBuilder';
 
 export type LibraryTab = 'poses' | 'costumes' | 'portraits' | 'assets';
 
@@ -110,8 +114,10 @@ export function assetToSlot(asset: ModelAssetItem): RecipeSlotRef {
 export function ModelLibraryBrowser({
   tab,
   sfw,
+  onToggleSfw,
   recipe,
   refreshVersion,
+  onBackToStudio,
   onSelectPortrait,
   onSelectCostume,
   onSelectPose,
@@ -123,8 +129,10 @@ export function ModelLibraryBrowser({
 }: {
   tab: LibraryTab;
   sfw: boolean;
+  onToggleSfw: () => void;
   recipe: ModelRecipe;
   refreshVersion: number;
+  onBackToStudio: () => void;
   onSelectPortrait: (slot: RecipeSlotRef) => void;
   onSelectCostume: (slot: RecipeSlotRef) => void;
   onSelectPose: (slot: RecipeSlotRef) => void;
@@ -366,14 +374,31 @@ export function ModelLibraryBrowser({
             </div>
           )}
 
-          <button type="button" className="btn-ghost btn-sm" onClick={() => onOpenUpload(defaultUploadKind)}>
-            <Upload size={13} />
-            <span>上传自有{ASSET_KIND_LABELS[defaultUploadKind]}</span>
-          </button>
+          <div className="md-filter-actions">
+            {recipeSlotCount(recipe) > 0 && (
+              <button type="button" className="md-recipe-pill" onClick={onBackToStudio}>
+                <Wand2 size={13} aria-hidden="true" />
+                <span>返回合成台 ({recipeSlotCount(recipe)})</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className={`md-sfw-btn${!sfw ? ' is-unlocked' : ''}`}
+              onClick={onToggleSfw}
+              title={sfw ? '当前已开启 SFW 安全过滤，点击可解锁全部分类' : '当前已解锁全部分类，点击重新开启安全过滤'}
+            >
+              {sfw ? <Shield size={13} aria-hidden="true" /> : <ShieldAlert size={13} aria-hidden="true" />}
+              <span>{sfw ? 'SFW 安全' : '全部分类'}</span>
+            </button>
+            <button type="button" className="btn-ghost btn-sm" onClick={() => onOpenUpload(defaultUploadKind)}>
+              <Upload size={13} />
+              <span>上传自有{ASSET_KIND_LABELS[defaultUploadKind]}</span>
+            </button>
 
-          <button type="button" className="icon-btn" title="刷新列表" aria-label="刷新图库" onClick={() => void load()}>
-            <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
-          </button>
+            <button type="button" className="icon-btn icon-btn-outline icon-btn-sm" title="刷新列表" aria-label="刷新图库" onClick={() => void load()}>
+              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+            </button>
+          </div>
         </div>
 
         {/* Faceted filter rows per tab */}
@@ -395,7 +420,7 @@ export function ModelLibraryBrowser({
               ))}
             </div>
             <select
-              className="input-field h-7 py-0 text-xs"
+              className="md-filter-select"
               aria-label="动作分类"
               value={poseCategory}
               onChange={e => setPoseCategory(e.target.value)}
@@ -406,7 +431,7 @@ export function ModelLibraryBrowser({
               ))}
             </select>
             <select
-              className="input-field h-7 py-0 text-xs"
+              className="md-filter-select"
               aria-label="拍摄视角"
               value={poseAngle}
               onChange={e => setPoseAngle(e.target.value)}
@@ -452,7 +477,7 @@ export function ModelLibraryBrowser({
                 ))}
               </div>
               <select
-                className="input-field h-7 py-0 text-xs"
+                className="md-filter-select"
                 aria-label="服装分类"
                 value={costumeCategory}
                 onChange={e => setCostumeCategory(e.target.value)}
@@ -531,7 +556,7 @@ export function ModelLibraryBrowser({
               </button>
             </div>
             <select
-              className="input-field h-7 py-0 text-xs"
+              className="md-filter-select"
               aria-label="细分发型"
               value={portraitHairstyle}
               onChange={e => setPortraitHairstyle(e.target.value)}

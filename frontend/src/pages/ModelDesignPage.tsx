@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookmarkCheck,
   BookmarkPlus,
+  CheckCircle2,
   Download,
   Eye,
   FolderPlus,
@@ -14,6 +15,7 @@ import {
   Shield,
   ShieldAlert,
   Shuffle,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Upload,
@@ -150,7 +152,7 @@ export function ModelDesignPage() {
   const [negPrompt, setNegPrompt] = useState('拼图边框, 分栏线, 文字水印, 多余肢体, 畸形手指, 模糊低质');
   const [sendStitchedSheet, setSendStitchedSheet] = useState(false);
 
-  // Provider & output params (reusing TUHUI's configured image providers!)
+  // Provider & output params (reusing TUHUI's configured image providers)
   const [providers, setProviders] = useState<PublicProvider[]>([]);
   const [selectedProvider, setSelectedProvider] = useState('');
   const [selectedModel, setSelectedModel] = useState('');
@@ -175,11 +177,10 @@ export function ModelDesignPage() {
   const [sheetBusy, setSheetBusy] = useState(false);
   const [lightbox, setLightbox] = useState<{ src: string; title: string; subtitle?: string; onPick?: () => void; pickLabel?: string } | null>(null);
 
-  // Hidden file inputs for quick slot upload
+  // Hidden file input for quick slot upload
   const slotFileTarget = useRef<'portrait' | 'costume' | 'pose' | 'extra'>('extra');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Load status + configured image providers
   const loadStatus = useCallback(() => {
     void getModelDesignStatus().then(setStatus).catch(() => undefined);
   }, []);
@@ -526,12 +527,10 @@ export function ModelDesignPage() {
   };
 
   const slotCount = recipeSlotCount(recipe);
+  const recipeSummary = useMemo(() => buildRecipeSummary(recipe), [recipe]);
   const totalPoses = (status?.external.counts.poses || 0) + (status?.team.counts.pose || 0);
   const totalCostumes = (status?.external.counts.costumes || 0) + (status?.team.counts.costume || 0);
   const totalPortraits = (status?.external.counts.portraits || 0) + (status?.team.counts.portrait || 0);
-  const totalOwn = status
-    ? status.team.counts.portrait + status.team.counts.costume + status.team.counts.pose + status.team.counts.product
-    : 0;
 
   return (
     <div className="model-design-page page-fill">
@@ -545,9 +544,9 @@ export function ModelDesignPage() {
               className={`md-tab-btn${activeTab === 'studio' ? ' is-active' : ''}`}
               onClick={() => setActiveTab('studio')}
             >
-              <Sparkles size={14} />
+              <Sparkles size={13} aria-hidden="true" />
               <span>合成台</span>
-              {slotCount > 0 && <span className="md-tab-count">({slotCount})</span>}
+              {slotCount > 0 && <span className="md-tab-count is-accent">{slotCount}</span>}
             </button>
             <button
               type="button"
@@ -557,7 +556,6 @@ export function ModelDesignPage() {
               onClick={() => setActiveTab('portraits')}
             >
               <span>人像库</span>
-              {totalPortraits > 0 && <span className="md-tab-count">{totalPortraits}</span>}
             </button>
             <button
               type="button"
@@ -567,7 +565,6 @@ export function ModelDesignPage() {
               onClick={() => setActiveTab('costumes')}
             >
               <span>服装库</span>
-              {totalCostumes > 0 && <span className="md-tab-count">{totalCostumes}</span>}
             </button>
             <button
               type="button"
@@ -577,7 +574,6 @@ export function ModelDesignPage() {
               onClick={() => setActiveTab('poses')}
             >
               <span>姿势库</span>
-              {totalPoses > 0 && <span className="md-tab-count">{totalPoses}</span>}
             </button>
             <button
               type="button"
@@ -587,38 +583,6 @@ export function ModelDesignPage() {
               onClick={() => setActiveTab('assets')}
             >
               <span>自有库</span>
-              {totalOwn > 0 && <span className="md-tab-count">{totalOwn}</span>}
-            </button>
-          </div>
-
-          <div className="md-toolbar-right">
-            {activeTab !== 'studio' && slotCount > 0 && (
-              <button type="button" className="md-recipe-pill" onClick={() => setActiveTab('studio')}>
-                <Wand2 size={13} />
-                <span>返回合成 ({slotCount})</span>
-              </button>
-            )}
-            <button
-              type="button"
-              className={`md-sfw-btn${!sfw ? ' is-unlocked' : ''}`}
-              onClick={toggleSfw}
-              title={sfw ? '当前已开启 SFW 安全过滤，点击可解锁全部分类' : '当前已解锁全部分类，点击重新开启安全过滤'}
-            >
-              {sfw ? <Shield size={13} /> : <ShieldAlert size={13} />}
-              <span>{sfw ? 'SFW 安全' : '全部分类'}</span>
-            </button>
-            <button
-              type="button"
-              className="btn-ghost btn-sm"
-              onClick={() => {
-                setEditingAsset(null);
-                setPromoteGeneration(null);
-                setUploadInitialKind('portrait');
-                setUploadModalOpen(true);
-              }}
-            >
-              <Upload size={13} />
-              <span>上传素材</span>
             </button>
           </div>
         </div>
@@ -635,440 +599,460 @@ export function ModelDesignPage() {
 
       {activeTab === 'studio' ? (
         <div className="md-studio-grid">
-          {/* LEFT WORKBENCH: 3+N RECIPE + PROMPT + MODEL PARAMS */}
+          {/* LEFT WORKBENCH: SCROLLABLE RECIPE & PROMPT + STICKY EXECUTION DOCK */}
           <section className="md-studio-left" aria-label="模特配方与参数配置">
-            {/* 01: 3 Core Slots */}
-            <div className="md-section">
-              <div className="md-section-head">
-                <h2 className="md-section-title">
-                  <span className="md-section-index">01</span>
-                  <span>模特三合一配方（人像 · 服装 · 姿势）</span>
-                </h2>
-                <div className="md-head-actions">
-                  <button
-                    type="button"
-                    className="btn-quiet btn-sm"
-                    disabled={shuffling}
-                    onClick={() => void handleRandomRecipe()}
-                    title="从人像/服装/姿势库随机搭配一套灵感方案"
-                  >
-                    {shuffling ? <LoaderCircle size={13} className="animate-spin" /> : <Shuffle size={13} />}
-                    <span>随机搭配</span>
-                  </button>
+            <div className="md-studio-scroll">
+              {/* 01: 3 Core Slots */}
+              <div className="md-section">
+                <div className="md-section-head">
+                  <h2 className="md-section-title">
+                    <span className="md-section-index">01</span>
+                    <span>三合一模特配方</span>
+                  </h2>
+                  <div className="md-head-actions">
+                    <button
+                      type="button"
+                      className="btn-quiet btn-sm"
+                      disabled={shuffling}
+                      onClick={() => void handleRandomRecipe()}
+                      title="从人像/服装/姿势库随机搭配一套灵感方案"
+                    >
+                      {shuffling ? <LoaderCircle size={13} className="animate-spin" /> : <Shuffle size={13} />}
+                      <span>随机搭配</span>
+                    </button>
+                    {slotCount > 0 && (
+                      <button
+                        type="button"
+                        className="btn-quiet btn-sm"
+                        onClick={() => {
+                          setRecipe({ portrait: null, costume: null, pose: null, extras: [] });
+                          setManualPrompt(null);
+                        }}
+                      >
+                        <Trash2 size={13} />
+                        <span>清空</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="md-slots-grid">
+                  {/* Slot A: Portrait */}
+                  <div className={`md-slot-card${recipe.portrait ? ' is-filled' : ''}`}>
+                    <div className="md-slot-head">
+                      <span className="md-slot-label"><em>A</em> 人像</span>
+                      {recipe.portrait && (
+                        <button
+                          type="button"
+                          className="md-slot-clear"
+                          aria-label="清空人像"
+                          onClick={() => { setRecipe(prev => ({ ...prev, portrait: null })); setManualPrompt(null); }}
+                        >
+                          <X size={12} />
+                        </button>
+                      )}
+                    </div>
+                    <div className="md-slot-media">
+                      {recipe.portrait ? (
+                        <>
+                          <img
+                            src={activeSlotThumbUrl(recipe.portrait)}
+                            alt={recipe.portrait.name}
+                            className="is-cover"
+                            onClick={() => setLightbox({ src: activeSlotImageUrl(recipe.portrait!), title: recipe.portrait!.name, subtitle: recipe.portrait!.subtitle })}
+                          />
+                          <div className="md-slot-hover-bar">
+                            <button type="button" onClick={() => setActiveTab('portraits')}>换图</button>
+                            <button type="button" onClick={() => triggerSlotUpload('portrait')}>上传</button>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="md-slot-empty">
+                          <button type="button" className="md-slot-pick-area" onClick={() => setActiveTab('portraits')}>
+                            <span className="md-slot-icon"><UserRound size={17} /></span>
+                            <strong>选模特人像</strong>
+                            <small>五官与发型</small>
+                          </button>
+                          <button type="button" className="md-slot-upload-link" onClick={() => triggerSlotUpload('portrait')}>
+                            本地上传
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    {recipe.portrait && (
+                      <div className="md-slot-foot">
+                        <span className="md-slot-name" title={recipe.portrait.name}>{recipe.portrait.name}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Slot B: Costume */}
+                  <div className={`md-slot-card${recipe.costume ? ' is-filled' : ''}`}>
+                    <div className="md-slot-head">
+                      <span className="md-slot-label"><em>B</em> 服装</span>
+                      {recipe.costume && (
+                        <button
+                          type="button"
+                          className="md-slot-clear"
+                          aria-label="清空服装"
+                          onClick={() => { setRecipe(prev => ({ ...prev, costume: null })); setManualPrompt(null); }}
+                        >
+                          <X size={12} />
+                        </button>
+                      )}
+                    </div>
+                    <div className="md-slot-media">
+                      {recipe.costume ? (
+                        <>
+                          <img
+                            src={activeSlotThumbUrl(recipe.costume)}
+                            alt={recipe.costume.name}
+                            className="is-cover"
+                            onClick={() => setLightbox({ src: activeSlotImageUrl(recipe.costume!), title: recipe.costume!.name, subtitle: recipe.costume!.subtitle })}
+                          />
+                          <div className="md-slot-hover-bar">
+                            <button type="button" onClick={() => setActiveTab('costumes')}>换图</button>
+                            <button type="button" onClick={() => triggerSlotUpload('costume')}>上传</button>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="md-slot-empty">
+                          <button type="button" className="md-slot-pick-area" onClick={() => setActiveTab('costumes')}>
+                            <span className="md-slot-icon"><Layers size={17} /></span>
+                            <strong>选服装穿搭</strong>
+                            <small>版型与材质</small>
+                          </button>
+                          <button type="button" className="md-slot-upload-link" onClick={() => triggerSlotUpload('costume')}>
+                            本地上传
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    {recipe.costume && (
+                      <div className="md-slot-foot">
+                        <span className="md-slot-name" title={recipe.costume.name}>{recipe.costume.name}</span>
+                        {recipe.costume.views && recipe.costume.views.length > 1 && (
+                          <div className="md-slot-toggle-row">
+                            {recipe.costume.views.map(v => (
+                              <button
+                                key={v.id}
+                                type="button"
+                                className={`md-angle-pill${recipe.costume?.selectedViewId === v.id ? ' is-active' : ''}`}
+                                onClick={() => {
+                                  setRecipe(prev => prev.costume ? { ...prev, costume: { ...prev.costume, selectedViewId: v.id } } : prev);
+                                  setManualPrompt(null);
+                                }}
+                              >
+                                {v.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Slot C: Pose (with White Model | Depth Map switch) */}
+                  <div className={`md-slot-card${recipe.pose ? ' is-filled' : ''}`}>
+                    <div className="md-slot-head">
+                      <span className="md-slot-label"><em>C</em> 姿势</span>
+                      {recipe.pose && (
+                        <button
+                          type="button"
+                          className="md-slot-clear"
+                          aria-label="清空姿势"
+                          onClick={() => { setRecipe(prev => ({ ...prev, pose: null })); setManualPrompt(null); }}
+                        >
+                          <X size={12} />
+                        </button>
+                      )}
+                    </div>
+                    <div className="md-slot-media">
+                      {recipe.pose ? (
+                        <>
+                          <img
+                            src={activeSlotThumbUrl(recipe.pose)}
+                            alt={recipe.pose.name}
+                            onClick={() => setLightbox({ src: activeSlotImageUrl(recipe.pose!), title: recipe.pose!.name, subtitle: recipe.pose!.subtitle })}
+                          />
+                          <div className="md-slot-hover-bar">
+                            <button type="button" onClick={() => setActiveTab('poses')}>换图</button>
+                            <button type="button" onClick={() => triggerSlotUpload('pose')}>上传</button>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="md-slot-empty">
+                          <button type="button" className="md-slot-pick-area" onClick={() => setActiveTab('poses')}>
+                            <span className="md-slot-icon"><Sparkles size={17} /></span>
+                            <strong>选动作姿势</strong>
+                            <small>白模 / 深度图</small>
+                          </button>
+                          <button type="button" className="md-slot-upload-link" onClick={() => triggerSlotUpload('pose')}>
+                            本地上传
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    {recipe.pose && (
+                      <div className="md-slot-foot">
+                        <span className="md-slot-name" title={recipe.pose.name}>{recipe.pose.name}</span>
+                        {recipe.pose.hasDepth && (
+                          <div className="md-depth-toggle" role="group" aria-label="姿势图类型切换">
+                            <button
+                              type="button"
+                              className={!recipe.pose.useDepth ? 'is-active' : ''}
+                              onClick={() => {
+                                setRecipe(prev => prev.pose ? { ...prev, pose: { ...prev.pose, useDepth: false } } : prev);
+                                setManualPrompt(null);
+                              }}
+                            >
+                              白模
+                            </button>
+                            <button
+                              type="button"
+                              className={recipe.pose.useDepth ? 'is-active' : ''}
+                              onClick={() => {
+                                setRecipe(prev => prev.pose ? { ...prev, pose: { ...prev.pose, useDepth: true } } : prev);
+                                setManualPrompt(null);
+                              }}
+                            >
+                              深度图
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* 02: Extra Product / Scene Reference Images (+N) */}
+              <div className="md-section">
+                <div className="md-section-head">
+                  <h2 className="md-section-title">
+                    <span className="md-section-index">02</span>
+                    <span>商品与场景参考（{recipe.extras.length}/{MAX_EXTRA_REFS}）</span>
+                  </h2>
                   {slotCount > 0 && (
                     <button
                       type="button"
                       className="btn-quiet btn-sm"
-                      onClick={() => {
-                        setRecipe({ portrait: null, costume: null, pose: null, extras: [] });
-                        setManualPrompt(null);
-                      }}
+                      disabled={sheetBusy}
+                      onClick={() => void handlePreviewSheet()}
                     >
-                      <Trash2 size={13} />
-                      <span>清空</span>
+                      {sheetBusy ? <LoaderCircle size={12} className="animate-spin" /> : <Grid size={12} />}
+                      <span>合成拼图预览</span>
                     </button>
                   )}
                 </div>
-              </div>
-
-              <div className="md-slots-grid">
-                {/* Portrait Slot */}
-                <div className={`md-slot-card${recipe.portrait ? ' is-filled' : ''}`}>
-                  <div className="md-slot-head">
-                    <span>人像 · 模特</span>
-                    {recipe.portrait && (
+                <div className="md-extras-strip">
+                  {recipe.extras.map(extra => (
+                    <div key={extra.id} className="md-extra-chip" title={extra.name}>
+                      <img
+                        src={activeSlotThumbUrl(extra)}
+                        alt={extra.name}
+                        onClick={() => setLightbox({ src: activeSlotImageUrl(extra), title: extra.name })}
+                      />
                       <button
                         type="button"
-                        className="md-slot-clear"
-                        aria-label="清空人像"
-                        onClick={() => { setRecipe(prev => ({ ...prev, portrait: null })); setManualPrompt(null); }}
+                        className="md-extra-remove"
+                        aria-label={`移除 ${extra.name}`}
+                        onClick={() => {
+                          setRecipe(prev => ({ ...prev, extras: prev.extras.filter(x => x.id !== extra.id) }));
+                          setManualPrompt(null);
+                        }}
                       >
-                        <X size={13} />
+                        <X size={11} />
                       </button>
-                    )}
-                  </div>
-                  <div className="md-slot-media">
-                    {recipe.portrait ? (
-                      <img
-                        src={activeSlotThumbUrl(recipe.portrait)}
-                        alt={recipe.portrait.name}
-                        onClick={() => setLightbox({ src: activeSlotImageUrl(recipe.portrait!), title: recipe.portrait!.name, subtitle: recipe.portrait!.subtitle })}
-                      />
-                    ) : (
-                      <div className="md-slot-empty">
-                        <UserRound size={20} />
-                        <div className="md-slot-empty-actions">
-                          <button type="button" className="md-slot-mini-btn" onClick={() => setActiveTab('portraits')}>从人像库选</button>
-                          <button type="button" className="md-slot-mini-btn" onClick={() => triggerSlotUpload('portrait')}>本地上传</button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                  {recipe.portrait && (
-                    <div className="md-slot-foot">
-                      <span className="md-slot-name" title={recipe.portrait.name}>{recipe.portrait.name}</span>
-                      <div className="md-slot-toggle-row">
-                        <button type="button" className="md-angle-pill flex-1" onClick={() => setActiveTab('portraits')}>换人像</button>
-                        <button type="button" className="md-angle-pill" onClick={() => triggerSlotUpload('portrait')}>上传</button>
-                      </div>
                     </div>
-                  )}
-                </div>
-
-                {/* Costume Slot */}
-                <div className={`md-slot-card${recipe.costume ? ' is-filled' : ''}`}>
-                  <div className="md-slot-head">
-                    <span>服装 · 穿搭</span>
-                    {recipe.costume && (
-                      <button
-                        type="button"
-                        className="md-slot-clear"
-                        aria-label="清空服装"
-                        onClick={() => { setRecipe(prev => ({ ...prev, costume: null })); setManualPrompt(null); }}
-                      >
-                        <X size={13} />
+                  ))}
+                  {recipe.extras.length < MAX_EXTRA_REFS && (
+                    <div className="md-extra-actions">
+                      <button type="button" className="md-extra-add" onClick={() => triggerSlotUpload('extra')}>
+                        <ImagePlus size={14} />
+                        <span>上传商品图（支持 Ctrl+V）</span>
                       </button>
-                    )}
-                  </div>
-                  <div className="md-slot-media">
-                    {recipe.costume ? (
-                      <img
-                        src={activeSlotThumbUrl(recipe.costume)}
-                        alt={recipe.costume.name}
-                        onClick={() => setLightbox({ src: activeSlotImageUrl(recipe.costume!), title: recipe.costume!.name, subtitle: recipe.costume!.subtitle })}
-                      />
-                    ) : (
-                      <div className="md-slot-empty">
-                        <Layers size={20} />
-                        <div className="md-slot-empty-actions">
-                          <button type="button" className="md-slot-mini-btn" onClick={() => setActiveTab('costumes')}>从服装库选</button>
-                          <button type="button" className="md-slot-mini-btn" onClick={() => triggerSlotUpload('costume')}>本地上传</button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                  {recipe.costume && (
-                    <div className="md-slot-foot">
-                      <span className="md-slot-name" title={recipe.costume.name}>{recipe.costume.name}</span>
-                      {recipe.costume.views && recipe.costume.views.length > 1 ? (
-                        <div className="md-slot-toggle-row">
-                          {recipe.costume.views.map(v => (
-                            <button
-                              key={v.id}
-                              type="button"
-                              className={`md-angle-pill${recipe.costume?.selectedViewId === v.id ? ' is-active' : ''}`}
-                              onClick={() => {
-                                setRecipe(prev => prev.costume ? { ...prev, costume: { ...prev.costume, selectedViewId: v.id } } : prev);
-                                setManualPrompt(null);
-                              }}
-                            >
-                              {v.label}
-                            </button>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="md-slot-toggle-row">
-                          <button type="button" className="md-angle-pill flex-1" onClick={() => setActiveTab('costumes')}>换服装</button>
-                          <button type="button" className="md-angle-pill" onClick={() => triggerSlotUpload('costume')}>上传</button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* Pose Slot (with White Model | Depth Map switch!) */}
-                <div className={`md-slot-card${recipe.pose ? ' is-filled' : ''}`}>
-                  <div className="md-slot-head">
-                    <span>姿势 · 构图</span>
-                    {recipe.pose && (
-                      <button
-                        type="button"
-                        className="md-slot-clear"
-                        aria-label="清空姿势"
-                        onClick={() => { setRecipe(prev => ({ ...prev, pose: null })); setManualPrompt(null); }}
-                      >
-                        <X size={13} />
+                      <button type="button" className="md-extra-add" onClick={() => setActiveTab('assets')}>
+                        <PackagePlus size={14} />
+                        <span>自有库</span>
                       </button>
-                    )}
-                  </div>
-                  <div className="md-slot-media">
-                    {recipe.pose ? (
-                      <img
-                        src={activeSlotThumbUrl(recipe.pose)}
-                        alt={recipe.pose.name}
-                        onClick={() => setLightbox({ src: activeSlotImageUrl(recipe.pose!), title: recipe.pose!.name, subtitle: recipe.pose!.subtitle })}
-                      />
-                    ) : (
-                      <div className="md-slot-empty">
-                        <Sparkles size={20} />
-                        <div className="md-slot-empty-actions">
-                          <button type="button" className="md-slot-mini-btn" onClick={() => setActiveTab('poses')}>从姿势库选</button>
-                          <button type="button" className="md-slot-mini-btn" onClick={() => triggerSlotUpload('pose')}>本地上传</button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                  {recipe.pose && (
-                    <div className="md-slot-foot">
-                      <span className="md-slot-name" title={recipe.pose.name}>{recipe.pose.name}</span>
-                      {recipe.pose.hasDepth ? (
-                        <div className="md-depth-toggle" role="group" aria-label="姿势图类型切换">
-                          <button
-                            type="button"
-                            className={!recipe.pose.useDepth ? 'is-active' : ''}
-                            onClick={() => {
-                              setRecipe(prev => prev.pose ? { ...prev, pose: { ...prev.pose, useDepth: false } } : prev);
-                              setManualPrompt(null);
-                            }}
-                          >
-                            白模
-                          </button>
-                          <button
-                            type="button"
-                            className={recipe.pose.useDepth ? 'is-active' : ''}
-                            onClick={() => {
-                              setRecipe(prev => prev.pose ? { ...prev, pose: { ...prev.pose, useDepth: true } } : prev);
-                              setManualPrompt(null);
-                            }}
-                          >
-                            深度图
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="md-slot-toggle-row">
-                          <button type="button" className="md-angle-pill flex-1" onClick={() => setActiveTab('poses')}>换姿势</button>
-                          <button type="button" className="md-angle-pill" onClick={() => triggerSlotUpload('pose')}>上传</button>
-                        </div>
-                      )}
                     </div>
                   )}
                 </div>
               </div>
-            </div>
 
-            {/* 02: Extra Product / Scene Reference Images (+N) */}
-            <div className="md-section">
-              <div className="md-section-head">
-                <h2 className="md-section-title">
-                  <span className="md-section-index">02</span>
-                  <span>电商商品 / 场景附加参考（{recipe.extras.length}/{MAX_EXTRA_REFS}）</span>
-                </h2>
-                <button
-                  type="button"
-                  className="btn-quiet btn-sm"
-                  disabled={sheetBusy || slotCount === 0}
-                  onClick={() => void handlePreviewSheet()}
-                >
-                  {sheetBusy ? <LoaderCircle size={13} className="animate-spin" /> : <Grid size={13} />}
-                  <span>预览参考拼图</span>
-                </button>
-              </div>
-              <div className="md-extras-strip">
-                {recipe.extras.map(extra => (
-                  <div key={extra.id} className="md-extra-chip" title={extra.name}>
-                    <img
-                      src={activeSlotThumbUrl(extra)}
-                      alt={extra.name}
-                      onClick={() => setLightbox({ src: activeSlotImageUrl(extra), title: extra.name })}
-                    />
+              {/* 03: Style Presets & Prompt */}
+              <div className="md-section">
+                <div className="md-section-head">
+                  <h2 className="md-section-title">
+                    <span className="md-section-index">03</span>
+                    <span>画风预设与结构化提示词</span>
+                  </h2>
+                  {manualPrompt !== null ? (
                     <button
                       type="button"
-                      className="md-extra-remove"
-                      aria-label={`移除 ${extra.name}`}
+                      className="btn-quiet btn-sm"
+                      onClick={() => setManualPrompt(null)}
+                    >
+                      <RefreshCw size={12} />
+                      <span>恢复自动拼装</span>
+                    </button>
+                  ) : (
+                    <span className="md-auto-pill">自动联动</span>
+                  )}
+                </div>
+
+                <div className="md-style-chips" role="group" aria-label="画风预设">
+                  {MODEL_STYLE_PRESETS.map(preset => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={`md-style-chip${stylePresetId === preset.id ? ' is-active' : ''}`}
                       onClick={() => {
-                        setRecipe(prev => ({ ...prev, extras: prev.extras.filter(x => x.id !== extra.id) }));
+                        setStylePresetId(preset.id);
                         setManualPrompt(null);
                       }}
                     >
-                      <X size={11} />
+                      {preset.label}
                     </button>
+                  ))}
+                </div>
+
+                <input
+                  className="input-field md-compact-input"
+                  value={customNote}
+                  onChange={e => {
+                    setCustomNote(e.target.value);
+                    setManualPrompt(null);
+                  }}
+                  placeholder="补充动作或商品细节（可选）：例如「右手轻握白色保温杯、窗边晨光」"
+                />
+
+                <textarea
+                  aria-label="最终合成提示词"
+                  className="md-prompt-textarea"
+                  value={effectivePrompt}
+                  onChange={e => setManualPrompt(e.target.value)}
+                  placeholder="选择上方参考图后自动拼装结构化中文指令，也可直接编辑微调…"
+                />
+
+                <details className="md-advanced-details">
+                  <summary>
+                    <SlidersHorizontal size={13} aria-hidden="true" />
+                    <span>高级选项（传入方式 · 输出格式 · 负向词）</span>
+                  </summary>
+                  <div className="md-advanced-body">
+                    <div className="md-param-field">
+                      <span className="md-param-label">参考图传入方式</span>
+                      <div className="md-pass-mode" role="group" aria-label="参考图传入方式">
+                        <button
+                          type="button"
+                          className={`md-pass-option${!sendStitchedSheet ? ' is-active' : ''}`}
+                          onClick={() => { setSendStitchedSheet(false); setManualPrompt(null); }}
+                        >
+                          <span>多图分别传入（推荐）</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={`md-pass-option${sendStitchedSheet ? ' is-active' : ''}`}
+                          onClick={() => { setSendStitchedSheet(true); setManualPrompt(null); }}
+                        >
+                          <span>三合一拼图传入</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="md-param-field">
+                      <span className="md-param-label">图片编码格式</span>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(['jpeg', 'png', 'webp'] as const).map(fmt => (
+                          <button
+                            key={fmt}
+                            type="button"
+                            className={`md-pass-option${outputFormat === fmt ? ' is-active' : ''}`}
+                            onClick={() => setOutputFormat(fmt)}
+                          >
+                            {fmt.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <label className="md-param-field">
+                      <span className="md-param-label">负向提示词</span>
+                      <input
+                        className="input-field md-compact-input"
+                        value={negPrompt}
+                        onChange={e => setNegPrompt(e.target.value)}
+                        placeholder="排除不希望出现的元素…"
+                        aria-label="负向提示词"
+                      />
+                    </label>
                   </div>
-                ))}
-                {recipe.extras.length < MAX_EXTRA_REFS && (
-                  <>
-                    <button type="button" className="md-extra-add" onClick={() => triggerSlotUpload('extra')}>
-                      <ImagePlus size={14} />
-                      <span>上传商品/场景图（支持 Ctrl+V）</span>
-                    </button>
-                    <button type="button" className="md-extra-add" onClick={() => setActiveTab('assets')}>
-                      <PackagePlus size={14} />
-                      <span>从自有库选</span>
-                    </button>
-                  </>
-                )}
+                </details>
               </div>
             </div>
 
-            {/* 03: Style Presets & Prompt */}
-            <div className="md-section">
-              <div className="md-section-head">
-                <h2 className="md-section-title">
-                  <span className="md-section-index">03</span>
-                  <span>画风预设与结构化提示词</span>
-                </h2>
-                {manualPrompt !== null && (
-                  <button
-                    type="button"
-                    className="btn-quiet btn-sm"
-                    onClick={() => setManualPrompt(null)}
-                  >
-                    <RefreshCw size={12} />
-                    <span>恢复自动拼装</span>
-                  </button>
-                )}
-              </div>
-
-              <div className="md-style-chips" role="group" aria-label="画风预设">
-                {MODEL_STYLE_PRESETS.map(preset => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={`md-style-chip${stylePresetId === preset.id ? ' is-active' : ''}`}
-                    onClick={() => {
-                      setStylePresetId(preset.id);
-                      setManualPrompt(null);
-                    }}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-
-              <input
-                className="input-field w-full text-xs"
-                value={customNote}
-                onChange={e => {
-                  setCustomNote(e.target.value);
-                  setManualPrompt(null);
-                }}
-                placeholder="补充画面细节（可选）：例如「右手轻握白色保温杯、清晨咖啡馆窗边柔光、微笑看镜头」"
-              />
-
-              <textarea
-                aria-label="最终合成提示词"
-                className="md-prompt-textarea"
-                value={effectivePrompt}
-                onChange={e => setManualPrompt(e.target.value)}
-                placeholder="选择左侧参考图后自动生成结构化中文提示词，你也可以直接微调..."
-              />
-
-              <input
-                className="input-field w-full text-xs"
-                value={negPrompt}
-                onChange={e => setNegPrompt(e.target.value)}
-                placeholder="负向提示词（可选）"
-                aria-label="负向提示词"
-              />
-            </div>
-
-            {/* 04: Native TUHUI Image Channel & Execution */}
-            <div className="md-params-card">
-              <div className="md-section-head">
-                <span className="md-section-title">
-                  <span className="md-section-index">04</span>
-                  <span>图绘生图渠道与输出参数</span>
-                </span>
-              </div>
-
-              <div className="md-pass-mode" role="group" aria-label="参考图传入方式">
-                <button
-                  type="button"
-                  className={`md-pass-option${!sendStitchedSheet ? ' is-active' : ''}`}
-                  onClick={() => { setSendStitchedSheet(false); setManualPrompt(null); }}
+            {/* STICKY EXECUTION DOCK: ALWAYS ACCESSIBLE */}
+            <div className="md-studio-dock">
+              <div className="md-dock-params">
+                <select
+                  className="md-dock-select"
+                  aria-label="图像模型渠道"
+                  value={selectedProvider}
+                  onChange={e => setSelectedProvider(e.target.value)}
+                  disabled={!providers.length}
                 >
-                  <span>多图分别传入（推荐）</span>
-                </button>
-                <button
-                  type="button"
-                  className={`md-pass-option${sendStitchedSheet ? ' is-active' : ''}`}
-                  onClick={() => { setSendStitchedSheet(true); setManualPrompt(null); }}
+                  {!providers.length && <option value="">暂无可用渠道</option>}
+                  {providers.map(p => (
+                    <option key={p.provider} value={p.provider}>{p.label}</option>
+                  ))}
+                </select>
+
+                <select
+                  className="md-dock-select"
+                  aria-label="生图模型"
+                  value={selectedModel}
+                  onChange={e => setSelectedModel(e.target.value)}
+                  disabled={!currentProviderObj?.models.length}
                 >
-                  <span>合成三合一拼图传入</span>
-                </button>
+                  {currentProviderObj?.models.map(m => (
+                    <option key={m} value={m}>{providerModelLabel(currentProviderObj, m)}</option>
+                  ))}
+                </select>
               </div>
 
-              <div className="md-params-grid">
-                <label className="md-param-field">
-                  <span className="md-param-label">模型渠道</span>
-                  <select
-                    className="input-field w-full text-xs"
-                    value={selectedProvider}
-                    onChange={e => setSelectedProvider(e.target.value)}
-                    disabled={!providers.length}
-                  >
-                    {!providers.length && <option value="">暂无可用图像渠道</option>}
-                    {providers.map(p => (
-                      <option key={p.provider} value={p.provider}>{p.label}</option>
-                    ))}
-                  </select>
-                </label>
+              <div className="md-dock-specs">
+                <select
+                  className="md-dock-select"
+                  aria-label="画幅比例"
+                  value={aspectRatio}
+                  onChange={e => setAspectRatio(e.target.value as ImageAspectRatio)}
+                >
+                  {availableAspectRatios.map(r => (
+                    <option key={r} value={r}>{r}{r === '3:4' ? ' 竖版' : r === '1:1' ? ' 方图' : ''}</option>
+                  ))}
+                </select>
 
-                <label className="md-param-field">
-                  <span className="md-param-label">生图模型</span>
-                  <select
-                    className="input-field w-full text-xs"
-                    value={selectedModel}
-                    onChange={e => setSelectedModel(e.target.value)}
-                    disabled={!currentProviderObj?.models.length}
-                  >
-                    {currentProviderObj?.models.map(m => (
-                      <option key={m} value={m}>{providerModelLabel(currentProviderObj, m)}</option>
-                    ))}
-                  </select>
-                </label>
+                <select
+                  className="md-dock-select"
+                  aria-label="输出清晰度"
+                  value={resolution}
+                  onChange={e => setResolution(e.target.value as ImageOutputResolution)}
+                >
+                  <option value="1k">1K 标准</option>
+                  <option value="2k">2K 高清</option>
+                  <option value="4k">4K 超清</option>
+                </select>
 
-                <label className="md-param-field">
-                  <span className="md-param-label">画幅比例</span>
-                  <select
-                    className="input-field w-full text-xs"
-                    value={aspectRatio}
-                    onChange={e => setAspectRatio(e.target.value as ImageAspectRatio)}
-                  >
-                    {availableAspectRatios.map(r => (
-                      <option key={r} value={r}>{r}{r === '3:4' ? '（模特竖图推荐）' : r === '1:1' ? '（电商主图）' : ''}</option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="md-param-field">
-                  <span className="md-param-label">清晰度 / 批次张数</span>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <select
-                      className="input-field w-full text-xs"
-                      aria-label="输出清晰度"
-                      value={resolution}
-                      onChange={e => setResolution(e.target.value as ImageOutputResolution)}
-                    >
-                      <option value="1k">1K</option>
-                      <option value="2k">2K</option>
-                      <option value="4k">4K</option>
-                    </select>
-                    <select
-                      className="input-field w-full text-xs"
-                      aria-label="生成张数"
-                      value={count}
-                      onChange={e => setCount(Number(e.target.value))}
-                    >
-                      {[1, 2, 3, 4].map(n => <option key={n} value={n}>{n} 张</option>)}
-                    </select>
-                  </div>
-                </label>
-
-                <label className="md-param-field col-span-2">
-                  <span className="md-param-label">输出格式</span>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(['jpeg', 'png', 'webp'] as const).map(fmt => (
-                      <button
-                        key={fmt}
-                        type="button"
-                        className={`md-pass-option${outputFormat === fmt ? ' is-active' : ''}`}
-                        onClick={() => setOutputFormat(fmt)}
-                      >
-                        {fmt.toUpperCase()}
-                      </button>
-                    ))}
-                  </div>
-                </label>
+                <select
+                  className="md-dock-select"
+                  aria-label="生成张数"
+                  value={count}
+                  onChange={e => setCount(Number(e.target.value))}
+                >
+                  {[1, 2, 3, 4].map(n => <option key={n} value={n}>{n} 张</option>)}
+                </select>
               </div>
 
               <div className="md-submit-row">
@@ -1078,150 +1062,248 @@ export function ModelDesignPage() {
                   disabled={submitting || !providers.length || slotCount === 0}
                   onClick={() => void handleGenerate()}
                 >
-                  {submitting ? <LoaderCircle size={16} className="animate-spin" /> : <Wand2 size={16} />}
-                  <span>{submitting ? '正在提交队列…' : `开始生成模特图${count > 1 ? ` (×${count})` : ''}`}</span>
+                  {submitting ? <LoaderCircle size={15} className="animate-spin" /> : <Wand2 size={15} />}
+                  <span>
+                    {submitting
+                      ? '正在提交队列…'
+                      : slotCount === 0
+                        ? '请先选择至少 1 项参考图'
+                        : `开始生成模特图${count > 1 ? ` (×${count})` : ''}`}
+                  </span>
                 </button>
               </div>
             </div>
           </section>
 
-          {/* RIGHT STAGE: LIVE RESULTS & ASSET LOOP */}
+          {/* RIGHT STAGE: LIVE RESULTS & ATELIER SHOWCASE */}
           <section className="md-studio-right" aria-label="模特设计生成结果">
-            <div className="md-results-header">
-              <div>
-                <h2 className="m-0 text-sm font-semibold text-[var(--fg)]">生成结果画板</h2>
-                <p className="m-0 mt-0.5 text-xs text-[var(--fg-subtle)]">
-                  走图绘独立 Worker 异步生成；满意成图可一键保留到画廊、收录进团队自有模特库，或继续蒙版精修/转视频
-                </p>
+            <header className="md-results-header">
+              <div className="md-results-heading">
+                <h2>模特成图画板</h2>
+                {slotCount > 0 ? (
+                  <span className="md-active-recipe-note" title={recipeSummary}>{recipeSummary}</span>
+                ) : (
+                  <span className="md-active-recipe-note">支持结果一键保留画廊、转入自有库、蒙版精修或生成短视频</span>
+                )}
               </div>
-              {results.length > 0 && (
-                <span className="text-xs text-[var(--fg-subtle)]">本会话 {results.length} 张</span>
+              <div className="md-results-header-actions">
+                {slotCount > 0 && (
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    disabled={sheetBusy}
+                    onClick={() => void handlePreviewSheet()}
+                  >
+                    <Grid size={13} />
+                    <span>参考拼图</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`md-sfw-btn${!sfw ? ' is-unlocked' : ''}`}
+                  onClick={toggleSfw}
+                  title={sfw ? '当前已开启 SFW 安全过滤，点击可解锁全部分类' : '当前已解锁全部分类，点击重新开启安全过滤'}
+                >
+                  {sfw ? <Shield size={13} aria-hidden="true" /> : <ShieldAlert size={13} aria-hidden="true" />}
+                  <span>{sfw ? 'SFW 安全' : '全部分类'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="md-upload-trigger"
+                  onClick={() => {
+                    setEditingAsset(null);
+                    setPromoteGeneration(null);
+                    setUploadInitialKind('portrait');
+                    setUploadModalOpen(true);
+                  }}
+                >
+                  <Upload size={13} aria-hidden="true" />
+                  <span>上传素材</span>
+                </button>
+                {results.length > 0 && (
+                  <span className="md-session-count">本会话 {results.length} 张</span>
+                )}
+              </div>
+            </header>
+
+            <div className="md-results-body">
+              {results.length === 0 ? (
+                <div className="md-empty-stage">
+                  <div className="md-showcase-card">
+                    <span className="md-showcase-badge">
+                      <Sparkles size={12} />
+                      <span>MODEL DESIGN ATELIER · 3+N 多参考融合</span>
+                    </span>
+                    <h3>像搭积木一样，定制专属商业模特图</h3>
+                    <p>
+                      分别指定模特的<strong>五官人像</strong>、<strong>服装穿搭</strong>与<strong>动作构图（白模/深度图）</strong>，
+                      再附上你的商品实拍图，由全站图像队列稳定异步渲染成片。
+                    </p>
+
+                    <div className="md-workflow-cards">
+                      <button type="button" className={`md-workflow-step${recipe.portrait ? ' is-done' : ''}`} onClick={() => setActiveTab('portraits')}>
+                        <div className="md-workflow-step-top">
+                          <span className="md-workflow-num">A · 人像</span>
+                          {recipe.portrait && <CheckCircle2 size={14} className="text-[var(--status-success)]" />}
+                        </div>
+                        <strong>{recipe.portrait ? recipe.portrait.name : '挑选模特面孔'}</strong>
+                        <small>{recipe.portrait ? recipe.portrait.subtitle : `${totalPortraits || '370+'} 款商业人像与自有模特`}</small>
+                      </button>
+
+                      <button type="button" className={`md-workflow-step${recipe.costume ? ' is-done' : ''}`} onClick={() => setActiveTab('costumes')}>
+                        <div className="md-workflow-step-top">
+                          <span className="md-workflow-num">B · 服装</span>
+                          {recipe.costume && <CheckCircle2 size={14} className="text-[var(--status-success)]" />}
+                        </div>
+                        <strong>{recipe.costume ? recipe.costume.name : '搭配穿搭造型'}</strong>
+                        <small>{recipe.costume ? recipe.costume.subtitle : `${totalCostumes || '2500+'} 套日常/时装/历代服饰`}</small>
+                      </button>
+
+                      <button type="button" className={`md-workflow-step${recipe.pose ? ' is-done' : ''}`} onClick={() => setActiveTab('poses')}>
+                        <div className="md-workflow-step-top">
+                          <span className="md-workflow-num">C · 姿势</span>
+                          {recipe.pose && <CheckCircle2 size={14} className="text-[var(--status-success)]" />}
+                        </div>
+                        <strong>{recipe.pose ? recipe.pose.name : '锁定动作与视角'}</strong>
+                        <small>{recipe.pose ? recipe.pose.subtitle : `${totalPoses || '3200+'} 组多视角素体与深度图`}</small>
+                      </button>
+                    </div>
+
+                    <div className="md-showcase-actions">
+                      <button type="button" className="btn-primary" disabled={shuffling} onClick={() => void handleRandomRecipe()}>
+                        {shuffling ? <LoaderCircle size={14} className="animate-spin" /> : <Shuffle size={14} />}
+                        <span>随机搭配一套灵感配方</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() => {
+                          setEditingAsset(null);
+                          setPromoteGeneration(null);
+                          setUploadInitialKind('product');
+                          setUploadModalOpen(true);
+                        }}
+                      >
+                        <Upload size={14} />
+                        <span>上传自有模特 / 商品</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="md-results-grid">
+                  {results.map(slot => (
+                    <article key={slot.id} className="md-result-card">
+                      <div className="md-result-stage">
+                        {slot.status === 'completed' && slot.imageUrl ? (
+                          <>
+                            <img
+                              src={slot.thumbnailUrl || slot.imageUrl}
+                              alt={slot.recipeSummary}
+                              onClick={() => setLightbox({ src: slot.imageUrl, title: slot.recipeSummary, subtitle: slot.prompt })}
+                            />
+                            <div className="md-result-overlay-top">
+                              {slot.kept && <span className="md-badge is-kept">已保留画廊</span>}
+                              <div className="md-result-quick-icons">
+                                <button
+                                  type="button"
+                                  className="md-glass-icon-btn"
+                                  title="放大查看"
+                                  aria-label="放大查看"
+                                  onClick={() => setLightbox({ src: slot.imageUrl, title: slot.recipeSummary, subtitle: slot.prompt })}
+                                >
+                                  <Eye size={13} />
+                                </button>
+                                <a
+                                  href={slot.imageUrl}
+                                  download={`tuhui-model-${slot.id.slice(0, 8)}.${outputFormat}`}
+                                  className="md-glass-icon-btn"
+                                  title="下载原图"
+                                  aria-label="下载原图"
+                                >
+                                  <Download size={13} />
+                                </a>
+                              </div>
+                            </div>
+                          </>
+                        ) : slot.status === 'failed' ? (
+                          <div className="md-result-status-box">
+                            <span className="text-xs font-semibold text-[var(--status-danger)]">生成失败</span>
+                            <span className="text-xs text-[var(--fg-subtle)]">{slot.error || '上游模型返回错误'}</span>
+                          </div>
+                        ) : (
+                          <div className="md-result-status-box">
+                            <LoaderCircle size={24} className="animate-spin text-[var(--accent)]" />
+                            <span>{phaseText(slot)}</span>
+                            {slot.expectedMs ? (
+                              <span className="text-[11px] text-[var(--fg-subtle)]">预计约 {Math.max(5, Math.round(slot.expectedMs / 1000))} 秒</span>
+                            ) : null}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="md-result-body">
+                        <div className="md-result-meta">
+                          <span>{slot.model}</span>
+                          {slot.duration ? <span>{(slot.duration / 1000).toFixed(1)}s</span> : null}
+                        </div>
+                        <p className="md-result-summary" title={slot.recipeSummary}>{slot.recipeSummary}</p>
+
+                        {slot.status === 'completed' && slot.imageUrl && (
+                          <>
+                            <div className="md-result-actions">
+                              <button
+                                type="button"
+                                className={slot.kept ? 'btn-primary btn-sm flex-1' : 'btn-ghost btn-sm flex-1'}
+                                onClick={() => void handleToggleKeep(slot)}
+                              >
+                                {slot.kept ? <BookmarkCheck size={13} /> : <BookmarkPlus size={13} />}
+                                <span>{slot.kept ? '已保留' : '保留画廊'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-ghost btn-sm flex-1"
+                                onClick={() => {
+                                  setEditingAsset(null);
+                                  setUploadInitialKind('portrait');
+                                  setPromoteGeneration({
+                                    id: slot.id,
+                                    previewUrl: slot.thumbnailUrl || slot.imageUrl,
+                                    defaultName: slot.recipeSummary.slice(0, 48),
+                                    defaultPrompt: slot.prompt,
+                                  });
+                                  setUploadModalOpen(true);
+                                }}
+                                title="收录到团队自有模特/服装/姿势库长期复用"
+                              >
+                                <FolderPlus size={13} />
+                                <span>存自有库</span>
+                              </button>
+                            </div>
+                            <AssetActions
+                              imageUrl={slot.imageUrl}
+                              prompt={slot.prompt}
+                              model={slot.model}
+                              sourceRef={{ page: '/model-design' }}
+                            />
+                          </>
+                        )}
+                      </div>
+                    </article>
+                  ))}
+                </div>
               )}
             </div>
-
-            {results.length === 0 ? (
-              <div className="md-empty-stage">
-                <Sparkles size={32} className="text-[var(--accent)]" />
-                <h3>从「人像 + 服装 + 姿势 + 商品」组合你的商业模特</h3>
-                <p>
-                  点击左侧槽位从双轨参考图库挑选人像、穿搭与动作姿势（支持白模与深度图 Depth 切换），
-                  再附上你的电商商品实拍图，即可直连全站配置的 AI 图像模型稳定批量出图。
-                </p>
-                <div className="mt-2 flex flex-wrap justify-center gap-2">
-                  <button type="button" className="btn-primary btn-sm" onClick={() => void handleRandomRecipe()}>
-                    <Shuffle size={14} />
-                    <span>随机搭配一套配方试试</span>
-                  </button>
-                  <button type="button" className="btn-ghost btn-sm" onClick={() => setActiveTab('poses')}>
-                    <span>浏览姿势参考库</span>
-                  </button>
-                  <button type="button" className="btn-ghost btn-sm" onClick={() => setActiveTab('costumes')}>
-                    <span>浏览服装穿搭库</span>
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="md-results-grid">
-                {results.map(slot => (
-                  <article key={slot.id} className="md-result-card">
-                    <div className="md-result-stage">
-                      {slot.status === 'completed' && slot.imageUrl ? (
-                        <img
-                          src={slot.thumbnailUrl || slot.imageUrl}
-                          alt={slot.recipeSummary}
-                          onClick={() => setLightbox({ src: slot.imageUrl, title: slot.recipeSummary, subtitle: slot.prompt })}
-                        />
-                      ) : slot.status === 'failed' ? (
-                        <div className="md-result-status-box">
-                          <span className="text-xs font-semibold text-[var(--status-danger)]">生成失败</span>
-                          <span className="text-xs text-[var(--fg-subtle)]">{slot.error || '上游模型返回错误'}</span>
-                        </div>
-                      ) : (
-                        <div className="md-result-status-box">
-                          <LoaderCircle size={24} className="animate-spin text-[var(--accent)]" />
-                          <span>{phaseText(slot)}</span>
-                          {slot.expectedMs ? (
-                            <span className="text-[11px] text-[var(--fg-subtle)]">预计约 {Math.max(5, Math.round(slot.expectedMs / 1000))} 秒</span>
-                          ) : null}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="md-result-body">
-                      <div className="md-result-meta">
-                        <span>{slot.model}</span>
-                        {slot.duration ? <span>{(slot.duration / 1000).toFixed(1)}s</span> : null}
-                      </div>
-                      <p className="md-result-summary" title={slot.recipeSummary}>{slot.recipeSummary}</p>
-
-                      {slot.status === 'completed' && slot.imageUrl && (
-                        <>
-                          <div className="md-result-actions">
-                            <button
-                              type="button"
-                              className={slot.kept ? 'btn-primary btn-sm' : 'btn-ghost btn-sm'}
-                              onClick={() => void handleToggleKeep(slot)}
-                            >
-                              {slot.kept ? <BookmarkCheck size={13} /> : <BookmarkPlus size={13} />}
-                              <span>{slot.kept ? '已保留' : '保留画廊'}</span>
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-ghost btn-sm"
-                              onClick={() => {
-                                setEditingAsset(null);
-                                setUploadInitialKind('portrait');
-                                setPromoteGeneration({
-                                  id: slot.id,
-                                  previewUrl: slot.thumbnailUrl || slot.imageUrl,
-                                  defaultName: slot.recipeSummary.slice(0, 48),
-                                  defaultPrompt: slot.prompt,
-                                });
-                                setUploadModalOpen(true);
-                              }}
-                              title="收录到团队自有模特/服装/姿势库长期复用"
-                            >
-                              <FolderPlus size={13} />
-                              <span>存自有库</span>
-                            </button>
-                            <a
-                              href={slot.imageUrl}
-                              download={`tuhui-model-${slot.id.slice(0, 8)}.${outputFormat}`}
-                              className="btn-quiet btn-sm"
-                              title="下载原图"
-                            >
-                              <Download size={13} />
-                            </a>
-                            <button
-                              type="button"
-                              className="btn-quiet btn-sm"
-                              title="放大查看"
-                              onClick={() => setLightbox({ src: slot.imageUrl, title: slot.recipeSummary, subtitle: slot.prompt })}
-                            >
-                              <Eye size={13} />
-                            </button>
-                          </div>
-                          <AssetActions
-                            imageUrl={slot.imageUrl}
-                            prompt={slot.prompt}
-                            model={slot.model}
-                            sourceRef={{ page: '/model-design' }}
-                          />
-                        </>
-                      )}
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
           </section>
         </div>
       ) : (
         <ModelLibraryBrowser
           tab={activeTab}
           sfw={sfw}
+          onToggleSfw={toggleSfw}
           recipe={recipe}
           refreshVersion={refreshVersion}
+          onBackToStudio={() => setActiveTab('studio')}
           onSelectPortrait={slot => {
             setRecipe(prev => ({ ...prev, portrait: slot }));
             setManualPrompt(null);
@@ -1292,9 +1374,9 @@ export function ModelDesignPage() {
         size="lg"
       >
         {sheetPreviewUrl && (
-          <div className="space-y-3">
+          <div className="space-y-3 p-5">
             <p className="m-0 text-xs text-[var(--fg-subtle)]">
-              可用于本地存档、分享给设计师，或开启「合成三合一拼图传入」直接提交给生图模型。
+              可用于本地存档、分享给设计师，或在左侧高级选项中开启「三合一拼图传入」直接提交给生图模型。
             </p>
             <div className="max-h-[68vh] overflow-auto rounded-xl border border-[var(--line)] bg-[#0f1218] p-2">
               <img src={sheetPreviewUrl} alt="模特参考拼图" className="mx-auto max-h-[64vh] w-auto object-contain" />
@@ -1318,7 +1400,7 @@ export function ModelDesignPage() {
         size="lg"
       >
         {lightbox && (
-          <div className="space-y-3">
+          <div className="space-y-3 p-5">
             {lightbox.subtitle && (
               <p className="m-0 text-xs leading-5 text-[var(--fg-subtle)]">{lightbox.subtitle}</p>
             )}

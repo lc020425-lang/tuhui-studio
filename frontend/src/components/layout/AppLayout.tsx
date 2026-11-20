@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowUpRight,
   BookOpen,
+  Layers,
   Menu,
   ShieldCheck,
   X,
@@ -132,12 +133,14 @@ export function AppLayout() {
         className={'app-sidebar' + (mobileNavOpen ? ' is-open' : '')}
       >
         <div className="sidebar-brand">
-          <BrandLogo size={28} />
+          <BrandLogo size={26} />
           <span className="sidebar-brand-name">{siteName}</span>
-          {site.profile
-            ? <span className="sidebar-edition-tag" data-edition={site.profile.edition} title={site.profile.teamName || undefined}>{site.profile.label}</span>
-            : <button type="button" className="sidebar-edition-tag" data-edition="unknown" onClick={() => void site.reload()} disabled={site.loading} aria-label="重试运行模式">{site.loading ? '读取中' : '未确认'}</button>}
-          {releaseVersion && <a className="sidebar-version-tag" href="https://github.com/lc020425-lang/ai-drawing-platform/releases" target="_blank" rel="noreferrer" title="查看 GitHub 版本">v{releaseVersion}</a>}
+          <div className="sidebar-brand-meta">
+            {site.profile
+              ? <span className="sidebar-edition-tag" data-edition={site.profile.edition} title={site.profile.teamName || undefined}>{site.profile.label}</span>
+              : <button type="button" className="sidebar-edition-tag" data-edition="unknown" onClick={() => void site.reload()} disabled={site.loading} aria-label="重试运行模式">{site.loading ? '读取中' : '未确认'}</button>}
+            {releaseVersion && <a className="sidebar-version-tag" href="https://github.com/lc020425-lang/ai-drawing-platform/releases" target="_blank" rel="noreferrer" title="查看 GitHub 版本">v{releaseVersion}</a>}
+          </div>
           <button type="button" onClick={() => setMobileNavOpen(false)} className="icon-btn md:hidden" aria-label="关闭导航">
             <X size={18} />
           </button>
@@ -191,7 +194,10 @@ export function AppLayout() {
           <div ref={setToolbarSlot} className="topbar-slot" />
           <div className="topbar-actions">
             {quotaLabel && <span className="topbar-chip hidden lg:inline-flex">{quotaLabel}</span>}
-            <button type="button" className="btn-ghost btn-sm h-[30px] shrink-0 rounded-full border border-[var(--line)] bg-[var(--bg-panel)] px-3 text-xs" onClick={() => setTasksOpen(true)} aria-haspopup="dialog" aria-expanded={tasksOpen}>我的任务</button>
+            <button type="button" className="topbar-task-btn" onClick={() => setTasksOpen(true)} aria-haspopup="dialog" aria-expanded={tasksOpen}>
+              <Layers size={13} aria-hidden="true" />
+              <span>我的任务</span>
+            </button>
             <span className="hidden min-[390px]:inline-flex md:hidden"><GlobalImageGenerationStatus status={runtimeStatus} compact /></span>
             <span className="hidden md:inline-flex"><GlobalImageGenerationStatus status={runtimeStatus} /></span>
             <QueueBarTools announcement={replayAnnouncement} onOpenAnnouncement={() => setAnnouncementOpen(true)} />

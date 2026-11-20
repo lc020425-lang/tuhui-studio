@@ -116,10 +116,15 @@
   --status-favorite: #be2f6b;
 
   /* Elevation */
-  --shadow-xs: 0 1px 2px rgb(16 24 40 / 0.05);
-  --shadow-sm: 0 1px 3px rgb(16 24 40 / 0.07), 0 1px 2px rgb(16 24 40 / 0.04);
-  --shadow-md: 0 10px 28px -10px rgb(16 24 40 / 0.18), 0 3px 8px -3px rgb(16 24 40 / 0.07);
-  --shadow-lg: 0 28px 64px -18px rgb(16 24 40 / 0.30), 0 8px 18px -8px rgb(16 24 40 / 0.12);
+  --shadow-xs: 0 1px 2px rgb(15 23 42 / 0.045);
+  --shadow-sm: 0 4px 12px -2px rgb(15 23 42 / 0.07), 0 1px 3px rgb(15 23 42 / 0.04);
+  --shadow-md: 0 12px 28px -8px rgb(15 23 42 / 0.14), 0 4px 10px -3px rgb(15 23 42 / 0.06);
+  --shadow-lg: 0 28px 64px -16px rgb(15 23 42 / 0.26), 0 8px 20px -6px rgb(15 23 42 / 0.10);
+  --card-shadow: 0 1px 2px rgb(15 23 42 / 0.03);
+  --btn-primary-bg: linear-gradient(180deg, color-mix(in srgb, #ffffff 10%, var(--accent-solid)) 0%, var(--accent-solid-hover) 100%);
+  --btn-primary-hover-bg: linear-gradient(180deg, color-mix(in srgb, #ffffff 16%, var(--accent-solid)) 0%, var(--accent-solid) 100%);
+  --btn-primary-border: color-mix(in srgb, #000000 14%, var(--accent-solid-hover));
+  --btn-primary-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22), 0 2px 6px -1px var(--theme-glow), 0 1px 2px rgb(15 23 42 / 0.10);
 
 }
 
@@ -157,10 +162,15 @@
   --status-info-rgb: 106 168 255;
   --status-favorite: #f472b6;
 
-  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.32);
-  --shadow-sm: 0 1px 3px rgb(0 0 0 / 0.36), 0 1px 2px rgb(0 0 0 / 0.24);
-  --shadow-md: 0 12px 30px -10px rgb(0 0 0 / 0.55), 0 3px 8px -3px rgb(0 0 0 / 0.35);
-  --shadow-lg: 0 30px 70px -18px rgb(0 0 0 / 0.7), 0 8px 20px -8px rgb(0 0 0 / 0.45);
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.34);
+  --shadow-sm: 0 4px 14px -2px rgb(0 0 0 / 0.42), 0 1px 3px rgb(0 0 0 / 0.28);
+  --shadow-md: 0 14px 32px -8px rgb(0 0 0 / 0.58), 0 4px 10px -3px rgb(0 0 0 / 0.36);
+  --shadow-lg: 0 30px 70px -18px rgb(0 0 0 / 0.72), 0 8px 20px -8px rgb(0 0 0 / 0.45);
+  --card-shadow: inset 0 1px 0 rgb(255 255 255 / 0.025), 0 1px 2px rgb(0 0 0 / 0.24);
+  --btn-primary-bg: linear-gradient(180deg, color-mix(in srgb, #ffffff 8%, var(--accent-solid)) 0%, var(--accent-solid-hover) 100%);
+  --btn-primary-hover-bg: linear-gradient(180deg, color-mix(in srgb, #ffffff 14%, var(--accent-solid)) 0%, var(--accent-solid) 100%);
+  --btn-primary-border: color-mix(in srgb, #ffffff 14%, var(--accent-solid));
+  --btn-primary-shadow: inset 0 1px 0 rgb(255 255 255 / 0.20), 0 3px 10px -2px var(--theme-glow), 0 1px 3px rgb(0 0 0 / 0.38);
 }
 
 /* Contrast-safe fills for themes whose primary is too light under white labels (WCAG AA). */
