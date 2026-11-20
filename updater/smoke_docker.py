@@ -46,6 +46,7 @@ def configure_control_directory(directory):
 
 def restore_verification_args(network, environment_file, media_directory, image):
     return ["run", "--rm", "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
+            "--env", "HOME=/tmp", "--env", "XDG_CACHE_HOME=/tmp/.cache",
             "--network", network, "--env-file", str(environment_file),
             "--volume", str(media_directory) + ":/data:ro", "--entrypoint", "node", image,
             "-e", VERIFY_SCRIPT]
