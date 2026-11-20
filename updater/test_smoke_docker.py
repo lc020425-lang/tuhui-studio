@@ -15,6 +15,12 @@ from daemon import UpdateError
 
 
 class SmokeBoundaryTests(unittest.TestCase):
+    def test_independent_restore_gives_prisma_a_private_writable_tmpfs(self):
+        args = smoke.restore_verification_args("fixture_default", Path("/fixture/restore.env"), Path("/fixture/media"), "fixture-image")
+        self.assertEqual(args[args.index("--tmpfs") + 1], "/tmp:rw,noexec,nosuid,size=64m")
+        self.assertIn("--read-only", args)
+        self.assertIn("/fixture/media:/data:ro", args)
+
     def test_control_directory_restores_group_access_after_private_umask(self):
         with tempfile.TemporaryDirectory() as directory:
             run = Path(directory) / "run"

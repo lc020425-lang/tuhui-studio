@@ -1,6 +1,6 @@
 {
   "rules_commit": "16b9e6d45f10649f6a531ec4838ed9924372c3bc",
-  "reviewed_at": "2026-10-30",
+  "reviewed_at": "2026-11-20",
   "review_policy": "Exact rule/path/location, entire-source SHA-256 and supporting-source/test guards; no wildcard or severity exclusions.",
   "original_findings": 98,
   "eliminated_findings": [
@@ -58,44 +58,6 @@
       "classification": "design_constraint"
     },
     {
-      "rule_id": "javascript.lang.security.audit.unsafe-dynamic-method",
-      "path": "backend/src/services/agent/observability.ts",
-      "start_line": 4,
-      "end_line": 4,
-      "source_sha256": "8a98be6661ee0fed09c6658771f2cb740b6af325a928c37fb80a67c67599eade",
-      "reason": "动态方法名只来自内部logAgent的level参数，默认info，唯一显式生产选择为turn-service中的固定warn；events/session-events/runtime/provider-stream其余调用均省略level。HTTP正文、模型回复和fields不能选择对象方法。TypeScript联合类型不是运行时净化器，实际安全依据是全部生产调用者的固定选择；新增trace字段只形成结构化日志并经logger脱敏，不进入方法名。",
-      "guards": [
-        {
-          "path": "backend/src/services/agent/events.ts",
-          "sha256": "a0b558ab3e3e44becf3c76850c9007f93370a3ed018ea45161f65f1abdf45bda"
-        },
-        {
-          "path": "backend/src/services/agent/session-events.ts",
-          "sha256": "d358c61deb09f48510825bfc1ae6cd63a22df2495ada9437d202d146946a834b"
-        },
-        {
-          "path": "backend/src/services/agent/turn-service.ts",
-          "sha256": "a3e3ee6d9652f51436d1d2062cddd9f7246742c937e655513439494301490a9b"
-        },
-        {
-          "path": "backend/src/services/agent/provider-stream.ts",
-          "sha256": "74461e620438d4e45800a5593148ba3b538afab562455000bd38f9a802f1c935"
-        },
-        {
-          "path": "backend/src/services/agent/runtime.ts",
-          "sha256": "9428cd32c5333672817665c121e77d317e99091588fb3c8810cb57474a74cdee"
-        },
-        {
-          "path": "backend/src/utils/logger.ts",
-          "sha256": "383e783846a9caceb32a5a830241d0ff00dc4141789c562ffff14f820f9b0498"
-        }
-      ],
-      "audit_ids": [
-        8
-      ],
-      "classification": "false_positive"
-    },
-    {
       "rule_id": "javascript.lang.security.audit.incomplete-sanitization",
       "path": "backend/src/services/agnesVideo.ts",
       "start_line": 106,
@@ -118,12 +80,12 @@
       "classification": "false_positive"
     },
     {
-      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
+      "rule_id": "javascript.lang.security.detect-child-process",
       "path": "backend/src/services/aicatImageEngine.ts",
-      "start_line": 139,
-      "end_line": 139,
+      "start_line": 84,
+      "end_line": 84,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -135,7 +97,57 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "557ac96408cac114330861fa31597ecbe0ee571e3c82f90c1aa82bad6fabfcda"
+          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+        },
+        {
+          "path": "backend/src/services/generationRunner.ts",
+          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+        },
+        {
+          "path": "backend/src/services/workspaceReferences.ts",
+          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+        },
+        {
+          "path": "backend/tests/integration/architecture-runtime.cjs",
+          "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
+        }
+      ],
+      "audit_ids": [
+        10
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
+      "path": "backend/src/services/aicatImageEngine.ts",
+      "start_line": 139,
+      "end_line": 139,
+      "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
+      "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
+      "guards": [
+        {
+          "path": "backend/tests/aicatImageEngineSecurity.test.ts",
+          "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+        },
+        {
+          "path": "backend/python/test_image_to_image_dual_security.py",
+          "sha256": "599f01d535246b974c0a3b81ecbf55f7051c84749f853c6666a5a8595ff27395"
+        },
+        {
+          "path": "backend/src/services/generation.ts",
+          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+        },
+        {
+          "path": "backend/src/services/generationRunner.ts",
+          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+        },
+        {
+          "path": "backend/src/services/workspaceReferences.ts",
+          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+        },
+        {
+          "path": "backend/tests/integration/architecture-runtime.cjs",
+          "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
       "audit_ids": [
@@ -149,7 +161,7 @@
       "start_line": 168,
       "end_line": 168,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -161,7 +173,19 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "557ac96408cac114330861fa31597ecbe0ee571e3c82f90c1aa82bad6fabfcda"
+          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+        },
+        {
+          "path": "backend/src/services/generationRunner.ts",
+          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+        },
+        {
+          "path": "backend/src/services/workspaceReferences.ts",
+          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+        },
+        {
+          "path": "backend/tests/integration/architecture-runtime.cjs",
+          "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
       "audit_ids": [
@@ -176,7 +200,7 @@
       "start_line": 182,
       "end_line": 182,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -188,7 +212,19 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "557ac96408cac114330861fa31597ecbe0ee571e3c82f90c1aa82bad6fabfcda"
+          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+        },
+        {
+          "path": "backend/src/services/generationRunner.ts",
+          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+        },
+        {
+          "path": "backend/src/services/workspaceReferences.ts",
+          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+        },
+        {
+          "path": "backend/tests/integration/architecture-runtime.cjs",
+          "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
       "audit_ids": [
@@ -202,7 +238,7 @@
       "start_line": 183,
       "end_line": 183,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -214,7 +250,19 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "557ac96408cac114330861fa31597ecbe0ee571e3c82f90c1aa82bad6fabfcda"
+          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+        },
+        {
+          "path": "backend/src/services/generationRunner.ts",
+          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+        },
+        {
+          "path": "backend/src/services/workspaceReferences.ts",
+          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+        },
+        {
+          "path": "backend/tests/integration/architecture-runtime.cjs",
+          "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
       "audit_ids": [
@@ -228,7 +276,7 @@
       "start_line": 311,
       "end_line": 311,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -240,7 +288,19 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "557ac96408cac114330861fa31597ecbe0ee571e3c82f90c1aa82bad6fabfcda"
+          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+        },
+        {
+          "path": "backend/src/services/generationRunner.ts",
+          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+        },
+        {
+          "path": "backend/src/services/workspaceReferences.ts",
+          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+        },
+        {
+          "path": "backend/tests/integration/architecture-runtime.cjs",
+          "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
       "audit_ids": [
@@ -254,7 +314,7 @@
       "start_line": 363,
       "end_line": 363,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -266,7 +326,19 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "557ac96408cac114330861fa31597ecbe0ee571e3c82f90c1aa82bad6fabfcda"
+          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+        },
+        {
+          "path": "backend/src/services/generationRunner.ts",
+          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+        },
+        {
+          "path": "backend/src/services/workspaceReferences.ts",
+          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+        },
+        {
+          "path": "backend/tests/integration/architecture-runtime.cjs",
+          "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
       "audit_ids": [
@@ -280,7 +352,7 @@
       "start_line": 364,
       "end_line": 364,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -292,7 +364,19 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "557ac96408cac114330861fa31597ecbe0ee571e3c82f90c1aa82bad6fabfcda"
+          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+        },
+        {
+          "path": "backend/src/services/generationRunner.ts",
+          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+        },
+        {
+          "path": "backend/src/services/workspaceReferences.ts",
+          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+        },
+        {
+          "path": "backend/tests/integration/architecture-runtime.cjs",
+          "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
       "audit_ids": [
@@ -306,7 +390,7 @@
       "start_line": 365,
       "end_line": 365,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -318,7 +402,19 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "557ac96408cac114330861fa31597ecbe0ee571e3c82f90c1aa82bad6fabfcda"
+          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+        },
+        {
+          "path": "backend/src/services/generationRunner.ts",
+          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+        },
+        {
+          "path": "backend/src/services/workspaceReferences.ts",
+          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+        },
+        {
+          "path": "backend/tests/integration/architecture-runtime.cjs",
+          "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
       "audit_ids": [
@@ -332,7 +428,7 @@
       "start_line": 374,
       "end_line": 374,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -344,7 +440,19 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "557ac96408cac114330861fa31597ecbe0ee571e3c82f90c1aa82bad6fabfcda"
+          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+        },
+        {
+          "path": "backend/src/services/generationRunner.ts",
+          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+        },
+        {
+          "path": "backend/src/services/workspaceReferences.ts",
+          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+        },
+        {
+          "path": "backend/tests/integration/architecture-runtime.cjs",
+          "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
       "audit_ids": [
@@ -359,7 +467,7 @@
       "start_line": 376,
       "end_line": 376,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -371,7 +479,19 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "557ac96408cac114330861fa31597ecbe0ee571e3c82f90c1aa82bad6fabfcda"
+          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+        },
+        {
+          "path": "backend/src/services/generationRunner.ts",
+          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+        },
+        {
+          "path": "backend/src/services/workspaceReferences.ts",
+          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+        },
+        {
+          "path": "backend/tests/integration/architecture-runtime.cjs",
+          "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
       "audit_ids": [
@@ -385,7 +505,7 @@
       "start_line": 383,
       "end_line": 383,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -397,7 +517,19 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "557ac96408cac114330861fa31597ecbe0ee571e3c82f90c1aa82bad6fabfcda"
+          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+        },
+        {
+          "path": "backend/src/services/generationRunner.ts",
+          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+        },
+        {
+          "path": "backend/src/services/workspaceReferences.ts",
+          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+        },
+        {
+          "path": "backend/tests/integration/architecture-runtime.cjs",
+          "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
       "audit_ids": [
@@ -411,7 +543,7 @@
       "start_line": 448,
       "end_line": 448,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -423,7 +555,19 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "557ac96408cac114330861fa31597ecbe0ee571e3c82f90c1aa82bad6fabfcda"
+          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+        },
+        {
+          "path": "backend/src/services/generationRunner.ts",
+          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+        },
+        {
+          "path": "backend/src/services/workspaceReferences.ts",
+          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+        },
+        {
+          "path": "backend/tests/integration/architecture-runtime.cjs",
+          "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
       "audit_ids": [
@@ -437,7 +581,7 @@
       "start_line": 450,
       "end_line": 450,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -449,7 +593,19 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "557ac96408cac114330861fa31597ecbe0ee571e3c82f90c1aa82bad6fabfcda"
+          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+        },
+        {
+          "path": "backend/src/services/generationRunner.ts",
+          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+        },
+        {
+          "path": "backend/src/services/workspaceReferences.ts",
+          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+        },
+        {
+          "path": "backend/tests/integration/architecture-runtime.cjs",
+          "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
       "audit_ids": [
@@ -463,7 +619,7 @@
       "start_line": 451,
       "end_line": 451,
       "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
+      "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
@@ -475,37 +631,23 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "557ac96408cac114330861fa31597ecbe0ee571e3c82f90c1aa82bad6fabfcda"
+          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+        },
+        {
+          "path": "backend/src/services/generationRunner.ts",
+          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+        },
+        {
+          "path": "backend/src/services/workspaceReferences.ts",
+          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+        },
+        {
+          "path": "backend/tests/integration/architecture-runtime.cjs",
+          "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
       "audit_ids": [
         26
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.lang.security.detect-child-process",
-      "path": "backend/src/services/aicatImageEngine.ts",
-      "start_line": 84,
-      "end_line": 84,
-      "source_sha256": "ed3ed6244af0e0ca8ab4ce3858124d0123acf465f832b13b230bb2be366a4c2f",
-      "reason": "已复核解释器与任务路径的数据来源：解释器路径仅由本地运维环境/PATH/项目固定虚拟环境候选选择，HTTP 请求没有解释器字段。spawn 使用 argv 数组且未开启 shell；每个任务使用 mkdtemp、受限 ID 前缀和固定 input/output/job.json/result.json 文件名，参考文件扩展名来自受检媒体类型，模型提示词只写入 JSON。返回媒体文件还核对任务输出根目录包含关系。本轮仅依赖/导入清理，未将业务内容转成命令或路径权限。",
-      "guards": [
-        {
-          "path": "backend/tests/aicatImageEngineSecurity.test.ts",
-          "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
-        },
-        {
-          "path": "backend/python/test_image_to_image_dual_security.py",
-          "sha256": "599f01d535246b974c0a3b81ecbf55f7051c84749f853c6666a5a8595ff27395"
-        },
-        {
-          "path": "backend/src/services/generation.ts",
-          "sha256": "557ac96408cac114330861fa31597ecbe0ee571e3c82f90c1aa82bad6fabfcda"
-        }
-      ],
-      "audit_ids": [
-        10
       ],
       "classification": "false_positive"
     },
@@ -515,7 +657,7 @@
       "start_line": 61,
       "end_line": 61,
       "source_sha256": "462e632efbe64208d2587b47b809974e46032b1f8a3f7390cc57e813ad7acf3d",
-      "reason": "migrationRoot 是由 __dirname 定位的固定部署目录；x.name 只来自 readdirSync withFileTypes 返回的 isDirectory 目录项，不能含分隔符，目录符号链接不是 isDirectory，不接收 HTTP 输入。读取的是固定 migration.sql 并计算摘要；打包元数据另由 validateBuildInfo 检查名称和迁移指纹。",
+      "reason": "The fallback migration root is derived from the packaged module directory, and entries come only from filesystem directory entries in that fixed deployment directory; only migration.sql is read to calculate a local source fingerprint. Packaged build metadata validates migration names, hashes and the aggregate fingerprint. This is not request-controlled file access.",
       "guards": [
         {
           "path": "backend/tests/buildInfoSecurity.test.ts",
@@ -527,7 +669,7 @@
         },
         {
           "path": "backend/tests/releaseMetadata.test.ts",
-          "sha256": "9aba9fae618a7cddbfa3011e50caa9a9daa6181e219a51c6bbc3e364af54970d"
+          "sha256": "481a82abb2abb6ddc97cb33e1fa4a668c40f7d1ff67bc98e00682b2ae14dbf99"
         }
       ],
       "audit_ids": [
@@ -541,7 +683,7 @@
       "start_line": 61,
       "end_line": 61,
       "source_sha256": "462e632efbe64208d2587b47b809974e46032b1f8a3f7390cc57e813ad7acf3d",
-      "reason": "migrationRoot 是由 __dirname 定位的固定部署目录；x.name 只来自 readdirSync withFileTypes 返回的 isDirectory 目录项，不能含分隔符，目录符号链接不是 isDirectory，不接收 HTTP 输入。读取的是固定 migration.sql 并计算摘要；打包元数据另由 validateBuildInfo 检查名称和迁移指纹。",
+      "reason": "The fallback migration root is derived from the packaged module directory, and entries come only from filesystem directory entries in that fixed deployment directory; only migration.sql is read to calculate a local source fingerprint. Packaged build metadata validates migration names, hashes and the aggregate fingerprint. This is not request-controlled file access.",
       "guards": [
         {
           "path": "backend/tests/buildInfoSecurity.test.ts",
@@ -553,7 +695,7 @@
         },
         {
           "path": "backend/tests/releaseMetadata.test.ts",
-          "sha256": "9aba9fae618a7cddbfa3011e50caa9a9daa6181e219a51c6bbc3e364af54970d"
+          "sha256": "481a82abb2abb6ddc97cb33e1fa4a668c40f7d1ff67bc98e00682b2ae14dbf99"
         }
       ],
       "audit_ids": [
@@ -1343,16 +1485,12 @@
       "classification": "false_positive",
       "guards": [
         {
-          "path": "backend/src/routes/agent.ts",
-          "sha256": "719c0df772275a6410e988d7f4149a1c1a961a115d642260234dbdf098608667"
+          "path": "backend/tests/integration/verification-environment.cjs",
+          "sha256": "799b2cac37c9ff889c13afd7f9b72b6292d9cb55b167fb33271e55e61be30a33"
         },
         {
           "path": "backend/src/middleware/auth.ts",
           "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
-        },
-        {
-          "path": "backend/src/app.ts",
-          "sha256": "543b2d4987fa70b5954e22210795bcf613b062ac6c962cd08ab796ecd19df8c9"
         }
       ]
     },
@@ -1365,16 +1503,12 @@
       "reason": "该 Express 实例为独立集成测试在 127.0.0.1 临时端口启动的 fixture，使用显式 Bearer token、测试库和 mock upstream；不启用浏览器 cookie session。生产接口的会话鉴权并未由这个测试服务器代替。",
       "guards": [
         {
-          "path": "backend/src/routes/agent.ts",
-          "sha256": "719c0df772275a6410e988d7f4149a1c1a961a115d642260234dbdf098608667"
+          "path": "backend/tests/integration/verification-environment.cjs",
+          "sha256": "799b2cac37c9ff889c13afd7f9b72b6292d9cb55b167fb33271e55e61be30a33"
         },
         {
           "path": "backend/src/middleware/auth.ts",
           "sha256": "e3338dcd527063d0f5eb679f85869cd2f8821bce838818a44c820bb202938add"
-        },
-        {
-          "path": "backend/src/app.ts",
-          "sha256": "543b2d4987fa70b5954e22210795bcf613b062ac6c962cd08ab796ecd19df8c9"
         }
       ],
       "audit_ids": [
@@ -1494,66 +1628,6 @@
       "classification": "false_positive"
     },
     {
-      "rule_id": "javascript.browser.security.insecure-document-method",
-      "path": "frontend/src/vendor/dafeiyu/attachments.ts",
-      "start_line": 29,
-      "end_line": 29,
-      "source_sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f",
-      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。",
-      "guards": [
-        {
-          "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
-        },
-        {
-          "path": "frontend/src/services/chatAttachments.ts",
-          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
-        },
-        {
-          "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
-        },
-        {
-          "path": "frontend/tests/chatAttachments.test.tsx",
-          "sha256": "554a370bfad0bac6506224a0f54ff0d308018930fae5adb93934ed4a1f483d63"
-        }
-      ],
-      "audit_ids": [
-        71
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.browser.security.insecure-document-method",
-      "path": "frontend/src/vendor/dafeiyu/attachments.ts",
-      "start_line": 34,
-      "end_line": 34,
-      "source_sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f",
-      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。",
-      "guards": [
-        {
-          "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
-        },
-        {
-          "path": "frontend/src/services/chatAttachments.ts",
-          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
-        },
-        {
-          "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
-        },
-        {
-          "path": "frontend/tests/chatAttachments.test.tsx",
-          "sha256": "554a370bfad0bac6506224a0f54ff0d308018930fae5adb93934ed4a1f483d63"
-        }
-      ],
-      "audit_ids": [
-        73
-      ],
-      "classification": "false_positive"
-    },
-    {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
       "path": "frontend/src/vendor/dafeiyu/attachments.ts",
       "start_line": 19,
@@ -1584,6 +1658,36 @@
       "classification": "false_positive"
     },
     {
+      "rule_id": "javascript.browser.security.insecure-document-method",
+      "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+      "start_line": 29,
+      "end_line": 29,
+      "source_sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f",
+      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+        },
+        {
+          "path": "frontend/tests/chatAttachments.test.tsx",
+          "sha256": "554a370bfad0bac6506224a0f54ff0d308018930fae5adb93934ed4a1f483d63"
+        }
+      ],
+      "audit_ids": [
+        71
+      ],
+      "classification": "false_positive"
+    },
+    {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
       "path": "frontend/src/vendor/dafeiyu/attachments.ts",
       "start_line": 29,
@@ -1610,6 +1714,36 @@
       ],
       "audit_ids": [
         72
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.browser.security.insecure-document-method",
+      "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+      "start_line": 34,
+      "end_line": 34,
+      "source_sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f",
+      "reason": "innerHTML 的唯一输入是本地 icons.ts 的固定图标名 file/download 和常量尺寸；附件名、大小和错误均用 textContent/setAttribute，图片以 createElement/img.src 展示已鉴权下载并验证的 blob。附件正文与用户命名不插入图标 HTML。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+        },
+        {
+          "path": "frontend/tests/chatAttachments.test.tsx",
+          "sha256": "554a370bfad0bac6506224a0f54ff0d308018930fae5adb93934ed4a1f483d63"
+        }
+      ],
+      "audit_ids": [
+        73
       ],
       "classification": "false_positive"
     },
@@ -1674,96 +1808,6 @@
       "classification": "false_positive"
     },
     {
-      "rule_id": "javascript.browser.security.insecure-document-method",
-      "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 706,
-      "end_line": 706,
-      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
-      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
-      "guards": [
-        {
-          "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
-        },
-        {
-          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
-          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
-        },
-        {
-          "path": "frontend/src/services/chatAttachments.ts",
-          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
-        },
-        {
-          "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
-        }
-      ],
-      "audit_ids": [
-        81
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.browser.security.insecure-document-method",
-      "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 707,
-      "end_line": 707,
-      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
-      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
-      "guards": [
-        {
-          "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
-        },
-        {
-          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
-          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
-        },
-        {
-          "path": "frontend/src/services/chatAttachments.ts",
-          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
-        },
-        {
-          "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
-        }
-      ],
-      "audit_ids": [
-        81
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.browser.security.insecure-document-method",
-      "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 748,
-      "end_line": 748,
-      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
-      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
-      "guards": [
-        {
-          "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
-        },
-        {
-          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
-          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
-        },
-        {
-          "path": "frontend/src/services/chatAttachments.ts",
-          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
-        },
-        {
-          "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
-        }
-      ],
-      "audit_ids": [
-        81
-      ],
-      "classification": "false_positive"
-    },
-    {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
       "start_line": 173,
@@ -1790,96 +1834,6 @@
       ],
       "audit_ids": [
         105
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.browser.security.insecure-innerhtml",
-      "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 706,
-      "end_line": 706,
-      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
-      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
-      "guards": [
-        {
-          "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
-        },
-        {
-          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
-          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
-        },
-        {
-          "path": "frontend/src/services/chatAttachments.ts",
-          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
-        },
-        {
-          "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
-        }
-      ],
-      "audit_ids": [
-        82
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.browser.security.insecure-innerhtml",
-      "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 707,
-      "end_line": 707,
-      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
-      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
-      "guards": [
-        {
-          "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
-        },
-        {
-          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
-          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
-        },
-        {
-          "path": "frontend/src/services/chatAttachments.ts",
-          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
-        },
-        {
-          "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
-        }
-      ],
-      "audit_ids": [
-        82
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.browser.security.insecure-innerhtml",
-      "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 748,
-      "end_line": 748,
-      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
-      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
-      "guards": [
-        {
-          "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
-        },
-        {
-          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
-          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
-        },
-        {
-          "path": "frontend/src/services/chatAttachments.ts",
-          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
-        },
-        {
-          "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
-        }
-      ],
-      "audit_ids": [
-        82
       ],
       "classification": "false_positive"
     },
@@ -1911,6 +1865,186 @@
       ]
     },
     {
+      "rule_id": "javascript.browser.security.insecure-document-method",
+      "path": "frontend/src/vendor/dafeiyu/widget.ts",
+      "start_line": 706,
+      "end_line": 706,
+      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+        }
+      ],
+      "audit_ids": [
+        81
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.browser.security.insecure-innerhtml",
+      "path": "frontend/src/vendor/dafeiyu/widget.ts",
+      "start_line": 706,
+      "end_line": 706,
+      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+        }
+      ],
+      "audit_ids": [
+        82
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.browser.security.insecure-document-method",
+      "path": "frontend/src/vendor/dafeiyu/widget.ts",
+      "start_line": 707,
+      "end_line": 707,
+      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+        }
+      ],
+      "audit_ids": [
+        81
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.browser.security.insecure-innerhtml",
+      "path": "frontend/src/vendor/dafeiyu/widget.ts",
+      "start_line": 707,
+      "end_line": 707,
+      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+        }
+      ],
+      "audit_ids": [
+        82
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.browser.security.insecure-document-method",
+      "path": "frontend/src/vendor/dafeiyu/widget.ts",
+      "start_line": 748,
+      "end_line": 748,
+      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+        }
+      ],
+      "audit_ids": [
+        81
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.browser.security.insecure-innerhtml",
+      "path": "frontend/src/vendor/dafeiyu/widget.ts",
+      "start_line": 748,
+      "end_line": 748,
+      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
+      "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+        }
+      ],
+      "audit_ids": [
+        82
+      ],
+      "classification": "false_positive"
+    },
+    {
       "rule_id": "javascript.lang.security.audit.detect-non-literal-regexp",
       "path": "frontend/vite.config.ts",
       "start_line": 13,
@@ -1926,11 +2060,24 @@
     {
       "rule_id": "javascript.lang.security.audit.detect-non-literal-require",
       "path": "maintenance/image-retention.cjs",
-      "start_line": 42,
-      "end_line": 42,
-      "source_sha256": "6fd21e9af38a6c9ae65cd607865b902452aeae6be26ed4686cb42f5a4e879b71",
-      "reason": "维护脚本的 appRequire 仅用操作员当前工作目录与两个固定模块路径加载 dist/utils/prisma 和 dist/services/imageStorage；模块名不是 HTTP、数据库或用户输入，动态 require 是维护脚本定位构建产物的既定设计。",
-      "guards": [],
+      "start_line": 13,
+      "end_line": 13,
+      "source_sha256": "b8ce4852cd47906f67d173b5c91005d91ee1b57865f4c25e598d0a0657c6f854",
+      "reason": "The compatibility CLI parses only fixed operation flags and resolves only fixed service-module names relative to the operator-selected working directory; module names are not derived from HTTP, database, or task content. Execution delegates to the reviewed retention service; tests prove dry-run is the default and cleanup uses the current lifecycle policy.",
+      "guards": [
+        {
+          "path": "maintenance/image-retention.test.cjs",
+          "sha256": "1165f6cb1e56f743d4d9ab3374d35b6e4e1a7afe64c8f7456d4110710cc9a171"
+        },
+        {
+          "path": "backend/src/services/mediaRetention.ts",
+          "sha256": "948265569b2683a8879b89d0cc8eacabfc9464d268e0ff2b0690a0fed67defbe"
+        },
+        {
+          "path": "backend/src/services/imageArtifacts.ts",
+          "sha256": "0c549c0f8802d17c9347eb16d5c4009d2a5c76b9e4be125f7f3b9ff1302f8bab"
+        }
+      ],
       "audit_ids": [
         84
       ],
@@ -2080,23 +2227,11 @@
     {
       "rule_id": "python.lang.security.audit.insecure-file-permissions",
       "path": "updater/daemon.py",
-      "start_line": 944,
-      "end_line": 944,
-      "source_sha256": "fdadc720d61ee12cea0aae8f2b055d0e501372c92d38f2dd1dd4f3dce724ae95",
-      "reason": "0660 作用于 Unix socket 而非普通数据文件，专用 socketGroup 需要写权限进行 connect；socket 所在控制目录经 configuration/protected_path 校验为 root 所有且组/其他用户不可写，安装模式为 root:socketGroup 0750。compose.updater.yaml 的 app/worker 只读绑定控制目录，不获得宿主 Docker socket；每个 HTTP 请求仍校验独立机器令牌，并限制路径、方法、帧长度、超时与并发。组成员及能读取机器令牌的应用进程属于明确受信任更新控制边界，0660 本身不应改成普通文件规则建议的0644。已有离线 parser 测试验证错误令牌401；真实内核 Unix socket/Docker 验收须 Linux 单独运行，不以静态审查代替运行结果。",
+      "start_line": 956,
+      "end_line": 956,
+      "source_sha256": "8e5e4d079b692ac29d16b8f9731046560fa243fdd8cb510aa96f5dc8abe92b33",
+      "reason": "The fixed 0660 target is a kernel Unix-domain control socket, not a data file. Its parent directory is root-owned and non-group-writable; the socket is owned by root and the configured updater group, and every request is authenticated with a separate machine token and restricted to fixed operations. The updater integration and permission tests cover ownership, permissions and bad-token rejection; the Docker smoke uses an isolated fixture.",
       "guards": [
-        {
-          "path": "compose.updater.yaml",
-          "sha256": "2c9cbe589a31f8a1088967a598586c810fb954d3f91d1dbfd204e7360bcab9b0"
-        },
-        {
-          "path": "deployment/compose.updater.yaml",
-          "sha256": "77b723ce3cd742f7451423a1ebb3a79b8fa3d9731877a5e2339ab32f866b58ac"
-        },
-        {
-          "path": "updater/install.py",
-          "sha256": "835f7a1621c52546f829d3f14e13c4e9e6be7f8b841dd4a82e59369f8fc78f2d"
-        },
         {
           "path": "updater/security.py",
           "sha256": "11803d660aabff3211137f8c852d655f0d5eb71074bdc6eb62889b41ed8a8495"
@@ -2108,6 +2243,10 @@
         {
           "path": "updater/test_permissions.py",
           "sha256": "5e7df375cb39993a831ff3d9d13fc05a71a0c5bed18e369d5a92e5c6cf59cc0a"
+        },
+        {
+          "path": "updater/test_smoke_docker.py",
+          "sha256": "3e6c327541351b04233e79a199dd516b4cf3f0db418ecd17fddfe862eda30e2f"
         }
       ],
       "audit_ids": [
@@ -2121,19 +2260,15 @@
       "start_line": 57,
       "end_line": 57,
       "source_sha256": "835f7a1621c52546f829d3f14e13c4e9e6be7f8b841dd4a82e59369f8fc78f2d",
-      "reason": "已修复不安全安装目录祖先/目标可替换问题；当前告警仅为固定可执行源码文件的0755设计权限。0755不用于令牌或配置，所有写入目录祖先和已有目标均先经root所有/不可组或其他写入/非符号链接检查。令牌0640、配置0600保持；详见原始发现95的修复回归。",
+      "reason": "The 0755 mode applies only to three fixed root-owned updater source executables after protected-path validation. Configuration and token files keep their restrictive modes, and installation parents are validated against replacement/writable paths. Permission regression tests bind the installer and protected-path checks.",
       "guards": [
         {
           "path": "updater/daemon.py",
-          "sha256": "fdadc720d61ee12cea0aae8f2b055d0e501372c92d38f2dd1dd4f3dce724ae95"
+          "sha256": "8e5e4d079b692ac29d16b8f9731046560fa243fdd8cb510aa96f5dc8abe92b33"
         },
         {
           "path": "updater/security.py",
           "sha256": "11803d660aabff3211137f8c852d655f0d5eb71074bdc6eb62889b41ed8a8495"
-        },
-        {
-          "path": "updater/test_daemon.py",
-          "sha256": "fb495ffdb3d5fed04f3d8267f5388b375cab816d54184c96ff22301b2385a7a7"
         },
         {
           "path": "updater/test_permissions.py",
@@ -2148,26 +2283,34 @@
     {
       "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
       "path": "updater/smoke_docker.py",
-      "start_line": 90,
-      "end_line": 90,
-      "source_sha256": "3630e769c999b06b55f17eb10cc8185288740d5d0652ee222b873a142687814d",
-      "reason": "diagnostic_runner 只由隔离CI Fixture 注入 Docker.run 调用，subprocess.run 接收 Docker 生成的 argv 列表而非命令字符串，未启用 shell。实际可执行文件在 Fixture 构造时限 /usr/bin/docker 或 /usr/local/bin/docker；业务 HTTP 无法控制命令、脚本、镜像或路径，外部 revision 先限40位小写十六进制，镜像由构建出的本地 sha256 和随机专用项目产生。诊断适配器保持原 argv/env/timeout，仅允许固定步骤、命令类别及 Node 名称/错误码进入日志，原始输出及凭据不打印。已有测试验证诊断保密与执行参数，新回归覆盖恶意revision在任何Docker/文件操作前拒绝；该工具只适用于可信本地操作员/隔离CI，不是通用不可信命令执行服务。",
+      "start_line": 93,
+      "end_line": 93,
+      "source_sha256": "8f43742914e2a8813772cac57cc7066a78bb4ed0c4c2b70b12402701f02a629b",
+      "reason": "The smoke program is a Linux-root-only disposable fixture. Docker is resolved from a fixed trusted executable path; commands are argv arrays without a shell; root, project, revision, image identities and network are generated or validated by the fixture. The restore command reads the just-created sealed fixture backup and pins a dedicated read-only media mount, fixture DB and local image. Cleanup validates this exact fixture before deleting its containers, volumes and image tags.",
       "guards": [
         {
           "path": ".github/workflows/quality.yml",
-          "sha256": "a4de58fe3df43da59e6afc9c530cd3046be72a42f8ec288bf8092557a74ec87b"
+          "sha256": "7e350d5fce17e05d07ba839f0f15fea95c0f6e60ec32c6cadaab87fc99e34263"
         },
         {
           "path": "updater/daemon.py",
-          "sha256": "fdadc720d61ee12cea0aae8f2b055d0e501372c92d38f2dd1dd4f3dce724ae95"
+          "sha256": "8e5e4d079b692ac29d16b8f9731046560fa243fdd8cb510aa96f5dc8abe92b33"
+        },
+        {
+          "path": "updater/security.py",
+          "sha256": "11803d660aabff3211137f8c852d655f0d5eb71074bdc6eb62889b41ed8a8495"
         },
         {
           "path": "updater/test_daemon.py",
           "sha256": "fb495ffdb3d5fed04f3d8267f5388b375cab816d54184c96ff22301b2385a7a7"
         },
         {
+          "path": "updater/test_permissions.py",
+          "sha256": "5e7df375cb39993a831ff3d9d13fc05a71a0c5bed18e369d5a92e5c6cf59cc0a"
+        },
+        {
           "path": "updater/test_smoke_docker.py",
-          "sha256": "57bb4212f3f0bb2e91d945d9f44ce689ab473b486a34ee8f9d83f97a4ab6a92f"
+          "sha256": "3e6c327541351b04233e79a199dd516b4cf3f0db418ecd17fddfe862eda30e2f"
         }
       ],
       "audit_ids": [
@@ -2178,22 +2321,34 @@
     {
       "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
       "path": "updater/smoke_docker.py",
-      "start_line": 124,
-      "end_line": 124,
-      "source_sha256": "3630e769c999b06b55f17eb10cc8185288740d5d0652ee222b873a142687814d",
-      "reason": "Fixture.command 的 argv 在源代码固定的 Docker 子命令基础上组合，root/标签/卷/项目为本次随机隔离实例，唯一CLI revision严格限40位小写十六进制；Docker路径白名单由初始化校验，未启用shell，环境固定指向本机Unix Docker socket和本次私有registry目录。没有HTTP到任意命令/参数的输入链，固定 sh -c 程序中的 SQL 通过独立$1参数传递而非字符串注入。新增元字符单参数回归确认不会变成shell或额外选项。清理前校验本次专用项目、/srv同名根目录与两个本地镜像标签，只按项目删临时卷，不做全局prune；已有攻击测试覆盖生产项目/错误根目录/他人标签拒绝。Docker本身是root级本地操作能力，不宣称对本地调用者提供命令沙箱。",
+      "start_line": 127,
+      "end_line": 127,
+      "source_sha256": "8f43742914e2a8813772cac57cc7066a78bb4ed0c4c2b70b12402701f02a629b",
+      "reason": "The smoke program is a Linux-root-only disposable fixture. Docker is resolved from a fixed trusted executable path; commands are argv arrays without a shell; root, project, revision, image identities and network are generated or validated by the fixture. The restore command reads the just-created sealed fixture backup and pins a dedicated read-only media mount, fixture DB and local image. Cleanup validates this exact fixture before deleting its containers, volumes and image tags.",
       "guards": [
         {
           "path": ".github/workflows/quality.yml",
-          "sha256": "a4de58fe3df43da59e6afc9c530cd3046be72a42f8ec288bf8092557a74ec87b"
+          "sha256": "7e350d5fce17e05d07ba839f0f15fea95c0f6e60ec32c6cadaab87fc99e34263"
         },
         {
           "path": "updater/daemon.py",
-          "sha256": "fdadc720d61ee12cea0aae8f2b055d0e501372c92d38f2dd1dd4f3dce724ae95"
+          "sha256": "8e5e4d079b692ac29d16b8f9731046560fa243fdd8cb510aa96f5dc8abe92b33"
+        },
+        {
+          "path": "updater/security.py",
+          "sha256": "11803d660aabff3211137f8c852d655f0d5eb71074bdc6eb62889b41ed8a8495"
+        },
+        {
+          "path": "updater/test_daemon.py",
+          "sha256": "fb495ffdb3d5fed04f3d8267f5388b375cab816d54184c96ff22301b2385a7a7"
+        },
+        {
+          "path": "updater/test_permissions.py",
+          "sha256": "5e7df375cb39993a831ff3d9d13fc05a71a0c5bed18e369d5a92e5c6cf59cc0a"
         },
         {
           "path": "updater/test_smoke_docker.py",
-          "sha256": "57bb4212f3f0bb2e91d945d9f44ce689ab473b486a34ee8f9d83f97a4ab6a92f"
+          "sha256": "3e6c327541351b04233e79a199dd516b4cf3f0db418ecd17fddfe862eda30e2f"
         }
       ],
       "audit_ids": [
@@ -2204,26 +2359,34 @@
     {
       "rule_id": "python.lang.security.audit.insecure-file-permissions",
       "path": "updater/smoke_docker.py",
-      "start_line": 259,
-      "end_line": 259,
-      "source_sha256": "3630e769c999b06b55f17eb10cc8185288740d5d0652ee222b873a142687814d",
-      "reason": "隔离验收中的0660复现生产Unix socket连接权限，owner为root、group为1000，run目录root:1000 0750且app只读绑定；外层随机fixture根目录0700，服务不发布宿主TCP端口，网络标记internal，令牌为本次随机值。fixture复用生产handler并在实际exercise中先断言错误令牌401再执行合法回退，组权限不是跳过机器授权。0644会破坏专用组connect语义，故保留0660。离线单元测试与真实Docker/Unix内核验收分开：本次Windows不可执行Linux专用updater测试，未运行真实Docker、系统服务或数据库，不能据此声称实机验收通过。",
+      "start_line": 262,
+      "end_line": 262,
+      "source_sha256": "8f43742914e2a8813772cac57cc7066a78bb4ed0c4c2b70b12402701f02a629b",
+      "reason": "The fixed 0660 path in the disposable smoke fixture is the updater Unix socket, owned by root and its dedicated application group. Its containing run directory is root:group 0750, the host service checks the machine token, and the smoke denies an invalid token before the authorized update. Group permission is necessary for socket connect and does not grant general data-file access.",
       "guards": [
         {
           "path": ".github/workflows/quality.yml",
-          "sha256": "a4de58fe3df43da59e6afc9c530cd3046be72a42f8ec288bf8092557a74ec87b"
+          "sha256": "7e350d5fce17e05d07ba839f0f15fea95c0f6e60ec32c6cadaab87fc99e34263"
         },
         {
           "path": "updater/daemon.py",
-          "sha256": "fdadc720d61ee12cea0aae8f2b055d0e501372c92d38f2dd1dd4f3dce724ae95"
+          "sha256": "8e5e4d079b692ac29d16b8f9731046560fa243fdd8cb510aa96f5dc8abe92b33"
+        },
+        {
+          "path": "updater/security.py",
+          "sha256": "11803d660aabff3211137f8c852d655f0d5eb71074bdc6eb62889b41ed8a8495"
         },
         {
           "path": "updater/test_daemon.py",
           "sha256": "fb495ffdb3d5fed04f3d8267f5388b375cab816d54184c96ff22301b2385a7a7"
         },
         {
+          "path": "updater/test_permissions.py",
+          "sha256": "5e7df375cb39993a831ff3d9d13fc05a71a0c5bed18e369d5a92e5c6cf59cc0a"
+        },
+        {
           "path": "updater/test_smoke_docker.py",
-          "sha256": "57bb4212f3f0bb2e91d945d9f44ce689ab473b486a34ee8f9d83f97a4ab6a92f"
+          "sha256": "3e6c327541351b04233e79a199dd516b4cf3f0db418ecd17fddfe862eda30e2f"
         }
       ],
       "audit_ids": [

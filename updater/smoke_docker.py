@@ -44,6 +44,13 @@ def configure_control_directory(directory):
     Path(directory).chmod(0o750)
 
 
+def restore_verification_args(network, environment_file, media_directory, image):
+    return ["run", "--rm", "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
+            "--network", network, "--env-file", str(environment_file),
+            "--volume", str(media_directory) + ":/data:ro", "--entrypoint", "node", image,
+            "-e", VERIFY_SCRIPT]
+
+
 NODE_ERROR = """const safeName=['Error','TypeError','RangeError','ReferenceError','SyntaxError','PrismaClientKnownRequestError','PrismaClientValidationError','PrismaClientInitializationError'].includes(error.name)?error.name:'UnknownError';const safeCode=typeof error.code==='string'&&/^(P[0-9]{4}|E[A-Z0-9_]{1,30})$/.test(error.code)?error.code:'UNKNOWN';process.stderr.write('SMOKE_NODE_'+LABEL+' '+JSON.stringify({name:safeName,code:safeCode})+'\\n');process.exitCode=1;return p.$disconnect();"""
 SETUP_SCRIPT = """const fs=require('fs');const {PrismaClient}=require('@prisma/client');const {encryptApiKey}=require('./dist/utils/apiKeyCrypto');const p=new PrismaClient();(async()=>{fs.mkdirSync('/data/uploads',{recursive:true});fs.writeFileSync('/data/uploads/updater-smoke.bin',%s);await p.user.create({data:{id:%s,username:'updater-smoke-sentinel',password:'fixture-not-used-for-login'}});await p.generatedImage.create({data:{id:%s,userId:%s,prompt:'disposable rollback sentinel',provider:'fixture',model:'none',imageUrl:'/uploads/updater-smoke.bin',storageDir:'/data/uploads',status:'completed',isPublic:false,lifecycle:'kept',keptAt:new Date()}});await p.apiConfig.create({data:{provider:%s,apiKey:encryptApiKey('fixture-value-no-upstream-access',%s),models:'[]',isActive:false}});})().then(()=>p.$disconnect()).catch(error=>{const LABEL='SETUP';%s});""" % (*tuple(json.dumps(item) for item in (MEDIA_TEXT, USER_ID, IMAGE_ID, USER_ID, PROVIDER, PROVIDER)), NODE_ERROR)
 VERIFY_SCRIPT = """const fs=require('fs'),crypto=require('crypto');const {PrismaClient}=require('@prisma/client');const {decryptApiKey}=require('./dist/utils/apiKeyCrypto');const p=new PrismaClient();(async()=>{const u=await p.user.findUnique({where:{id:%s}}),i=await p.generatedImage.findUnique({where:{id:%s}}),c=await p.apiConfig.findUnique({where:{provider:%s}});if(!u||u.username!=='updater-smoke-sentinel'||!i||i.userId!==u.id||i.status!=='completed'||!c||decryptApiKey(c.apiKey,c.provider)!=='fixture-value-no-upstream-access')throw Error('sentinel');const media=fs.readFileSync('/data/uploads/updater-smoke.bin');if(media.toString()!==%s)throw Error('media');process.stdout.write(JSON.stringify({userId:u.id,imageId:i.id,cipherHash:crypto.createHash('sha256').update(c.apiKey).digest('hex'),mediaHash:crypto.createHash('sha256').update(media).digest('hex')}));})().then(()=>p.$disconnect()).catch(error=>{const LABEL='VERIFY';%s});""" % (*tuple(json.dumps(item) for item in (USER_ID, IMAGE_ID, PROVIDER, MEDIA_TEXT)), NODE_ERROR)
@@ -322,14 +329,15 @@ class Fixture:
         with tarfile.open(media, "r:") as archive:
             require(all(m.isfile() or m.isdir() for m in archive), "SMOKE_UNSAFE_MEDIA_ENTRY")
             archive.extractall(restored, filter="data")
-        os.chmod(restored, 0o755)
+        os.chown(restored, 1000, 1000)
+        os.chmod(restored, 0o700)
         sealed, = backup.parent.glob("*-compose.lock.json")
         saved = json.loads(sealed.read_text())["services"]["app"]["environment"]
         db_url = urlsplit(saved["DATABASE_URL"])._replace(path="/tuhui_smoke_restore").geturl()
         envfile = self.root / "restore.env"
         envfile.write_text("DATABASE_URL=" + db_url + "\nAPI_CONFIG_ENCRYPTION_KEY=" + saved["API_CONFIG_ENCRYPTION_KEY"] + "\n", encoding="utf8")
         envfile.chmod(0o600)
-        result = self.docker.json(["run", "--rm", "--read-only", "--network", self.project + "_default", "--env-file", str(envfile), "--volume", str(restored) + ":/data:ro", "--entrypoint", "node", self.image_ids[0], "-e", VERIFY_SCRIPT])
+        result = self.docker.json(restore_verification_args(self.project + "_default", envfile, restored, self.image_ids[0]))
         require(result == expected, "SMOKE_INDEPENDENT_RESTORE_MISMATCH")
         self.docker.run(["exec", postgres, "sh", "-c", 'exec dropdb -U "$POSTGRES_USER" tuhui_smoke_restore'])
 
