@@ -15,12 +15,71 @@ from daemon import UpdateError
 
 
 class SmokeBoundaryTests(unittest.TestCase):
+    def test_restored_media_is_readable_only_by_root_and_application_group(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "restored"
+            nested = root / "uploads" / "thumbs"
+            nested.mkdir(parents=True)
+            nested.chmod(0o700)
+            image = nested / "sentinel.png"
+            image.write_bytes(b"fixture")
+            with patch.object(smoke.os, "chown") as chown:
+                smoke.prepare_restored_media(root)
+            self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o750)
+            self.assertEqual(stat.S_IMODE(nested.parent.stat().st_mode), 0o750)
+            self.assertEqual(stat.S_IMODE(nested.stat().st_mode), 0o750)
+            self.assertEqual(stat.S_IMODE(image.stat().st_mode), 0o640)
+            self.assertEqual(chown.call_count, 4)
+            self.assertTrue(all(call.args[1:] == (0, 1000) for call in chown.call_args_list))
+
+    @unittest.skipUnless(os.name == "posix" and hasattr(os, "geteuid") and os.geteuid() == 0, "requires Linux root")
+    def test_restored_nested_media_is_readable_by_app_group_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "restored"
+            nested = root / "uploads" / "thumbs"
+            nested.mkdir(parents=True)
+            image = nested / "sentinel.png"
+            image.write_bytes(b"fixture")
+            Path(directory).chmod(0o711)
+            smoke.prepare_restored_media(root)
+
+            def read_status(uid, gid):
+                child = os.fork()
+                if child == 0:
+                    try:
+                        os.setgroups([gid])
+                        os.setgid(gid)
+                        os.setuid(uid)
+                        image.read_bytes()
+                    except PermissionError:
+                        os._exit(77)
+                    except BaseException:
+                        os._exit(78)
+                    os._exit(0)
+                _, status = os.waitpid(child, 0)
+                return os.waitstatus_to_exitcode(status)
+
+            self.assertEqual(read_status(1000, 1000), 0)
+            self.assertEqual(read_status(1001, 1001), 77)
+
     def test_independent_restore_gives_prisma_a_private_writable_tmpfs(self):
         args = smoke.restore_verification_args("fixture_default", Path("/fixture/restore.env"), Path("/fixture/media"), "fixture-image")
         self.assertEqual(args[args.index("--tmpfs") + 1], "/tmp:rw,noexec,nosuid,size=64m")
         self.assertEqual(args[args.index("--env") + 1], "HOME=/tmp")
         self.assertIn("--read-only", args)
         self.assertIn("/fixture/media:/data:ro", args)
+
+    def test_restored_media_rejects_links_without_changing_their_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "restored"
+            root.mkdir()
+            target = Path(directory) / "private"
+            target.touch(mode=0o600)
+            (root / "link").symlink_to(target)
+            with patch.object(smoke.os, "chown") as chown, self.assertRaisesRegex(UpdateError, "SMOKE_UNSAFE_MEDIA_FILE"):
+                smoke.prepare_restored_media(root)
+            chown.assert_not_called()
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
 
     def test_control_directory_restores_group_access_after_private_umask(self):
         with tempfile.TemporaryDirectory() as directory:

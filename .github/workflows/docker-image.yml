@@ -235,5 +235,11 @@ jobs:
             gh release download "$RELEASE_TAG" --pattern tuhui-release.json --dir "$RUNNER_TEMP/existing-release"
             cmp tuhui-release.json "$RUNNER_TEMP/existing-release/tuhui-release.json"
           else
-            gh release create "$RELEASE_TAG" tuhui-release.json --verify-tag --title "图绘 TUHUI $RELEASE_TAG" --generate-notes --latest
+            notes="$RUNNER_TEMP/release-notes.md"
+            awk -v version="${RELEASE_TAG#v}" '/^## / { if (found) exit; found = ($NF == version); next } found { print }' CHANGELOG.md > "$notes"
+            if ! grep -q '[^[:space:]]' "$notes"; then
+              echo "Missing CHANGELOG.md notes for $RELEASE_TAG" >&2
+              exit 1
+            fi
+            gh release create "$RELEASE_TAG" tuhui-release.json --verify-tag --title "图绘 TUHUI $RELEASE_TAG" --notes-file "$notes" --latest
           fi

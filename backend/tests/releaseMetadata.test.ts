@@ -121,6 +121,8 @@ describe('PostgreSQL release metadata', () => {
     }
     const publisher = jobs.release.steps.find((step: any) => step.name === 'Publish verified release');
     expect(publisher.run).toContain('--verify-tag');
+    expect(publisher.run).toContain('CHANGELOG.md');
+    expect(publisher.run).toContain('--notes-file');
     expect(publisher.run).toContain('cmp tuhui-release.json');
     expect(publisher.run).not.toContain('--clobber');
     const build = jobs.build.steps.find((step: any) => step.id === 'build');

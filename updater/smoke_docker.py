@@ -18,6 +18,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -52,9 +53,29 @@ def restore_verification_args(network, environment_file, media_directory, image)
             "-e", VERIFY_SCRIPT]
 
 
+def prepare_restored_media(directory):
+    root = Path(directory)
+    root_info = root.lstat()
+    require(stat.S_ISDIR(root_info.st_mode) and not root.is_symlink(), "SMOKE_UNSAFE_MEDIA_ROOT")
+    for current, directories, files in os.walk(root, topdown=True, followlinks=False):
+        folder = Path(current)
+        for name in directories:
+            target = folder / name
+            info = target.lstat()
+            require(stat.S_ISDIR(info.st_mode) and not target.is_symlink(), "SMOKE_UNSAFE_MEDIA_DIRECTORY")
+        for name in files:
+            target = folder / name
+            info = target.lstat()
+            require(stat.S_ISREG(info.st_mode) and not target.is_symlink(), "SMOKE_UNSAFE_MEDIA_FILE")
+            os.chown(target, 0, 1000)
+            os.chmod(target, 0o640)
+        os.chown(folder, 0, 1000)
+        os.chmod(folder, 0o750)
+
+
 NODE_ERROR = """const safeName=['Error','TypeError','RangeError','ReferenceError','SyntaxError','PrismaClientKnownRequestError','PrismaClientValidationError','PrismaClientInitializationError'].includes(error.name)?error.name:'UnknownError';const safeCode=typeof error.code==='string'&&/^(P[0-9]{4}|E[A-Z0-9_]{1,30})$/.test(error.code)?error.code:'UNKNOWN';process.stderr.write('SMOKE_NODE_'+LABEL+' '+JSON.stringify({name:safeName,code:safeCode})+'\\n');process.exitCode=1;return p.$disconnect();"""
 SETUP_SCRIPT = """const fs=require('fs');const {PrismaClient}=require('@prisma/client');const {encryptApiKey}=require('./dist/utils/apiKeyCrypto');const p=new PrismaClient();(async()=>{fs.mkdirSync('/data/uploads',{recursive:true});fs.writeFileSync('/data/uploads/updater-smoke.bin',%s);await p.user.create({data:{id:%s,username:'updater-smoke-sentinel',password:'fixture-not-used-for-login'}});await p.generatedImage.create({data:{id:%s,userId:%s,prompt:'disposable rollback sentinel',provider:'fixture',model:'none',imageUrl:'/uploads/updater-smoke.bin',storageDir:'/data/uploads',status:'completed',isPublic:false,lifecycle:'kept',keptAt:new Date()}});await p.apiConfig.create({data:{provider:%s,apiKey:encryptApiKey('fixture-value-no-upstream-access',%s),models:'[]',isActive:false}});})().then(()=>p.$disconnect()).catch(error=>{const LABEL='SETUP';%s});""" % (*tuple(json.dumps(item) for item in (MEDIA_TEXT, USER_ID, IMAGE_ID, USER_ID, PROVIDER, PROVIDER)), NODE_ERROR)
-VERIFY_SCRIPT = """const fs=require('fs'),crypto=require('crypto');const {PrismaClient}=require('@prisma/client');const {decryptApiKey}=require('./dist/utils/apiKeyCrypto');const p=new PrismaClient();(async()=>{const u=await p.user.findUnique({where:{id:%s}}),i=await p.generatedImage.findUnique({where:{id:%s}}),c=await p.apiConfig.findUnique({where:{provider:%s}});if(!u||u.username!=='updater-smoke-sentinel'||!i||i.userId!==u.id||i.status!=='completed'||!c||decryptApiKey(c.apiKey,c.provider)!=='fixture-value-no-upstream-access')throw Error('sentinel');const media=fs.readFileSync('/data/uploads/updater-smoke.bin');if(media.toString()!==%s)throw Error('media');process.stdout.write(JSON.stringify({userId:u.id,imageId:i.id,cipherHash:crypto.createHash('sha256').update(c.apiKey).digest('hex'),mediaHash:crypto.createHash('sha256').update(media).digest('hex')}));})().then(()=>p.$disconnect()).catch(error=>{const LABEL='VERIFY';%s});""" % (*tuple(json.dumps(item) for item in (USER_ID, IMAGE_ID, PROVIDER, MEDIA_TEXT)), NODE_ERROR)
+VERIFY_SCRIPT = """const fs=require('fs'),crypto=require('crypto');const {PrismaClient}=require('@prisma/client');const {decryptApiKey}=require('./dist/utils/apiKeyCrypto');const p=new PrismaClient();(async()=>{const u=await p.user.findUnique({where:{id:%s}}),i=await p.generatedImage.findUnique({where:{id:%s}}),c=await p.apiConfig.findUnique({where:{provider:%s}});if(!u||u.username!=='updater-smoke-sentinel'||!i||i.userId!==u.id||i.status!=='completed'||!c||decryptApiKey(c.apiKey,c.provider)!=='fixture-value-no-upstream-access')throw Error('sentinel');const mediaUrl='/uploads/updater-smoke.bin';if(i.imageUrl!==mediaUrl)throw Error('restored image path');const media=fs.readFileSync('/data'+mediaUrl);if(media.toString()!==%s)throw Error('media');process.stdout.write(JSON.stringify({userId:u.id,imageId:i.id,cipherHash:crypto.createHash('sha256').update(c.apiKey).digest('hex'),mediaHash:crypto.createHash('sha256').update(media).digest('hex')}));})().then(()=>p.$disconnect()).catch(error=>{const LABEL='VERIFY';%s});""" % (*tuple(json.dumps(item) for item in (USER_ID, IMAGE_ID, PROVIDER, MEDIA_TEXT)), NODE_ERROR)
 UNIX_REQUEST_SCRIPT = """const http=require('http'),fs=require('fs');const input=JSON.parse(process.argv[1]);const token=fs.readFileSync(process.env.UPDATE_TOKEN_FILE,'utf8').trim();const body=input.body?JSON.stringify(input.body):'';const headers={Authorization:'Bearer '+(input.authorized?token:'wrong-token')};if(body){headers['Content-Type']='application/json';headers['Content-Length']=Buffer.byteLength(body)}const req=http.request({socketPath:process.env.UPDATE_SOCKET_PATH,path:input.path,method:input.method,headers,timeout:15000},res=>{let bytes=0,text='';res.on('data',part=>{bytes+=part.length;if(bytes>262144){req.destroy();process.exitCode=1}else{text+=part}});res.on('end',()=>{try{process.stdout.write(JSON.stringify({status:res.statusCode,body:JSON.parse(text)}))}catch{process.exitCode=1}})});req.on('timeout',()=>req.destroy());req.on('error',()=>{process.exitCode=1});req.end(body);"""
 
 
@@ -330,8 +351,7 @@ class Fixture:
         with tarfile.open(media, "r:") as archive:
             require(all(m.isfile() or m.isdir() for m in archive), "SMOKE_UNSAFE_MEDIA_ENTRY")
             archive.extractall(restored, filter="data")
-        os.chown(restored, 0, 1000)
-        os.chmod(restored, 0o750)
+        prepare_restored_media(restored)
         sealed, = backup.parent.glob("*-compose.lock.json")
         saved = json.loads(sealed.read_text())["services"]["app"]["environment"]
         db_url = urlsplit(saved["DATABASE_URL"])._replace(path="/tuhui_smoke_restore").geturl()

@@ -669,7 +669,7 @@
         },
         {
           "path": "backend/tests/releaseMetadata.test.ts",
-          "sha256": "481a82abb2abb6ddc97cb33e1fa4a668c40f7d1ff67bc98e00682b2ae14dbf99"
+          "sha256": "1f9a305ba43574c6acc6a672aed866e98994d073173e3757872243b5a3e6fe2a"
         }
       ],
       "audit_ids": [
@@ -695,7 +695,7 @@
         },
         {
           "path": "backend/tests/releaseMetadata.test.ts",
-          "sha256": "481a82abb2abb6ddc97cb33e1fa4a668c40f7d1ff67bc98e00682b2ae14dbf99"
+          "sha256": "1f9a305ba43574c6acc6a672aed866e98994d073173e3757872243b5a3e6fe2a"
         }
       ],
       "audit_ids": [
@@ -2246,7 +2246,7 @@
         },
         {
           "path": "updater/test_smoke_docker.py",
-          "sha256": "ebad548d6fe4aca6e426aaf10842dd4ca4e24a6756b10a31efc0eb093cc97798"
+          "sha256": "6b8c5027497825cf969871ae70eaa2c5a0514c5e58b783e320d7ed158a98d6da"
         }
       ],
       "audit_ids": [
@@ -2283,9 +2283,9 @@
     {
       "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
       "path": "updater/smoke_docker.py",
-      "start_line": 100,
-      "end_line": 100,
-      "source_sha256": "14dfda78b42625e740c25c902361ca9be3e89354a59e8d491b5e575e794f72ae",
+      "start_line": 122,
+      "end_line": 122,
+      "source_sha256": "b082e1f3eb946bb9729b53f751ab2fbc9ed294f42730ee226cdfa264d73637c7",
       "reason": "The smoke program is a Linux-root-only disposable fixture. Docker is resolved from a fixed trusted executable path; commands are argv arrays without a shell; root, project, revision, image identities and network are generated or validated by the fixture. The restore command reads the just-created sealed fixture backup and pins a dedicated read-only media mount, fixture DB and local image. Cleanup validates this exact fixture before deleting its containers, volumes and image tags.",
       "guards": [
         {
@@ -2310,7 +2310,7 @@
         },
         {
           "path": "updater/test_smoke_docker.py",
-          "sha256": "ebad548d6fe4aca6e426aaf10842dd4ca4e24a6756b10a31efc0eb093cc97798"
+          "sha256": "6b8c5027497825cf969871ae70eaa2c5a0514c5e58b783e320d7ed158a98d6da"
         }
       ],
       "audit_ids": [
@@ -2321,9 +2321,9 @@
     {
       "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
       "path": "updater/smoke_docker.py",
-      "start_line": 134,
-      "end_line": 134,
-      "source_sha256": "14dfda78b42625e740c25c902361ca9be3e89354a59e8d491b5e575e794f72ae",
+      "start_line": 156,
+      "end_line": 156,
+      "source_sha256": "b082e1f3eb946bb9729b53f751ab2fbc9ed294f42730ee226cdfa264d73637c7",
       "reason": "The smoke program is a Linux-root-only disposable fixture. Docker is resolved from a fixed trusted executable path; commands are argv arrays without a shell; root, project, revision, image identities and network are generated or validated by the fixture. The restore command reads the just-created sealed fixture backup and pins a dedicated read-only media mount, fixture DB and local image. Cleanup validates this exact fixture before deleting its containers, volumes and image tags.",
       "guards": [
         {
@@ -2348,7 +2348,7 @@
         },
         {
           "path": "updater/test_smoke_docker.py",
-          "sha256": "ebad548d6fe4aca6e426aaf10842dd4ca4e24a6756b10a31efc0eb093cc97798"
+          "sha256": "6b8c5027497825cf969871ae70eaa2c5a0514c5e58b783e320d7ed158a98d6da"
         }
       ],
       "audit_ids": [
@@ -2359,9 +2359,9 @@
     {
       "rule_id": "python.lang.security.audit.insecure-file-permissions",
       "path": "updater/smoke_docker.py",
-      "start_line": 269,
-      "end_line": 269,
-      "source_sha256": "14dfda78b42625e740c25c902361ca9be3e89354a59e8d491b5e575e794f72ae",
+      "start_line": 291,
+      "end_line": 291,
+      "source_sha256": "b082e1f3eb946bb9729b53f751ab2fbc9ed294f42730ee226cdfa264d73637c7",
       "reason": "The fixed 0660 path in the disposable smoke fixture is the updater Unix socket, owned by root and its dedicated application group. Its containing run directory is root:group 0750, the host service checks the machine token, and the smoke denies an invalid token before the authorized update. Group permission is necessary for socket connect and does not grant general data-file access.",
       "guards": [
         {
@@ -2386,7 +2386,7 @@
         },
         {
           "path": "updater/test_smoke_docker.py",
-          "sha256": "ebad548d6fe4aca6e426aaf10842dd4ca4e24a6756b10a31efc0eb093cc97798"
+          "sha256": "6b8c5027497825cf969871ae70eaa2c5a0514c5e58b783e320d7ed158a98d6da"
         }
       ],
       "audit_ids": [
@@ -2397,18 +2397,18 @@
     {
       "rule_id": "python.lang.security.audit.insecure-file-permissions",
       "path": "updater/smoke_docker.py",
-      "start_line": 333,
-      "end_line": 333,
-      "source_sha256": "14dfda78b42625e740c25c902361ca9be3e89354a59e8d491b5e575e794f72ae",
-      "reason": "The restored fixture media root is owned by root and the dedicated application GID (1000) with mode 0750. This permits traversal only by root and the app group so the non-root verifier can read the read-only fixture mount; unrelated users get no access. Archive entries are restricted to regular files/directories and extracted only below this random root-owned fixture directory. The smoke verifies restored media from a separate read-only mount; the regression checks the bounded permissions and tmpfs-backed read-only verifier.",
+      "start_line": 73,
+      "end_line": 73,
+      "source_sha256": "b082e1f3eb946bb9729b53f751ab2fbc9ed294f42730ee226cdfa264d73637c7",
+      "reason": "This Linux-root-only Docker fixture extracts a checksum-verified media archive below a fresh private directory and accepts only regular files and directories. It assigns directories to root:app-group with 0750 and files with 0640 so only the non-root verifier in the app group can inspect the read-only restored fixture. Regression tests cover deeply nested permissions and reject links without following them; production paths are never used.",
       "guards": [
         {
           "path": "updater/smoke_docker.py",
-          "sha256": "14dfda78b42625e740c25c902361ca9be3e89354a59e8d491b5e575e794f72ae"
+          "sha256": "b082e1f3eb946bb9729b53f751ab2fbc9ed294f42730ee226cdfa264d73637c7"
         },
         {
           "path": "updater/test_smoke_docker.py",
-          "sha256": "ebad548d6fe4aca6e426aaf10842dd4ca4e24a6756b10a31efc0eb093cc97798"
+          "sha256": "6b8c5027497825cf969871ae70eaa2c5a0514c5e58b783e320d7ed158a98d6da"
         },
         {
           "path": "updater/security.py",
