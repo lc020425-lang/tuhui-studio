@@ -1,19 +1,21 @@
 import type { ChatAttachment } from '../../services/chatAttachments';
+import type { CharacterId } from './characters';
 export type ChatMessage = { role: 'user' | 'assistant'; content: string; attachments?: ChatAttachment[] };
 export type PageContext = { title: string; url: string; content: string };
 export type Mode = 'demo' | 'ai' | 'unknown';
 export async function streamAnswer(
   endpoint: string,
-  payload: { messages: ChatMessage[]; context?: PageContext },
+  payload: { messages: ChatMessage[]; context?: PageContext; characterId?: CharacterId },
   signal: AbortSignal,
   onChunk: (chunk: string) => void,
   onMode: (mode: Mode) => void,
   request: typeof fetch = fetch,
 ) {
+  const { characterId, ...rest } = payload;
   const response = await request(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...payload, messages: payload.messages.map(message => ({ role: message.role, content: message.content, ...(message.attachments?.length ? { attachmentIds: message.attachments.map(attachment => attachment.id) } : {}) })) }),
+    body: JSON.stringify({ ...rest, ...(characterId && characterId !== 'deepseek' ? { characterId } : {}), messages: payload.messages.map(message => ({ role: message.role, content: message.content, ...(message.attachments?.length ? { attachmentIds: message.attachments.map(attachment => attachment.id) } : {}) })) }),
     signal,
   });
   if (!response.ok) {

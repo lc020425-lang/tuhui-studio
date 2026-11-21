@@ -26,6 +26,13 @@ const paths: Record<string, string> = {
   external:
     '<path d="M15 3h6v6m0-6-10 10M9 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/>',
   fish: '<path d="M17 12c-1-7-14-7-14 0s13 7 14 0c5 0 5-5 5-5-3 0-4 2-5 5Z"/><circle cx="7" cy="11" r=".8"/><path d="m11 5-1-2m4 2 1-2"/>',
+  sparkle:
+    '<path d="m12 2 2.2 6.3L20.5 10l-6.3 2.2L12 18.5l-2.2-6.3L3.5 10l6.3-1.7L12 2Z"/><path d="m19 16 .9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16Z"/>',
+  zap: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/>',
+  music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+  wardrobe:
+    '<path d="M8.5 3 12 6.5 15.5 3 20 5.5l-2 4.5v10a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V10L4 5.5 8.5 3Z"/><path d="M12 6.5V21"/>',
+  walk: '<circle cx="13" cy="4.5" r="2"/><path d="m9.5 21 2-6.5 2.5 2.5V21M7 13l3.5-4 3 1.5 3.5 1.5M11.5 14.5l1-5.5"/>',
 };
 export function icon(name: string, size = 20) {
   return (

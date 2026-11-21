@@ -22,7 +22,9 @@ type CareFetch = (input: string, init?: RequestInit) => Promise<Response>;
 const LIANGJIANG = { latitude: 29.6426, longitude: 106.567 };
 const NEWS_PAGE = 'https://www.liangjiang.gov.cn/mixmedia/640051d712344756cbb2c140';
 const CACHE_MS = 20 * 60 * 1000;
+const CARE_FETCH_TIMEOUT_MS = 10_000;
 let cache: { at: number; brief: CompanionCareBrief } | null = null;
+let inFlight: Promise<CompanionCareBrief> | null = null;
 
 function cleanTitle(value: string) {
   return value.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
@@ -36,7 +38,10 @@ export function parseLiangjiangNotes(html: string) {
     if (title.length < 8 || title.length > 42 || /更多|首页|登录|搜索|导航/.test(title)) continue;
     let url: URL;
     try { url = new URL(match[1], NEWS_PAGE); } catch { continue; }
-    if (url.protocol !== 'https:' || !url.hostname.endsWith('liangjiang.gov.cn')) continue;
+    if (
+      url.protocol !== 'https:'
+      || !(url.hostname === 'liangjiang.gov.cn' || url.hostname.endsWith('.liangjiang.gov.cn'))
+    ) continue;
     if (notes.some(item => item.title === title)) continue;
     notes.push({ title, url: url.href });
     if (notes.length === 3) break;
@@ -91,8 +96,10 @@ export function buildCareNudges(weather: CompanionWeather | null, notes: Array<{
 }
 
 async function loadBrief(fetcher: CareFetch, signal?: AbortSignal): Promise<CompanionCareBrief> {
-  const weather = await fetchCompanionWeather('两江新区', fetcher, signal, LIANGJIANG).catch(() => null);
-  const page = await fetcher(NEWS_PAGE, { signal, headers: { accept: 'text/html' } }).catch(() => null);
+  const timeoutSignal = AbortSignal.timeout(CARE_FETCH_TIMEOUT_MS);
+  const effectiveSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+  const weather = await fetchCompanionWeather('两江新区', fetcher, effectiveSignal, LIANGJIANG).catch(() => null);
+  const page = await fetcher(NEWS_PAGE, { signal: effectiveSignal, headers: { accept: 'text/html' } }).catch(() => null);
   const html = page?.ok ? await page.text().catch(() => '') : '';
   const notes = parseLiangjiangNotes(html);
   return { place: '重庆两江新区', weather, notes, nudges: buildCareNudges(weather, notes), fetchedAt: new Date().toISOString() };
@@ -100,11 +107,20 @@ async function loadBrief(fetcher: CareFetch, signal?: AbortSignal): Promise<Comp
 
 export async function getCompanionCareBrief(fetcher: CareFetch = (input, init) => outboundFetch(input, init), signal?: AbortSignal, now = Date.now()): Promise<CompanionCareBrief> {
   if (cache && now - cache.at < CACHE_MS) return cache.brief;
-  const brief = await loadBrief(fetcher, signal);
-  if (brief.weather || brief.notes.length) cache = { at: now, brief };
-  return brief;
+  if (!inFlight) {
+    inFlight = loadBrief(fetcher, signal)
+      .then(brief => {
+        if (brief.weather || brief.notes.length) cache = { at: now, brief };
+        return brief;
+      })
+      .finally(() => {
+        inFlight = null;
+      });
+  }
+  return inFlight;
 }
 
 export function resetCompanionCareCache() {
   cache = null;
+  inFlight = null;
 }

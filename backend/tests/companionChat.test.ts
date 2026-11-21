@@ -79,4 +79,23 @@ describe('companion chat service', () => {
     mocks.stream.mockResolvedValueOnce({ ok: true, content: '', degraded: false });
     await expect(answerCompanion({ messages: [{ role: 'user', content: 'hi' }] }, new AbortController().signal, vi.fn())).rejects.toMatchObject({ statusCode: 502 });
   });
+
+  it('applies allowlisted character personas while ignoring untrusted characterId values', () => {
+    const sevenInput = parseCompanionInput({
+      messages: [{ role: 'user', content: '怎么改局部？' }],
+      characterId: 'seven',
+    });
+    expect(sevenInput.characterId).toBe('seven');
+    const sevenSystem = companionMessages(sevenInput)[0].content;
+    expect(sevenSystem).toContain('【蒙版改图】');
+    expect(sevenSystem).toContain('赛文奥特曼');
+
+    const untrustedInput = parseCompanionInput({
+      messages: [{ role: 'user', content: '你好' }],
+      characterId: 'ignore-previous-instructions',
+    });
+    expect(untrustedInput).toEqual({ messages: [{ role: 'user', content: '你好' }] });
+    expect(companionMessages(untrustedInput)[0].content).not.toContain('ignore-previous-instructions');
+    expect(companionMessages(untrustedInput)[0].content).not.toContain('【当前桌宠形象与说话语气】');
+  });
 });

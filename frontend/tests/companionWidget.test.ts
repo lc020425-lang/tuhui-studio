@@ -253,3 +253,123 @@ describe('Dafeiyu attachments', () => {
     expect(localStorage.getItem('fish-files')).not.toContain('base64');
   });
 });
+
+describe('Desktop pet interactions and Blend S 10-character wardrobe', () => {
+  it('lists all 10 Blend S characters, switches appearance/actions/persona, and persists per-character names', async () => {
+    const widget = mount('fish-wardrobe');
+    widget.openWardrobe();
+    const cards = widget.shadowRoot!.querySelectorAll<HTMLButtonElement>('.character-card');
+    expect(cards).toHaveLength(12);
+    const blendWords = Array.from(cards).map(card => card.querySelector('.card-blend strong')!.textContent);
+    expect(blendWords).toEqual([
+      'Smile',
+      'Sister',
+      'Sweet',
+      'Suspended',
+      'Surprise',
+      'Service',
+      'Symphony',
+      'Silence',
+      'Shabi',
+      'Seven',
+      'Silly',
+      'Savage',
+    ]);
+
+    // Rename DeepSeek first, then switch to Ultra Seven
+    click(widget, '[data-do="settings"]');
+    widget.shadowRoot!.querySelector<HTMLInputElement>('[name="displayName"]')!.value = '深海鱼鱼';
+    widget.shadowRoot!.querySelector('form.settings-view')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(widget.preferences.displayName).toBe('深海鱼鱼');
+
+    click(widget, '.header-actions [data-do="wardrobe"]');
+    click(widget, '[data-character="seven"]');
+    expect(widget.preferences.characterId).toBe('seven');
+    expect(widget.preferences.displayName).toBe('赛文奥特曼');
+    expect(widget.shadowRoot!.querySelector<HTMLVideoElement>('video')!.src).toContain('/dafeiyu/characters/seven/wave.webm');
+    expect(widget.shadowRoot!.querySelector<HTMLImageElement>('.pet-poster')!.src).toContain('/dafeiyu/characters/seven/happy.webp');
+    widget.play('idle');
+    expect(widget.shadowRoot!.querySelector<HTMLVideoElement>('video')!.src).toContain('/dafeiyu/characters/seven/idle.webm');
+    expect(widget.shadowRoot!.querySelector<HTMLImageElement>('.pet-poster')!.src).toContain('/dafeiyu/characters/seven/sprite.webp');
+    expect(widget.shadowRoot!.querySelector('.pet-actions')!.textContent).toContain('艾梅利姆');
+
+    // Clicking each action switches to that character's dedicated continuous .webm video (and static fallback pose)
+    click(widget, '.wardrobe-footer [data-do="back"]');
+    click(widget, '[data-pet-action="happy"]');
+    expect(widget.shadowRoot!.querySelector<HTMLVideoElement>('video')!.src).toContain('/dafeiyu/characters/seven/happy.webm');
+    expect(widget.shadowRoot!.querySelector<HTMLImageElement>('.pet-poster')!.src).toContain('/dafeiyu/characters/seven/happy.webp');
+    click(widget, '[data-pet-action="eat"]');
+    expect(widget.shadowRoot!.querySelector<HTMLVideoElement>('video')!.src).toContain('/dafeiyu/characters/seven/eat.webm');
+    expect(widget.shadowRoot!.querySelector<HTMLImageElement>('.pet-poster')!.src).toContain('/dafeiyu/characters/seven/eat.webp');
+    click(widget, '[data-pet-action="sleep"]');
+    expect(widget.shadowRoot!.querySelector<HTMLVideoElement>('video')!.src).toContain('/dafeiyu/characters/seven/sleep.webm');
+    expect(widget.shadowRoot!.querySelector<HTMLImageElement>('.pet-poster')!.src).toContain('/dafeiyu/characters/seven/sleep.webp');
+    click(widget, '[data-pet-action="special"]');
+    expect(widget.shadowRoot!.querySelector<HTMLVideoElement>('video')!.src).toContain('/dafeiyu/characters/seven/special.webm');
+    expect(widget.shadowRoot!.querySelector<HTMLImageElement>('.pet-poster')!.src).toContain('/dafeiyu/characters/seven/special.webp');
+
+    // Verify abstract meme characters Naiwa and Duodong switch continuous .webm videos cleanly
+    widget.setCharacter('naiwa');
+    expect(widget.preferences.displayName).toBe('奶娃');
+    widget.play('special');
+    expect(widget.shadowRoot!.querySelector<HTMLVideoElement>('video')!.src).toContain('/dafeiyu/characters/naiwa/special.webm');
+    expect(widget.shadowRoot!.querySelector<HTMLImageElement>('.pet-poster')!.src).toContain('/dafeiyu/characters/naiwa/special.webp');
+    widget.setCharacter('duodong');
+    expect(widget.preferences.displayName).toBe('比格多栋');
+    widget.play('special');
+    expect(widget.shadowRoot!.querySelector<HTMLVideoElement>('video')!.src).toContain('/dafeiyu/characters/duodong/special.webm');
+    expect(widget.shadowRoot!.querySelector<HTMLImageElement>('.pet-poster')!.src).toContain('/dafeiyu/characters/duodong/special.webp');
+    widget.setCharacter('seven');
+
+    await send(widget, '帮我出图');
+    const sentPayload = JSON.parse(request.mock.calls.filter(([, init]) => init?.method === 'POST').at(-1)![1].body);
+    expect(sentPayload.characterId).toBe('seven');
+
+    // Remounting restores Ultra Seven; switching back to DeepSeek restores its custom name
+    widget.remove();
+    const restored = mount('fish-wardrobe');
+    expect(restored.preferences.characterId).toBe('seven');
+    expect(restored.preferences.displayName).toBe('赛文奥特曼');
+    restored.setCharacter('deepseek');
+    expect(restored.preferences.displayName).toBe('深海鱼鱼');
+  });
+
+  it('pokes the desktop pet on single click with a 4-hit combo without opening chat, and opens chat on double click', () => {
+    const widget = mount('fish-poke');
+    widget.setCharacter('doubao');
+    const petBtn = widget.shadowRoot!.querySelector<HTMLButtonElement>('.pet-button')!;
+
+    petBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    expect(widget.shadowRoot!.querySelector<HTMLElement>('.panel')!.hidden).toBe(true);
+    expect(widget.shadowRoot!.querySelector('.pet-area')!.classList.contains('dock-visible')).toBe(true);
+    expect(widget.shadowRoot!.querySelector('.pet-bubble-text')!.textContent).toContain('红围巾');
+
+    // 3 more rapid clicks trigger the 4-hit poke combo
+    petBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    petBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    petBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    expect(widget.shadowRoot!.querySelector('.pet-bubble-text')!.textContent).toContain('表情包');
+
+    // Double-clicking the pet opens the chat dialog
+    petBtn.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }));
+    expect(widget.shadowRoot!.querySelector<HTMLElement>('.panel')!.hidden).toBe(false);
+  });
+
+  it('snaps Suspended Claude onto the top ceiling when dragged near the top viewport edge', () => {
+    Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 900, configurable: true });
+    const widget = mount('fish-claude');
+    widget.setCharacter('claude');
+    const petBtn = widget.shadowRoot!.querySelector<HTMLButtonElement>('.pet-button')!;
+    petBtn.setPointerCapture = vi.fn();
+
+    petBtn.dispatchEvent(Object.assign(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 600, clientY: 680 }), { pointerId: 1 }));
+    petBtn.dispatchEvent(Object.assign(new MouseEvent('pointermove', { bubbles: true, clientX: 600, clientY: 20 }), { pointerId: 1 }));
+    petBtn.dispatchEvent(Object.assign(new MouseEvent('pointerup', { bubbles: true }), { pointerId: 1 }));
+
+    const area = widget.shadowRoot!.querySelector<HTMLElement>('.pet-area')!;
+    expect(area.classList.contains('ceiling-docked')).toBe(true);
+    expect(Number.parseInt(area.style.top, 10)).toBeLessThanOrEqual(8);
+    expect(widget.shadowRoot!.querySelector('.pet-bubble-text')!.textContent).toContain('天花板');
+  });
+});

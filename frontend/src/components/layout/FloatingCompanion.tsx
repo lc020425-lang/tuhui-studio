@@ -1,6 +1,6 @@
 import { useLayoutEffect, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Fish } from 'lucide-react';
+import { Fish, Sparkles } from 'lucide-react';
 import { getUserScopedStorageKey, useGenerateStore, useUserStore } from '../../store';
 import { useAgentStore } from '../../store/agentStore';
 import { createCompanionFetch } from '../../services/companion';
@@ -24,6 +24,7 @@ export function FloatingCompanion({ onOpen, compact = false }: { onOpen?: () => 
   useLayoutEffect(() => { activity.current = { busy, completed }; }, [busy, completed]);
   const [opened, setOpened] = useState(false);
   const [companionName, setCompanionName] = useState('大肥鱼');
+  const [characterId, setCharacterId] = useState<string>('deepseek');
   const [loadError, setLoadError] = useState(false);
   const [ready, setReady] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -57,10 +58,11 @@ export function FloatingCompanion({ onOpen, compact = false }: { onOpen?: () => 
         });
         return result;
       };
-      pet = mount({ endpoint: '/api/companion/chat', configEndpoint: '/api/companion/config', assetsBase: '/dafeiyu/pet/', storageKey: key, size: 'small', bottomInset: inset(), motion: !window.matchMedia('(prefers-reduced-motion: reduce)').matches, lockedEndpoint: true, fetcher: createCompanionFetch(userId, token) });
+      pet = mount({ endpoint: '/api/companion/chat', configEndpoint: '/api/companion/config', assetsBase: '/dafeiyu/pet/', storageKey: key, size: 'normal', bottomInset: inset(), motion: !window.matchMedia('(prefers-reduced-motion: reduce)').matches, lockedEndpoint: true, fetcher: createCompanionFetch(userId, token) });
       pet.setAttribute('data-private', '');
       assistant.current = pet;
       setCompanionName(pet.preferences.displayName || '大肥鱼');
+      setCharacterId(pet.preferences.characterId || 'deepseek');
       setReady(true);
       pet.addEventListener('dafeiyu:open', () => setOpened(true));
       pet.addEventListener('dafeiyu:close', () => setOpened(false));
@@ -77,7 +79,10 @@ export function FloatingCompanion({ onOpen, compact = false }: { onOpen?: () => 
       };
       window.addEventListener('resize', resize);
       pet.addEventListener('dafeiyu:settings', () => {
-        if (!disposed && pet) setCompanionName(pet.preferences.displayName || '大肥鱼');
+        if (!disposed && pet) {
+          setCompanionName(pet.preferences.displayName || '大肥鱼');
+          setCharacterId(pet.preferences.characterId || 'deepseek');
+        }
         resize?.();
       });
       observer = new MutationObserver(() => {
@@ -111,7 +116,8 @@ export function FloatingCompanion({ onOpen, compact = false }: { onOpen?: () => 
   const buttonClass = compact
     ? 'sidebar-companion-pill' + (opened ? ' is-open' : '') + (loadError ? ' is-error' : '')
     : 'nav-item';
-  return <button type="button" className={buttonClass} data-companion-toggle aria-label={loadError ? '重新加载' + companionName : companionName} aria-expanded={opened} disabled={!ready && !loadError} title={companionName + ' · 悬浮提问与桌宠互动'} onClick={() => {
+  const CompanionIcon = characterId && characterId !== 'deepseek' ? Sparkles : Fish;
+  return <button type="button" className={buttonClass} data-companion-toggle aria-label={loadError ? '重新加载' + companionName : companionName} aria-expanded={opened} disabled={!ready && !loadError} title={companionName + ' · 悬浮桌宠与创作陪伴'} onClick={() => {
     if (loadError) { setRevision(value => value + 1); return; }
     const pet = assistant.current;
     if (!pet) return;
@@ -119,5 +125,5 @@ export function FloatingCompanion({ onOpen, compact = false }: { onOpen?: () => 
     onOpen?.();
     // Let a closing mobile navigation drawer restore its focus before focusing the chat.
     window.requestAnimationFrame(() => window.requestAnimationFrame(() => { if (assistant.current === pet && pet.isConnected) pet.open(); }));
-  }}><Fish size={compact ? 14 : 16} aria-hidden="true" /><span className={compact ? 'sidebar-companion-label' : 'min-w-0 truncate'}>{loadError ? (compact ? '重试' : '重试' + companionName) : companionName}</span></button>;
+  }}><CompanionIcon size={compact ? 14 : 16} aria-hidden="true" /><span className={compact ? 'sidebar-companion-label' : 'min-w-0 truncate'}>{loadError ? (compact ? '重试' : '重试' + companionName) : companionName}</span></button>;
 }
