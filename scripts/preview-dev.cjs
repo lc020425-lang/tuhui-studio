@@ -17,7 +17,7 @@ async function main() {
   const bootstrap = [
     ['ai-draw-user', { state: { token: 'preview-fixture-token', username: 'preview', userId: profile.id, permissions, quota }, version: 2 }],
     ['ai-draw-admin', { state: { token: 'preview-admin-fixture', username: 'preview' }, version: 0 }],
-  ].map(([key, value]) => 'localStorage.setItem(' + JSON.stringify(key) + ',' + JSON.stringify(JSON.stringify(value)) + ');').join('');
+  ].map(([key, value]) => 'sessionStorage.setItem(' + JSON.stringify(key) + ',' + JSON.stringify(JSON.stringify(value)) + ');').join('');
   const vite = await createServer({
     root: frontendRoot,
     configFile: path.join(frontendRoot, 'vite.config.ts'),

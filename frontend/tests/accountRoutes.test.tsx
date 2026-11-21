@@ -17,7 +17,13 @@ beforeAll(async () => {
   ({ UserLoginPage } = await import('../src/pages/UserLoginPage'));
 });
 afterAll(() => { axios.defaults.adapter = originalAdapter; });
-beforeEach(() => { adapter.mockReset(); useAdminStore.getState().logout(); useUserStore.getState().logout(); });
+beforeEach(() => {
+  adapter.mockReset();
+  localStorage.clear();
+  sessionStorage.clear();
+  useAdminStore.getState().logout();
+  useUserStore.getState().logout();
+});
 afterEach(cleanup);
 function user() {
   useUserStore.getState().setAuth('user-token', 'alice');
@@ -195,5 +201,91 @@ describe('real-router account redirects', () => {
     await screen.findByText('没有后台权限');
     expect(router.state.location.pathname).toBe('/no-access');
     expect(adapter).not.toHaveBeenCalled();
+  });
+
+  it('pre-fills remembered username and password on a new webpage session and clears when unchecked', async () => {
+    adapter.mockImplementation(config => Promise.resolve({
+      config,
+      headers: {},
+      status: 200,
+      statusText: 'OK',
+      data: (config.url || '').includes('/config/site')
+        ? {}
+        : { token: 'session-token-1', username: 'alice', isAdmin: false },
+    }));
+
+    routerAt('/login');
+    const userField = screen.getByLabelText('用户名') as HTMLInputElement;
+    const passField = screen.getByLabelText('密码') as HTMLInputElement;
+    const rememberBox = screen.getByRole('checkbox', { name: '记住密码' }) as HTMLInputElement;
+    expect(rememberBox.checked).toBe(false);
+
+    fireEvent.change(userField, { target: { value: 'alice' } });
+    fireEvent.change(passField, { target: { value: 'MySecret#2026' } });
+    fireEvent.click(rememberBox);
+    expect(rememberBox.checked).toBe(true);
+    fireEvent.submit(screen.getByRole('button', { name: '继续进入' }).closest('form')!);
+    await screen.findByRole('dialog', { name: '登录成功' });
+
+    // Stored payload in localStorage must not expose raw plaintext password
+    const rawSaved = localStorage.getItem('ai-draw-remembered-login') || '';
+    expect(rawSaved).toBeTruthy();
+    expect(rawSaved).not.toContain('MySecret#2026');
+
+    // Simulate opening a brand-new browser tab (sessionStorage cleared, localStorage kept)
+    cleanup();
+    sessionStorage.clear();
+    useUserStore.getState().logout();
+
+    routerAt('/login');
+    expect((screen.getByLabelText('用户名') as HTMLInputElement).value).toBe('alice');
+    expect((screen.getByLabelText('密码') as HTMLInputElement).value).toBe('MySecret#2026');
+    const reopenedRemember = screen.getByRole('checkbox', { name: '记住密码' }) as HTMLInputElement;
+    expect(reopenedRemember.checked).toBe(true);
+
+    // Unchecking immediately clears stored credentials for next visit while keeping current input text
+    fireEvent.click(reopenedRemember);
+    expect(reopenedRemember.checked).toBe(false);
+    expect(localStorage.getItem('ai-draw-remembered-login')).toBeNull();
+    expect((screen.getByLabelText('密码') as HTMLInputElement).value).toBe('MySecret#2026');
+  });
+
+  it('does not overwrite saved credentials when a login attempt fails', async () => {
+    adapter.mockImplementationOnce(config => Promise.resolve({
+      config, headers: {}, status: 200, statusText: 'OK', data: {},
+    })).mockImplementationOnce(config => Promise.resolve({
+      config, headers: {}, status: 200, statusText: 'OK',
+      data: { token: 'ok-token', username: 'alice', isAdmin: false },
+    }));
+
+    routerAt('/login');
+    fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'alice' } });
+    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'ValidPass1' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: '记住密码' }));
+    fireEvent.submit(screen.getByRole('button', { name: '继续进入' }).closest('form')!);
+    await screen.findByRole('dialog', { name: '登录成功' });
+
+    cleanup();
+    sessionStorage.clear();
+    useUserStore.getState().logout();
+
+    adapter.mockImplementation(config => {
+      if ((config.url || '').includes('/config/site')) {
+        return Promise.resolve({ config, headers: {}, status: 200, statusText: 'OK', data: {} });
+      }
+      return Promise.reject(new AxiosError('密码错误', 'ERR_BAD_REQUEST', config, undefined, {
+        data: { error: '密码错误' }, status: 401, statusText: 'Unauthorized', headers: {}, config,
+      }));
+    });
+
+    routerAt('/login');
+    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'WrongPass999' } });
+    fireEvent.submit(screen.getByRole('button', { name: '继续进入' }).closest('form')!);
+    await screen.findByRole('alert');
+
+    cleanup();
+    routerAt('/login');
+    expect((screen.getByLabelText('用户名') as HTMLInputElement).value).toBe('alice');
+    expect((screen.getByLabelText('密码') as HTMLInputElement).value).toBe('ValidPass1');
   });
 });

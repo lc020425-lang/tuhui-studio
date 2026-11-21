@@ -10,11 +10,26 @@ const profile = (id: string) => ({ id, username: id, permissions });
 beforeEach(() => {
   vi.resetModules();
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 describe('session and feature-state composition', () => {
-  it('does not trust a persisted owner before its current token has been validated', async () => {
+  it('purges legacy localStorage auth tokens so opening a new tab requires logging in again', async () => {
     localStorage.setItem('ai-draw-user', JSON.stringify({
+      state: { token: 'legacy-token', username: 'alice', userId: 'alice' }, version: 2,
+    }));
+    localStorage.setItem('ai-draw-admin', JSON.stringify({
+      state: { token: 'legacy-admin-token', username: 'alice' }, version: 0,
+    }));
+    const { useAdminStore, useUserStore } = await import('../src/core/auth/session');
+    expect(useUserStore.getState().token).toBeNull();
+    expect(useAdminStore.getState().token).toBeNull();
+    expect(localStorage.getItem('ai-draw-user')).toBeNull();
+    expect(localStorage.getItem('ai-draw-admin')).toBeNull();
+  });
+
+  it('does not trust a persisted owner before its current token has been validated', async () => {
+    sessionStorage.setItem('ai-draw-user', JSON.stringify({
       state: { token: 'alice-token', username: 'alice', userId: 'alice' }, version: 2,
     }));
     const { useUserStore } = await import('../src/core/auth/session');
@@ -86,7 +101,7 @@ describe('session and feature-state composition', () => {
       ? useUserStore.getState().logout()
       : useUserStore.getState().setAuth('bob-token', 'bob')).toThrow('cleanup failed');
     expect(useUserStore.getState()).toMatchObject({ token: null, userId: null, permissions: null });
-    expect(JSON.parse(localStorage.getItem('ai-draw-user')!).state.token).toBeNull();
+    expect(JSON.parse(sessionStorage.getItem('ai-draw-user')!).state.token).toBeNull();
   });
 
   it('never publishes authenticated permissions when feature activation fails', async () => {

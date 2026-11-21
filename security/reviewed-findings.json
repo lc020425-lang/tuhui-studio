@@ -2093,7 +2093,7 @@
       "guards": [
         {
           "path": "scripts/preview-dev.cjs",
-          "sha256": "c9b99c8ea6e0e9ae5b65b702436886e3ed37aa082d65ee539ea9b109c17d67d0"
+          "sha256": "adfcd9b06e1644c609ccf8a1d8405380fc706189e1226f49eb5ab2eb98210632"
         }
       ],
       "audit_ids": [
@@ -2150,7 +2150,7 @@
       "guards": [
         {
           "path": "scripts/preview-dev.cjs",
-          "sha256": "c9b99c8ea6e0e9ae5b65b702436886e3ed37aa082d65ee539ea9b109c17d67d0"
+          "sha256": "adfcd9b06e1644c609ccf8a1d8405380fc706189e1226f49eb5ab2eb98210632"
         }
       ],
       "audit_ids": [

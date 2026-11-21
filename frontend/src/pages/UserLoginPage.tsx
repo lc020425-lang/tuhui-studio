@@ -1,9 +1,14 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, ArrowRight, Eye, EyeOff, LoaderCircle, Lock, UserRound } from 'lucide-react';
+import { AlertCircle, ArrowRight, Check, Eye, EyeOff, LoaderCircle, Lock, UserRound } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { userLogin } from '../api';
+import {
+  clearRememberedCredentials,
+  loadRememberedCredentials,
+  saveRememberedCredentials,
+} from '../core/auth/rememberCredentials';
 import { usePublicSiteConfig } from '../hooks/usePublicSiteConfig';
 import { ApplicationEditionBadge } from '../components/common/ApplicationEditionBadge';
 import { AnnouncementSheet } from '../components/layout/AnnouncementSheet';
@@ -62,8 +67,10 @@ function safeLoginRedirect(
 
 export function UserLoginPage() {
   const site = usePublicSiteConfig();
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
+  const [initialRemembered] = useState(() => loadRememberedCredentials());
+  const [username, setUsername] = useState(() => initialRemembered?.username ?? '');
+  const [password, setPassword] = useState(() => initialRemembered?.password ?? '');
+  const [rememberPassword, setRememberPassword] = useState(() => Boolean(initialRemembered));
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -123,6 +130,11 @@ export function UserLoginPage() {
     try {
       const session = await userLogin(trimmedUsername, password);
       if (!isCurrent()) return;
+      if (rememberPassword) {
+        saveRememberedCredentials(trimmedUsername, password);
+      } else {
+        clearRememberedCredentials();
+      }
       setLoading(false);
       setHelloUser(session.username);
       setPendingToken(session.token);
@@ -351,6 +363,29 @@ export function UserLoginPage() {
                 </button>
               </span>
             </label>
+
+            <div className="login-options-row">
+              <label className="login-remember">
+                <input
+                  type="checkbox"
+                  checked={rememberPassword}
+                  disabled={loading || pendingRedirect}
+                  onChange={event => {
+                    const next = event.target.checked;
+                    setRememberPassword(next);
+                    if (!next) {
+                      clearRememberedCredentials();
+                    }
+                  }}
+                  className="login-remember-input"
+                />
+                <span className="login-remember-box" aria-hidden="true">
+                  <Check size={11} strokeWidth={3} />
+                </span>
+                <span className="login-remember-text">记住密码</span>
+              </label>
+              <span className="login-session-note">每次新开网页需验证进入</span>
+            </div>
 
             {error && (
               <p role="alert" className="login-error-alert">

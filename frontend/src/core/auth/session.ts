@@ -1,7 +1,48 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
 import type { CurrentUserProfile, UserPermissions } from './contracts';
 import { activateAccountScope, deactivateAccountScope } from './accountScope';
+
+const memoryFallback = new Map<string, string>();
+const safeSessionStorage: StateStorage = {
+  getItem: name => {
+    try {
+      return globalThis.sessionStorage ? globalThis.sessionStorage.getItem(name) : (memoryFallback.get(name) ?? null);
+    } catch {
+      return memoryFallback.get(name) ?? null;
+    }
+  },
+  setItem: (name, value) => {
+    try {
+      if (globalThis.sessionStorage) {
+        globalThis.sessionStorage.setItem(name, value);
+        return;
+      }
+    } catch {
+      // Fall back to in-memory tab storage when sessionStorage is blocked
+    }
+    memoryFallback.set(name, value);
+  },
+  removeItem: name => {
+    try {
+      globalThis.sessionStorage?.removeItem(name);
+    } catch {
+      // Ignore storage access errors
+    }
+    memoryFallback.delete(name);
+  },
+};
+
+function purgeLegacyPersistentAuth(): void {
+  try {
+    globalThis.localStorage?.removeItem('ai-draw-user');
+    globalThis.localStorage?.removeItem('ai-draw-admin');
+  } catch {
+    // Ignore denied localStorage
+  }
+}
+
+purgeLegacyPersistentAuth();
 
 interface AdminState {
   token: string | null;
@@ -20,8 +61,11 @@ export const useAdminStore = create<AdminState>()(
       logout: () => set({ token: null, username: null }),
       isAuthenticated: () => !!get().token,
     }),
-    { name: 'ai-draw-admin' }
-  )
+    {
+      name: 'ai-draw-admin',
+      storage: createJSONStorage(() => safeSessionStorage),
+    },
+  ),
 );
 
 interface UserState {
@@ -83,6 +127,7 @@ export const useUserStore = create<UserState>()(
     {
       name: 'ai-draw-user',
       version: 2,
+      storage: createJSONStorage(() => safeSessionStorage),
       partialize: state => ({
         token: state.token,
         username: state.username,
