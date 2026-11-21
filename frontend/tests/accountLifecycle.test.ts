@@ -118,4 +118,19 @@ describe('session and feature-state composition', () => {
     expect(observed).toEqual([null]);
     expect(useUserStore.getState().token).toBeNull();
   });
+
+  it('clears saved login credentials only for the matching user after a password change', async () => {
+    const {
+      saveRememberedCredentials,
+      loadRememberedCredentials,
+      clearRememberedCredentialsForUser,
+    } = await import('../src/core/auth/rememberCredentials');
+
+    saveRememberedCredentials('alice@cqyxcy.com', 'OldSecret#1');
+    clearRememberedCredentialsForUser('bob@cqyxcy.com');
+    expect(loadRememberedCredentials()).toEqual({ username: 'alice@cqyxcy.com', password: 'OldSecret#1' });
+
+    clearRememberedCredentialsForUser('ALICE@CQYXCY.COM');
+    expect(loadRememberedCredentials()).toBeNull();
+  });
 });

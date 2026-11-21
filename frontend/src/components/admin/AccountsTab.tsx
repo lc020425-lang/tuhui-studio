@@ -44,7 +44,13 @@ import {
   type TransferDialog,
 } from './accounts/accountsTypes';
 
-export function AccountsTab({ active }: { active: boolean }) {
+export function AccountsTab({
+  active,
+  onPendingApprovalsCountChange,
+}: {
+  active: boolean;
+  onPendingApprovalsCountChange?: (count: number) => void;
+}) {
   const profile = useApplicationProfile();
   const personal = profile?.edition === 'personal';
   const adminUsername = useAdminStore(state => state.username);
@@ -96,6 +102,9 @@ export function AccountsTab({ active }: { active: boolean }) {
   const acceptAccounts = (page: AccountUsagePage) => {
     const items = page.items.filter(item => !deletedIds.current.has(item.id));
     const pendingApprovals = page.pendingApprovals?.filter(item => !deletedIds.current.has(item.id));
+    onPendingApprovalsCountChange?.(
+      pendingApprovals ? pendingApprovals.length : items.filter(item => item.approvalStatus === 'pending').length,
+    );
     setAccountUsage({
       ...page,
       items,

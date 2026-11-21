@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ChevronDown, Gauge, KeyRound, LockKeyhole, LogOut, ShieldCheck, User, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { changeUserPassword, CurrentUserProfile, getCurrentUser, updateUserProfile, UserProfileUpdate } from '../../api';
+import { clearRememberedCredentialsForUser } from '../../core/auth/rememberCredentials';
 import { useAdminStore, useUserStore } from '../../store';
 import { useNavigate } from 'react-router-dom';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
@@ -191,6 +192,7 @@ export function UserAccountPanel({ compact = false }: { compact?: boolean }) {
     try {
       await changeUserPassword(currentPassword, newPassword);
       if (!isCurrent()) return;
+      clearRememberedCredentialsForUser(username);
       toast.success('密码已更新，请使用新密码重新登录');
       logout();
       if (useAdminStore.getState().token === expectedAdminToken) logoutAdmin();

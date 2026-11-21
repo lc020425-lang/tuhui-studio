@@ -52,6 +52,7 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
   const repoUpdate = useRepoUpdateController(false);
   const updates = useUpdatesStatus(repoUpdate.modalOpen);
   const [apiModalOpen, setApiModalOpen] = useState(false);
+  const [pendingApprovalCount, setPendingApprovalCount] = useState(0);
 
   // Legacy ?tab=updates links open the unified version update modal instead of a separate page.
   useEffect(() => {
@@ -123,6 +124,14 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
                 <Icon size={16} strokeWidth={1.85} aria-hidden="true" />
               </span>
               <span className="admin-nav-item-label">{labelFor(item)}</span>
+              {id === 'accounts' && !personal && pendingApprovalCount > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-amber-500/20 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-600 dark:text-amber-400"
+                >
+                  {pendingApprovalCount}
+                </span>
+              )}
               {tab === id && <ChevronRight size={14} className="admin-nav-indicator" aria-hidden="true" />}
             </button>;
           })}
@@ -192,9 +201,9 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
         </div>
       </header>}
       <div className="admin-content">
-        {visited.has('operations') && <div className="admin-tab-view" data-admin-tab="operations" hidden={tab !== 'operations'}><OperationsTab active={tab === 'operations'} currentVersion={currentVersionLabel} /></div>}
+        {visited.has('operations') && <div className="admin-tab-view" data-admin-tab="operations" hidden={tab !== 'operations'}><OperationsTab active={tab === 'operations'} currentVersion={currentVersionLabel} onPendingApprovalsCountChange={setPendingApprovalCount} onOpenAccounts={() => setTab('accounts')} /></div>}
         {visited.has('providers') && <div className="admin-tab-view" data-admin-tab="providers" hidden={tab !== 'providers'}><ProvidersTab /></div>}
-        {visited.has('accounts') && <div className="admin-tab-view" data-admin-tab="accounts" hidden={tab !== 'accounts'}><AccountsTab active={tab === 'accounts'} /></div>}
+        {visited.has('accounts') && <div className="admin-tab-view" data-admin-tab="accounts" hidden={tab !== 'accounts'}><AccountsTab active={tab === 'accounts'} onPendingApprovalsCountChange={setPendingApprovalCount} /></div>}
         {visited.has('logs') && <div className="admin-tab-view" data-admin-tab="logs" hidden={tab !== 'logs'}><LogsTab active={tab === 'logs'} view={logsSubView} onViewChange={nextView => {
           const next = new URLSearchParams(searchParams);
           next.set('tab', nextView === 'monitor' ? 'monitor' : 'logs');

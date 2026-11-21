@@ -833,4 +833,21 @@ describe('real admin tab request lifecycle', () => {
     await waitFor(() => expect(api.approveUser).toHaveBeenCalledWith('pending-1', 80));
     expect(api.success).toHaveBeenCalledWith(expect.stringContaining('80'));
   });
+
+  it('surfaces pending registration count on operations dashboard and navigates to accounts tab', async () => {
+    api.dashboard.mockResolvedValue({
+      range: { start: '2026-09-01', end: '2026-09-14', days: 14 },
+      todayImages: 2,
+      pendingApprovalCount: 2,
+      rangeSummary: { total: 12, imageSuccess: 9, kept: 3, failed: 2, pending: 1, keepRate: 33.33 },
+      providers: [{ provider: 'platform', isActive: true }],
+      recentImages: [],
+    });
+
+    const { router } = mount('operations', 'today');
+    const reviewBtn = await screen.findByRole('button', { name: '前往账户管理审核' });
+    expect(reviewBtn.closest('[role="status"]')).toHaveTextContent('2 个新注册账号等待管理员审核并分配额度');
+    fireEvent.click(reviewBtn);
+    await waitFor(() => expect(router.state.location.search).toContain('tab=accounts'));
+  });
 });

@@ -32,6 +32,7 @@ export interface DashboardStats {
   range?: StatsRange;
   rangeSummary?: { total: number; imageSuccess: number; kept: number; failed: number; pending: number; keepRate: number };
   keepRate?: KeepRateStats;
+  pendingApprovalCount?: number;
   providers?: Array<{ provider: string; isActive: boolean }>;
   recentImages?: DashboardRecentImage[];
 }

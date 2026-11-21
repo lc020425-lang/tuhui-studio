@@ -17,7 +17,14 @@ import { HttpError } from '../utils/httpError';
 import { isLoopbackAddress } from '../utils/ipAddress';
 import { synchronizeAdminUser } from '../services/accountCredentials';
 import { editionAllowsUsername, isPersonalEdition } from '../config/applicationEdition';
+import {
+  CORPORATE_EMAIL_DOMAIN,
+  isValidCorporateEmailPrefix,
+  isValidCorporateEmailUsername,
+  normalizeCorporateEmailPrefix,
+} from '../utils/corporateEmail';
 
+export { CORPORATE_EMAIL_DOMAIN };
 export const userAuthRouter = Router();
 
 const usernameValidation = body('username')
@@ -28,28 +35,10 @@ const usernameValidation = body('username')
   .isLength({ min: 1, max: 64 }).withMessage('username must contain 1 to 64 characters');
 
 const ordinaryUsernamePattern = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,31}$/;
-export const CORPORATE_EMAIL_DOMAIN = '@cqyxcy.com';
-const corporateEmailPrefixPattern = /^[a-z0-9](?:[a-z0-9_.-]{0,46}[a-z0-9])?$/;
 const userLoginRateLimit = rateLimits.userLoginRateLimit;
 const registerRateLimit = 'userRegisterRateLimit' in rateLimits
   ? rateLimits.userRegisterRateLimit
   : userLoginRateLimit;
-
-function normalizeEmailPrefix(raw: string): string {
-  const trimmed = raw.trim().toLowerCase();
-  return trimmed.endsWith(CORPORATE_EMAIL_DOMAIN)
-    ? trimmed.slice(0, -CORPORATE_EMAIL_DOMAIN.length)
-    : trimmed;
-}
-
-function isValidCorporateEmailPrefix(prefix: string): boolean {
-  return corporateEmailPrefixPattern.test(prefix) && !prefix.includes('..');
-}
-
-function isValidCorporateEmailUsername(username: string): boolean {
-  if (!username.endsWith(CORPORATE_EMAIL_DOMAIN)) return false;
-  return isValidCorporateEmailPrefix(username.slice(0, -CORPORATE_EMAIL_DOMAIN.length));
-}
 
 const tokenExpiry = () => (process.env.JWT_EXPIRES_IN || '7d') as jwt.SignOptions['expiresIn'];
 
@@ -153,7 +142,7 @@ userAuthRouter.post(
     // ADMIN_USERNAME (including short or Chinese names). Only a matching Admin
     // credential may use that compatibility path; ordinary accounts stay strict.
     if (!ordinaryUsernamePattern.test(lookupUsername) && !isValidCorporateEmailUsername(lookupUsername)) {
-      throw new HttpError(400, 'username must contain 3 to 32 letters, numbers, dot, underscore, or hyphen, starting with a letter or number');
+      throw new HttpError(400, '用户名格式不正确（支持 3-32 位普通用户名，或前缀@cqyxcy.com 邮箱账号）');
     }
     const user = existingUser;
     if (!user || !(await bcrypt.compare(password, user.password))) {
@@ -212,7 +201,7 @@ userAuthRouter.post(
     if (password !== confirmPassword) {
       throw new HttpError(400, '两次输入的密码不一致');
     }
-    const normalizedPrefix = normalizeEmailPrefix(emailPrefix);
+    const normalizedPrefix = normalizeCorporateEmailPrefix(emailPrefix);
     if (!isValidCorporateEmailPrefix(normalizedPrefix)) {
       throw new HttpError(
         400,
@@ -235,8 +224,8 @@ userAuthRouter.post(
         throw new HttpError(409, '该邮箱账号已被注册，请更换前缀或直接登录');
       }
       const passwordHash = await bcrypt.hash(password, 12);
-      const resubmitted = await prisma.user.update({
-        where: { id: existingUser.id },
+      const resubmitted = await prisma.user.updateMany({
+        where: { id: existingUser.id, approvalStatus: 'rejected' },
         data: {
           displayName: normalizedPrefix.slice(0, 40),
           email: username,
@@ -247,11 +236,13 @@ userAuthRouter.post(
           imageExecution: 'server',
           tokenVersion: { increment: 1 },
         },
-        select: { username: true },
       });
+      if (resubmitted.count !== 1) {
+        throw new HttpError(409, '该邮箱账号状态已变化，请刷新后重试');
+      }
       res.status(201).json({
         pendingApproval: true,
-        username: resubmitted.username,
+        username,
         message: '注册申请已重新提交，请等待管理员审核同意并分配额度后使用',
       });
       return;

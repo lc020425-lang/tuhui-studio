@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Key, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { changeAdminPassword } from '../../api';
+import { clearRememberedCredentialsForUser } from '../../core/auth/rememberCredentials';
 import { useAdminStore, useUserStore } from '../../store';
 import { RequestFeedback, useAdminRequest } from './adminRequests';
 
@@ -20,6 +21,7 @@ export function AdminPasswordForm() {
     if (newPassword !== confirmation) { toast.error('两次输入的新密码不一致'); return; }
     if (newPassword === currentPassword) { toast.error('新密码不能与当前密码相同'); return; }
     void request.run(() => changeAdminPassword(currentPassword, newPassword), () => {
+      clearRememberedCredentialsForUser(username);
       setCurrentPassword(''); setNewPassword(''); setConfirmation('');
       toast.success('管理员密码已更新，请重新登录'); logout(); logoutUser(); navigate('/login', { replace: true });
     });

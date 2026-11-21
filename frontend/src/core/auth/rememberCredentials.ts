@@ -116,3 +116,12 @@ export function clearRememberedCredentials(): void {
     // Ignore sandbox restrictions
   }
 }
+
+export function clearRememberedCredentialsForUser(username: string | null | undefined): void {
+  const target = username?.trim().toLowerCase();
+  if (!target) return;
+  const saved = loadRememberedCredentials();
+  if (saved && saved.username.trim().toLowerCase() === target) {
+    clearRememberedCredentials();
+  }
+}

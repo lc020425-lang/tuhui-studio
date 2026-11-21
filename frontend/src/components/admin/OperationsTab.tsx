@@ -77,7 +77,17 @@ function RecentActivity({ items }: { items: DashboardRecentImage[] }) {
   </div>;
 }
 
-export function OperationsTab({ active, currentVersion = 'v1.2.2' }: { active: boolean; currentVersion?: string }) {
+export function OperationsTab({
+  active,
+  currentVersion = 'v1.2.2',
+  onPendingApprovalsCountChange,
+  onOpenAccounts,
+}: {
+  active: boolean;
+  currentVersion?: string;
+  onPendingApprovalsCountChange?: (count: number) => void;
+  onOpenAccounts?: () => void;
+}) {
   const [draftRange, setDraftRange] = useState<DateRange>(() => recentRange(1));
   const [appliedRange, setAppliedRange] = useState(draftRange);
   const [dashboard, setDashboard] = useState<DashboardStats | null>(null);
@@ -89,7 +99,12 @@ export function OperationsTab({ active, currentVersion = 'v1.2.2' }: { active: b
 
   const loadDashboard = (range = appliedRange) => dashboardRequest.run(
     () => getDashboard(range),
-    setDashboard,
+    data => {
+      setDashboard(data);
+      if (typeof data.pendingApprovalCount === 'number') {
+        onPendingApprovalsCountChange?.(data.pendingApprovalCount);
+      }
+    },
   );
   const loadTrends = (range = appliedRange) => trendRequest.run(
     () => getModelTrends(range),
@@ -208,6 +223,27 @@ export function OperationsTab({ active, currentVersion = 'v1.2.2' }: { active: b
 
     <RequestFeedback request={dashboardRequest} label="运维数据" onRetry={() => void loadDashboard()} />
     <RequestFeedback request={trendRequest} label="模型趋势" onRetry={() => void loadTrends()} />
+
+    {(dashboard?.pendingApprovalCount ?? 0) > 0 && onOpenAccounts && (
+      <div
+        role="status"
+        className="card flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/[0.05] px-4 py-3 text-xs"
+      >
+        <span className="flex items-center gap-2 font-medium text-[var(--fg)]">
+          <Clock3 size={15} className="shrink-0 text-amber-500" aria-hidden="true" />
+          <span>
+            当前有 <strong>{dashboard?.pendingApprovalCount}</strong> 个新注册账号等待管理员审核并分配额度
+          </span>
+        </span>
+        <button
+          type="button"
+          onClick={onOpenAccounts}
+          className="btn-primary h-8 rounded-full px-3.5 text-xs font-semibold"
+        >
+          前往账户管理审核
+        </button>
+      </div>
+    )}
 
     <section className="operations-metrics-grid" aria-label="区间统计">
       <MetricCard label="区间请求" value={summary?.total ?? '—'} hint={dashboard?.range ? dashboard.range.start + ' 至 ' + dashboard.range.end : '尚未加载'} icon={Activity} />

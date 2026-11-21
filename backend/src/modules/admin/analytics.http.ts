@@ -25,7 +25,7 @@ export function registerAnalyticsRoutes(adminRouter: Router): void {
       const createdAt = { gte: range.start, lt: range.endExclusive };
       // 用数据库聚合代替「全量查出再在内存里 filter」：记录数随生成量线性增长，
       // 这里只需要按状态计数，交给 PostgreSQL 做 group by 即可。
-      const [imageStatusCounts, videoStatusCounts, todayImages, keptInRange, providers, recentImages, globalKeepRate] = await Promise.all([
+      const [imageStatusCounts, videoStatusCounts, todayImages, keptInRange, providers, recentImages, globalKeepRate, pendingApprovalCount] = await Promise.all([
         prisma.generatedImage.groupBy({ by: ['status'], where: { createdAt }, _count: { _all: true } }),
         prisma.generatedVideo.groupBy({ by: ['status'], where: { createdAt }, _count: { _all: true } }),
         prisma.generatedImage.count({ where: { createdAt: { gte: range.endDay, lt: range.endExclusive } } }),
@@ -36,6 +36,9 @@ export function registerAnalyticsRoutes(adminRouter: Router): void {
           select: { id: true, prompt: true, provider: true, status: true, createdAt: true, thumbnailUrl: true, imageUrl: true, isPublic: true, accessToken: true },
         }),
         getKeepRateStats(),
+        typeof prisma.user?.count === 'function'
+          ? prisma.user.count({ where: { approvalStatus: 'pending' } })
+          : Promise.resolve(0),
       ]);
       const PENDING_STATUSES = ['pending', 'running', 'queued', 'in_progress', 'processing'];
       const countByStatus = (rows: Array<{ status: string; _count: { _all: number } }>, statuses: string[]) =>
@@ -60,6 +63,7 @@ export function registerAnalyticsRoutes(adminRouter: Router): void {
           keepRate: imageSuccess > 0 ? Math.round((kept / imageSuccess) * 10_000) / 100 : 0,
         },
         keepRate: globalKeepRate,
+        pendingApprovalCount,
         providers,
         recentImages: recentImages.map(image => {
           const { isPublic: _isPublic, accessToken: _accessToken, ...item } = image;

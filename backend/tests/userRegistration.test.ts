@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   userCount: vi.fn(),
   userCreate: vi.fn(),
   userUpdate: vi.fn(),
+  userUpdateMany: vi.fn(),
   transaction: vi.fn(),
   secret: 'user-registration-test-fixture-not-a-real-secret',
 }));
@@ -24,6 +25,7 @@ vi.mock('../src/utils/prisma', () => ({
       count: mocks.userCount,
       create: mocks.userCreate,
       update: mocks.userUpdate,
+      updateMany: mocks.userUpdateMany,
     },
     $transaction: mocks.transaction,
   },
@@ -182,9 +184,31 @@ beforeEach(() => {
     }
     return { ...target };
   });
+  mocks.userUpdateMany.mockImplementation(async ({
+    where,
+    data,
+  }: {
+    where: { id?: string; approvalStatus?: string };
+    data: Record<string, unknown>;
+  }) => {
+    const matched = users.filter(u => (
+      (where.id === undefined || u.id === where.id)
+      && (where.approvalStatus === undefined || u.approvalStatus === where.approvalStatus)
+    ));
+    for (const target of matched) {
+      for (const [key, value] of Object.entries(data)) {
+        if (value && typeof value === 'object' && 'increment' in (value as Record<string, number>)) {
+          (target as unknown as Record<string, number>)[key] += (value as { increment: number }).increment;
+        } else {
+          (target as unknown as Record<string, unknown>)[key] = value;
+        }
+      }
+    }
+    return { count: matched.length };
+  });
   mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn({
     admin: { findUnique: mocks.adminFindUnique },
-    user: { findUnique: mocks.userFindUnique, update: mocks.userUpdate },
+    user: { findUnique: mocks.userFindUnique, update: mocks.userUpdate, updateMany: mocks.userUpdateMany },
   }));
 });
 
@@ -259,6 +283,18 @@ describe('POST /api/user-auth/register, admin approval, and quota-gated usage', 
       isActive: true,
       dailyGenerationQuota: 60,
     });
+
+    // Double-approving an already approved account returns 409 without rotating tokenVersion
+    const versionAfterApprove = users[0].tokenVersion;
+    const duplicateApprove = await dispatch(
+      adminTestRouter,
+      'POST',
+      `/users/${users[0].id}/approve`,
+      { dailyGenerationQuota: 80 },
+      adminJwt(),
+    );
+    expect(duplicateApprove.status).toBe(409);
+    expect(users[0].tokenVersion).toBe(versionAfterApprove);
 
     // User can now log in (exact & case-insensitive email)
     const approvedLogin = await dispatch(userAuthRouter, 'POST', '/login', {
@@ -426,5 +462,32 @@ describe('POST /api/user-auth/register, admin approval, and quota-gated usage', 
     });
     expect(res.status).toBe(403);
     expect(users).toHaveLength(0);
+  });
+
+  it('allows administrators to manually create @cqyxcy.com corporate accounts with normalized metadata', async () => {
+    const res = await dispatch(
+      adminTestRouter,
+      'POST',
+      '/users',
+      {
+        username: 'ZhaoLiu@CQYXCY.COM',
+        password: 'AdminCreated#2026',
+        dailyGenerationQuota: 30,
+        isActive: true,
+      },
+      adminJwt(),
+    );
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({
+      username: 'zhaoliu@cqyxcy.com',
+      approvalStatus: 'approved',
+      isActive: true,
+      dailyGenerationQuota: 30,
+    });
+    expect(users[0]).toMatchObject({
+      username: 'zhaoliu@cqyxcy.com',
+      email: 'zhaoliu@cqyxcy.com',
+      displayName: 'zhaoliu',
+    });
   });
 });

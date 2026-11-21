@@ -9,8 +9,10 @@ import { HttpError } from '../../utils/httpError';
 import { editionAllowsUsername, isPersonalEdition } from '../../config/applicationEdition';
 import { AccountTransferRequiredError, deleteAccount, getAccountDeletionOptions } from '../../services/accountDeletion';
 import { MANAGED_USER_SELECT, serializeManagedUser } from './account.view';
+import { CORPORATE_EMAIL_DOMAIN, isValidCorporateEmailUsername } from '../../utils/corporateEmail';
 
 const MAX_USER_DAILY_GENERATION_QUOTA = 100_000;
+const ORDINARY_USERNAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,31}$/;
 
 export function registerAccountRoutes(adminRouter: Router): void {
   adminRouter.post(
@@ -18,9 +20,12 @@ export function registerAccountRoutes(adminRouter: Router): void {
     body('username')
       .isString().withMessage('username must be a string')
       .trim()
-      .isLength({ min: 3, max: 32 }).withMessage('username must contain 3 to 32 characters')
-      .matches(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/)
-      .withMessage('username may contain letters, numbers, dot, underscore, and hyphen'),
+      .isLength({ min: 3, max: 64 }).withMessage('username must contain 3 to 64 characters')
+      .custom(value => {
+        const lower = value.toLowerCase();
+        return ORDINARY_USERNAME_PATTERN.test(value) || isValidCorporateEmailUsername(lower);
+      })
+      .withMessage('username must be 3 to 32 letters/numbers/._- or a valid @cqyxcy.com email'),
     body('password')
       .isString().withMessage('password must be a string')
       .isLength({ min: 8 }).withMessage('password must contain at least 8 characters')
@@ -33,12 +38,14 @@ export function registerAccountRoutes(adminRouter: Router): void {
     body('isActive').optional().isBoolean().withMessage('isActive must be a boolean').toBoolean(),
     handleValidationErrors,
     asyncHandler<AuthRequest>(async (req, res: Response) => {
-      const { username, password, dailyGenerationQuota, isActive = true } = req.body as {
+      const { username: rawUsername, password, dailyGenerationQuota, isActive = true } = req.body as {
         username: string;
         password: string;
         dailyGenerationQuota: number;
         isActive?: boolean;
       };
+      const isCorporateEmail = rawUsername.toLowerCase().endsWith(CORPORATE_EMAIL_DOMAIN);
+      const username = isCorporateEmail ? rawUsername.toLowerCase() : rawUsername;
       if (isPersonalEdition()) throw new HttpError(403, '个人版不开放新增成员，请在部署配置中切换为团队版后使用');
       const [existing, reservedAdmin] = await Promise.all([
         prisma.user.findUnique({ where: { username } }),
@@ -49,8 +56,13 @@ export function registerAccountRoutes(adminRouter: Router): void {
       const user = await prisma.user.create({
         data: {
           username,
+          ...(isCorporateEmail ? {
+            email: username,
+            displayName: username.slice(0, -CORPORATE_EMAIL_DOMAIN.length).slice(0, 40),
+          } : {}),
           password: await bcrypt.hash(password, 12),
           imageExecution: 'server',
+          approvalStatus: 'approved',
           dailyGenerationQuota,
           isActive,
         },
@@ -238,9 +250,12 @@ export function registerAccountRoutes(adminRouter: Router): void {
       const user = await prisma.$transaction(async tx => {
         const target = await tx.user.findUnique({
           where: { id: req.params.id },
-          select: { id: true, tokenVersion: true },
+          select: { id: true, approvalStatus: true, tokenVersion: true },
         });
         if (!target) throw new HttpError(404, 'User not found');
+        if (target.approvalStatus === 'approved') {
+          throw new HttpError(409, '该账号已审核通过，请在成员列表中直接调整额度');
+        }
         return tx.user.update({
           where: { id: target.id, tokenVersion: target.tokenVersion },
           data: {

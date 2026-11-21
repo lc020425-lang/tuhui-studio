@@ -148,10 +148,9 @@ export function AccountManageSection({
               onChange={event => onSetNewUserUsername(event.target.value)}
               className="input-field settings-pill-input h-9 text-sm"
               minLength={3}
-              maxLength={32}
-              pattern="[A-Za-z0-9][A-Za-z0-9_.-]*"
+              maxLength={64}
               autoComplete="off"
-              placeholder="至少 3 位字符"
+              placeholder="用户名或 前缀@cqyxcy.com"
               required
             />
           </label>
