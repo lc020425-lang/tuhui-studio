@@ -3,6 +3,7 @@ import { USER_PERMISSION_SELECT, UserPermissions, userPermissionsFromRecord } fr
 export const MANAGED_USER_SELECT = {
   id: true,
   username: true,
+  approvalStatus: true,
   isActive: true,
   dailyGenerationQuota: true,
   imageExecution: true,
@@ -12,9 +13,12 @@ export const MANAGED_USER_SELECT = {
   ...USER_PERMISSION_SELECT,
 } as const;
 
+export type UserApprovalStatus = 'pending' | 'approved' | 'rejected';
+
 export type ManagedUserRecord = {
   id: string;
   username: string;
+  approvalStatus?: string | null;
   isActive: boolean;
   dailyGenerationQuota: number;
   imageExecution?: string | null;
@@ -24,9 +28,13 @@ export type ManagedUserRecord = {
 } & UserPermissions;
 
 export function serializeManagedUser(user: ManagedUserRecord) {
+  const approvalStatus: UserApprovalStatus = user.approvalStatus === 'pending' || user.approvalStatus === 'rejected'
+    ? user.approvalStatus
+    : 'approved';
   return {
     id: user.id,
     username: user.username,
+    approvalStatus,
     isActive: user.isActive,
     dailyGenerationQuota: user.dailyGenerationQuota,
     imageExecution: 'server',

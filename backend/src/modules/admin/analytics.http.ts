@@ -130,7 +130,7 @@ export function registerAnalyticsRoutes(adminRouter: Router): void {
       const limit = typeof req.query.limit === 'number' ? req.query.limit : 20;
       const search = typeof req.query.search === 'string' ? req.query.search : '';
       const where = search ? { username: { contains: search } } : {};
-      const [users, total] = await Promise.all([
+      const [users, total, pendingUsers] = await Promise.all([
         prisma.user.findMany({
           where,
           skip: (page - 1) * limit,
@@ -139,6 +139,11 @@ export function registerAnalyticsRoutes(adminRouter: Router): void {
           select: MANAGED_USER_SELECT,
         }),
         prisma.user.count({ where }),
+        prisma.user.findMany({
+          where: { approvalStatus: 'pending' },
+          orderBy: { createdAt: 'asc' },
+          select: MANAGED_USER_SELECT,
+        }),
       ]);
 
       const userIds = users.map(user => user.id);
@@ -334,6 +339,7 @@ export function registerAnalyticsRoutes(adminRouter: Router): void {
         total,
         page,
         totalPages: Math.max(1, Math.ceil(total / limit)),
+        pendingApprovals: pendingUsers.map(serializeManagedUser),
         range: { start: range.startKey, end: range.endKey, days: range.days },
       });
     }),

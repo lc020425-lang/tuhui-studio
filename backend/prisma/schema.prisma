@@ -30,6 +30,7 @@ model User {
   imageExecution        String                     @default("server") // New image requests always execute on the server
   email                 String?
   tokenVersion          Int                        @default(0)
+  approvalStatus        String                     @default("approved") // "pending" | "approved" | "rejected"
   isActive              Boolean                    @default(true)
   dailyGenerationQuota  Int                        @default(50)
   canUseWorkspace       Boolean                    @default(true)
@@ -59,6 +60,7 @@ model User {
 
   @@index([createdAt])
   @@index([isActive])
+  @@index([approvalStatus])
   @@index([groupId])
 }
 

@@ -307,7 +307,11 @@ describe('real-router account redirects', () => {
           headers: {},
           status: 201,
           statusText: 'Created',
-          data: { token: 'reg-token-1', username: `${body.emailPrefix}@cqyxcy.com`, isAdmin: false },
+          data: {
+            pendingApproval: true,
+            username: `${body.emailPrefix}@cqyxcy.com`,
+            message: '注册申请已提交，请等待管理员审核同意并分配额度后使用',
+          },
         });
       }
       return Promise.resolve({ config, headers: {}, status: 200, statusText: 'OK', data: {} });
@@ -347,16 +351,18 @@ describe('real-router account redirects', () => {
 
     fireEvent.change(passInput, { target: { value: 'MyPass#2026' } });
     fireEvent.change(confirmInput, { target: { value: 'Different#2026' } });
-    fireEvent.submit(screen.getByRole('button', { name: '完成注册并进入' }).closest('form')!);
+    fireEvent.submit(screen.getByRole('button', { name: '提交注册申请' }).closest('form')!);
     expect(await screen.findByRole('alert')).toHaveTextContent('两次输入的密码不一致');
     expect(adapter.mock.calls.some(([c]) => (c.url || '').includes('/user-auth/register'))).toBe(false);
 
-    // Matching passwords submit normalized prefix and establish session
+    // Matching passwords submit normalized prefix and display pending-approval notice without issuing a session
     fireEvent.change(confirmInput, { target: { value: 'MyPass#2026' } });
-    fireEvent.submit(screen.getByRole('button', { name: '完成注册并进入' }).closest('form')!);
-    await screen.findByRole('dialog', { name: '登录成功' });
-    expect(useUserStore.getState().token).toBe('reg-token-1');
-    expect(useUserStore.getState().username).toBe('zhangsan@cqyxcy.com');
+    fireEvent.submit(screen.getByRole('button', { name: '提交注册申请' }).closest('form')!);
+    const pendingNotice = await screen.findByRole('status');
+    expect(pendingNotice).toHaveTextContent('注册申请已提交，等待管理员审核');
+    expect(pendingNotice).toHaveTextContent('zhangsan@cqyxcy.com');
+    expect(useUserStore.getState().token).toBeNull();
+    expect((screen.getByLabelText('用户名') as HTMLInputElement).value).toBe('zhangsan@cqyxcy.com');
 
     const regCall = adapter.mock.calls.find(([c]) => (c.url || '').includes('/user-auth/register'));
     expect(regCall).toBeTruthy();

@@ -279,25 +279,42 @@ export function AccountManageSection({
                     </td>
 
                     <td>
-                      <label
-                        className="settings-check-item inline-flex h-8 cursor-pointer items-center gap-2 rounded-full px-3 text-xs"
-                        style={{ minHeight: 32 }}
-                      >
-                        <input
-                          type="checkbox"
-                          disabled={mutation.loading || (personal && (!adminUsername || item.username === adminUsername || !item.isActive))}
-                          checked={accountEdits[item.id]?.isActive ?? item.isActive}
-                          onChange={event => onUpdateAccountEdit(item, { isActive: event.target.checked })}
-                          aria-label={`${item.username} 账户启用状态`}
-                        />
-                        <span className="font-medium text-[var(--fg)]">
-                          {personal && item.username !== adminUsername
-                            ? '个人版不可登录'
-                            : (accountEdits[item.id]?.isActive ?? item.isActive)
-                              ? '正常'
-                              : '停用'}
-                        </span>
-                      </label>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <label
+                          className="settings-check-item inline-flex h-8 cursor-pointer items-center gap-2 rounded-full px-3 text-xs"
+                          style={{ minHeight: 32 }}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={mutation.loading || (personal && (!adminUsername || item.username === adminUsername || !item.isActive))}
+                            checked={accountEdits[item.id]?.isActive ?? item.isActive}
+                            onChange={event => onUpdateAccountEdit(item, { isActive: event.target.checked })}
+                            aria-label={`${item.username} 账户启用状态`}
+                          />
+                          <span className="font-medium text-[var(--fg)]">
+                            {personal && item.username !== adminUsername
+                              ? '个人版不可登录'
+                              : (accountEdits[item.id]?.isActive ?? item.isActive)
+                                ? '正常'
+                                : '停用'}
+                          </span>
+                        </label>
+                        {item.approvalStatus === 'pending' && (
+                          <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                            待审核
+                          </span>
+                        )}
+                        {item.approvalStatus === 'rejected' && (
+                          <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                            已拒绝
+                          </span>
+                        )}
+                        {item.approvalStatus !== 'pending' && item.approvalStatus !== 'rejected' && item.dailyGenerationQuota <= 0 && (
+                          <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                            未分配额度
+                          </span>
+                        )}
+                      </div>
                     </td>
 
                     <td>

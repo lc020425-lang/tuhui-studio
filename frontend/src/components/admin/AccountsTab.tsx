@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Clock3, RefreshCw, Search, ShieldCheck, XCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import {
   AccountUsagePage,
@@ -8,6 +8,7 @@ import {
   ManagedUserDeletionOptions,
   ModelUsageResponse,
   UserPermissions,
+  approveManagedUser,
   createAdminUserGroup,
   createManagedUser,
   deleteAdminUserGroup,
@@ -16,6 +17,7 @@ import {
   getAdminUserGroups,
   getManagedUserDeletionOptions,
   getModelUsageRankings,
+  rejectManagedUser,
   resetManagedUserPassword,
   updateManagedUser,
   updateManagedUserNote,
@@ -78,6 +80,7 @@ export function AccountsTab({ active }: { active: boolean }) {
   const [passwordUser, setPasswordUser] = useState<Account | null>(null);
   const [resetPassword, setResetPassword] = useState('');
   const [resetPasswordConfirm, setResetPasswordConfirm] = useState('');
+  const [approvalQuotas, setApprovalQuotas] = useState<Record<string, string>>({});
 
   const accountsRequest = useAdminRequest('账户消耗加载失败');
   const modelsRequest = useAdminRequest('模型使用数据加载失败');
@@ -92,7 +95,13 @@ export function AccountsTab({ active }: { active: boolean }) {
 
   const acceptAccounts = (page: AccountUsagePage) => {
     const items = page.items.filter(item => !deletedIds.current.has(item.id));
-    setAccountUsage({ ...page, items, total: Math.max(0, page.total - (page.items.length - items.length)) });
+    const pendingApprovals = page.pendingApprovals?.filter(item => !deletedIds.current.has(item.id));
+    setAccountUsage({
+      ...page,
+      items,
+      ...(pendingApprovals !== undefined ? { pendingApprovals } : {}),
+      total: Math.max(0, page.total - (page.items.length - items.length)),
+    });
     setAccountEdits(current => {
       const next = { ...current };
       for (const item of items) {
@@ -261,6 +270,43 @@ export function AccountsTab({ active }: { active: boolean }) {
     );
   };
 
+  const approveUser = async (id: string, username: string) => {
+    if (personal) {
+      toast.error('个人版不开放审核通过其他成员');
+      return;
+    }
+    const rawQuota = (approvalQuotas[id] ?? '50').trim();
+    const quota = Number(rawQuota);
+    if (!/^\d+$/.test(rawQuota) || !Number.isInteger(quota) || quota < 1 || quota > 100_000) {
+      toast.error('请为该用户分配 1 到 100000 之间的每日额度后再同意申请');
+      return;
+    }
+    setMutationRetry(() => () => void approveUser(id, username));
+    await mutation.run(
+      () => approveManagedUser(id, quota),
+      () => {
+        dirtyAccountIds.current.delete(id);
+        refreshAccounts();
+        toast.success(`已同意 ${username} 的申请并分配每日 ${quota} 次额度`);
+      },
+    );
+  };
+
+  const rejectUser = async (id: string, username: string) => {
+    setMutationRetry(() => () => void rejectUser(id, username));
+    await mutation.run(
+      () => rejectManagedUser(id),
+      () => {
+        dirtyAccountIds.current.delete(id);
+        refreshAccounts();
+        toast.success(`已拒绝 ${username} 的注册申请`);
+      },
+    );
+  };
+
+  const pendingApprovals =
+    accountUsage.pendingApprovals ?? accountUsage.items.filter(item => item.approvalStatus === 'pending');
+
   const updateAccountPermission = (item: Account, key: keyof UserPermissions, value: boolean) => {
     setPermissionEdits(current => {
       const edit = { ...current[item.id] };
@@ -295,6 +341,9 @@ export function AccountsTab({ active }: { active: boolean }) {
     setAccountUsage(current => ({
       ...current,
       items: current.items.filter(item => item.id !== id),
+      ...(current.pendingApprovals !== undefined
+        ? { pendingApprovals: current.pendingApprovals.filter(item => item.id !== id) }
+        : {}),
       total: Math.max(0, current.total - Number(current.items.some(item => item.id === id))),
     }));
     setAccountEdits(current => {
@@ -630,6 +679,88 @@ export function AccountsTab({ active }: { active: boolean }) {
       <RequestFeedback request={accountsRequest} label="账户管理" onRetry={retryAccounts} />
       {!transferDialog && !deleteConfirmation && (
         <RequestFeedback request={mutation} label="账户操作" onRetry={mutationRetry} />
+      )}
+
+      {!personal && pendingApprovals.length > 0 && (
+        <section
+          aria-label="待审核注册申请"
+          className="card space-y-3 rounded-2xl border border-amber-500/35 bg-amber-500/[0.04] p-4 sm:p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Clock3 size={16} className="text-amber-500" aria-hidden="true" />
+              <h3 className="text-sm font-semibold text-[var(--fg)]">
+                待审核注册申请（{pendingApprovals.length}）
+              </h3>
+            </div>
+            <span className="text-xs text-[var(--fg-muted)]">
+              新注册邮箱账号需管理员同意并分配每日额度（至少 1 次）后方可登录使用
+            </span>
+          </div>
+
+          <div className="divide-y divide-[var(--line)] rounded-xl border border-[var(--line)] bg-[var(--bg-panel)]">
+            {pendingApprovals.map(applicant => {
+              const quotaDraft = approvalQuotas[applicant.id] ?? '50';
+              return (
+                <div
+                  key={applicant.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-sm font-semibold text-[var(--fg)]">
+                        {applicant.username}
+                      </span>
+                      <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                        待审核 · 待分配额度
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-[var(--fg-subtle)]">
+                      申请时间：{new Date(applicant.createdAt).toLocaleString()}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 text-xs text-[var(--fg-muted)]">
+                      <span>分配每日额度</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={100000}
+                        disabled={mutation.loading}
+                        value={quotaDraft}
+                        onChange={event =>
+                          setApprovalQuotas(current => ({ ...current, [applicant.id]: event.target.value }))
+                        }
+                        aria-label={`为 ${applicant.username} 分配每日额度`}
+                        className="input-field settings-pill-input h-8 w-24 text-center font-mono text-xs font-semibold"
+                        style={{ height: 32, minHeight: 32 }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={mutation.loading}
+                      onClick={() => void approveUser(applicant.id, applicant.username)}
+                      className="btn-primary inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold"
+                    >
+                      <CheckCircle2 size={13.5} aria-hidden="true" />
+                      <span>同意并分配额度</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={mutation.loading}
+                      onClick={() => void rejectUser(applicant.id, applicant.username)}
+                      className="btn-ghost inline-flex h-8 items-center gap-1 rounded-full px-3 text-xs text-rose-500 hover:bg-rose-500/10"
+                    >
+                      <XCircle size={13.5} aria-hidden="true" />
+                      <span>拒绝</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {Object.values(pendingCleanup).map(item => (

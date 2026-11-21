@@ -165,6 +165,7 @@ export function registerAccountRoutes(adminRouter: Router): void {
       const data: {
         dailyGenerationQuota?: number;
         isActive?: boolean;
+        approvalStatus?: string;
         imageExecution?: string;
         groupId?: string | null;
         tokenVersion?: { increment: number };
@@ -177,7 +178,10 @@ export function registerAccountRoutes(adminRouter: Router): void {
         data.groupId = req.body.groupId;
       }
       const user = await prisma.$transaction(async tx => {
-        const target = await tx.user.findUnique({ where: { id: req.params.id }, select: { username: true, isActive: true, tokenVersion: true } });
+        const target = await tx.user.findUnique({
+          where: { id: req.params.id },
+          select: { username: true, isActive: true, tokenVersion: true, approvalStatus: true, dailyGenerationQuota: true },
+        });
         if (!target) throw new HttpError(404, 'User not found');
         if (typeof req.body.isActive === 'boolean') {
           if (isPersonalEdition()) {
@@ -188,6 +192,15 @@ export function registerAccountRoutes(adminRouter: Router): void {
               throw new HttpError(400, '个人版不能停用拥有者账号');
             }
           }
+          if (req.body.isActive && (target.approvalStatus === 'pending' || target.approvalStatus === 'rejected')) {
+            const effectiveQuota = typeof req.body.dailyGenerationQuota === 'number'
+              ? req.body.dailyGenerationQuota
+              : target.dailyGenerationQuota;
+            if (effectiveQuota <= 0) {
+              throw new HttpError(400, '同意注册申请前请先分配大于 0 的每日额度');
+            }
+            data.approvalStatus = 'approved';
+          }
           // Quota-only edits and repeated saves must not invalidate a user's session.
           if (target.isActive !== req.body.isActive) {
             data.isActive = req.body.isActive;
@@ -197,6 +210,84 @@ export function registerAccountRoutes(adminRouter: Router): void {
         return tx.user.update({
           where: { id: req.params.id, tokenVersion: target.tokenVersion },
           data,
+          select: MANAGED_USER_SELECT,
+        });
+      }, { isolationLevel: 'Serializable' }).catch(error => {
+        if (error && typeof error === 'object' && 'code' in error && ['P2025', 'P2034'].includes(String(error.code))) {
+          throw new HttpError(409, '用户状态已变化，请刷新后重试');
+        }
+        throw error;
+      });
+      res.json(serializeManagedUser(user));
+    }),
+  );
+
+  adminRouter.post(
+    '/users/:id/approve',
+    param('id').isUUID().withMessage('id must be a UUID'),
+    body('dailyGenerationQuota')
+      .isInt({ min: 1, max: MAX_USER_DAILY_GENERATION_QUOTA })
+      .withMessage(`请分配 1 到 ${MAX_USER_DAILY_GENERATION_QUOTA} 之间的每日额度`)
+      .toInt(),
+    handleValidationErrors,
+    asyncHandler<AuthRequest>(async (req, res: Response) => {
+      if (isPersonalEdition()) {
+        throw new HttpError(403, '个人版不开放审核通过其他成员，请在部署配置中切换为团队版后使用');
+      }
+      const dailyGenerationQuota = req.body.dailyGenerationQuota as number;
+      const user = await prisma.$transaction(async tx => {
+        const target = await tx.user.findUnique({
+          where: { id: req.params.id },
+          select: { id: true, tokenVersion: true },
+        });
+        if (!target) throw new HttpError(404, 'User not found');
+        return tx.user.update({
+          where: { id: target.id, tokenVersion: target.tokenVersion },
+          data: {
+            approvalStatus: 'approved',
+            isActive: true,
+            dailyGenerationQuota,
+            imageExecution: 'server',
+            tokenVersion: { increment: 1 },
+          },
+          select: MANAGED_USER_SELECT,
+        });
+      }, { isolationLevel: 'Serializable' }).catch(error => {
+        if (error && typeof error === 'object' && 'code' in error && ['P2025', 'P2034'].includes(String(error.code))) {
+          throw new HttpError(409, '用户状态已变化，请刷新后重试');
+        }
+        throw error;
+      });
+      res.json(serializeManagedUser(user));
+    }),
+  );
+
+  adminRouter.post(
+    '/users/:id/reject',
+    param('id').isUUID().withMessage('id must be a UUID'),
+    handleValidationErrors,
+    asyncHandler<AuthRequest>(async (req, res: Response) => {
+      const user = await prisma.$transaction(async tx => {
+        const target = await tx.user.findUnique({
+          where: { id: req.params.id },
+          select: { id: true, username: true, tokenVersion: true },
+        });
+        if (!target) throw new HttpError(404, 'User not found');
+        const linkedAdmin = await tx.admin.findUnique({
+          where: { username: target.username },
+          select: { id: true },
+        });
+        if (linkedAdmin) {
+          throw new HttpError(400, '不能拒绝管理员账号');
+        }
+        return tx.user.update({
+          where: { id: target.id, tokenVersion: target.tokenVersion },
+          data: {
+            approvalStatus: 'rejected',
+            isActive: false,
+            dailyGenerationQuota: 0,
+            tokenVersion: { increment: 1 },
+          },
           select: MANAGED_USER_SELECT,
         });
       }, { isolationLevel: 'Serializable' }).catch(error => {

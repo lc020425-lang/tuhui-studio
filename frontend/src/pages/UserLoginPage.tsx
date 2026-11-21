@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, ArrowRight, Check, Eye, EyeOff, LoaderCircle, Lock, Mail, UserRound } from 'lucide-react';
+import { AlertCircle, ArrowRight, Check, Clock3, Eye, EyeOff, LoaderCircle, Lock, Mail, UserRound } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { userLogin, userRegister } from '../api';
 import {
@@ -88,6 +88,7 @@ export function UserLoginPage() {
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
   const [showRegPassword, setShowRegPassword] = useState(false);
   const [showRegConfirmPassword, setShowRegConfirmPassword] = useState(false);
+  const [pendingApprovalAccount, setPendingApprovalAccount] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [helloUser, setHelloUser] = useState('');
@@ -208,15 +209,17 @@ export function UserLoginPage() {
     setError('');
     setLoading(true);
     try {
-      const session = await userRegister(normalizedPrefix, regPassword, regConfirmPassword);
+      const result = await userRegister(normalizedPrefix, regPassword, regConfirmPassword);
       if (!isCurrent()) return;
       setLoading(false);
-      setUsername(session.username);
-      setHelloUser(session.username);
-      setPendingToken(session.token);
-      setAuth(session.token, session.username);
-      clearAdminAuth();
-      toast.success('注册成功');
+      setPendingApprovalAccount(result.username);
+      setUsername(result.username);
+      setPassword('');
+      setRegPrefix('');
+      setRegPassword('');
+      setRegConfirmPassword('');
+      setAuthMode('login');
+      toast.success('注册申请已提交，请等待管理员审核');
     } catch (err) {
       if (!isCurrent()) return;
       const message = err instanceof Error ? err.message : '';
@@ -381,13 +384,13 @@ export function UserLoginPage() {
 
           <div className="login-form-header">
             <h1 className="login-form-title">
-              {effectiveMode === 'register' ? '注册创作工作台账号' : '登录创作工作台'}
+              {effectiveMode === 'register' ? '申请创作工作台账号' : '登录创作工作台'}
             </h1>
             <p className="login-form-subtitle">
               {isPersonal
                 ? '使用站点拥有者账户登录个人创作工作台'
                 : effectiveMode === 'register'
-                  ? '自定义企业邮箱前缀与登录密码，开通你的专属视觉创作账号'
+                  ? '填写企业邮箱前缀与密码提交申请，管理员同意并分配额度后即可使用'
                   : '输入账户凭据，继续你的电商视觉创作任务'}
             </p>
           </div>
@@ -419,6 +422,18 @@ export function UserLoginPage() {
 
           {effectiveMode === 'login' ? (
             <form onSubmit={submit} className="login-form">
+              {pendingApprovalAccount && (
+                <div role="status" className="login-pending-alert">
+                  <Clock3 size={16} aria-hidden="true" />
+                  <div className="login-pending-alert-body">
+                    <strong>注册申请已提交，等待管理员审核</strong>
+                    <span>
+                      账号 <code>{pendingApprovalAccount}</code> 需管理员同意并分配每日额度后方可登录使用。
+                    </span>
+                  </div>
+                </div>
+              )}
+
               <label className="login-field">
                 <span className="login-field-label">用户名</span>
                 <span className="login-input-wrap">
@@ -633,11 +648,11 @@ export function UserLoginPage() {
                 {loading ? (
                   <>
                     <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />
-                    <span>正在注册</span>
+                    <span>正在提交申请</span>
                   </>
                 ) : (
                   <>
-                    <span>完成注册并进入</span>
+                    <span>提交注册申请</span>
                     <ArrowRight size={15} className="login-submit-arrow" aria-hidden="true" />
                   </>
                 )}
@@ -664,8 +679,8 @@ export function UserLoginPage() {
               </div>
               <p className="login-plane-subhint">
                 {effectiveMode === 'register'
-                  ? `注册账号统一使用「前缀${CORPORATE_EMAIL_DOMAIN}」格式，开通后可直接用于登录。`
-                  : '如需重置密码或调整创作模块权限，请联系站点管理员。'}
+                  ? `提交「前缀${CORPORATE_EMAIL_DOMAIN}」账号申请后，需管理员同意并分配额度后方可使用。`
+                  : '新注册账号需经管理员审核同意并分配额度后使用；重置密码请联系管理员。'}
               </p>
             </div>
           )}

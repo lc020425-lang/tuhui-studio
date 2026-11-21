@@ -156,8 +156,24 @@ userAuthRouter.post(
       throw new HttpError(400, 'username must contain 3 to 32 letters, numbers, dot, underscore, or hyphen, starting with a letter or number');
     }
     const user = existingUser;
-    if (!user || !user.isActive || !(await bcrypt.compare(password, user.password))) {
+    if (!user || !(await bcrypt.compare(password, user.password))) {
       res.status(401).json({ error: 'Invalid username or password' });
+      return;
+    }
+    if (user.approvalStatus === 'pending') {
+      res.status(403).json({ error: '账号注册申请正在等待管理员审核同意，分配额度后即可登录使用' });
+      return;
+    }
+    if (user.approvalStatus === 'rejected') {
+      res.status(403).json({ error: '该账号的注册申请未通过管理员审核，如有疑问请联系管理员' });
+      return;
+    }
+    if (!user.isActive) {
+      res.status(401).json({ error: 'Invalid username or password' });
+      return;
+    }
+    if (typeof user.dailyGenerationQuota === 'number' && user.dailyGenerationQuota <= 0) {
+      res.status(403).json({ error: '该账号尚未分配可用额度，请联系管理员分配额度后再使用' });
       return;
     }
     res.json({ token: createUserToken(user), username: user.username, isAdmin: false });
@@ -205,11 +221,40 @@ userAuthRouter.post(
     }
     const username = `${normalizedPrefix}${CORPORATE_EMAIL_DOMAIN}`;
     const [existingUser, reservedAdmin] = await Promise.all([
-      prisma.user.findUnique({ where: { username }, select: { id: true } }),
+      prisma.user.findUnique({ where: { username }, select: { id: true, approvalStatus: true } }),
       prisma.admin.findUnique({ where: { username }, select: { id: true } }),
     ]);
-    if (existingUser || reservedAdmin) {
+    if (reservedAdmin) {
       throw new HttpError(409, '该邮箱账号已被注册，请更换前缀或直接登录');
+    }
+    if (existingUser) {
+      if (existingUser.approvalStatus === 'pending') {
+        throw new HttpError(409, '该邮箱账号已提交过注册申请，请等待管理员审核同意');
+      }
+      if (existingUser.approvalStatus !== 'rejected') {
+        throw new HttpError(409, '该邮箱账号已被注册，请更换前缀或直接登录');
+      }
+      const passwordHash = await bcrypt.hash(password, 12);
+      const resubmitted = await prisma.user.update({
+        where: { id: existingUser.id },
+        data: {
+          displayName: normalizedPrefix.slice(0, 40),
+          email: username,
+          password: passwordHash,
+          approvalStatus: 'pending',
+          isActive: false,
+          dailyGenerationQuota: 0,
+          imageExecution: 'server',
+          tokenVersion: { increment: 1 },
+        },
+        select: { username: true },
+      });
+      res.status(201).json({
+        pendingApproval: true,
+        username: resubmitted.username,
+        message: '注册申请已重新提交，请等待管理员审核同意并分配额度后使用',
+      });
+      return;
     }
     const passwordHash = await bcrypt.hash(password, 12);
     const created = await prisma.user.create({
@@ -219,12 +264,12 @@ userAuthRouter.post(
         displayName: normalizedPrefix.slice(0, 40),
         password: passwordHash,
         imageExecution: 'server',
-        isActive: true,
+        approvalStatus: 'pending',
+        isActive: false,
+        dailyGenerationQuota: 0,
       },
       select: {
-        id: true,
         username: true,
-        tokenVersion: true,
       },
     }).catch(error => {
       if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
@@ -233,9 +278,9 @@ userAuthRouter.post(
       throw error;
     });
     res.status(201).json({
-      token: createUserToken(created),
+      pendingApproval: true,
       username: created.username,
-      isAdmin: false,
+      message: '注册申请已提交，请等待管理员审核同意并分配额度后使用',
     });
   }),
 );

@@ -1,12 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import type { Router } from 'express';
+import { Router as ExpressRouter } from 'express';
 import jwt from 'jsonwebtoken';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   adminFindUnique: vi.fn(),
   userFindUnique: vi.fn(),
+  userFindMany: vi.fn(),
+  userCount: vi.fn(),
   userCreate: vi.fn(),
+  userUpdate: vi.fn(),
+  transaction: vi.fn(),
   secret: 'user-registration-test-fixture-not-a-real-secret',
 }));
 
@@ -15,8 +20,12 @@ vi.mock('../src/utils/prisma', () => ({
     admin: { findUnique: mocks.adminFindUnique },
     user: {
       findUnique: mocks.userFindUnique,
+      findMany: mocks.userFindMany,
+      count: mocks.userCount,
       create: mocks.userCreate,
+      update: mocks.userUpdate,
     },
+    $transaction: mocks.transaction,
   },
 }));
 
@@ -27,12 +36,20 @@ vi.mock('../src/config/environment', () => ({
 }));
 
 vi.mock('../src/middleware/rateLimits', () => ({
+  loginRateLimit: (_req: unknown, _res: unknown, next: () => void) => next(),
   userLoginRateLimit: (_req: unknown, _res: unknown, next: () => void) => next(),
   userRegisterRateLimit: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 
 import { CORPORATE_EMAIL_DOMAIN, userAuthRouter } from '../src/routes/userAuth';
+import { registerAccountRoutes } from '../src/modules/admin/accounts.http';
+import { authMiddleware } from '../src/middleware/auth';
 import { errorHandler } from '../src/middleware/errorHandler';
+import { reserveGenerationSlot } from '../src/services/generationQuota';
+
+const adminTestRouter = ExpressRouter();
+adminTestRouter.use(authMiddleware);
+registerAccountRoutes(adminTestRouter);
 
 interface StoredUser {
   id: string;
@@ -41,18 +58,28 @@ interface StoredUser {
   displayName: string | null;
   password: string;
   imageExecution: string;
+  approvalStatus: string;
   isActive: boolean;
+  dailyGenerationQuota: number;
   tokenVersion: number;
+  createdAt: Date;
+  canUseWorkspace: boolean;
+  canUseProductTools: boolean;
+  canUseProductSuite: boolean;
+  canUseGallery: boolean;
+  canUseSharedPresets: boolean;
 }
 
 let users: StoredUser[];
 let admins: Array<{ id: string; username: string; password: string; tokenVersion: number }>;
+const adminId = '11111111-1111-4111-8111-111111111111';
 
 function dispatch(
   router: Router,
   method: string,
   url: string,
   body: Record<string, unknown> = {},
+  token?: string,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
     const req: Record<string, unknown> = {
@@ -63,7 +90,7 @@ function dispatch(
       query: {},
       params: {},
       ip: '127.0.0.1',
-      headers: {},
+      headers: token ? { authorization: `Bearer ${token}` } : {},
     };
     const res: Record<string, unknown> = {
       statusCode: 200,
@@ -93,37 +120,80 @@ function dispatch(
   });
 }
 
+const adminJwt = () => jwt.sign({ adminId, tokenVersion: 1 }, mocks.secret);
+
 beforeEach(() => {
   vi.clearAllMocks();
   users = [];
-  admins = [];
+  admins = [{ id: adminId, username: 'admin', password: 'hashed-admin-password', tokenVersion: 1 }];
 
-  mocks.adminFindUnique.mockImplementation(async ({ where }: { where: { username: string } }) => (
-    admins.find(admin => admin.username === where.username) ?? null
+  mocks.adminFindUnique.mockImplementation(async ({ where }: { where: { id?: string; username?: string } }) => (
+    admins.find(admin => (where.id ? admin.id === where.id : admin.username === where.username)) ?? null
   ));
-  mocks.userFindUnique.mockImplementation(async ({ where }: { where: { username: string } }) => (
-    users.find(user => user.username === where.username) ?? null
-  ));
-  mocks.userCreate.mockImplementation(async ({ data }: { data: Omit<StoredUser, 'id' | 'tokenVersion'> }) => {
+  mocks.userFindUnique.mockImplementation(async ({ where }: { where: { id?: string; username?: string; tokenVersion?: number } }) => {
+    const found = users.find(user => {
+      if (where.id && user.id !== where.id) return false;
+      if (where.username && user.username !== where.username) return false;
+      if (where.tokenVersion !== undefined && user.tokenVersion !== where.tokenVersion) return false;
+      return true;
+    });
+    return found ? { ...found } : null;
+  });
+  mocks.userCreate.mockImplementation(async ({ data }: { data: Partial<StoredUser> & { username: string; password: string } }) => {
     if (users.some(user => user.username === data.username)) {
       throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
     }
     const created: StoredUser = {
       id: randomUUID(),
+      username: data.username,
+      email: data.email ?? null,
+      displayName: data.displayName ?? null,
+      password: data.password,
+      imageExecution: data.imageExecution ?? 'server',
+      approvalStatus: data.approvalStatus ?? 'approved',
+      isActive: data.isActive ?? true,
+      dailyGenerationQuota: data.dailyGenerationQuota ?? 50,
       tokenVersion: 0,
-      ...data,
+      createdAt: new Date(),
+      canUseWorkspace: true,
+      canUseProductTools: true,
+      canUseProductSuite: true,
+      canUseGallery: true,
+      canUseSharedPresets: true,
     };
     users.push(created);
-    return { id: created.id, username: created.username, tokenVersion: created.tokenVersion };
+    return { ...created };
   });
+  mocks.userUpdate.mockImplementation(async ({
+    where,
+    data,
+  }: {
+    where: { id: string; tokenVersion?: number };
+    data: Record<string, unknown>;
+  }) => {
+    const target = users.find(u => u.id === where.id && (where.tokenVersion === undefined || u.tokenVersion === where.tokenVersion));
+    if (!target) throw Object.assign(new Error('Not found'), { code: 'P2025' });
+    for (const [key, value] of Object.entries(data)) {
+      if (value && typeof value === 'object' && 'increment' in (value as Record<string, number>)) {
+        (target as unknown as Record<string, number>)[key] += (value as { increment: number }).increment;
+      } else {
+        (target as unknown as Record<string, unknown>)[key] = value;
+      }
+    }
+    return { ...target };
+  });
+  mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn({
+    admin: { findUnique: mocks.adminFindUnique },
+    user: { findUnique: mocks.userFindUnique, update: mocks.userUpdate },
+  }));
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('POST /api/user-auth/register and @cqyxcy.com login', () => {
-  it('registers a normalized @cqyxcy.com account and supports case-insensitive email login', async () => {
+describe('POST /api/user-auth/register, admin approval, and quota-gated usage', () => {
+  it('requires admin approval and quota > 0 before a self-registered @cqyxcy.com account can sign in or generate', async () => {
     expect(CORPORATE_EMAIL_DOMAIN).toBe('@cqyxcy.com');
     const registerRes = await dispatch(userAuthRouter, 'POST', '/register', {
       emailPrefix: '  Zhang.San_01  ',
@@ -132,64 +202,143 @@ describe('POST /api/user-auth/register and @cqyxcy.com login', () => {
     });
 
     expect(registerRes.status).toBe(201);
-    expect(registerRes.body.username).toBe('zhang.san_01@cqyxcy.com');
-    expect(registerRes.body.isAdmin).toBe(false);
-    expect(typeof registerRes.body.token).toBe('string');
-
-    const payload = jwt.verify(String(registerRes.body.token), mocks.secret) as {
-      userId: string;
-      tokenType: string;
-      tokenVersion: number;
-    };
-    expect(payload.tokenType).toBe('user');
+    expect(registerRes.body).toMatchObject({
+      pendingApproval: true,
+      username: 'zhang.san_01@cqyxcy.com',
+    });
+    expect(registerRes.body.token).toBeUndefined();
     expect(users).toHaveLength(1);
     expect(users[0]).toMatchObject({
-      id: payload.userId,
       username: 'zhang.san_01@cqyxcy.com',
       email: 'zhang.san_01@cqyxcy.com',
       displayName: 'zhang.san_01',
-      imageExecution: 'server',
-      isActive: true,
+      approvalStatus: 'pending',
+      isActive: false,
+      dailyGenerationQuota: 0,
     });
-    expect(users[0].password).not.toBe('Studio#Pass2026');
 
-    const exactLogin = await dispatch(userAuthRouter, 'POST', '/login', {
+    // Wrong password returns generic 401 (does not leak pending status)
+    const wrongPassBeforeApproval = await dispatch(userAuthRouter, 'POST', '/login', {
+      username: 'zhang.san_01@cqyxcy.com',
+      password: 'WrongPassword',
+    });
+    expect(wrongPassBeforeApproval.status).toBe(401);
+
+    // Correct password before admin approval returns 403 awaiting approval
+    const loginBeforeApproval = await dispatch(userAuthRouter, 'POST', '/login', {
       username: 'zhang.san_01@cqyxcy.com',
       password: 'Studio#Pass2026',
     });
-    expect(exactLogin.status).toBe(200);
-    expect(exactLogin.body).toMatchObject({
+    expect(loginBeforeApproval.status).toBe(403);
+    expect(String(loginBeforeApproval.body.error)).toContain('等待管理员审核');
+
+    // Admin cannot approve without assigning positive quota (>= 1)
+    const zeroQuotaApprove = await dispatch(
+      adminTestRouter,
+      'POST',
+      `/users/${users[0].id}/approve`,
+      { dailyGenerationQuota: 0 },
+      adminJwt(),
+    );
+    expect(zeroQuotaApprove.status).toBe(400);
+    expect(users[0].approvalStatus).toBe('pending');
+
+    // Admin approves and allocates 60 daily quota
+    const approveRes = await dispatch(
+      adminTestRouter,
+      'POST',
+      `/users/${users[0].id}/approve`,
+      { dailyGenerationQuota: 60 },
+      adminJwt(),
+    );
+    expect(approveRes.status).toBe(200);
+    expect(approveRes.body).toMatchObject({
+      id: users[0].id,
       username: 'zhang.san_01@cqyxcy.com',
-      isAdmin: false,
+      approvalStatus: 'approved',
+      isActive: true,
+      dailyGenerationQuota: 60,
     });
 
-    const mixedCaseLogin = await dispatch(userAuthRouter, 'POST', '/login', {
+    // User can now log in (exact & case-insensitive email)
+    const approvedLogin = await dispatch(userAuthRouter, 'POST', '/login', {
       username: 'Zhang.San_01@CQYXCY.COM',
       password: 'Studio#Pass2026',
     });
-    expect(mixedCaseLogin.status).toBe(200);
-    expect(mixedCaseLogin.body).toMatchObject({
+    expect(approvedLogin.status).toBe(200);
+    expect(approvedLogin.body).toMatchObject({
       username: 'zhang.san_01@cqyxcy.com',
       isAdmin: false,
     });
+    expect(typeof approvedLogin.body.token).toBe('string');
+
+    // If quota is reduced to 0 later, both login and generation slot reservation are blocked
+    await dispatch(
+      adminTestRouter,
+      'PATCH',
+      `/users/${users[0].id}`,
+      { dailyGenerationQuota: 0 },
+      adminJwt(),
+    );
+    const zeroQuotaLogin = await dispatch(userAuthRouter, 'POST', '/login', {
+      username: 'zhang.san_01@cqyxcy.com',
+      password: 'Studio#Pass2026',
+    });
+    expect(zeroQuotaLogin.status).toBe(403);
+    expect(String(zeroQuotaLogin.body.error)).toContain('尚未分配可用额度');
+
+    const mockTx = {
+      siteConfig: { findMany: vi.fn().mockResolvedValue([]) },
+      user: { findUnique: vi.fn().mockResolvedValue(users[0]), updateMany: vi.fn() },
+      dailyGenerationQuota: { findUnique: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
+      userDailyGenerationQuota: { findUnique: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
+    };
+    await expect(reserveGenerationSlot(mockTx as never, users[0].id)).rejects.toMatchObject({
+      statusCode: 403,
+    });
   });
 
-  it('strips an accidentally pasted @cqyxcy.com suffix and supports short 1-2 char prefixes', async () => {
-    const pastedSuffix = await dispatch(userAuthRouter, 'POST', '/register', {
-      emailPrefix: 'li@cqyxcy.com',
-      password: '123456',
-      confirmPassword: '123456',
+  it('supports admin rejection and allows a rejected email prefix to re-submit a fresh application', async () => {
+    await dispatch(userAuthRouter, 'POST', '/register', {
+      emailPrefix: 'lisi',
+      password: 'FirstPass#1',
+      confirmPassword: 'FirstPass#1',
     });
-    expect(pastedSuffix.status).toBe(201);
-    expect(pastedSuffix.body.username).toBe('li@cqyxcy.com');
+    const applicantId = users[0].id;
 
-    const singleChar = await dispatch(userAuthRouter, 'POST', '/register', {
-      emailPrefix: 'a',
-      password: '123456',
-      confirmPassword: '123456',
+    const rejectRes = await dispatch(
+      adminTestRouter,
+      'POST',
+      `/users/${applicantId}/reject`,
+      {},
+      adminJwt(),
+    );
+    expect(rejectRes.status).toBe(200);
+    expect(rejectRes.body).toMatchObject({
+      approvalStatus: 'rejected',
+      isActive: false,
+      dailyGenerationQuota: 0,
     });
-    expect(singleChar.status).toBe(201);
-    expect(singleChar.body.username).toBe('a@cqyxcy.com');
+
+    const rejectedLogin = await dispatch(userAuthRouter, 'POST', '/login', {
+      username: 'lisi@cqyxcy.com',
+      password: 'FirstPass#1',
+    });
+    expect(rejectedLogin.status).toBe(403);
+    expect(String(rejectedLogin.body.error)).toContain('未通过管理员审核');
+
+    // Re-applying resets to pending with updated password
+    const reapplyRes = await dispatch(userAuthRouter, 'POST', '/register', {
+      emailPrefix: 'lisi@cqyxcy.com',
+      password: 'SecondPass#2',
+      confirmPassword: 'SecondPass#2',
+    });
+    expect(reapplyRes.status).toBe(201);
+    expect(reapplyRes.body).toMatchObject({
+      pendingApproval: true,
+      username: 'lisi@cqyxcy.com',
+    });
+    expect(users[0].approvalStatus).toBe('pending');
   });
 
   it('rejects mismatched passwords, short passwords, and >72-byte passwords', async () => {
@@ -241,18 +390,18 @@ describe('POST /api/user-auth/register and @cqyxcy.com login', () => {
     expect(users).toHaveLength(0);
   });
 
-  it('returns 409 when the @cqyxcy.com account is already used by a user or administrator', async () => {
+  it('returns 409 when the @cqyxcy.com account is already pending, approved, or used by an administrator', async () => {
     await dispatch(userAuthRouter, 'POST', '/register', {
       emailPrefix: 'taken',
       password: 'ValidPass123',
       confirmPassword: 'ValidPass123',
     });
-    const duplicateUser = await dispatch(userAuthRouter, 'POST', '/register', {
+    const duplicatePending = await dispatch(userAuthRouter, 'POST', '/register', {
       emailPrefix: 'TAKEN',
       password: 'ValidPass123',
       confirmPassword: 'ValidPass123',
     });
-    expect(duplicateUser.status).toBe(409);
+    expect(duplicatePending.status).toBe(409);
 
     admins.push({
       id: randomUUID(),

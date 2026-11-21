@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   site: vi.fn(), publicSite: vi.fn(), storage: vi.fn(), proxy: vi.fn(), removeUser: vi.fn(), deletionOptions: vi.fn(), createUser: vi.fn(), saveUser: vi.fn(), savePermissions: vi.fn(), resetPassword: vi.fn(), note: vi.fn(),
   providers: vi.fn(), language: vi.fn(), catalog: vi.fn(), sub2api: vi.fn(), prompts: vi.fn(),
   experience: vi.fn(), feedback: vi.fn(), groups: vi.fn(), createGroup: vi.fn(), deleteGroup: vi.fn(),
+  approveUser: vi.fn(), rejectUser: vi.fn(),
   error: vi.fn(), success: vi.fn(),
 }));
 vi.mock('../src/api', async original => ({
@@ -19,6 +20,7 @@ vi.mock('../src/api', async original => ({
   getPublicSiteConfig: api.publicSite,
   getOutboundProxy: api.proxy, deleteManagedUser: api.removeUser, getManagedUserDeletionOptions: api.deletionOptions,
   createManagedUser: api.createUser, updateManagedUser: api.saveUser, resetManagedUserPassword: api.resetPassword,
+  approveManagedUser: api.approveUser, rejectManagedUser: api.rejectUser,
   updateManagedUserPermissions: api.savePermissions, updateManagedUserNote: api.note, getGenerationExperience: api.experience,
   getAdminProviders: api.providers, getAdminLanguageModel: api.language,
   getAdminLanguageProviders: api.catalog, getSub2ApiSyncConfig: api.sub2api,
@@ -154,6 +156,8 @@ describe('real admin tab request lifecycle', () => {
     api.groups.mockReset().mockResolvedValue([]);
     api.createGroup.mockReset().mockResolvedValue({ id: 'group-1', name: '测试组' });
     api.deleteGroup.mockReset().mockResolvedValue({ success: true, releasedUsers: 0, deletedUsers: 0 });
+    api.approveUser.mockReset().mockResolvedValue({ id: 'pending-1', username: 'newbie@cqyxcy.com', approvalStatus: 'approved', isActive: true, dailyGenerationQuota: 80 });
+    api.rejectUser.mockReset().mockResolvedValue({ id: 'pending-1', username: 'newbie@cqyxcy.com', approvalStatus: 'rejected', isActive: false, dailyGenerationQuota: 0 });
     vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
   afterEach(() => { cleanup(); useAdminStore.setState({ username: null }); });
@@ -787,5 +791,46 @@ describe('real admin tab request lifecycle', () => {
     await waitFor(() => expect(api.removeUser.mock.calls).toEqual([['user-1'], ['user-1']]));
     await waitFor(() => expect(screen.queryByRole('button', { name: '重试清理 alpha' })).toBeNull());
     expect(screen.queryByRole('button', { name: '保存 alpha 的配置' })).toBeNull();
+  });
+
+  it('requires positive quota allocation when approving a pending registration request', async () => {
+    api.accounts.mockResolvedValue({
+      ...accounts(),
+      pendingApprovals: [{
+        id: 'pending-1',
+        username: 'newbie@cqyxcy.com',
+        approvalStatus: 'pending',
+        isActive: false,
+        dailyGenerationQuota: 0,
+        imageExecution: 'server',
+        createdAt: '2026-11-21T02:00:00.000Z',
+        permissions: {
+          canUseWorkspace: true,
+          canUseProductTools: true,
+          canUseProductSuite: true,
+          canUseGallery: true,
+          canUseSharedPresets: true,
+        },
+      }],
+    });
+
+    mount('accounts', 'today');
+    const panel = await screen.findByRole('region', { name: '待审核注册申请' });
+    expect(within(panel).getByText('newbie@cqyxcy.com')).toBeInTheDocument();
+
+    const quotaInput = within(panel).getByLabelText('为 newbie@cqyxcy.com 分配每日额度') as HTMLInputElement;
+    expect(quotaInput.value).toBe('50');
+
+    // Rejects 0 quota before calling backend
+    fireEvent.change(quotaInput, { target: { value: '0' } });
+    fireEvent.click(within(panel).getByRole('button', { name: '同意并分配额度' }));
+    expect(api.error).toHaveBeenCalledWith(expect.stringContaining('1 到 100000'));
+    expect(api.approveUser).not.toHaveBeenCalled();
+
+    // Allocates 80 quota and approves
+    fireEvent.change(quotaInput, { target: { value: '80' } });
+    fireEvent.click(within(panel).getByRole('button', { name: '同意并分配额度' }));
+    await waitFor(() => expect(api.approveUser).toHaveBeenCalledWith('pending-1', 80));
+    expect(api.success).toHaveBeenCalledWith(expect.stringContaining('80'));
   });
 });

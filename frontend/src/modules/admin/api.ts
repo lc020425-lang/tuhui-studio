@@ -131,10 +131,12 @@ export interface UserModelUsage {
 }
 
 export type ImageExecution = 'server';
+export type UserApprovalStatus = 'pending' | 'approved' | 'rejected';
 
 interface AccountUsageItem {
   id: string;
   username: string;
+  approvalStatus?: UserApprovalStatus;
   isActive: boolean;
   dailyGenerationQuota: number;
   imageExecution: ImageExecution;
@@ -159,6 +161,7 @@ export interface AccountUsagePage {
   total: number;
   page: number;
   totalPages: number;
+  pendingApprovals?: ManagedUser[];
   range?: StatsRange;
 }
 
@@ -168,6 +171,7 @@ export const getAccountUsage = (params?: { page?: number; limit?: number; search
 export interface ManagedUser {
   id: string;
   username: string;
+  approvalStatus?: UserApprovalStatus;
   isActive: boolean;
   dailyGenerationQuota: number;
   imageExecution: ImageExecution;
@@ -183,6 +187,12 @@ export const createManagedUser = (data: {
   dailyGenerationQuota: number;
   isActive: boolean;
 }) => api.post<ManagedUser>('/admin/users', data).then(r => r.data);
+
+export const approveManagedUser = (id: string, dailyGenerationQuota: number) =>
+  api.post<ManagedUser>(`/admin/users/${encodeURIComponent(id)}/approve`, { dailyGenerationQuota }).then(r => r.data);
+
+export const rejectManagedUser = (id: string) =>
+  api.post<ManagedUser>(`/admin/users/${encodeURIComponent(id)}/reject`).then(r => r.data);
 
 export const updateManagedUser = (id: string, data: {
   dailyGenerationQuota?: number;

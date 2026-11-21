@@ -101,10 +101,22 @@ export async function reserveGenerationSlot(
 
   const user = await tx.user.findUnique({
     where: { id: userId },
-    select: { dailyGenerationQuota: true, isActive: true, canUseWorkspace: true, canUseProductSuite: true },
+    select: {
+      dailyGenerationQuota: true,
+      isActive: true,
+      approvalStatus: true,
+      canUseWorkspace: true,
+      canUseProductSuite: true,
+    },
   });
   if (!user) throw new HttpError(401, 'Your account is no longer available');
   if (!user.isActive) throw new HttpError(403, '账户已停用');
+  if (user.approvalStatus && user.approvalStatus !== 'approved') {
+    throw new HttpError(403, '账户注册申请尚未通过管理员审核');
+  }
+  if (typeof user.dailyGenerationQuota === 'number' && user.dailyGenerationQuota <= 0) {
+    throw new HttpError(403, '当前账户尚未分配可用额度，请联系管理员分配额度后再使用');
+  }
   const permitted = action === 'product-suite' ? user.canUseProductSuite : user.canUseWorkspace;
   if (!permitted) throw new HttpError(403, '当前账户没有此生成操作的使用权限');
   // 锁住权限记录直到受理事务提交，撤权与受理有明确的数据库先后顺序。
