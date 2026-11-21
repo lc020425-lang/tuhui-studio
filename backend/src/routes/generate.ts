@@ -282,7 +282,7 @@ generateRouter.get(
       res.status(404).json({ error: 'Not found' });
       return;
     }
-    const { isPublic, accessToken, diagnostics, attempts, thumbnailUrl: _thumbnail, provider, model, width, height, ...status } = image;
+    const { isPublic: _isPublic, accessToken: _accessToken, diagnostics, attempts, thumbnailUrl: _thumbnail, provider, model, width, height, ...status } = image;
     const expectedMs = status.status === 'pending' || status.status === 'running'
       ? expectedGenerationMs({ provider, model, width, height, execution: status.execution })
       : undefined;

@@ -7,7 +7,7 @@ import {
   GeminiContentPart,
 } from './types';
 import { modelListEndpoint, requestAvailableModels } from './modelDiscovery';
-import { fetchThroughProxy, ProviderFetch } from './proxyFetch';
+import { fetchThroughProxy, getGlobalOutboundProxyUrl, ProviderFetch } from './proxyFetch';
 import { imageStylePrefix } from './imageStyles';
 import { buildProductFirstImagePrompt } from './productImagePrompt';
 import { finalImagePartIndex, partInlineImage } from '../imageChatHistory';
@@ -133,7 +133,7 @@ function parseSourceImage(dataUri: string): GeminiSourceImage {
 }
 
 function geminiRequest(credentials: ProviderCredentials): ProviderFetch {
-  const proxyUrl = credentials.proxyUrl?.trim();
+  const proxyUrl = credentials.proxyUrl?.trim() || getGlobalOutboundProxyUrl();
   if (!proxyUrl) throw new Error('Gemini requires an HTTP proxy configuration');
   return (input, init) => fetchThroughProxy(proxyUrl, input, init);
 }

@@ -4,7 +4,7 @@ import { asyncHandler } from '../utils/asyncHandler';
 import { handleValidationErrors } from '../middleware/validation';
 import { authMiddleware, AuthRequest, requireUserPermission, userAuthMiddleware, UserAuthRequest } from '../middleware/auth';
 import { HttpError } from '../utils/httpError';
-import { outboundFetch } from '../services/aiProviders/proxyFetch';
+import { getGlobalOutboundProxyUrl, outboundFetch } from '../services/aiProviders/proxyFetch';
 import { fetchSafeRemoteBytes } from '../utils/safeRemoteUrl';
 import { previewGitHubSkill } from '../services/skillImport';
 import {
@@ -147,6 +147,7 @@ adminSkillsRouter.post(
         maxBytes: 4_000_000,
         tooLargeMessage: 'Skill 文件过大',
         unsafeUrlMessage: '不允许从内网或受限地址导入 Skill',
+        skipDnsLookup: Boolean(getGlobalOutboundProxyUrl()),
         fetcher: (url, init) => outboundFetch(url, init),
       }));
     } catch (error) {

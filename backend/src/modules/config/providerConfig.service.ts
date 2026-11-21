@@ -99,12 +99,17 @@ export async function listCustomProviderModels(
   apiKey: string,
   baseUrl: string | null,
   apiProtocol = normalizeCustomApiProtocol(undefined),
+  proxyUrl?: string | null,
 ): Promise<string[]> {
   if (!apiKey || !baseUrl) {
     throw new HttpError(400, 'An API key and Base URL are required to test the provider connection');
   }
   try {
-    return await new CustomOpenAICompatibleProvider({}, apiProtocol).listModels({ apiKey, baseUrl });
+    return await new CustomOpenAICompatibleProvider({}, apiProtocol).listModels({
+      apiKey,
+      baseUrl,
+      ...(proxyUrl ? { proxyUrl } : {}),
+    });
   } catch (error) {
     const detail = error instanceof Error ? error.message : 'Unknown provider error';
     throw new HttpError(502, `Connection test failed: ${String(redactLogValue(detail)).slice(0, 500)}`);

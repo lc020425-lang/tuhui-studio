@@ -127,6 +127,8 @@ services:
       SKIP_DB_MIGRATIONS: "true"
     volumes:
       - app-data:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     networks:
       - default
     security_opt:
@@ -166,6 +168,8 @@ services:
       retries: 3
     volumes:
       - app-data:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     networks:
       - default
     security_opt:

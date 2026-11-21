@@ -19,7 +19,15 @@ export function serialiseVideo<T extends {
   updatedAt: Date;
   completedAt: Date | null;
 }>(video: T) {
-  const { pollOwner: _owner, pollLeaseUntil: _lease, pollEpoch: _epoch, requestHash: _hash, ...safeVideo } = video as T & Partial<GeneratedVideo>;
+  const {
+    pollOwner: _owner,
+    pollLeaseUntil: _lease,
+    pollEpoch: _epoch,
+    requestHash: _hash,
+    submissionOwner: _submissionOwner,
+    storageDir: _storageDir,
+    ...safeVideo
+  } = video as T & Partial<GeneratedVideo>;
   return {
     ...safeVideo,
     videoUrl: videoUrlForAccess(video),

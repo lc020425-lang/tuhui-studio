@@ -1,6 +1,6 @@
 import { prisma } from '../../utils/prisma';
 import { HttpError } from '../../utils/httpError';
-import { decryptApiKey } from '../../utils/apiKeyCrypto';
+import * as apiKeyCrypto from '../../utils/apiKeyCrypto';
 import { withDatabaseRetry } from '../../utils/databaseRetry';
 import { isCustomVideoApiProtocol, normalizeCustomApiProtocol, parseCustomModelCapabilities } from '../../services/aiProviders';
 import type { CustomVideoApiProtocol } from '../../services/aiProviders';
@@ -66,10 +66,15 @@ export async function loadVideoProvider(provider: string, model: string, mode: V
     throw new HttpError(400, `API protocol ${apiProtocol} does not support video generation`);
   }
 
+  const proxyUrl = 'decryptProxyUrl' in apiKeyCrypto && typeof apiKeyCrypto.decryptProxyUrl === 'function'
+    ? apiKeyCrypto.decryptProxyUrl(config.proxyUrl || '', provider) || null
+    : null;
+
   return {
     credentials: {
-      apiKey: decryptApiKey(config.apiKey, provider),
+      apiKey: apiKeyCrypto.decryptApiKey(config.apiKey, provider),
       baseUrl: config.baseUrl,
+      ...(proxyUrl ? { proxyUrl } : {}),
     },
     apiProtocol,
   };

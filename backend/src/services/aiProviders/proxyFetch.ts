@@ -8,6 +8,7 @@ export type ProviderFetch = (
 ) => Promise<globalThis.Response>;
 
 const agents = new Map<string, Dispatcher>();
+const MAX_CACHED_PROXY_AGENTS = 16;
 const HTTP_PROTOCOLS = new Set(['http:', 'https:']);
 const SOCKS_PROTOCOLS = new Set(['socks:', 'socks5:', 'socks5h:', 'socks4:', 'socks4a:']);
 
@@ -88,6 +89,14 @@ function socksAgent(proxyUrl: string): Agent {
 function proxyDispatcher(proxyUrl: string): Dispatcher {
   const cached = agents.get(proxyUrl);
   if (cached) return cached;
+  if (agents.size >= MAX_CACHED_PROXY_AGENTS) {
+    const oldestKey = agents.keys().next().value;
+    if (oldestKey !== undefined) {
+      const oldest = agents.get(oldestKey);
+      agents.delete(oldestKey);
+      void oldest?.close().catch(() => undefined);
+    }
+  }
   const agent = isSocksProxyUrl(proxyUrl) ? socksAgent(proxyUrl) : httpProxyAgent(proxyUrl);
   agents.set(proxyUrl, agent);
   return agent;

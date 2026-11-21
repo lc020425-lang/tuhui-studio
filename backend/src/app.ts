@@ -128,7 +128,8 @@ function createUploadStaticMiddleware(): express.RequestHandler {
 
 function createVideoStaticMiddleware(): express.RequestHandler {
   const staticOptions = {
-    maxAge: environment.isProduction ? '1d' : 0,
+    maxAge: 0,
+    cacheControl: false,
     immutable: false,
   };
 
@@ -138,12 +139,14 @@ function createVideoStaticMiddleware(): express.RequestHandler {
     try {
       const video = await prisma.generatedVideo.findFirst({
         where: { videoUrl: publicUrl },
-        select: { id: true, userId: true, storageDir: true },
+        select: { id: true, userId: true, storageDir: true, user: { select: { isActive: true } } },
       });
-      if (!video || !isValidVideoAccessToken(video, req.query.access_token)) {
+      if (!video || video.user?.isActive === false || !isValidVideoAccessToken(video, req.query.access_token)) {
         res.sendStatus(404);
         return;
       }
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       const root = await resolveVideoStorageDirectory(video.storageDir, publicUrl);
       express.static(root, staticOptions)(req, res, error => {
         if (error) next(error);

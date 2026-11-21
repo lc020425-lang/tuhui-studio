@@ -10,6 +10,8 @@ import { randomUUID } from 'crypto';
 import sharp from 'sharp';
 import { environment } from '../config/environment';
 import { logger } from '../utils/logger';
+import { isBlockedIpAddress } from '../utils/safeRemoteUrl';
+import { getGlobalOutboundProxyUrl, isLoopbackUrl, outboundFetch } from './aiProviders/proxyFetch';
 import { GenerateResult } from './aiProviders/types';
 import { storedImageMaxDimension } from './imageDimensions';
 import { postProcessGeneratedImage } from './imagePostProcessor';
@@ -36,6 +38,7 @@ export interface SaveImageOptions {
   outputFormat?: 'png' | 'jpeg' | 'webp';
   outputCompression?: number;
   upscale?: boolean;
+  proxyUrl?: string | null;
 }
 
 interface ImageStorage {
@@ -117,68 +120,25 @@ export async function resolveImageStorageDirectory(
   return recorded;
 }
 
-function isBlockedIpv4(address: string): boolean {
-  const octets = address.split('.').map(Number);
-  if (octets.length !== 4 || octets.some(octet => !Number.isInteger(octet) || octet < 0 || octet > 255)) {
-    return true;
-  }
-  const [first, second, third] = octets;
-  return first === 0
-    || first === 10
-    || first === 127
-    || (first === 100 && second >= 64 && second <= 127)
-    || (first === 169 && second === 254)
-    || (first === 172 && second >= 16 && second <= 31)
-    || (first === 192 && second === 0 && third === 0)
-    || (first === 192 && second === 0 && third === 2)
-    || (first === 192 && second === 168)
-    || (first === 198 && (second === 18 || second === 19))
-    || (first === 198 && second === 51 && third === 100)
-    || (first === 203 && second === 0 && third === 113)
-    || first >= 224;
-}
-
-function mappedIpv4Address(address: string): string | undefined {
-  const dotted = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(address);
-  if (dotted) return dotted[1];
-
-  const hexadecimal = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(address);
-  if (!hexadecimal) return undefined;
-  const high = Number.parseInt(hexadecimal[1], 16);
-  const low = Number.parseInt(hexadecimal[2], 16);
-  return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
-}
-
-function isBlockedIpAddress(address: string): boolean {
-  const normalized = address.toLowerCase().replace(/^\[|\]$/g, '');
-  const version = isIP(normalized);
-  if (version === 4) return isBlockedIpv4(normalized);
-  if (version !== 6) return true;
-
-  const mapped = mappedIpv4Address(normalized);
-  if (mapped) return isBlockedIpv4(mapped);
-  return normalized === '::1'
-    || normalized === '::'
-    || normalized.startsWith('fc')
-    || normalized.startsWith('fd')
-    || normalized.startsWith('fe')
-    || normalized.startsWith('ff');
-}
-
 function assertSafeRemoteUrl(url: URL): void {
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
     throw new Error('Remote image URL is not allowed');
   }
 
   const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (hostname === 'localhost' || hostname.endsWith('.localhost')) {
+  if (
+    !hostname
+    || hostname === 'localhost'
+    || hostname.endsWith('.localhost')
+    || hostname.endsWith('.local')
+    || hostname.endsWith('.internal')
+  ) {
     throw new Error('Remote image URL is not allowed');
   }
   if (isIP(hostname)) {
     if (isBlockedIpAddress(hostname)) throw new Error('Remote image URL is not allowed');
     return;
   }
-
 }
 
 // Node.js HTTP internals can call the lookup function in two modes:
@@ -276,10 +236,96 @@ async function readLimitedBody(response: IncomingMessage, maxBytes: number): Pro
   return Buffer.concat(chunks, total);
 }
 
-async function downloadImage(source: string, maxBytes = environment.maxImageBytes, headers?: Record<string, string>): Promise<Buffer> {
+async function readLimitedWebBody(response: globalThis.Response, maxBytes: number): Promise<Buffer> {
+  const declaredLength = Number(response.headers.get('content-length') || 0);
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error('Remote image exceeds the configured size limit');
+  }
+  if (!response.body) {
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.length > maxBytes) throw new Error('Remote image exceeds the configured size limit');
+    return buffer;
+  }
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error('Remote image exceeds the configured size limit');
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+    }
+    return Buffer.concat(chunks, total);
+  } catch (error) {
+    if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name)) {
+      throw new Error('Remote image request timed out');
+    }
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function requestRemoteImageThroughProxy(
+  url: URL,
+  proxyUrl: string,
+  headers?: Record<string, string>,
+): Promise<globalThis.Response> {
+  try {
+    return await outboundFetch(url, {
+      method: 'GET',
+      headers: { Accept: 'image/png,image/jpeg,image/webp', ...headers },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(30_000),
+    }, proxyUrl);
+  } catch (error) {
+    if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name)) {
+      throw new Error('Remote image request timed out');
+    }
+    throw error;
+  }
+}
+
+async function downloadImage(
+  source: string,
+  maxBytes = environment.maxImageBytes,
+  headers?: Record<string, string>,
+  proxyUrl?: string | null,
+): Promise<Buffer> {
   let current = new URL(source);
+  const effectiveProxyUrl = proxyUrl?.trim() || getGlobalOutboundProxyUrl();
   for (let redirect = 0; redirect <= 3; redirect += 1) {
     assertSafeRemoteUrl(current);
+
+    if (effectiveProxyUrl && !isLoopbackUrl(current)) {
+      const response = await requestRemoteImageThroughProxy(current, effectiveProxyUrl, headers);
+      const status = response.status;
+      if (status >= 300 && status < 400) {
+        const location = response.headers.get('location');
+        await response.body?.cancel().catch(() => undefined);
+        if (!location || redirect === 3) throw new Error('Remote image redirected too many times');
+        current = new URL(location, current);
+        continue;
+      }
+      if (status < 200 || status >= 300) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new Error(`Remote image request failed with HTTP ${status}`);
+      }
+      const contentType = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (contentType && !contentType.startsWith('image/') && contentType !== 'application/octet-stream') {
+        await response.body?.cancel().catch(() => undefined);
+        throw new Error(`Remote response is not an image (${contentType})`);
+      }
+      return readLimitedWebBody(response, maxBytes);
+    }
+
     const response = await requestRemoteImage(current, headers);
     const status = response.statusCode || 0;
 
@@ -297,7 +343,7 @@ async function downloadImage(source: string, maxBytes = environment.maxImageByte
     }
 
     const header = response.headers['content-type'];
-    const contentType = (Array.isArray(header) ? header[0] : header || '').split(';')[0].trim();
+    const contentType = (Array.isArray(header) ? header[0] : header || '').split(';')[0].trim().toLowerCase();
     if (contentType && !contentType.startsWith('image/') && contentType !== 'application/octet-stream') {
       response.resume();
       throw new Error(`Remote response is not an image (${contentType})`);
@@ -341,8 +387,13 @@ function decodeDataUrl(source: string): Buffer {
 }
 
 /** Read provider output using the same size limits and SSRF protection as storage. */
-export async function readGeneratedImageBuffer(source: string): Promise<Buffer> {
-  return source.startsWith('data:') ? decodeDataUrl(source) : downloadImage(source);
+export async function readGeneratedImageBuffer(
+  source: string,
+  options?: { proxyUrl?: string | null },
+): Promise<Buffer> {
+  return source.startsWith('data:')
+    ? decodeDataUrl(source)
+    : downloadImage(source, environment.maxImageBytes, undefined, options?.proxyUrl);
 }
 
 export class LocalImageStorage implements ImageStorage {
@@ -363,7 +414,7 @@ export class LocalImageStorage implements ImageStorage {
 
   async save(id: string, result: GenerateResult, requestedSize?: SaveImageOptions): Promise<StoredImage> {
     await this.ensureReady();
-    let input = await readGeneratedImageBuffer(result.imageUrl);
+    let input = await readGeneratedImageBuffer(result.imageUrl, { proxyUrl: requestedSize?.proxyUrl });
 
     let metadata = await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' }).metadata();
     if (!metadata.format || !ALLOWED_IMAGE_FORMATS.has(metadata.format)) {

@@ -9,6 +9,7 @@ import { asyncHandler } from '../../utils/asyncHandler';
 import { HttpError } from '../../utils/httpError';
 import { redactLogValue } from '../../utils/logger';
 import { getProvider, normalizeCustomApiProtocol, resolveProviderApiKey } from '../../services/aiProviders';
+import { getGlobalOutboundProxyUrl } from '../../services/aiProviders/proxyFetch';
 import { verifyNativeWebSearch } from '../../services/nativeWebSearchVerification';
 import rateLimit from 'express-rate-limit';
 import { loadProviderImagePresets } from '../../services/imageModelPresets';
@@ -49,7 +50,7 @@ export function registerProviderConfigRoutes(configRouter: Router): void {
       }
       const baseUrl = submitted.baseUrl === undefined ? existing?.baseUrl || null : normaliseBaseUrl(submitted.baseUrl);
       const proxy = resolvedProviderProxy(existing, providerName, submitted.proxyUrl, submitted.clearProxyUrl);
-      if (providerName === 'gemini' && !proxy.plaintext) {
+      if (providerName === 'gemini' && !proxy.plaintext && !getGlobalOutboundProxyUrl()) {
         res.status(400).json({ error: 'Gemini requires an HTTP proxy configuration' });
         return;
       }
@@ -86,12 +87,14 @@ export function registerProviderConfigRoutes(configRouter: Router): void {
     apiKeyValidator,
     baseUrlValidator,
     customApiProtocolValidator,
+    proxyUrlValidator,
     handleValidationErrors,
     asyncHandler<AuthRequest>(async (req, res: Response) => {
       const apiKey = String(req.body.apiKey || '');
       const baseUrl = normaliseBaseUrl(req.body.baseUrl);
       const apiProtocol = normalizeCustomApiProtocol(req.body.apiProtocol);
-      const models = await listCustomProviderModels(apiKey, baseUrl, apiProtocol);
+      const proxyUrl = typeof req.body.proxyUrl === 'string' && req.body.proxyUrl.trim() ? req.body.proxyUrl.trim() : null;
+      const models = await listCustomProviderModels(apiKey, baseUrl, apiProtocol, proxyUrl);
       res.json({ success: true, models });
     }),
   );
@@ -134,10 +137,18 @@ export function registerProviderConfigRoutes(configRouter: Router): void {
     apiKeyValidator,
     baseUrlValidator,
     customApiProtocolValidator,
+    proxyUrlValidator,
+    clearProxyUrlValidator,
     handleValidationErrors,
     asyncHandler<AuthRequest>(async (req, res: Response) => {
       const provider = req.params.provider;
-      const submitted = req.body as { apiKey: string; baseUrl?: string | null; apiProtocol?: string };
+      const submitted = req.body as {
+        apiKey: string;
+        baseUrl?: string | null;
+        apiProtocol?: string;
+        proxyUrl?: string | null;
+        clearProxyUrl?: boolean;
+      };
       const existing = await prisma.apiConfig.findUnique({ where: { provider } });
       if (!existing) throw new HttpError(404, `Provider ${provider} not found`);
       const { apiKey } = storedOrSubmittedApiKey(existing, provider, submitted.apiKey);
@@ -145,7 +156,8 @@ export function registerProviderConfigRoutes(configRouter: Router): void {
       const apiProtocol = submitted.apiProtocol === undefined
         ? normalizeCustomApiProtocol(existing.apiProtocol)
         : normalizeCustomApiProtocol(submitted.apiProtocol);
-      const models = await listCustomProviderModels(apiKey, baseUrl, apiProtocol);
+      const proxy = resolvedProviderProxy(existing, provider, submitted.proxyUrl, submitted.clearProxyUrl);
+      const models = await listCustomProviderModels(apiKey, baseUrl, apiProtocol, proxy.plaintext || null);
       res.json({ success: true, models });
     }),
   );

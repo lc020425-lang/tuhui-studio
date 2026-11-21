@@ -123,7 +123,22 @@ videoRouter.get(
       orderBy: { createdAt: 'desc' },
       take: limit,
     }));
-    const materialized = await Promise.all(items.map(ensureLocalCompletedVideo));
+    const MAX_LIST_MATERIALIZATIONS = 2;
+    let remainingMaterializations = MAX_LIST_MATERIALIZATIONS;
+    const materialized = [];
+    for (const item of items) {
+      if (
+        remainingMaterializations > 0
+        && item.status === 'completed'
+        && Boolean(item.videoUrl)
+        && !item.videoUrl.startsWith('/videos/')
+      ) {
+        remainingMaterializations -= 1;
+        materialized.push(await ensureLocalCompletedVideo(item));
+      } else {
+        materialized.push(item);
+      }
+    }
     res.json({ items: materialized.map(serialiseVideo) });
   }),
 );

@@ -256,12 +256,15 @@ export async function testOutboundProxy(draft?: OutboundProxyUpdate): Promise<Ou
   }
 
   try {
-    const response = await outboundFetch(TEST_URL, {
+    const requestInit: RequestInit = {
       method: 'GET',
       headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(15_000),
       redirect: 'error',
-    }, proxyUrl);
+    };
+    const response = proxyUrl
+      ? await outboundFetch(TEST_URL, requestInit, proxyUrl)
+      : await fetch(TEST_URL, requestInit);
     const payload = await response.json().catch(() => null) as { ip?: unknown } | null;
     const egressIp = payload && typeof payload.ip === 'string' ? payload.ip : null;
     return {
@@ -270,7 +273,7 @@ export async function testOutboundProxy(draft?: OutboundProxyUpdate): Promise<Ou
       egressIp,
       error: response.ok ? null : `HTTP ${response.status}`,
     };
-  } catch (error) {
+  } catch {
     return {
       ok: false,
       status: null,

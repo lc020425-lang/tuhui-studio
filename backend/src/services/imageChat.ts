@@ -6,6 +6,7 @@ import { HttpError } from '../utils/httpError';
 import { imageUrlForAccess, thumbnailUrlForAccess } from './imageAccess';
 import { isCustomProviderName, normalizeProviderName } from './aiProviders';
 import { isGeminiImageGenerationModel } from './aiProviders/gemini';
+import { getGlobalOutboundProxyUrl } from './aiProviders/proxyFetch';
 import { parseStoredReferences, parseStoredModelParts, saveImageChatImage, type StoredImageChatReference } from './imageChatHistory';
 import { generateImage } from './generation';
 import { getImageStorage, getUploadDirectory, resolveImageStorageDirectory } from './imageStorage';
@@ -193,7 +194,7 @@ export async function listImageChatModels(): Promise<ImageChatModelOption[]> {
   return configs.flatMap(config => {
     const builtIn = config.provider === 'gemini';
     if (!builtIn && !(isCustomProviderName(config.provider) && config.apiProtocol === 'gemini')) return [];
-    if (builtIn && !config.proxyUrl) return [];
+    if (builtIn && !config.proxyUrl && !getGlobalOutboundProxyUrl()) return [];
     const label = config.displayName?.trim() || (builtIn ? 'Google Gemini' : config.provider);
     return configuredModels(config.models)
       .filter(isGeminiImageGenerationModel)

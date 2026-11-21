@@ -171,6 +171,8 @@ export const testCustomProviderConnection = (provider: string, data: {
   apiKey: string;
   baseUrl?: string;
   apiProtocol: CustomApiProtocol;
+  proxyUrl?: string;
+  clearProxyUrl?: boolean;
 }) =>
   api.post<ProviderConnectionTestResult>(`/config/admin/custom/${encodeURIComponent(provider)}/test`, data).then(r => r.data);
 
@@ -182,6 +184,7 @@ export const testNewCustomProviderConnection = (data: {
   apiKey: string;
   baseUrl?: string;
   apiProtocol: CustomApiProtocol;
+  proxyUrl?: string;
 }) =>
   api.post<ProviderConnectionTestResult>('/config/admin/custom/connection-test', data).then(r => r.data);
 

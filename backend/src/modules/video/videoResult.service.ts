@@ -1,8 +1,10 @@
+import { isIP } from 'node:net';
 import type { GeneratedVideo } from '@prisma/client';
 import { prisma } from '../../utils/prisma';
 import { HttpError } from '../../utils/httpError';
 import { withDatabaseRetry, withSerializedDatabaseWrite } from '../../utils/databaseRetry';
 import { logger } from '../../utils/logger';
+import { isBlockedIpAddress } from '../../utils/safeRemoteUrl';
 import { resolveGrokVideoAssetUrl } from '../../services/grokVideo';
 import { getVideoStorage, getVideoUploadDirectory, videoStorageDirectoryForRecord } from '../../services/videoStorage';
 import { failVideoGeneration, videoLeaseWhere, type VideoPollLease } from '../../services/videoGenerationLifecycle';
@@ -11,7 +13,19 @@ export function isPublicHttpUrl(value: unknown): boolean {
   if (typeof value !== 'string' || !value.trim()) return false;
   try {
     const url = new URL(value);
-    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return false;
+    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+      !host
+      || host === 'localhost'
+      || host.endsWith('.localhost')
+      || host.endsWith('.local')
+      || host.endsWith('.internal')
+    ) {
+      return false;
+    }
+    if (isIP(host) && isBlockedIpAddress(host)) return false;
+    return true;
   } catch {
     return false;
   }
@@ -36,7 +50,7 @@ async function storeCompletedVideo(
   id: string,
   status: string,
   remoteUrl: string,
-  credentials?: { apiKey: string; baseUrl: string },
+  credentials?: { apiKey: string; baseUrl: string; proxyUrl?: string | null },
 ): Promise<{
   videoUrl: string;
   storageDir?: string;
@@ -50,6 +64,7 @@ async function storeCompletedVideo(
       headers: { Authorization: `Bearer ${credentials.apiKey}` },
       trustedOrigin: credentials.baseUrl,
       allowPrivateHosts: true,
+      ...(credentials.proxyUrl ? { proxyUrl: credentials.proxyUrl } : {}),
     } : undefined);
     return {
       videoUrl: stored.videoUrl,
@@ -74,7 +89,7 @@ export interface RemoteVideoResult {
 export async function persistRemoteVideoResult(
   video: GeneratedVideo,
   remote: RemoteVideoResult,
-  credentials?: { apiKey: string; baseUrl: string },
+  credentials?: { apiKey: string; baseUrl: string; proxyUrl?: string | null },
   lease?: VideoPollLease,
 ): Promise<GeneratedVideo> {
   // A provider can report a terminal failure in an otherwise successful HTTP

@@ -1,5 +1,6 @@
 import { publishGenerationState } from '../queue/generationEvents';
 import { prepareGuidedMaskEdit, maskEditResultDataUrl } from './guidedMaskEdit';
+import * as proxyFetch from './aiProviders/proxyFetch';
 import { readGeneratedImageBuffer } from './imageStorage';
 import { randomInt, randomUUID } from 'crypto';
 import { prisma } from '../utils/prisma';
@@ -259,7 +260,10 @@ export async function resolveImageProvider(
   const apiKey = resolveProviderApiKey(normalized, decryptApiKey(config.apiKey, normalized));
   if (!apiKey) throw new HttpError(400, `模型通道 ${normalized} 未配置 API Key，请联系管理员在模型通道中配置平台 Key`);
   const proxyUrl = decryptProxyUrl(config.proxyUrl || '', normalized) || null;
-  if (normalized === 'gemini' && !proxyUrl) {
+  const globalProxyUrl = 'getGlobalOutboundProxyUrl' in proxyFetch && typeof proxyFetch.getGlobalOutboundProxyUrl === 'function'
+    ? proxyFetch.getGlobalOutboundProxyUrl()
+    : null;
+  if (normalized === 'gemini' && !proxyUrl && !globalProxyUrl) {
     throw new HttpError(400, 'Gemini requires an HTTP proxy configuration');
   }
 
@@ -597,7 +601,10 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
     clock.enter('download');
     realtimeMonitorService.recordPhase(record.id, 'download');
     if (guidedEdit) {
-      const generated = await readGeneratedImageBuffer(result.imageUrl);
+      const generated = await readGeneratedImageBuffer(
+        result.imageUrl,
+        resolved.proxyUrl ? { proxyUrl: resolved.proxyUrl } : undefined,
+      );
       assertOwned();
       result = { ...result, imageUrl: maskEditResultDataUrl(await guidedEdit.compose(generated)), mimeType: 'image/png' };
       assertOwned();
@@ -615,7 +622,12 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
       /* keep default upscaleEnabled = true */
     }
     stored = await storage.save(attemptId, result, guidedEdit
-      ? { width: guidedEdit.width, height: guidedEdit.height, preserveOriginal: true }
+      ? {
+          width: guidedEdit.width,
+          height: guidedEdit.height,
+          preserveOriginal: true,
+          ...(resolved.proxyUrl ? { proxyUrl: resolved.proxyUrl } : {}),
+        }
       : {
           width: request.width,
           height: request.height,
@@ -624,6 +636,7 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
           ...(typeof request.outputCompression === 'number' ? { outputCompression: request.outputCompression } : {}),
           ...(request.limitFileSize ? { limitFileSize: true } : {}),
           ...(request.chatTurnId ? { preserveOriginal: true } : {}),
+          ...(resolved.proxyUrl ? { proxyUrl: resolved.proxyUrl } : {}),
         });
     let modelParts: string | undefined;
     if (chatSessionId) {

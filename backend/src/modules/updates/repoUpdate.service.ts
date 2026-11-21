@@ -3,6 +3,7 @@ import path from 'path';
 import { getBuildInfo } from '../../services/buildInfo';
 import { releaseToken } from '../../services/updateCredentials';
 import { updateRepository } from '../../services/releaseCatalogue';
+import { outboundFetch } from '../../services/aiProviders/proxyFetch';
 import { HttpError } from '../../utils/httpError';
 import { readResponseBytesWithLimit } from '../../utils/safeRemoteUrl';
 import type {
@@ -219,7 +220,7 @@ class RepoUpdateService {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
     try {
-      const response = await fetch(`https://api.github.com/repos/${repository}/releases/latest`, {
+      const response = await outboundFetch(`https://api.github.com/repos/${repository}/releases/latest`, {
         signal: controller.signal,
         redirect: 'manual',
         headers: {

@@ -2,7 +2,7 @@ import sharp from 'sharp';
 import { AIProvider, GenerateOptions, GenerateResult, ModelCapabilities, ProviderCredentials, ProviderGenerationError } from './types';
 import { applyImageStyle } from './imageStyles';
 import { modelListEndpoint, requestAvailableModels } from './modelDiscovery';
-import { fetchThroughProxy, outboundFetch } from './proxyFetch';
+import { fetchThroughProxy, getGlobalOutboundProxyUrl, outboundFetch } from './proxyFetch';
 import { geminiImageConfig } from './gemini';
 import { finalImagePartIndex } from '../imageChatHistory';
 import { environment } from '../../config/environment';
@@ -569,6 +569,7 @@ async function hydrateGrokImageResult(
   }
 
   const proxyUrl = credentials.proxyUrl?.trim();
+  const hasOutboundProxy = Boolean(proxyUrl || getGlobalOutboundProxyUrl());
   try {
     const { response, bytes } = await fetchSafeRemoteBytes(fetchUrl, {
       headers: {
@@ -581,7 +582,7 @@ async function hydrateGrokImageResult(
       unsafeUrlMessage: 'Grok 上游返回了不允许的图片地址',
       allowTrustedOrigin: trustedOrigin,
       authHeaderForTrustedOrigin: credentials.apiKey ? `Bearer ${credentials.apiKey}` : undefined,
-      skipDnsLookup: Boolean(proxyUrl),
+      skipDnsLookup: hasOutboundProxy,
       fetcher: (url, init) => (proxyUrl ? fetchThroughProxy(proxyUrl, url, init) : outboundFetch(url, init)),
     });
     if (!response.ok) {

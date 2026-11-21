@@ -9,8 +9,11 @@ import https from 'https';
 import { randomUUID } from 'crypto';
 import { environment } from '../config/environment';
 import { logger } from '../utils/logger';
+import { isBlockedIpAddress } from '../utils/safeRemoteUrl';
+import { getGlobalOutboundProxyUrl, isLoopbackUrl, outboundFetch } from './aiProviders/proxyFetch';
 
 const PUBLIC_PREFIX = '/videos/';
+const VIDEO_IDLE_TIMEOUT_MS = 120_000;
 let configuredVideoUploadDir: string | null = null;
 
 export interface StoredVideo {
@@ -72,48 +75,11 @@ export async function resolveVideoStorageDirectory(
   return recorded;
 }
 
-function isBlockedIpv4(address: string): boolean {
-  const octets = address.split('.').map(Number);
-  if (octets.length !== 4 || octets.some(value => !Number.isInteger(value) || value < 0 || value > 255)) return true;
-  const [first, second, third] = octets;
-  return first === 0 || first === 10 || first === 127
-    || (first === 100 && second >= 64 && second <= 127)
-    || (first === 169 && second === 254)
-    || (first === 172 && second >= 16 && second <= 31)
-    || (first === 192 && second === 0 && third === 0)
-    || (first === 192 && second === 0 && third === 2)
-    || (first === 192 && second === 168)
-    || (first === 198 && (second === 18 || second === 19))
-    || (first === 198 && second === 51 && third === 100)
-    || (first === 203 && second === 0 && third === 113)
-    || first >= 224;
-}
-
-function mappedIpv4Address(address: string): string | undefined {
-  const dotted = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(address);
-  if (dotted) return dotted[1];
-  const hexadecimal = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(address);
-  if (!hexadecimal) return undefined;
-  const high = Number.parseInt(hexadecimal[1], 16);
-  const low = Number.parseInt(hexadecimal[2], 16);
-  return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
-}
-
-function isBlockedIpAddress(address: string): boolean {
-  const normalized = address.toLowerCase().replace(/^\[|\]$/g, '');
-  const version = isIP(normalized);
-  if (version === 4) return isBlockedIpv4(normalized);
-  if (version !== 6) return true;
-  const mapped = mappedIpv4Address(normalized);
-  if (mapped) return isBlockedIpv4(mapped);
-  return normalized === '::1' || normalized === '::' || normalized.startsWith('fc')
-    || normalized.startsWith('fd') || normalized.startsWith('fe') || normalized.startsWith('ff');
-}
-
 export interface SaveRemoteVideoOptions {
   headers?: Record<string, string>;
   allowPrivateHosts?: boolean;
   trustedOrigin?: string;
+  proxyUrl?: string | null;
 }
 
 function assertSafeRemoteUrl(url: URL, allowPrivateHosts = false): void {
@@ -122,7 +88,14 @@ function assertSafeRemoteUrl(url: URL, allowPrivateHosts = false): void {
   }
   if (allowPrivateHosts) return;
   const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (hostname === 'localhost' || hostname.endsWith('.localhost') || (isIP(hostname) && isBlockedIpAddress(hostname))) {
+  if (
+    !hostname
+    || hostname === 'localhost'
+    || hostname.endsWith('.localhost')
+    || hostname.endsWith('.local')
+    || hostname.endsWith('.internal')
+    || (isIP(hostname) && isBlockedIpAddress(hostname))
+  ) {
     throw new Error('Remote video URL is not allowed');
   }
 }
@@ -175,12 +148,36 @@ function requestRemoteVideo(url: URL, headers: Record<string, string> = {}, allo
   });
 }
 
+interface OpenedRemoteVideo {
+  chunks: AsyncIterable<Buffer | Uint8Array | string>;
+  declaredLength: number;
+  abort: () => void;
+  finalUrl: URL;
+  contentType: string;
+}
+
+function shouldUseProxyForVideoUrl(url: URL, allowPrivateHosts: boolean, effectiveProxyUrl: string | null): boolean {
+  if (!effectiveProxyUrl || isLoopbackUrl(url)) return false;
+  if (allowPrivateHosts) {
+    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (isIP(host) && isBlockedIpAddress(host)) return false;
+  }
+  return true;
+}
+
+function isAllowedVideoContentType(contentType: string): boolean {
+  return !contentType
+    || contentType.startsWith('video/')
+    || ['application/octet-stream', 'binary/octet-stream', 'application/mp4'].includes(contentType);
+}
+
 async function openRemoteVideo(
   source: string,
   options: SaveRemoteVideoOptions = {},
-): Promise<{ response: IncomingMessage; finalUrl: URL; contentType: string }> {
+): Promise<OpenedRemoteVideo> {
   let current = new URL(source);
   const trustedOrigin = options.trustedOrigin ? new URL(options.trustedOrigin).origin : undefined;
+  const effectiveProxyUrl = options.proxyUrl?.trim() || getGlobalOutboundProxyUrl();
   for (let redirect = 0; redirect <= 3; redirect += 1) {
     const trusted = current.origin === trustedOrigin;
     const allowPrivateHosts = trusted && options.allowPrivateHosts === true;
@@ -188,6 +185,97 @@ async function openRemoteVideo(
     if (!trusted && current.protocol !== 'https:') {
       throw new Error('External video URL must use HTTPS');
     }
+
+    if (shouldUseProxyForVideoUrl(current, allowPrivateHosts, effectiveProxyUrl)) {
+      const controller = new AbortController();
+      let timedOut = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const resetTimer = () => {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, VIDEO_IDLE_TIMEOUT_MS);
+      };
+      const clearTimer = () => {
+        if (timer) clearTimeout(timer);
+        timer = undefined;
+      };
+      resetTimer();
+      let response: globalThis.Response;
+      try {
+        response = await outboundFetch(current, {
+          method: 'GET',
+          headers: {
+            Accept: 'video/mp4,video/webm,video/quicktime,application/octet-stream',
+            ...(trusted ? options.headers : undefined),
+          },
+          redirect: 'manual',
+          signal: controller.signal,
+        }, effectiveProxyUrl!);
+      } catch (error) {
+        clearTimer();
+        if (timedOut || (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name))) {
+          throw new Error('Remote video request timed out');
+        }
+        throw error;
+      }
+
+      const status = response.status;
+      if (status >= 300 && status < 400) {
+        clearTimer();
+        const location = response.headers.get('location');
+        await response.body?.cancel().catch(() => undefined);
+        if (!location || redirect === 3) throw new Error('Remote video redirected too many times');
+        current = new URL(location, current);
+        continue;
+      }
+      if (status < 200 || status >= 300) {
+        clearTimer();
+        await response.body?.cancel().catch(() => undefined);
+        throw new Error(`Remote video request failed with HTTP ${status}`);
+      }
+      const contentType = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!isAllowedVideoContentType(contentType)) {
+        clearTimer();
+        await response.body?.cancel().catch(() => undefined);
+        throw new Error(`Remote response is not a video (${contentType})`);
+      }
+
+      const declaredLength = Number(response.headers.get('content-length') || 0);
+      const abort = () => {
+        clearTimer();
+        controller.abort();
+        void response.body?.cancel().catch(() => undefined);
+      };
+      const chunks: AsyncIterable<Uint8Array> = {
+        async *[Symbol.asyncIterator]() {
+          if (!response.body) {
+            clearTimer();
+            return;
+          }
+          const reader = response.body.getReader();
+          try {
+            for (;;) {
+              resetTimer();
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value && value.byteLength > 0) yield value;
+            }
+          } catch (error) {
+            if (timedOut || (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name))) {
+              throw new Error('Remote video request timed out');
+            }
+            throw error;
+          } finally {
+            clearTimer();
+            reader.releaseLock();
+          }
+        },
+      };
+      return { chunks, declaredLength, abort, finalUrl: current, contentType };
+    }
+
     const response = await requestRemoteVideo(current, trusted ? options.headers : undefined, allowPrivateHosts);
     const status = response.statusCode || 0;
     if (status >= 300 && status < 400) {
@@ -204,11 +292,17 @@ async function openRemoteVideo(
     }
     const header = response.headers['content-type'];
     const contentType = (Array.isArray(header) ? header[0] : header || '').split(';')[0].trim().toLowerCase();
-    if (contentType && !contentType.startsWith('video/') && !['application/octet-stream', 'binary/octet-stream', 'application/mp4'].includes(contentType)) {
+    if (!isAllowedVideoContentType(contentType)) {
       response.resume();
       throw new Error(`Remote response is not a video (${contentType})`);
     }
-    return { response, finalUrl: current, contentType };
+    return {
+      chunks: response,
+      declaredLength: Number(response.headers['content-length'] || 0),
+      abort: () => { response.destroy(); },
+      finalUrl: current,
+      contentType,
+    };
   }
   throw new Error('Remote video download failed');
 }
@@ -235,10 +329,10 @@ export class LocalVideoStorage {
 
   async save(id: string, sourceUrl: string, options: SaveRemoteVideoOptions = {}): Promise<StoredVideo> {
     await this.ensureReady();
-    const { response, finalUrl, contentType } = await openRemoteVideo(sourceUrl, options);
-    const declaredLength = Number(response.headers['content-length'] || 0);
-    if (declaredLength > environment.maxVideoBytes) {
-      response.destroy();
+    const opened = await openRemoteVideo(sourceUrl, options);
+    const { finalUrl, contentType } = opened;
+    if (Number.isFinite(opened.declaredLength) && opened.declaredLength > environment.maxVideoBytes) {
+      opened.abort();
       throw new Error('Remote video exceeds the configured size limit');
     }
     const extension = videoExtension(contentType, finalUrl);
@@ -248,20 +342,28 @@ export class LocalVideoStorage {
     let total = 0;
     try {
       handle = await fs.open(temporary, 'wx');
-      for await (const value of response) {
-        const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value);
+      for await (const value of opened.chunks) {
+        const chunk = Buffer.isBuffer(value)
+          ? value
+          : value instanceof Uint8Array
+            ? Buffer.from(value.buffer, value.byteOffset, value.byteLength)
+            : Buffer.from(value);
         total += chunk.byteLength;
         if (total > environment.maxVideoBytes) {
-          response.destroy();
+          opened.abort();
           throw new Error('Remote video exceeds the configured size limit');
         }
         await handle.write(chunk);
       }
       if (total === 0) throw new Error('Remote video response was empty');
+      if (Number.isFinite(opened.declaredLength) && opened.declaredLength > 0 && total !== opened.declaredLength) {
+        throw new Error('Remote video download was truncated');
+      }
       await handle.close();
       handle = undefined;
       await fs.rename(temporary, target);
     } catch (error) {
+      opened.abort();
       await handle?.close().catch(closeError => {
         logger.warn('Failed to close video file handle:', closeError);
       });

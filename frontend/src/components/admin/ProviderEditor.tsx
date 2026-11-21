@@ -170,7 +170,13 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved, onCl
   const test = () => discovery.run(async () => {
     if (custom && !provider.baseUrl?.trim()) throw new Error('请填写 Base URL');
     if (custom && !provider.apiKey.trim() && !provider.provider) throw new Error('请填写 API Key');
-    const connection = { apiKey: provider.apiKey, baseUrl: provider.baseUrl, apiProtocol: protocol };
+    const connection = {
+      apiKey: provider.apiKey,
+      baseUrl: provider.baseUrl,
+      apiProtocol: protocol,
+      ...(provider.proxyUrl?.trim() ? { proxyUrl: provider.proxyUrl.trim() } : {}),
+      ...(provider.provider && provider.clearProxyUrl ? { clearProxyUrl: true } : {}),
+    };
     return custom ? provider.provider ? testCustomProviderConnection(provider.provider, connection) : testNewCustomProviderConnection(connection)
       : testProviderConnection(provider.provider, { apiKey: provider.apiKey, baseUrl: provider.baseUrl, ...(gemini ? { proxyUrl: provider.proxyUrl, clearProxyUrl: provider.clearProxyUrl } : {}) });
   }, result => {

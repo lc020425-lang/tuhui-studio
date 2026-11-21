@@ -74,7 +74,9 @@ async function refreshRemoteVideo(video: GeneratedVideo): Promise<GeneratedVideo
     if (!isPermanentPollingError(error)) throw error;
     return await prisma.generatedVideo.findFirst({ where: { id: video.id, userId: video.userId } }) || video;
   } finally {
-    await releaseVideoPollLease(video.id, lease);
+    await releaseVideoPollLease(video.id, lease).catch(releaseError => {
+      logger.warn(`Unable to release video poll lease for ${video.id}: ${String(releaseError)}`);
+    });
   }
 }
 
@@ -98,7 +100,9 @@ export async function ensureLocalCompletedVideo(video: GeneratedVideo): Promise<
     logger.warn(`Unable to materialize completed video ${video.id} locally: ${String(error)}`);
     return video;
   } finally {
-    await releaseVideoPollLease(video.id, lease);
+    await releaseVideoPollLease(video.id, lease).catch(releaseError => {
+      logger.warn(`Unable to release video poll lease for ${video.id}: ${String(releaseError)}`);
+    });
   }
 }
 
@@ -257,6 +261,8 @@ async function dispatchQueuedVideo(queuedVideo: GeneratedVideo, routes: Awaited<
     if (current) return current;
     throw new HttpError(503, '视频任务已被供应商接受，请回读原任务，不要重新提交');
   } finally {
-    await releaseVideoPollLease(id, lease);
+    await releaseVideoPollLease(id, lease).catch(releaseError => {
+      logger.warn(`Unable to release video poll lease for ${id}: ${String(releaseError)}`);
+    });
   }
 }

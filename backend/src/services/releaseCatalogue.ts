@@ -2,6 +2,7 @@ import { createHash } from 'crypto';
 import { BuildInfo, PERSONAL_EDITION_CAPABILITY, STABLE_VERSION, validateBuildInfo } from './buildInfo';
 import { getApplicationEdition, isPersonalEdition } from '../config/applicationEdition';
 import { releaseToken } from './updateCredentials';
+import { outboundFetch } from './aiProviders/proxyFetch';
 import { HttpError } from '../utils/httpError';
 
 export interface ReleaseManifest extends BuildInfo { image: string }
@@ -73,7 +74,7 @@ async function githubJson(endpoint: string, asset = false): Promise<unknown> {
   try {
     for (let hop = 0; hop < 4; hop += 1) {
       const api = url.origin === 'https://api.github.com';
-      const response = await fetch(url, { redirect: 'manual', signal: controller.signal,
+      const response = await outboundFetch(url, { redirect: 'manual', signal: controller.signal,
         headers: { Accept: asset ? 'application/octet-stream' : 'application/vnd.github+json',
           'User-Agent': 'TUHUI-version-manager', ...(api ? { 'X-GitHub-Api-Version': '2022-11-28' } : {}),
           ...(api && token ? { Authorization: `Bearer ${token}` } : {}) } });
