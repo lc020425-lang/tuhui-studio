@@ -139,5 +139,6 @@
   "uploadWorkspaceReference",
   "upsertProvider",
   "userLogin",
+  "userRegister",
   "verifyProviderWebSearch"
 ]

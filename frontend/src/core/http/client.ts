@@ -29,7 +29,9 @@ api.interceptors.response.use(
     const backendMsg = error?.response?.data?.error;
     const validationDetails = error?.response?.data?.details;
     const requestPath = error?.config?.url || '';
-    const isLoginRequest = requestPath === '/auth/login' || requestPath === '/user-auth/login';
+    const isLoginRequest = requestPath === '/auth/login'
+      || requestPath === '/user-auth/login'
+      || requestPath === '/user-auth/register';
     if (typeof backendMsg === 'string' && backendMsg) {
       const firstDetail = Array.isArray(validationDetails) ? validationDetails[0] : undefined;
       error.message = backendMsg === 'Invalid request'

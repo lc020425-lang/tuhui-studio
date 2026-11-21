@@ -17,6 +17,9 @@ export interface UserSession {
 export const userLogin = (username: string, password: string) =>
   api.post<UserSession>('/user-auth/login', { username, password }).then(r => r.data);
 
+export const userRegister = (emailPrefix: string, password: string, confirmPassword: string) =>
+  api.post<UserSession>('/user-auth/register', { emailPrefix, password, confirmPassword }).then(r => r.data);
+
 
 export const getCurrentUser = () =>
   api.get<CurrentUserProfile>('/user-auth/me').then(r => r.data);

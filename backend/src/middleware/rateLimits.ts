@@ -27,6 +27,13 @@ export const userLoginRateLimit = rateLimit({
   message: { error: 'Too many sign-in attempts; try again later' },
 });
 
+export const userRegisterRateLimit = rateLimit({
+  ...commonOptions,
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  message: { error: '注册请求过于频繁，请稍后再试' },
+});
+
 // 生成限流：从站点配置读取，默认 1 小时 20 次（匹配并发 8 + 留余量）
 export const generateRateLimit = rateLimit({
   ...commonOptions,

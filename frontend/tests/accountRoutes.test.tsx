@@ -288,4 +288,97 @@ describe('real-router account redirects', () => {
     expect((screen.getByLabelText('用户名') as HTMLInputElement).value).toBe('alice');
     expect((screen.getByLabelText('密码') as HTMLInputElement).value).toBe('ValidPass1');
   });
+
+  it('supports @cqyxcy.com registration with prefix input, dual password check, and independent eye toggles', async () => {
+    adapter.mockImplementation(config => {
+      if ((config.url || '').includes('/config/site')) {
+        return Promise.resolve({
+          config,
+          headers: {},
+          status: 200,
+          statusText: 'OK',
+          data: { app_edition: 'team', edition_label: '团队版', team_name: '我的团队' },
+        });
+      }
+      if ((config.url || '').includes('/user-auth/register')) {
+        const body = JSON.parse(String(config.data || '{}'));
+        return Promise.resolve({
+          config,
+          headers: {},
+          status: 201,
+          statusText: 'Created',
+          data: { token: 'reg-token-1', username: `${body.emailPrefix}@cqyxcy.com`, isAdmin: false },
+        });
+      }
+      return Promise.resolve({ config, headers: {}, status: 200, statusText: 'OK', data: {} });
+    });
+
+    routerAt('/login');
+    fireEvent.click(screen.getByRole('button', { name: '立即注册' }));
+
+    const prefixInput = screen.getByLabelText('邮箱账号') as HTMLInputElement;
+    const passInput = screen.getByLabelText('设置密码') as HTMLInputElement;
+    const confirmInput = screen.getByLabelText('确认密码') as HTMLInputElement;
+
+    expect(screen.getByLabelText('固定邮箱后缀 @cqyxcy.com')).toHaveTextContent('@cqyxcy.com');
+    expect(passInput.type).toBe('password');
+    expect(confirmInput.type).toBe('password');
+
+    // Independent eye visibility toggles for both password inputs
+    fireEvent.click(screen.getByRole('button', { name: '显示设置密码' }));
+    expect(passInput.type).toBe('text');
+    expect(confirmInput.type).toBe('password');
+
+    fireEvent.click(screen.getByRole('button', { name: '显示确认密码' }));
+    expect(passInput.type).toBe('text');
+    expect(confirmInput.type).toBe('text');
+
+    fireEvent.click(screen.getByRole('button', { name: '隐藏设置密码' }));
+    expect(passInput.type).toBe('password');
+    expect(confirmInput.type).toBe('text');
+
+    fireEvent.click(screen.getByRole('button', { name: '隐藏确认密码' }));
+    expect(confirmInput.type).toBe('password');
+
+    // Strips pasted @cqyxcy.com suffix automatically and blocks mismatched passwords
+    fireEvent.change(prefixInput, { target: { value: 'ZhangSan@cqyxcy.com' } });
+    expect(prefixInput.value).toBe('ZhangSan');
+    expect(screen.getByTitle('zhangsan@cqyxcy.com')).toBeInTheDocument();
+
+    fireEvent.change(passInput, { target: { value: 'MyPass#2026' } });
+    fireEvent.change(confirmInput, { target: { value: 'Different#2026' } });
+    fireEvent.submit(screen.getByRole('button', { name: '完成注册并进入' }).closest('form')!);
+    expect(await screen.findByRole('alert')).toHaveTextContent('两次输入的密码不一致');
+    expect(adapter.mock.calls.some(([c]) => (c.url || '').includes('/user-auth/register'))).toBe(false);
+
+    // Matching passwords submit normalized prefix and establish session
+    fireEvent.change(confirmInput, { target: { value: 'MyPass#2026' } });
+    fireEvent.submit(screen.getByRole('button', { name: '完成注册并进入' }).closest('form')!);
+    await screen.findByRole('dialog', { name: '登录成功' });
+    expect(useUserStore.getState().token).toBe('reg-token-1');
+    expect(useUserStore.getState().username).toBe('zhangsan@cqyxcy.com');
+
+    const regCall = adapter.mock.calls.find(([c]) => (c.url || '').includes('/user-auth/register'));
+    expect(regCall).toBeTruthy();
+    expect(JSON.parse(String(regCall![0].data))).toEqual({
+      emailPrefix: 'zhangsan',
+      password: 'MyPass#2026',
+      confirmPassword: 'MyPass#2026',
+    });
+  });
+
+  it('hides self-registration controls when the instance is in personal edition', async () => {
+    adapter.mockImplementation(config => Promise.resolve({
+      config,
+      headers: {},
+      status: 200,
+      statusText: 'OK',
+      data: { app_edition: 'personal', edition_label: '个人版', team_name: '' },
+    }));
+
+    routerAt('/login');
+    await screen.findByText('当前实例处于个人版模式，仅允许站点拥有者账号登录。');
+    expect(screen.queryByRole('tab', { name: '注册账号' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '立即注册' })).not.toBeInTheDocument();
+  });
 });

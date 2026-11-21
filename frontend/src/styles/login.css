@@ -322,7 +322,7 @@
 
 .login-plane-body {
   width: 100%;
-  max-width: 368px;
+  max-width: 384px;
   margin: auto;
   padding-block: 24px;
 }
@@ -360,7 +360,74 @@
 }
 
 .login-form-header {
-  margin-bottom: 28px;
+  margin-bottom: 20px;
+}
+
+.login-mode-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 22px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--bg-inset);
+}
+
+:root[data-color-mode='dark'] .login-mode-switch {
+  background: #0f1219;
+  border-color: rgb(255 255 255 / 0.1);
+}
+
+.login-mode-tab {
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 13px;
+  font-weight: 560;
+  cursor: pointer;
+  transition:
+    color var(--motion-fast) ease,
+    background-color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease;
+}
+
+:root[data-color-mode='dark'] .login-mode-tab {
+  color: #8f99ad;
+}
+
+.login-mode-tab:hover:not(:disabled):not(.is-active) {
+  color: var(--fg);
+}
+
+.login-mode-tab.is-active {
+  background: var(--bg-panel);
+  color: var(--fg);
+  font-weight: 620;
+  box-shadow:
+    0 1px 2px rgb(16 24 40 / 0.08),
+    0 0 0 1px rgb(16 24 40 / 0.04);
+}
+
+:root[data-color-mode='dark'] .login-mode-tab.is-active {
+  background: #1c2130;
+  color: #f4f6fb;
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 0.36),
+    inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+
+.login-mode-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.login-mode-tab:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .login-form-title {
@@ -396,6 +463,14 @@
   gap: 7px;
 }
 
+.login-field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
 .login-field-label {
   font-size: 13px;
   font-weight: 550;
@@ -403,10 +478,71 @@
   letter-spacing: -0.005em;
 }
 
+.login-email-preview {
+  max-width: 68%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+:root[data-color-mode='dark'] .login-email-preview {
+  background: rgb(92 124 250 / 0.16);
+  color: #a5b8ff;
+}
+
 .login-input-wrap {
   position: relative;
   display: flex;
   align-items: center;
+}
+
+.login-email-group {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  height: 46px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-panel);
+  overflow: hidden;
+  transition:
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease;
+}
+
+:root[data-color-mode='dark'] .login-email-group {
+  background: #10131b;
+  border-color: rgb(255 255 255 / 0.12);
+}
+
+.login-email-group:hover:not(:focus-within) {
+  border-color: var(--line-strong);
+}
+
+:root[data-color-mode='dark'] .login-email-group:hover:not(:focus-within) {
+  border-color: rgb(255 255 255 / 0.24);
+}
+
+.login-email-group:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+:root[data-color-mode='dark'] .login-email-group:focus-within {
+  border-color: var(--theme-primary-soft);
+  box-shadow: 0 0 0 3px rgb(92 124 250 / 0.24);
+}
+
+.login-email-group > .login-input-icon {
+  top: 50%;
+  transform: translateY(-50%);
 }
 
 .login-input-icon {
@@ -421,7 +557,8 @@
   color: #828ca0;
 }
 
-.login-input-wrap:focus-within .login-input-icon {
+.login-input-wrap:focus-within .login-input-icon,
+.login-email-group:focus-within .login-input-icon {
   color: var(--accent);
 }
 
@@ -496,6 +633,57 @@
 .login-input:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+.login-input.is-invalid {
+  border-color: color-mix(in srgb, var(--status-danger) 62%, var(--line));
+}
+
+.login-email-prefix-input,
+:root[data-color-mode='dark'] .login-email-prefix-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0 12px 0 40px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.login-email-prefix-input:hover:not(:disabled):not(:focus),
+.login-email-prefix-input:focus,
+:root[data-color-mode='dark'] .login-email-prefix-input:hover:not(:disabled):not(:focus),
+:root[data-color-mode='dark'] .login-email-prefix-input:focus {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.login-email-suffix {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 13px;
+  border-left: 1px solid var(--line);
+  background: var(--bg-inset);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  user-select: all;
+}
+
+:root[data-color-mode='dark'] .login-email-suffix {
+  background: rgb(255 255 255 / 0.045);
+  border-left-color: rgb(255 255 255 / 0.1);
+  color: #b7c2d6;
+}
+
+.login-field-inline-hint {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--status-danger);
 }
 
 .login-eye-btn {
@@ -695,8 +883,8 @@
 }
 
 .login-plane-hint {
-  margin-top: 26px;
-  padding-top: 18px;
+  margin-top: 24px;
+  padding-top: 16px;
   border-top: 1px solid var(--line-subtle);
   font-size: 12px;
   line-height: 1.65;
@@ -706,6 +894,61 @@
 :root[data-color-mode='dark'] .login-plane-hint {
   border-top-color: rgb(255 255 255 / 0.08);
   color: #8c96aa;
+}
+
+.login-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--fg-muted);
+}
+
+:root[data-color-mode='dark'] .login-switch-row {
+  color: #a2acc0;
+}
+
+.login-switch-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color var(--motion-fast) ease;
+}
+
+:root[data-color-mode='dark'] .login-switch-link {
+  color: #8ea6ff;
+}
+
+.login-switch-link:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.login-switch-link:focus-visible {
+  outline: none;
+  border-radius: 4px;
+  box-shadow: var(--focus-ring);
+}
+
+.login-switch-link:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.login-plane-subhint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--fg-subtle);
+}
+
+:root[data-color-mode='dark'] .login-plane-subhint {
+  color: #808a9f;
 }
 
 .login-plane-footer {

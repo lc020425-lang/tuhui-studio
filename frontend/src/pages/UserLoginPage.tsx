@@ -1,9 +1,9 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, ArrowRight, Check, Eye, EyeOff, LoaderCircle, Lock, UserRound } from 'lucide-react';
+import { AlertCircle, ArrowRight, Check, Eye, EyeOff, LoaderCircle, Lock, Mail, UserRound } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { userLogin } from '../api';
+import { userLogin, userRegister } from '../api';
 import {
   clearRememberedCredentials,
   loadRememberedCredentials,
@@ -30,6 +30,16 @@ const STUDIO_CAPABILITIES = [
   { index: '04', label: '视频创作' },
   { index: '05', label: '资产画廊' },
 ] as const;
+
+const CORPORATE_EMAIL_DOMAIN = '@cqyxcy.com';
+const CORPORATE_EMAIL_PREFIX_PATTERN = /^[a-z0-9](?:[a-z0-9_.-]{0,46}[a-z0-9])?$/;
+
+function stripCorporateDomain(value: string): string {
+  const trimmed = value.trim();
+  return trimmed.toLowerCase().endsWith(CORPORATE_EMAIL_DOMAIN)
+    ? trimmed.slice(0, -CORPORATE_EMAIL_DOMAIN.length)
+    : value;
+}
 
 function safeLoginRedirect(
   requested: string | null,
@@ -68,10 +78,16 @@ function safeLoginRedirect(
 export function UserLoginPage() {
   const site = usePublicSiteConfig();
   const [initialRemembered] = useState(() => loadRememberedCredentials());
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState(() => initialRemembered?.username ?? '');
   const [password, setPassword] = useState(() => initialRemembered?.password ?? '');
   const [rememberPassword, setRememberPassword] = useState(() => Boolean(initialRemembered));
   const [showPassword, setShowPassword] = useState(false);
+  const [regPrefix, setRegPrefix] = useState('');
+  const [regPassword, setRegPassword] = useState('');
+  const [regConfirmPassword, setRegConfirmPassword] = useState('');
+  const [showRegPassword, setShowRegPassword] = useState(false);
+  const [showRegConfirmPassword, setShowRegConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [helloUser, setHelloUser] = useState('');
@@ -98,7 +114,16 @@ export function UserLoginPage() {
   const redirect = safeLoginRedirect(requestedRedirect, Boolean(adminToken), permissions, canvasEnabled);
   const siteName = platformName(site.config.site_name);
   const isPersonal = site.profile?.edition === 'personal';
+  const effectiveMode = isPersonal ? 'login' : authMode;
+  const normalizedPreviewPrefix = stripCorporateDomain(regPrefix).trim().toLowerCase();
+  const passwordMismatchLive = regConfirmPassword.length > 0 && regPassword !== regConfirmPassword;
   const year = new Date().getFullYear();
+
+  const switchAuthMode = (next: 'login' | 'register') => {
+    if (loading || pendingRedirect) return;
+    setAuthMode(next);
+    setError('');
+  };
 
   const closeAnnouncement = () => {
     if (announcement) {
@@ -149,6 +174,53 @@ export function UserLoginPage() {
       if (!isCurrent()) return;
       const message = err instanceof Error ? err.message : '';
       setError(/status code|Network Error|timeout of/i.test(message) ? '登录服务暂时不可用，请稍后重试' : message || '登录失败');
+    } finally {
+      if (isCurrent()) setLoading(false);
+    }
+  };
+
+  const submitRegister = async (event: FormEvent) => {
+    event.preventDefault();
+    if (loading || pendingRedirect || isPersonal) return;
+    const normalizedPrefix = stripCorporateDomain(regPrefix).trim().toLowerCase();
+    if (!normalizedPrefix) {
+      setError('请输入自定义邮箱前缀');
+      return;
+    }
+    if (!CORPORATE_EMAIL_PREFIX_PATTERN.test(normalizedPrefix) || normalizedPrefix.includes('..')) {
+      setError('邮箱前缀仅支持 1-48 位字母、数字、点(.)、下划线(_)和短横线(-)，且需以字母或数字开头和结尾');
+      return;
+    }
+    if (regPassword.length < 6) {
+      setError('密码长度至少为 6 位');
+      return;
+    }
+    if (regPassword !== regConfirmPassword) {
+      setError('两次输入的密码不一致');
+      return;
+    }
+    const attempt = ++loginAttempt.current;
+    const expectedUserToken = useUserStore.getState().token;
+    const expectedAdminToken = useAdminStore.getState().token;
+    const isCurrent = () => attempt === loginAttempt.current
+      && useUserStore.getState().token === expectedUserToken
+      && useAdminStore.getState().token === expectedAdminToken;
+    setError('');
+    setLoading(true);
+    try {
+      const session = await userRegister(normalizedPrefix, regPassword, regConfirmPassword);
+      if (!isCurrent()) return;
+      setLoading(false);
+      setUsername(session.username);
+      setHelloUser(session.username);
+      setPendingToken(session.token);
+      setAuth(session.token, session.username);
+      clearAdminAuth();
+      toast.success('注册成功');
+    } catch (err) {
+      if (!isCurrent()) return;
+      const message = err instanceof Error ? err.message : '';
+      setError(/status code|Network Error|timeout of/i.test(message) ? '注册服务暂时不可用，请稍后重试' : message || '注册失败');
     } finally {
       if (isCurrent()) setLoading(false);
     }
@@ -308,116 +380,295 @@ export function UserLoginPage() {
           </div>
 
           <div className="login-form-header">
-            <h1 className="login-form-title">登录创作工作台</h1>
+            <h1 className="login-form-title">
+              {effectiveMode === 'register' ? '注册创作工作台账号' : '登录创作工作台'}
+            </h1>
             <p className="login-form-subtitle">
               {isPersonal
                 ? '使用站点拥有者账户登录个人创作工作台'
-                : '输入账户凭据，继续你的电商视觉创作任务'}
+                : effectiveMode === 'register'
+                  ? '自定义企业邮箱前缀与登录密码，开通你的专属视觉创作账号'
+                  : '输入账户凭据，继续你的电商视觉创作任务'}
             </p>
           </div>
 
-          <form onSubmit={submit} className="login-form">
-            <label className="login-field">
-              <span className="login-field-label">用户名</span>
-              <span className="login-input-wrap">
-                <UserRound size={16} className="login-input-icon" aria-hidden="true" />
-                <input
-                  value={username}
-                  disabled={loading || pendingRedirect}
-                  onChange={event => setUsername(event.target.value)}
-                  className="login-input"
-                  placeholder="请输入账户名"
-                  autoFocus
-                  minLength={1}
-                  maxLength={64}
-                  autoComplete="username"
-                  required
-                />
-              </span>
-            </label>
+          {!isPersonal && (
+            <div className="login-mode-switch" role="tablist" aria-label="登录与注册切换">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveMode === 'login'}
+                className={`login-mode-tab${effectiveMode === 'login' ? ' is-active' : ''}`}
+                disabled={loading || pendingRedirect}
+                onClick={() => switchAuthMode('login')}
+              >
+                账号登录
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveMode === 'register'}
+                className={`login-mode-tab${effectiveMode === 'register' ? ' is-active' : ''}`}
+                disabled={loading || pendingRedirect}
+                onClick={() => switchAuthMode('register')}
+              >
+                注册账号
+              </button>
+            </div>
+          )}
 
-            <label className="login-field">
-              <span className="login-field-label">密码</span>
-              <span className="login-input-wrap">
-                <Lock size={16} className="login-input-icon" aria-hidden="true" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  disabled={loading || pendingRedirect}
-                  value={password}
-                  onChange={event => setPassword(event.target.value)}
-                  className="login-input has-trailing"
-                  placeholder="请输入登录密码"
-                  minLength={1}
-                  maxLength={72}
-                  autoComplete="current-password"
-                  required
-                />
+          {effectiveMode === 'login' ? (
+            <form onSubmit={submit} className="login-form">
+              <label className="login-field">
+                <span className="login-field-label">用户名</span>
+                <span className="login-input-wrap">
+                  <UserRound size={16} className="login-input-icon" aria-hidden="true" />
+                  <input
+                    value={username}
+                    disabled={loading || pendingRedirect}
+                    onChange={event => setUsername(event.target.value)}
+                    className="login-input"
+                    placeholder="请输入账户名或 @cqyxcy.com 邮箱"
+                    autoFocus
+                    minLength={1}
+                    maxLength={64}
+                    autoComplete="username"
+                    required
+                  />
+                </span>
+              </label>
+
+              <label className="login-field">
+                <span className="login-field-label">密码</span>
+                <span className="login-input-wrap">
+                  <Lock size={16} className="login-input-icon" aria-hidden="true" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    disabled={loading || pendingRedirect}
+                    value={password}
+                    onChange={event => setPassword(event.target.value)}
+                    className="login-input has-trailing"
+                    placeholder="请输入登录密码"
+                    minLength={1}
+                    maxLength={72}
+                    autoComplete="current-password"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(value => !value)}
+                    className="login-eye-btn"
+                    aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                    title={showPassword ? '隐藏密码' : '显示密码'}
+                  >
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </span>
+              </label>
+
+              <div className="login-options-row">
+                <label className="login-remember">
+                  <input
+                    type="checkbox"
+                    checked={rememberPassword}
+                    disabled={loading || pendingRedirect}
+                    onChange={event => {
+                      const next = event.target.checked;
+                      setRememberPassword(next);
+                      if (!next) {
+                        clearRememberedCredentials();
+                      }
+                    }}
+                    className="login-remember-input"
+                  />
+                  <span className="login-remember-box" aria-hidden="true">
+                    <Check size={11} strokeWidth={3} />
+                  </span>
+                  <span className="login-remember-text">记住密码</span>
+                </label>
+                <span className="login-session-note">每次新开网页需验证进入</span>
+              </div>
+
+              {error && (
+                <p role="alert" className="login-error-alert">
+                  <AlertCircle size={15} aria-hidden="true" />
+                  <span>{error}</span>
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={loading || pendingRedirect}
+                className="login-submit-cta"
+              >
+                {loading ? (
+                  <>
+                    <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />
+                    <span>正在验证</span>
+                  </>
+                ) : (
+                  <>
+                    <span>继续进入</span>
+                    <ArrowRight size={15} className="login-submit-arrow" aria-hidden="true" />
+                  </>
+                )}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={submitRegister} className="login-form">
+              <div className="login-field">
+                <div className="login-field-label-row">
+                  <label htmlFor="register-email-prefix" className="login-field-label">邮箱账号</label>
+                  {normalizedPreviewPrefix && (
+                    <span className="login-email-preview" title={`${normalizedPreviewPrefix}${CORPORATE_EMAIL_DOMAIN}`}>
+                      {normalizedPreviewPrefix}{CORPORATE_EMAIL_DOMAIN}
+                    </span>
+                  )}
+                </div>
+                <div className="login-email-group">
+                  <Mail size={16} className="login-input-icon" aria-hidden="true" />
+                  <input
+                    id="register-email-prefix"
+                    value={regPrefix}
+                    disabled={loading || pendingRedirect}
+                    onChange={event => {
+                      setRegPrefix(stripCorporateDomain(event.target.value));
+                      if (error) setError('');
+                    }}
+                    className="login-input login-email-prefix-input"
+                    placeholder="自定义前缀，如 zhangsan"
+                    autoFocus
+                    minLength={1}
+                    maxLength={48}
+                    autoComplete="username"
+                    spellCheck={false}
+                    autoCapitalize="none"
+                    required
+                  />
+                  <span className="login-email-suffix" aria-label="固定邮箱后缀 @cqyxcy.com">
+                    {CORPORATE_EMAIL_DOMAIN}
+                  </span>
+                </div>
+              </div>
+
+              <div className="login-field">
+                <label htmlFor="register-password" className="login-field-label">设置密码</label>
+                <span className="login-input-wrap">
+                  <Lock size={16} className="login-input-icon" aria-hidden="true" />
+                  <input
+                    id="register-password"
+                    type={showRegPassword ? 'text' : 'password'}
+                    disabled={loading || pendingRedirect}
+                    value={regPassword}
+                    onChange={event => {
+                      setRegPassword(event.target.value);
+                      if (error) setError('');
+                    }}
+                    className="login-input has-trailing"
+                    placeholder="请设置登录密码（至少 6 位）"
+                    minLength={6}
+                    maxLength={72}
+                    autoComplete="new-password"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowRegPassword(value => !value)}
+                    className="login-eye-btn"
+                    aria-label={showRegPassword ? '隐藏设置密码' : '显示设置密码'}
+                    title={showRegPassword ? '隐藏密码' : '显示密码'}
+                  >
+                    {showRegPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </span>
+              </div>
+
+              <div className="login-field">
+                <label htmlFor="register-confirm-password" className="login-field-label">确认密码</label>
+                <span className="login-input-wrap">
+                  <Lock size={16} className="login-input-icon" aria-hidden="true" />
+                  <input
+                    id="register-confirm-password"
+                    type={showRegConfirmPassword ? 'text' : 'password'}
+                    disabled={loading || pendingRedirect}
+                    value={regConfirmPassword}
+                    onChange={event => {
+                      setRegConfirmPassword(event.target.value);
+                      if (error) setError('');
+                    }}
+                    className={`login-input has-trailing${passwordMismatchLive ? ' is-invalid' : ''}`}
+                    placeholder="请再次输入登录密码"
+                    minLength={6}
+                    maxLength={72}
+                    autoComplete="new-password"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowRegConfirmPassword(value => !value)}
+                    className="login-eye-btn"
+                    aria-label={showRegConfirmPassword ? '隐藏确认密码' : '显示确认密码'}
+                    title={showRegConfirmPassword ? '隐藏确认密码' : '显示确认密码'}
+                  >
+                    {showRegConfirmPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </span>
+                {passwordMismatchLive && (
+                  <span className="login-field-inline-hint">两次输入的密码不一致</span>
+                )}
+              </div>
+
+              {error && (
+                <p role="alert" className="login-error-alert">
+                  <AlertCircle size={15} aria-hidden="true" />
+                  <span>{error}</span>
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={loading || pendingRedirect}
+                className="login-submit-cta"
+              >
+                {loading ? (
+                  <>
+                    <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />
+                    <span>正在注册</span>
+                  </>
+                ) : (
+                  <>
+                    <span>完成注册并进入</span>
+                    <ArrowRight size={15} className="login-submit-arrow" aria-hidden="true" />
+                  </>
+                )}
+              </button>
+            </form>
+          )}
+
+          {isPersonal ? (
+            <p className="login-plane-hint">
+              当前实例处于个人版模式，仅允许站点拥有者账号登录。
+            </p>
+          ) : (
+            <div className="login-plane-hint">
+              <div className="login-switch-row">
+                <span>{effectiveMode === 'register' ? '已有工作台账号？' : '还没有工作台账号？'}</span>
                 <button
                   type="button"
-                  onClick={() => setShowPassword(value => !value)}
-                  className="login-eye-btn"
-                  aria-label={showPassword ? '隐藏密码' : '显示密码'}
-                  title={showPassword ? '隐藏密码' : '显示密码'}
-                >
-                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </span>
-            </label>
-
-            <div className="login-options-row">
-              <label className="login-remember">
-                <input
-                  type="checkbox"
-                  checked={rememberPassword}
+                  className="login-switch-link"
                   disabled={loading || pendingRedirect}
-                  onChange={event => {
-                    const next = event.target.checked;
-                    setRememberPassword(next);
-                    if (!next) {
-                      clearRememberedCredentials();
-                    }
-                  }}
-                  className="login-remember-input"
-                />
-                <span className="login-remember-box" aria-hidden="true">
-                  <Check size={11} strokeWidth={3} />
-                </span>
-                <span className="login-remember-text">记住密码</span>
-              </label>
-              <span className="login-session-note">每次新开网页需验证进入</span>
-            </div>
-
-            {error && (
-              <p role="alert" className="login-error-alert">
-                <AlertCircle size={15} aria-hidden="true" />
-                <span>{error}</span>
+                  onClick={() => switchAuthMode(effectiveMode === 'register' ? 'login' : 'register')}
+                >
+                  {effectiveMode === 'register' ? '返回登录' : '立即注册'}
+                </button>
+              </div>
+              <p className="login-plane-subhint">
+                {effectiveMode === 'register'
+                  ? `注册账号统一使用「前缀${CORPORATE_EMAIL_DOMAIN}」格式，开通后可直接用于登录。`
+                  : '如需重置密码或调整创作模块权限，请联系站点管理员。'}
               </p>
-            )}
-
-            <button
-              type="submit"
-              disabled={loading || pendingRedirect}
-              className="login-submit-cta"
-            >
-              {loading ? (
-                <>
-                  <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />
-                  <span>正在验证</span>
-                </>
-              ) : (
-                <>
-                  <span>继续进入</span>
-                  <ArrowRight size={15} className="login-submit-arrow" aria-hidden="true" />
-                </>
-              )}
-            </button>
-          </form>
-
-          <p className="login-plane-hint">
-            {isPersonal
-              ? '当前实例处于个人版模式，仅允许站点拥有者账号登录。'
-              : '账户由站点管理员统一开通与分配权限，如需重置密码请联系管理员。'}
-          </p>
+            </div>
+          )}
         </motion.div>
 
         <footer className="login-plane-footer">{siteName} · {year}</footer>

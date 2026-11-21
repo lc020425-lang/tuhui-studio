@@ -4,7 +4,7 @@ import jwt from 'jsonwebtoken';
 import { body } from 'express-validator';
 import { prisma } from '../utils/prisma';
 import { getJwtSecret, isDefaultAdminPasswordConfigured } from '../config/environment';
-import { userLoginRateLimit } from '../middleware/rateLimits';
+import * as rateLimits from '../middleware/rateLimits';
 import { handleValidationErrors } from '../middleware/validation';
 import {
   userAuthMiddleware,
@@ -28,6 +28,28 @@ const usernameValidation = body('username')
   .isLength({ min: 1, max: 64 }).withMessage('username must contain 1 to 64 characters');
 
 const ordinaryUsernamePattern = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,31}$/;
+export const CORPORATE_EMAIL_DOMAIN = '@cqyxcy.com';
+const corporateEmailPrefixPattern = /^[a-z0-9](?:[a-z0-9_.-]{0,46}[a-z0-9])?$/;
+const userLoginRateLimit = rateLimits.userLoginRateLimit;
+const registerRateLimit = 'userRegisterRateLimit' in rateLimits
+  ? rateLimits.userRegisterRateLimit
+  : userLoginRateLimit;
+
+function normalizeEmailPrefix(raw: string): string {
+  const trimmed = raw.trim().toLowerCase();
+  return trimmed.endsWith(CORPORATE_EMAIL_DOMAIN)
+    ? trimmed.slice(0, -CORPORATE_EMAIL_DOMAIN.length)
+    : trimmed;
+}
+
+function isValidCorporateEmailPrefix(prefix: string): boolean {
+  return corporateEmailPrefixPattern.test(prefix) && !prefix.includes('..');
+}
+
+function isValidCorporateEmailUsername(username: string): boolean {
+  if (!username.endsWith(CORPORATE_EMAIL_DOMAIN)) return false;
+  return isValidCorporateEmailPrefix(username.slice(0, -CORPORATE_EMAIL_DOMAIN.length));
+}
 
 const tokenExpiry = () => (process.env.JWT_EXPIRES_IN || '7d') as jwt.SignOptions['expiresIn'];
 
@@ -76,9 +98,12 @@ userAuthRouter.post(
       res.status(401).json({ error: 'Invalid username or password' });
       return;
     }
+    const lookupUsername = username.toLowerCase().endsWith(CORPORATE_EMAIL_DOMAIN)
+      ? username.toLowerCase()
+      : username;
     const [admin, existingUser] = await Promise.all([
       prisma.admin.findUnique({ where: { username } }),
-      prisma.user.findUnique({ where: { username } }),
+      prisma.user.findUnique({ where: { username: lookupUsername } }),
     ]);
 
     if (admin) {
@@ -127,7 +152,7 @@ userAuthRouter.post(
     // Administrator names predate the ordinary-user policy and may be set via
     // ADMIN_USERNAME (including short or Chinese names). Only a matching Admin
     // credential may use that compatibility path; ordinary accounts stay strict.
-    if (!ordinaryUsernamePattern.test(username)) {
+    if (!ordinaryUsernamePattern.test(lookupUsername) && !isValidCorporateEmailUsername(lookupUsername)) {
       throw new HttpError(400, 'username must contain 3 to 32 letters, numbers, dot, underscore, or hyphen, starting with a letter or number');
     }
     const user = existingUser;
@@ -136,6 +161,82 @@ userAuthRouter.post(
       return;
     }
     res.json({ token: createUserToken(user), username: user.username, isAdmin: false });
+  }),
+);
+
+userAuthRouter.post(
+  '/register',
+  registerRateLimit,
+  body('emailPrefix')
+    .isString().withMessage('请输入邮箱前缀')
+    .bail()
+    .custom(value => !/[\u0000-\u001f\u007f]/u.test(value)).withMessage('邮箱前缀不能包含控制字符')
+    .trim()
+    .isLength({ min: 1, max: 64 }).withMessage('请输入 1 到 48 位的邮箱前缀'),
+  body('password')
+    .isString().withMessage('请输入登录密码')
+    .bail()
+    .isLength({ min: 6 }).withMessage('密码长度至少为 6 位')
+    .custom(value => Buffer.byteLength(value, 'utf8') <= 72)
+    .withMessage('密码长度不能超过 72 字节'),
+  body('confirmPassword')
+    .isString().withMessage('请再次输入登录密码')
+    .bail()
+    .isLength({ min: 1 }).withMessage('请再次输入登录密码'),
+  handleValidationErrors,
+  asyncHandler(async (req, res: Response) => {
+    if (isPersonalEdition()) {
+      throw new HttpError(403, '个人版不开放账号注册，请在部署配置中切换为团队版后使用');
+    }
+    const { emailPrefix, password, confirmPassword } = req.body as {
+      emailPrefix: string;
+      password: string;
+      confirmPassword: string;
+    };
+    if (password !== confirmPassword) {
+      throw new HttpError(400, '两次输入的密码不一致');
+    }
+    const normalizedPrefix = normalizeEmailPrefix(emailPrefix);
+    if (!isValidCorporateEmailPrefix(normalizedPrefix)) {
+      throw new HttpError(
+        400,
+        '邮箱前缀仅支持 1-48 位字母、数字、点(.)、下划线(_)和短横线(-)，且需以字母或数字开头和结尾',
+      );
+    }
+    const username = `${normalizedPrefix}${CORPORATE_EMAIL_DOMAIN}`;
+    const [existingUser, reservedAdmin] = await Promise.all([
+      prisma.user.findUnique({ where: { username }, select: { id: true } }),
+      prisma.admin.findUnique({ where: { username }, select: { id: true } }),
+    ]);
+    if (existingUser || reservedAdmin) {
+      throw new HttpError(409, '该邮箱账号已被注册，请更换前缀或直接登录');
+    }
+    const passwordHash = await bcrypt.hash(password, 12);
+    const created = await prisma.user.create({
+      data: {
+        username,
+        email: username,
+        displayName: normalizedPrefix.slice(0, 40),
+        password: passwordHash,
+        imageExecution: 'server',
+        isActive: true,
+      },
+      select: {
+        id: true,
+        username: true,
+        tokenVersion: true,
+      },
+    }).catch(error => {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
+        throw new HttpError(409, '该邮箱账号已被注册，请更换前缀或直接登录');
+      }
+      throw error;
+    });
+    res.status(201).json({
+      token: createUserToken(created),
+      username: created.username,
+      isAdmin: false,
+    });
   }),
 );
 
