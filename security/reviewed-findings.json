@@ -101,7 +101,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
+          "sha256": "0286e39b451302de5f89fa9c0ea75a2fca7ff72005652249a2745c37f3eb8685"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -139,7 +139,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
+          "sha256": "0286e39b451302de5f89fa9c0ea75a2fca7ff72005652249a2745c37f3eb8685"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -177,7 +177,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
+          "sha256": "0286e39b451302de5f89fa9c0ea75a2fca7ff72005652249a2745c37f3eb8685"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -216,7 +216,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
+          "sha256": "0286e39b451302de5f89fa9c0ea75a2fca7ff72005652249a2745c37f3eb8685"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -254,7 +254,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
+          "sha256": "0286e39b451302de5f89fa9c0ea75a2fca7ff72005652249a2745c37f3eb8685"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -292,7 +292,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
+          "sha256": "0286e39b451302de5f89fa9c0ea75a2fca7ff72005652249a2745c37f3eb8685"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -330,7 +330,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
+          "sha256": "0286e39b451302de5f89fa9c0ea75a2fca7ff72005652249a2745c37f3eb8685"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -368,7 +368,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
+          "sha256": "0286e39b451302de5f89fa9c0ea75a2fca7ff72005652249a2745c37f3eb8685"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -406,7 +406,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
+          "sha256": "0286e39b451302de5f89fa9c0ea75a2fca7ff72005652249a2745c37f3eb8685"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -444,7 +444,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
+          "sha256": "0286e39b451302de5f89fa9c0ea75a2fca7ff72005652249a2745c37f3eb8685"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -483,7 +483,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
+          "sha256": "0286e39b451302de5f89fa9c0ea75a2fca7ff72005652249a2745c37f3eb8685"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -521,7 +521,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
+          "sha256": "0286e39b451302de5f89fa9c0ea75a2fca7ff72005652249a2745c37f3eb8685"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -559,7 +559,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
+          "sha256": "0286e39b451302de5f89fa9c0ea75a2fca7ff72005652249a2745c37f3eb8685"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -597,7 +597,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
+          "sha256": "0286e39b451302de5f89fa9c0ea75a2fca7ff72005652249a2745c37f3eb8685"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -635,7 +635,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
+          "sha256": "0286e39b451302de5f89fa9c0ea75a2fca7ff72005652249a2745c37f3eb8685"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -724,9 +724,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 54,
-      "end_line": 54,
-      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
+      "start_line": 57,
+      "end_line": 57,
+      "source_sha256": "a5815a146786a10fe5f65378e4a15ccf14d8cbe67ee82dcd8307fc510e827ec2",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -754,9 +754,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 64,
-      "end_line": 64,
-      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
+      "start_line": 67,
+      "end_line": 67,
+      "source_sha256": "a5815a146786a10fe5f65378e4a15ccf14d8cbe67ee82dcd8307fc510e827ec2",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -784,9 +784,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 84,
-      "end_line": 84,
-      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
+      "start_line": 87,
+      "end_line": 87,
+      "source_sha256": "a5815a146786a10fe5f65378e4a15ccf14d8cbe67ee82dcd8307fc510e827ec2",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -814,9 +814,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 85,
-      "end_line": 85,
-      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
+      "start_line": 88,
+      "end_line": 88,
+      "source_sha256": "a5815a146786a10fe5f65378e4a15ccf14d8cbe67ee82dcd8307fc510e827ec2",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -844,9 +844,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 114,
-      "end_line": 114,
-      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
+      "start_line": 117,
+      "end_line": 117,
+      "source_sha256": "a5815a146786a10fe5f65378e4a15ccf14d8cbe67ee82dcd8307fc510e827ec2",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -874,9 +874,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 353,
-      "end_line": 353,
-      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
+      "start_line": 404,
+      "end_line": 404,
+      "source_sha256": "a5815a146786a10fe5f65378e4a15ccf14d8cbe67ee82dcd8307fc510e827ec2",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -904,9 +904,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 354,
-      "end_line": 354,
-      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
+      "start_line": 405,
+      "end_line": 405,
+      "source_sha256": "a5815a146786a10fe5f65378e4a15ccf14d8cbe67ee82dcd8307fc510e827ec2",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -934,9 +934,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 412,
-      "end_line": 412,
-      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
+      "start_line": 463,
+      "end_line": 463,
+      "source_sha256": "a5815a146786a10fe5f65378e4a15ccf14d8cbe67ee82dcd8307fc510e827ec2",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -964,9 +964,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 413,
-      "end_line": 413,
-      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
+      "start_line": 464,
+      "end_line": 464,
+      "source_sha256": "a5815a146786a10fe5f65378e4a15ccf14d8cbe67ee82dcd8307fc510e827ec2",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -994,9 +994,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 474,
-      "end_line": 474,
-      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
+      "start_line": 525,
+      "end_line": 525,
+      "source_sha256": "a5815a146786a10fe5f65378e4a15ccf14d8cbe67ee82dcd8307fc510e827ec2",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1024,9 +1024,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 499,
-      "end_line": 499,
-      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
+      "start_line": 550,
+      "end_line": 550,
+      "source_sha256": "a5815a146786a10fe5f65378e4a15ccf14d8cbe67ee82dcd8307fc510e827ec2",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1054,9 +1054,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 524,
-      "end_line": 524,
-      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
+      "start_line": 575,
+      "end_line": 575,
+      "source_sha256": "a5815a146786a10fe5f65378e4a15ccf14d8cbe67ee82dcd8307fc510e827ec2",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1174,9 +1174,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/videoStorage.ts",
-      "start_line": 22,
-      "end_line": 22,
-      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
+      "start_line": 25,
+      "end_line": 25,
+      "source_sha256": "ae5eebb0f0d214887e5cb31e292fcb5520bd9bd3d04b82d72cf8d0c4d9cf37ed",
       "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
       "guards": [
         {
@@ -1204,9 +1204,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/videoStorage.ts",
-      "start_line": 31,
-      "end_line": 31,
-      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
+      "start_line": 34,
+      "end_line": 34,
+      "source_sha256": "ae5eebb0f0d214887e5cb31e292fcb5520bd9bd3d04b82d72cf8d0c4d9cf37ed",
       "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
       "guards": [
         {
@@ -1234,9 +1234,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/videoStorage.ts",
-      "start_line": 47,
-      "end_line": 47,
-      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
+      "start_line": 50,
+      "end_line": 50,
+      "source_sha256": "ae5eebb0f0d214887e5cb31e292fcb5520bd9bd3d04b82d72cf8d0c4d9cf37ed",
       "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
       "guards": [
         {
@@ -1265,9 +1265,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/videoStorage.ts",
-      "start_line": 48,
-      "end_line": 48,
-      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
+      "start_line": 51,
+      "end_line": 51,
+      "source_sha256": "ae5eebb0f0d214887e5cb31e292fcb5520bd9bd3d04b82d72cf8d0c4d9cf37ed",
       "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
       "guards": [
         {
@@ -1296,9 +1296,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/videoStorage.ts",
-      "start_line": 69,
-      "end_line": 69,
-      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
+      "start_line": 72,
+      "end_line": 72,
+      "source_sha256": "ae5eebb0f0d214887e5cb31e292fcb5520bd9bd3d04b82d72cf8d0c4d9cf37ed",
       "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
       "guards": [
         {
@@ -1326,9 +1326,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/videoStorage.ts",
-      "start_line": 229,
-      "end_line": 229,
-      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
+      "start_line": 323,
+      "end_line": 323,
+      "source_sha256": "ae5eebb0f0d214887e5cb31e292fcb5520bd9bd3d04b82d72cf8d0c4d9cf37ed",
       "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
       "guards": [
         {
@@ -1356,9 +1356,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/videoStorage.ts",
-      "start_line": 245,
-      "end_line": 245,
-      "source_sha256": "a273c70c92f62f350df46744efb817218d05f1cfcb22d8b74899a06688b3800e",
+      "start_line": 339,
+      "end_line": 339,
+      "source_sha256": "ae5eebb0f0d214887e5cb31e292fcb5520bd9bd3d04b82d72cf8d0c4d9cf37ed",
       "reason": "下载目标目录是管理员配置，视频标识为服务端 UUID/租约标识，扩展名仅取固定白名单；本地 URL 先经 /videos/ 前缀、解码和包含检查。删除进一步调用 removeStoredFile 核对父目录 realpath，拒绝目录链接越界，并只移除末端链接本身。远程下载另外逐跳限制协议/origin、DNS及授权转发，未以此路径规则代替网络访问防护。",
       "guards": [
         {
@@ -1607,7 +1607,7 @@
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+          "sha256": "01850b9f1802976cb3458298aa9c21e16dc7897019cafa545e4d93f68ed0bc84"
         },
         {
           "path": "frontend/src/services/chatAttachments.ts",
@@ -1615,7 +1615,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
         },
         {
           "path": "frontend/tests/chatAttachments.test.tsx",
@@ -1637,7 +1637,7 @@
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+          "sha256": "01850b9f1802976cb3458298aa9c21e16dc7897019cafa545e4d93f68ed0bc84"
         },
         {
           "path": "frontend/src/services/chatAttachments.ts",
@@ -1645,7 +1645,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
         },
         {
           "path": "frontend/tests/chatAttachments.test.tsx",
@@ -1667,7 +1667,7 @@
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+          "sha256": "01850b9f1802976cb3458298aa9c21e16dc7897019cafa545e4d93f68ed0bc84"
         },
         {
           "path": "frontend/src/services/chatAttachments.ts",
@@ -1675,7 +1675,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
         },
         {
           "path": "frontend/tests/chatAttachments.test.tsx",
@@ -1697,7 +1697,7 @@
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+          "sha256": "01850b9f1802976cb3458298aa9c21e16dc7897019cafa545e4d93f68ed0bc84"
         },
         {
           "path": "frontend/src/services/chatAttachments.ts",
@@ -1705,7 +1705,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
         },
         {
           "path": "frontend/tests/chatAttachments.test.tsx",
@@ -1727,7 +1727,7 @@
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+          "sha256": "01850b9f1802976cb3458298aa9c21e16dc7897019cafa545e4d93f68ed0bc84"
         },
         {
           "path": "frontend/src/services/chatAttachments.ts",
@@ -1735,7 +1735,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
         },
         {
           "path": "frontend/tests/chatAttachments.test.tsx",
@@ -1757,7 +1757,7 @@
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+          "sha256": "01850b9f1802976cb3458298aa9c21e16dc7897019cafa545e4d93f68ed0bc84"
         },
         {
           "path": "frontend/src/services/chatAttachments.ts",
@@ -1765,7 +1765,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
         },
         {
           "path": "frontend/tests/chatAttachments.test.tsx",
@@ -1780,14 +1780,14 @@
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 173,
-      "end_line": 227,
-      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
+      "start_line": 300,
+      "end_line": 389,
+      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
       "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+          "sha256": "01850b9f1802976cb3458298aa9c21e16dc7897019cafa545e4d93f68ed0bc84"
         },
         {
           "path": "frontend/src/vendor/dafeiyu/attachments.ts",
@@ -1799,7 +1799,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
         }
       ],
       "audit_ids": [
@@ -1810,14 +1810,14 @@
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 173,
-      "end_line": 227,
-      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
+      "start_line": 300,
+      "end_line": 389,
+      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
       "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+          "sha256": "01850b9f1802976cb3458298aa9c21e16dc7897019cafa545e4d93f68ed0bc84"
         },
         {
           "path": "frontend/src/vendor/dafeiyu/attachments.ts",
@@ -1829,7 +1829,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
         }
       ],
       "audit_ids": [
@@ -1840,15 +1840,15 @@
     {
       "rule_id": "javascript.lang.security.html-in-template-string",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 173,
-      "end_line": 227,
-      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
+      "start_line": 300,
+      "end_line": 389,
+      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
       "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "classification": "false_positive",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+          "sha256": "01850b9f1802976cb3458298aa9c21e16dc7897019cafa545e4d93f68ed0bc84"
         },
         {
           "path": "frontend/src/vendor/dafeiyu/attachments.ts",
@@ -1860,21 +1860,21 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
         }
       ]
     },
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 706,
-      "end_line": 706,
-      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
+      "start_line": 1543,
+      "end_line": 1543,
+      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
       "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+          "sha256": "01850b9f1802976cb3458298aa9c21e16dc7897019cafa545e4d93f68ed0bc84"
         },
         {
           "path": "frontend/src/vendor/dafeiyu/attachments.ts",
@@ -1886,7 +1886,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
         }
       ],
       "audit_ids": [
@@ -1897,14 +1897,14 @@
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 706,
-      "end_line": 706,
-      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
+      "start_line": 1543,
+      "end_line": 1543,
+      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
       "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+          "sha256": "01850b9f1802976cb3458298aa9c21e16dc7897019cafa545e4d93f68ed0bc84"
         },
         {
           "path": "frontend/src/vendor/dafeiyu/attachments.ts",
@@ -1916,7 +1916,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
         }
       ],
       "audit_ids": [
@@ -1927,14 +1927,14 @@
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 707,
-      "end_line": 707,
-      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
+      "start_line": 1551,
+      "end_line": 1551,
+      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
       "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+          "sha256": "01850b9f1802976cb3458298aa9c21e16dc7897019cafa545e4d93f68ed0bc84"
         },
         {
           "path": "frontend/src/vendor/dafeiyu/attachments.ts",
@@ -1946,7 +1946,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
         }
       ],
       "audit_ids": [
@@ -1957,14 +1957,14 @@
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 707,
-      "end_line": 707,
-      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
+      "start_line": 1551,
+      "end_line": 1551,
+      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
       "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+          "sha256": "01850b9f1802976cb3458298aa9c21e16dc7897019cafa545e4d93f68ed0bc84"
         },
         {
           "path": "frontend/src/vendor/dafeiyu/attachments.ts",
@@ -1976,7 +1976,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
         }
       ],
       "audit_ids": [
@@ -1987,14 +1987,14 @@
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 748,
-      "end_line": 748,
-      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
+      "start_line": 1615,
+      "end_line": 1615,
+      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
       "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+          "sha256": "01850b9f1802976cb3458298aa9c21e16dc7897019cafa545e4d93f68ed0bc84"
         },
         {
           "path": "frontend/src/vendor/dafeiyu/attachments.ts",
@@ -2006,7 +2006,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
         }
       ],
       "audit_ids": [
@@ -2017,14 +2017,14 @@
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 748,
-      "end_line": 748,
-      "source_sha256": "f5d27c03d06f9ab00f98cd91d18aaf5280c48876ff087a2ebf72b0ae02dedcf3",
+      "start_line": 1615,
+      "end_line": 1615,
+      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
       "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "bfe19be777ddf25f1e693f093bfa5f3a9877290ad1126366f0f9e79e537c7348"
+          "sha256": "01850b9f1802976cb3458298aa9c21e16dc7897019cafa545e4d93f68ed0bc84"
         },
         {
           "path": "frontend/src/vendor/dafeiyu/attachments.ts",
@@ -2036,7 +2036,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "bf0c21408fe0fe6038d37f990b1187dde99189ec3b70750d90ea52fb2523df41"
+          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
         }
       ],
       "audit_ids": [
@@ -2440,6 +2440,126 @@
         }
       ],
       "audit_ids": [],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.browser.security.insecure-document-method",
+      "path": "frontend/src/vendor/dafeiyu/widget.ts",
+      "start_line": 469,
+      "end_line": 469,
+      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
+      "reason": "角色快捷动作与 Dock 按钮的 innerHTML 仅写入 icons.ts 中的静态白名单 SVG 常量（icon(spec.icon, 13) + 固定空 <span></span>），所有角色文本标签与标题均通过 textContent / setAttribute 写入，不拼接任何用户输入或远端数据。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "01850b9f1802976cb3458298aa9c21e16dc7897019cafa545e4d93f68ed0bc84"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+        }
+      ],
+      "audit_ids": [
+        106
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.browser.security.insecure-innerhtml",
+      "path": "frontend/src/vendor/dafeiyu/widget.ts",
+      "start_line": 469,
+      "end_line": 469,
+      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
+      "reason": "角色快捷动作与 Dock 按钮的 innerHTML 仅写入 icons.ts 中的静态白名单 SVG 常量（icon(spec.icon, 13) + 固定空 <span></span>），所有角色文本标签与标题均通过 textContent / setAttribute 写入，不拼接任何用户输入或远端数据。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "01850b9f1802976cb3458298aa9c21e16dc7897019cafa545e4d93f68ed0bc84"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+        }
+      ],
+      "audit_ids": [
+        107
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.browser.security.insecure-document-method",
+      "path": "frontend/src/vendor/dafeiyu/widget.ts",
+      "start_line": 482,
+      "end_line": 482,
+      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
+      "reason": "角色快捷动作与 Dock 按钮的 innerHTML 仅写入 icons.ts 中的静态白名单 SVG 常量（icon(spec.icon, 13) + 固定空 <span></span>），所有角色文本标签与标题均通过 textContent / setAttribute 写入，不拼接任何用户输入或远端数据。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "01850b9f1802976cb3458298aa9c21e16dc7897019cafa545e4d93f68ed0bc84"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+        }
+      ],
+      "audit_ids": [
+        108
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.browser.security.insecure-innerhtml",
+      "path": "frontend/src/vendor/dafeiyu/widget.ts",
+      "start_line": 482,
+      "end_line": 482,
+      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
+      "reason": "角色快捷动作与 Dock 按钮的 innerHTML 仅写入 icons.ts 中的静态白名单 SVG 常量（icon(spec.icon, 13) + 固定空 <span></span>），所有角色文本标签与标题均通过 textContent / setAttribute 写入，不拼接任何用户输入或远端数据。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "01850b9f1802976cb3458298aa9c21e16dc7897019cafa545e4d93f68ed0bc84"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+        }
+      ],
+      "audit_ids": [
+        109
+      ],
       "classification": "false_positive"
     }
   ]
