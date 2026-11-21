@@ -1,6 +1,6 @@
 {
   "rules_commit": "16b9e6d45f10649f6a531ec4838ed9924372c3bc",
-  "reviewed_at": "2026-11-20",
+  "reviewed_at": "2026-11-21",
   "review_policy": "Exact rule/path/location, entire-source SHA-256 and supporting-source/test guards; no wildcard or severity exclusions.",
   "original_findings": 87,
   "eliminated_findings": [
@@ -34,9 +34,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/modules/admin/siteConfig.service.ts",
-      "start_line": 274,
-      "end_line": 274,
-      "source_sha256": "2c4df8e6d26da398a8f3d52b89151242a3713bbe73ea07bf501a8fe5ec3c88e8",
+      "start_line": 276,
+      "end_line": 276,
+      "source_sha256": "92dc6d06eeacdf650075965cdc4abb611961293b656de021a1829406811b9be2",
       "reason": "模块化拆分自 backend/src/routes/admin.ts：backend/src/modules/admin/router.ts 在挂载时统一前置 authMiddleware，SITE_CONFIG_KEYS、WEB_SEARCH_KEYS 与 secretConfigs 白名单限定配置键，存储根目录仅由已鉴权管理员显式配置，普通用户无法访问。",
       "guards": [
         {
@@ -60,9 +60,9 @@
     {
       "rule_id": "javascript.lang.security.audit.incomplete-sanitization",
       "path": "backend/src/services/agnesVideo.ts",
-      "start_line": 106,
-      "end_line": 106,
-      "source_sha256": "7f5bead7d65a2e9292119bf4853f6b4bdda1d0b5e7827c61e8c9158de5b4162f",
+      "start_line": 115,
+      "end_line": 115,
+      "source_sha256": "08ea447c311eee08f6f4e582870f838cd850626b7c6a457860945915c467068d",
       "reason": "该 replace 仅把供应商百分比字符串交给 parseFloat，结果经 Number.isFinite 及 0..100 截断成为数值；不用于文件路径、HTML、SQL 或权限判定，并非依赖一次字符替换实施安全净化。",
       "guards": [
         {
@@ -97,15 +97,15 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+          "sha256": "1c0521c2a3b7b8e36a7721d9bc8c74b77103a5a4e6cc46f87c706f6215a573e4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
@@ -135,15 +135,15 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+          "sha256": "1c0521c2a3b7b8e36a7721d9bc8c74b77103a5a4e6cc46f87c706f6215a573e4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
@@ -173,15 +173,15 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+          "sha256": "1c0521c2a3b7b8e36a7721d9bc8c74b77103a5a4e6cc46f87c706f6215a573e4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
@@ -212,15 +212,15 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+          "sha256": "1c0521c2a3b7b8e36a7721d9bc8c74b77103a5a4e6cc46f87c706f6215a573e4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
@@ -250,15 +250,15 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+          "sha256": "1c0521c2a3b7b8e36a7721d9bc8c74b77103a5a4e6cc46f87c706f6215a573e4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
@@ -288,15 +288,15 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+          "sha256": "1c0521c2a3b7b8e36a7721d9bc8c74b77103a5a4e6cc46f87c706f6215a573e4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
@@ -326,15 +326,15 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+          "sha256": "1c0521c2a3b7b8e36a7721d9bc8c74b77103a5a4e6cc46f87c706f6215a573e4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
@@ -364,15 +364,15 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+          "sha256": "1c0521c2a3b7b8e36a7721d9bc8c74b77103a5a4e6cc46f87c706f6215a573e4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
@@ -402,15 +402,15 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+          "sha256": "1c0521c2a3b7b8e36a7721d9bc8c74b77103a5a4e6cc46f87c706f6215a573e4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
@@ -440,15 +440,15 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+          "sha256": "1c0521c2a3b7b8e36a7721d9bc8c74b77103a5a4e6cc46f87c706f6215a573e4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
@@ -479,15 +479,15 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+          "sha256": "1c0521c2a3b7b8e36a7721d9bc8c74b77103a5a4e6cc46f87c706f6215a573e4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
@@ -517,15 +517,15 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+          "sha256": "1c0521c2a3b7b8e36a7721d9bc8c74b77103a5a4e6cc46f87c706f6215a573e4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
@@ -555,15 +555,15 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+          "sha256": "1c0521c2a3b7b8e36a7721d9bc8c74b77103a5a4e6cc46f87c706f6215a573e4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
@@ -593,15 +593,15 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+          "sha256": "1c0521c2a3b7b8e36a7721d9bc8c74b77103a5a4e6cc46f87c706f6215a573e4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
@@ -631,15 +631,15 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "31fde6f5a7dfdd08d02b577265be7416d32522eb88005be93de784d073f8d9e3"
+          "sha256": "1c0521c2a3b7b8e36a7721d9bc8c74b77103a5a4e6cc46f87c706f6215a573e4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "14bc6d848a2b05ff2d81d0abcf1c51077567bbe8e3a0487b80aa41ff51536826"
+          "sha256": "e19152ac9a9a2f78be0cd68fa983dcb61d348071e45319c080a4561aee260cd0"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "5a6ab99da0e99b94a1b59be01864c08ad04d9690cfd7dcfdb13e02c254e6fb5f"
+          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
@@ -706,14 +706,14 @@
     {
       "rule_id": "javascript.lang.security.audit.incomplete-sanitization",
       "path": "backend/src/services/grokVideo.ts",
-      "start_line": 119,
-      "end_line": 119,
-      "source_sha256": "78392e58e5fcc5fa08525661aecab0a370580c690bcd968b2b02f100973ea2c4",
+      "start_line": 123,
+      "end_line": 123,
+      "source_sha256": "fc05b99f7d37bd50d63d9aa2f1e5b8d9e0b530e6e75eebf5addb85729e3b7f80",
       "reason": "供应商进度仅经 parseFloat、Number.isFinite 和 0..100 数值截断后显示，不进入 HTML/命令/路径；百分号替换不是安全净化边界。本次分辨率修改只在两个固定档位间映射。",
       "guards": [
         {
           "path": "backend/tests/grokVideo.test.ts",
-          "sha256": "04067307010524ee66d90d582ef0d25949511b13317c9aa2b3b1747ae8aabd18"
+          "sha256": "a462c3d76b934f485955faa6a55dba5dea102aeeaf715d24ec0856df8b0845b7"
         }
       ],
       "audit_ids": [
@@ -726,7 +726,7 @@
       "path": "backend/src/services/imageStorage.ts",
       "start_line": 54,
       "end_line": 54,
-      "source_sha256": "5c213863a340a618ca804e94c33bf7b0e0bdd0ccec6dd1066feffd8320118114",
+      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -756,7 +756,7 @@
       "path": "backend/src/services/imageStorage.ts",
       "start_line": 64,
       "end_line": 64,
-      "source_sha256": "5c213863a340a618ca804e94c33bf7b0e0bdd0ccec6dd1066feffd8320118114",
+      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -786,7 +786,7 @@
       "path": "backend/src/services/imageStorage.ts",
       "start_line": 84,
       "end_line": 84,
-      "source_sha256": "5c213863a340a618ca804e94c33bf7b0e0bdd0ccec6dd1066feffd8320118114",
+      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -816,7 +816,7 @@
       "path": "backend/src/services/imageStorage.ts",
       "start_line": 85,
       "end_line": 85,
-      "source_sha256": "5c213863a340a618ca804e94c33bf7b0e0bdd0ccec6dd1066feffd8320118114",
+      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -846,7 +846,7 @@
       "path": "backend/src/services/imageStorage.ts",
       "start_line": 114,
       "end_line": 114,
-      "source_sha256": "5c213863a340a618ca804e94c33bf7b0e0bdd0ccec6dd1066feffd8320118114",
+      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -876,7 +876,7 @@
       "path": "backend/src/services/imageStorage.ts",
       "start_line": 353,
       "end_line": 353,
-      "source_sha256": "5c213863a340a618ca804e94c33bf7b0e0bdd0ccec6dd1066feffd8320118114",
+      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -906,7 +906,7 @@
       "path": "backend/src/services/imageStorage.ts",
       "start_line": 354,
       "end_line": 354,
-      "source_sha256": "5c213863a340a618ca804e94c33bf7b0e0bdd0ccec6dd1066feffd8320118114",
+      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -936,7 +936,7 @@
       "path": "backend/src/services/imageStorage.ts",
       "start_line": 412,
       "end_line": 412,
-      "source_sha256": "5c213863a340a618ca804e94c33bf7b0e0bdd0ccec6dd1066feffd8320118114",
+      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -966,7 +966,7 @@
       "path": "backend/src/services/imageStorage.ts",
       "start_line": 413,
       "end_line": 413,
-      "source_sha256": "5c213863a340a618ca804e94c33bf7b0e0bdd0ccec6dd1066feffd8320118114",
+      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -994,9 +994,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 472,
-      "end_line": 472,
-      "source_sha256": "5c213863a340a618ca804e94c33bf7b0e0bdd0ccec6dd1066feffd8320118114",
+      "start_line": 474,
+      "end_line": 474,
+      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1024,9 +1024,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 498,
-      "end_line": 498,
-      "source_sha256": "5c213863a340a618ca804e94c33bf7b0e0bdd0ccec6dd1066feffd8320118114",
+      "start_line": 499,
+      "end_line": 499,
+      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1054,9 +1054,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 523,
-      "end_line": 523,
-      "source_sha256": "5c213863a340a618ca804e94c33bf7b0e0bdd0ccec6dd1066feffd8320118114",
+      "start_line": 524,
+      "end_line": 524,
+      "source_sha256": "8c263b3f7ee09f7c6f424682284c6a62324d0751e5157e24a56e3687aaa5e32f",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1589,7 +1589,7 @@
       "path": "backend/tests/updatesRoutes.test.ts",
       "start_line": 43,
       "end_line": 43,
-      "source_sha256": "d6b206938d16e71114a4133e90aa7a128a40d007ddf33bada748a8d8b7690e79",
+      "source_sha256": "e9cd973c73bad7eba3e92203622a0cd7e07edd71e1526a6acfe37c02f3c8d48e",
       "reason": "method 仅来自 it.each(['get', 'post']) 的固定字面量，URL 也是固定管理员更新路由；该调用只驱动 Supertest 并验证 mock 更新器，不接收业务请求、用户输入或环境值作为方法名。",
       "guards": [],
       "audit_ids": [
@@ -2071,7 +2071,7 @@
         },
         {
           "path": "backend/src/services/mediaRetention.ts",
-          "sha256": "948265569b2683a8879b89d0cc8eacabfc9464d268e0ff2b0690a0fed67defbe"
+          "sha256": "4fdf6e3798c67bc9fc12a4ba5393be9f98306ca620a4c3f03a93d66ba46750e9"
         },
         {
           "path": "backend/src/services/imageArtifacts.ts",
@@ -2106,7 +2106,7 @@
       "path": "scripts/ui-preview-fixtures.cjs",
       "start_line": 28,
       "end_line": 28,
-      "source_sha256": "919dd65a89a735f89cc9644b96f1f6d7c0be1fdd7404d3849d6567be7facfbd8",
+      "source_sha256": "c742efc12e37475d4508e03f95d495a203fac38a59d1d61e370e7d0a1db69a28",
       "reason": "sampleSvg 的插值来自固定调色板和数字几何计算，颜色值没有用户文字、文件名或 HTTP 文本来源；生成结果是本地预览 SVG fixture。",
       "guards": [],
       "audit_ids": [
@@ -2119,7 +2119,7 @@
       "path": "scripts/ui-preview-fixtures.cjs",
       "start_line": 30,
       "end_line": 30,
-      "source_sha256": "919dd65a89a735f89cc9644b96f1f6d7c0be1fdd7404d3849d6567be7facfbd8",
+      "source_sha256": "c742efc12e37475d4508e03f95d495a203fac38a59d1d61e370e7d0a1db69a28",
       "reason": "sampleSvg 的插值来自固定调色板和数字几何计算，颜色值没有用户文字、文件名或 HTTP 文本来源；生成结果是本地预览 SVG fixture。",
       "guards": [],
       "audit_ids": [
@@ -2132,7 +2132,7 @@
       "path": "scripts/ui-preview-fixtures.cjs",
       "start_line": 31,
       "end_line": 31,
-      "source_sha256": "919dd65a89a735f89cc9644b96f1f6d7c0be1fdd7404d3849d6567be7facfbd8",
+      "source_sha256": "c742efc12e37475d4508e03f95d495a203fac38a59d1d61e370e7d0a1db69a28",
       "reason": "sampleSvg 的插值来自固定调色板和数字几何计算，颜色值没有用户文字、文件名或 HTTP 文本来源；生成结果是本地预览 SVG fixture。",
       "guards": [],
       "audit_ids": [
@@ -2145,7 +2145,7 @@
       "path": "scripts/ui-preview-fixtures.cjs",
       "start_line": 32,
       "end_line": 37,
-      "source_sha256": "919dd65a89a735f89cc9644b96f1f6d7c0be1fdd7404d3849d6567be7facfbd8",
+      "source_sha256": "c742efc12e37475d4508e03f95d495a203fac38a59d1d61e370e7d0a1db69a28",
       "reason": "sampleSvg 的宽高、渐变、几何坐标和 shape 均由固定数组及数值运算产生，没有用户可控 HTML 属性或脚本；服务仅用于本地回环地址预览。",
       "guards": [
         {
@@ -2417,6 +2417,30 @@
       ],
       "audit_ids": [],
       "classification": "design_constraint"
+    },
+    {
+      "rule_id": "javascript.express.security.audit.xss.direct-response-write",
+      "path": "backend/src/modules/model-design/router.ts",
+      "start_line": 84,
+      "end_line": 84,
+      "source_sha256": "9ba774c7b453eea64257a168b7e9acb14d3346a7de008fa4999eabe5d0dd6b7f",
+      "reason": "该路由仅在 verifyExternalMediaSignature 完成 24h HMAC-SHA256 签名与过期校验后运行；fetchExternalMediaBytes 严格限定相对路径与 .png/.jpg/.jpeg/.webp 扩展名，并对响应字节做 PNG/JPEG/WEBP 二进制魔数校验，拒绝 HTML/SVG 等可执行文本。响应同时显式设置固定图像 Content-Type、X-Content-Type-Options: nosniff 与 Content-Security-Policy: default-src 'none'; sandbox，不会将用户可控文本渲染为 HTML。",
+      "guards": [
+        {
+          "path": "backend/src/modules/model-design/externalLibrary.service.ts",
+          "sha256": "a4562efe540959950373e3907a36e2ccca62604294ac3874278e9679a8eec74c"
+        },
+        {
+          "path": "backend/src/modules/model-design/mediaSign.ts",
+          "sha256": "1998fa74a5c3f21579aa622c5fd234db3e698f51ef6cf8c142d5c547f962aea5"
+        },
+        {
+          "path": "backend/tests/modelDesign.test.ts",
+          "sha256": "b787bee8a318fdce7aef9d4ba3691e9ac2d413451313c6c3a9eb87358cb6cabf"
+        }
+      ],
+      "audit_ids": [],
+      "classification": "false_positive"
     }
   ]
 }
