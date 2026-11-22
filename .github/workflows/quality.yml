@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   updater-smoke:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, hk2-builder]
     timeout-minutes: 15
     steps:
       - name: Checkout repository
@@ -30,7 +30,7 @@ jobs:
           retention-days: 7
 
   backend:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, hk2-builder]
     services:
       postgres:
         image: postgres:16-alpine
@@ -112,7 +112,7 @@ jobs:
         run: node tests/integration/run-isolated.cjs
 
   frontend:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, hk2-builder]
     defaults:
       run:
         working-directory: frontend
@@ -135,7 +135,7 @@ jobs:
         run: npm test
 
   security:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, hk2-builder]
     permissions:
       contents: read
       # Gitleaks reads the PR commit list before scanning; no write access needed.
