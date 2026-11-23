@@ -1,6 +1,6 @@
 {
   "rules_commit": "16b9e6d45f10649f6a531ec4838ed9924372c3bc",
-  "reviewed_at": "2026-11-21",
+  "reviewed_at": "2026-11-23",
   "review_policy": "Exact rule/path/location, entire-source SHA-256 and supporting-source/test guards; no wildcard or severity exclusions.",
   "original_findings": 87,
   "eliminated_findings": [
@@ -1615,7 +1615,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+          "sha256": "5e6079966dff6eb1acb63d15a7cca37f9bbb6adfbac06d2a6d348c9a42b18047"
         },
         {
           "path": "frontend/tests/chatAttachments.test.tsx",
@@ -1645,7 +1645,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+          "sha256": "5e6079966dff6eb1acb63d15a7cca37f9bbb6adfbac06d2a6d348c9a42b18047"
         },
         {
           "path": "frontend/tests/chatAttachments.test.tsx",
@@ -1675,7 +1675,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+          "sha256": "5e6079966dff6eb1acb63d15a7cca37f9bbb6adfbac06d2a6d348c9a42b18047"
         },
         {
           "path": "frontend/tests/chatAttachments.test.tsx",
@@ -1705,7 +1705,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+          "sha256": "5e6079966dff6eb1acb63d15a7cca37f9bbb6adfbac06d2a6d348c9a42b18047"
         },
         {
           "path": "frontend/tests/chatAttachments.test.tsx",
@@ -1735,7 +1735,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+          "sha256": "5e6079966dff6eb1acb63d15a7cca37f9bbb6adfbac06d2a6d348c9a42b18047"
         },
         {
           "path": "frontend/tests/chatAttachments.test.tsx",
@@ -1765,7 +1765,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+          "sha256": "5e6079966dff6eb1acb63d15a7cca37f9bbb6adfbac06d2a6d348c9a42b18047"
         },
         {
           "path": "frontend/tests/chatAttachments.test.tsx",
@@ -1782,7 +1782,7 @@
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
       "start_line": 300,
       "end_line": 389,
-      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
+      "source_sha256": "d8257771528ed7d6dffa9ca2b778cbb58fed7c9329d69b0e7ff5f4ab293013d6",
       "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "guards": [
         {
@@ -1799,7 +1799,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+          "sha256": "5e6079966dff6eb1acb63d15a7cca37f9bbb6adfbac06d2a6d348c9a42b18047"
         }
       ],
       "audit_ids": [
@@ -1812,7 +1812,7 @@
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
       "start_line": 300,
       "end_line": 389,
-      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
+      "source_sha256": "d8257771528ed7d6dffa9ca2b778cbb58fed7c9329d69b0e7ff5f4ab293013d6",
       "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "guards": [
         {
@@ -1829,7 +1829,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+          "sha256": "5e6079966dff6eb1acb63d15a7cca37f9bbb6adfbac06d2a6d348c9a42b18047"
         }
       ],
       "audit_ids": [
@@ -1842,7 +1842,7 @@
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
       "start_line": 300,
       "end_line": 389,
-      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
+      "source_sha256": "d8257771528ed7d6dffa9ca2b778cbb58fed7c9329d69b0e7ff5f4ab293013d6",
       "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "classification": "false_positive",
       "guards": [
@@ -1860,16 +1860,16 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+          "sha256": "5e6079966dff6eb1acb63d15a7cca37f9bbb6adfbac06d2a6d348c9a42b18047"
         }
       ]
     },
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 1543,
-      "end_line": 1543,
-      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
+      "start_line": 1545,
+      "end_line": 1545,
+      "source_sha256": "d8257771528ed7d6dffa9ca2b778cbb58fed7c9329d69b0e7ff5f4ab293013d6",
       "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "guards": [
         {
@@ -1886,7 +1886,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+          "sha256": "5e6079966dff6eb1acb63d15a7cca37f9bbb6adfbac06d2a6d348c9a42b18047"
         }
       ],
       "audit_ids": [
@@ -1897,9 +1897,9 @@
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 1543,
-      "end_line": 1543,
-      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
+      "start_line": 1545,
+      "end_line": 1545,
+      "source_sha256": "d8257771528ed7d6dffa9ca2b778cbb58fed7c9329d69b0e7ff5f4ab293013d6",
       "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "guards": [
         {
@@ -1916,7 +1916,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+          "sha256": "5e6079966dff6eb1acb63d15a7cca37f9bbb6adfbac06d2a6d348c9a42b18047"
         }
       ],
       "audit_ids": [
@@ -1927,9 +1927,9 @@
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 1551,
-      "end_line": 1551,
-      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
+      "start_line": 1553,
+      "end_line": 1553,
+      "source_sha256": "d8257771528ed7d6dffa9ca2b778cbb58fed7c9329d69b0e7ff5f4ab293013d6",
       "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "guards": [
         {
@@ -1946,7 +1946,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+          "sha256": "5e6079966dff6eb1acb63d15a7cca37f9bbb6adfbac06d2a6d348c9a42b18047"
         }
       ],
       "audit_ids": [
@@ -1957,9 +1957,9 @@
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 1551,
-      "end_line": 1551,
-      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
+      "start_line": 1553,
+      "end_line": 1553,
+      "source_sha256": "d8257771528ed7d6dffa9ca2b778cbb58fed7c9329d69b0e7ff5f4ab293013d6",
       "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "guards": [
         {
@@ -1976,7 +1976,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+          "sha256": "5e6079966dff6eb1acb63d15a7cca37f9bbb6adfbac06d2a6d348c9a42b18047"
         }
       ],
       "audit_ids": [
@@ -1987,9 +1987,9 @@
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 1615,
-      "end_line": 1615,
-      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
+      "start_line": 1617,
+      "end_line": 1617,
+      "source_sha256": "d8257771528ed7d6dffa9ca2b778cbb58fed7c9329d69b0e7ff5f4ab293013d6",
       "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "guards": [
         {
@@ -2006,7 +2006,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+          "sha256": "5e6079966dff6eb1acb63d15a7cca37f9bbb6adfbac06d2a6d348c9a42b18047"
         }
       ],
       "audit_ids": [
@@ -2017,9 +2017,9 @@
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 1615,
-      "end_line": 1615,
-      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
+      "start_line": 1617,
+      "end_line": 1617,
+      "source_sha256": "d8257771528ed7d6dffa9ca2b778cbb58fed7c9329d69b0e7ff5f4ab293013d6",
       "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
       "guards": [
         {
@@ -2036,7 +2036,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+          "sha256": "5e6079966dff6eb1acb63d15a7cca37f9bbb6adfbac06d2a6d348c9a42b18047"
         }
       ],
       "audit_ids": [
@@ -2447,7 +2447,7 @@
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
       "start_line": 469,
       "end_line": 469,
-      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
+      "source_sha256": "d8257771528ed7d6dffa9ca2b778cbb58fed7c9329d69b0e7ff5f4ab293013d6",
       "reason": "角色快捷动作与 Dock 按钮的 innerHTML 仅写入 icons.ts 中的静态白名单 SVG 常量（icon(spec.icon, 13) + 固定空 <span></span>），所有角色文本标签与标题均通过 textContent / setAttribute 写入，不拼接任何用户输入或远端数据。",
       "guards": [
         {
@@ -2464,7 +2464,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+          "sha256": "5e6079966dff6eb1acb63d15a7cca37f9bbb6adfbac06d2a6d348c9a42b18047"
         }
       ],
       "audit_ids": [
@@ -2477,7 +2477,7 @@
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
       "start_line": 469,
       "end_line": 469,
-      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
+      "source_sha256": "d8257771528ed7d6dffa9ca2b778cbb58fed7c9329d69b0e7ff5f4ab293013d6",
       "reason": "角色快捷动作与 Dock 按钮的 innerHTML 仅写入 icons.ts 中的静态白名单 SVG 常量（icon(spec.icon, 13) + 固定空 <span></span>），所有角色文本标签与标题均通过 textContent / setAttribute 写入，不拼接任何用户输入或远端数据。",
       "guards": [
         {
@@ -2494,7 +2494,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+          "sha256": "5e6079966dff6eb1acb63d15a7cca37f9bbb6adfbac06d2a6d348c9a42b18047"
         }
       ],
       "audit_ids": [
@@ -2505,9 +2505,9 @@
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 482,
-      "end_line": 482,
-      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
+      "start_line": 484,
+      "end_line": 484,
+      "source_sha256": "d8257771528ed7d6dffa9ca2b778cbb58fed7c9329d69b0e7ff5f4ab293013d6",
       "reason": "角色快捷动作与 Dock 按钮的 innerHTML 仅写入 icons.ts 中的静态白名单 SVG 常量（icon(spec.icon, 13) + 固定空 <span></span>），所有角色文本标签与标题均通过 textContent / setAttribute 写入，不拼接任何用户输入或远端数据。",
       "guards": [
         {
@@ -2524,7 +2524,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+          "sha256": "5e6079966dff6eb1acb63d15a7cca37f9bbb6adfbac06d2a6d348c9a42b18047"
         }
       ],
       "audit_ids": [
@@ -2535,9 +2535,9 @@
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
       "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 482,
-      "end_line": 482,
-      "source_sha256": "978953f1f7190672243acd7350a718d1bd37b6adb0d2191506bb74b28501424a",
+      "start_line": 484,
+      "end_line": 484,
+      "source_sha256": "d8257771528ed7d6dffa9ca2b778cbb58fed7c9329d69b0e7ff5f4ab293013d6",
       "reason": "角色快捷动作与 Dock 按钮的 innerHTML 仅写入 icons.ts 中的静态白名单 SVG 常量（icon(spec.icon, 13) + 固定空 <span></span>），所有角色文本标签与标题均通过 textContent / setAttribute 写入，不拼接任何用户输入或远端数据。",
       "guards": [
         {
@@ -2554,7 +2554,7 @@
         },
         {
           "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "94cb86b2377be8ca95f32c94355022608b27d0b483603f0b83436df62f23d6b9"
+          "sha256": "5e6079966dff6eb1acb63d15a7cca37f9bbb6adfbac06d2a6d348c9a42b18047"
         }
       ],
       "audit_ids": [

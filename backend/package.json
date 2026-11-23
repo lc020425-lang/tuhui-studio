@@ -1,6 +1,6 @@
 {
   "name": "ai-drawing-platform-backend",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "AI Drawing Platform Backend API",
   "main": "dist/server.js",
   "engines": {
