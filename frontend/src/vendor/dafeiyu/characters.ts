@@ -66,7 +66,9 @@ export interface CharacterProfile {
   vfx: VfxTheme;
   greeting: (name: string) => string;
   idleBubble: string;
-  actions: [PetActionSpec, PetActionSpec, PetActionSpec, PetActionSpec];
+  actions:
+    | [PetActionSpec, PetActionSpec, PetActionSpec, PetActionSpec]
+    | [PetActionSpec, PetActionSpec, PetActionSpec];
   lines: {
     happy: string;
     wave: string;
@@ -575,43 +577,42 @@ export const CHARACTERS: Record<CharacterId, CharacterProfile> = {
     blendWord: 'Silly',
     modelName: '抽象奶蛙',
     styleLabel: '绿眼灰爪奶蛙',
-    tagline: '瘫坐托腮捧大肚，表情越静越抽象',
+    tagline: '前一秒捧腹狂笑，下一秒上掌下拳切换战斗模式',
     accent: '#6fa86f',
     cardBg: 'linear-gradient(135deg, #f5de56 0%, #6ba66d 100%)',
     mediaKind: 'video',
     locomotion: 'waddle',
     vfx: 'naiwa',
     greeting: (name) =>
-      '（瘫坐在地上，凸起的绿眼珠静静看了你三秒，灰黑小手托起下巴）……你好，我是' + name + '。\n我表情不多，但肚子很大；出图没思路了就让我帮你一起托腮琢磨琢磨。',
-    idleBubble: '（瘫坐亮出灰脚蹼，绿眼珠一动不动看着你）',
+      '（挺着圆滚滚的大肚腩看你三秒，突然捧腹狂笑又瞬间收笑摆出上掌下拳）……你好，我是' + name + '。\n三大绝活：捧腹笑、上掌下拳、还有魔性闪身舞，随时陪你切换创作战斗模式！',
+    idleBubble: '（挺着大肚腩站桩呼吸，随时准备捧腹大笑或切换战斗模式）',
     actions: [
-      { action: 'happy', icon: 'heart', label: '托腮端详', title: '灰爪托住下巴高深莫测打量你' },
-      { action: 'eat', icon: 'bowl', label: '捧肚消食', title: '双手稳稳捧住圆滚滚大肚腩' },
-      { action: 'sleep', icon: 'moon', label: '贵妃侧躺', title: '侧躺撑头眼神放空装死' },
-      { action: 'special', icon: 'zap', label: '面瘫尬舞', title: '脸部零表情但身体疯狂抽象摇摆' },
+      { action: 'happy', icon: 'heart', label: '捧腹笑', title: '双手捧住大肚腩仰天魔性狂笑' },
+      { action: 'eat', icon: 'zap', label: '上掌下拳', title: '一秒收笑切换战斗模式：上掌下拳' },
+      { action: 'special', icon: 'sparkle', label: '魔性舞蹈', title: '闪身步与狗熊哆嗦毛连贯舞蹈' },
     ],
     lines: {
-      happy: '（灰黑小手托住下巴，微微歪头露出三分讥笑七分深沉的迷之微笑🤔）',
-      wave: '（维持着一字细线嘴，绿眼珠缓慢转动向你致意）……嗯，我在。',
-      eat: '嗝……双手稳稳托住八个月大的圆肚腩，这顿吃得相当扎实。',
-      sleep: '（优雅侧卧撑着光头，绿眼珠半睁半闭，灵魂已断开连接……）',
-      special: '（表情纹丝不动，梨形大肚皮和灰脚蹼突然开启高难度抽象扭胯尬舞）',
-      drag: '（被拎在半空依然保持面无表情，只是两只灰脚蹼默默晃了晃）',
-      drop: '咚。（一屁股重新瘫坐稳当，肚皮弹了两下）',
-      pokeCombo: '（连续被戳四下，缓缓抬起灰黑小手托住下巴：你在试探我的肚皮厚度吗？）',
-      genDone: '（托着下巴点了点头）图出来了，咱去审审成色。',
+      happy: '哈哈哈哈哈哈！！（双手死死捧住圆滚滚大肚腩，抱头仰天笑到直不起腰！）',
+      wave: '（咔嚓一下侧身闪身步，又瞬间站回原位）……眼神锁定你了。',
+      eat: '（笑容瞬间消失，马步一沉摆出标准【上掌下拳】——已切换战斗模式！！）',
+      sleep: '（保持站桩呼吸放缓，绿眼珠放空进入省电待机……Zzz）',
+      special: '（音乐起——闪身步接狗熊哆嗦毛，全套魔性舞蹈直接拉满！！）',
+      drag: '（被拎在半空四肢疯狂扑腾，试图在空中强行摆出上掌下拳！）',
+      drop: '咚！（双脚蹼稳稳扎住马步，上掌下拳气势丝毫不乱）',
+      pokeCombo: '（先捧腹爆笑三声，突然一秒变脸摆出上掌下拳：再戳直接开启战斗模式！）',
+      genDone: '（收起架势点了点头）图出来了，快去检阅战果！',
       idleThoughts: [
-        { text: '（托着下巴沉思：为什么人类改图会焦虑，而我只有圆滚滚的肚皮）', choices: [] },
-        { text: '坐累了就学我两脚一撇瘫着，精神状态瞬间领先十年。', choices: [{ label: '托腮思考', choice: 'pat' }, { label: '捧肚歇会', choice: 'feed' }] },
+        { text: '（前一秒还在捧腹狂笑，下一秒突然上掌下拳凝视前方……情绪收放自如）', choices: [] },
+        { text: '改图遇到瓶颈？先跟我捧腹大笑三秒，再上掌下拳进入战斗模式！', choices: [{ label: '捧腹笑', choice: 'pat' }, { label: '上掌下拳', choice: 'feed' }] },
       ],
       genThoughts: [
-        { text: '（保持经典托腮姿势替你凝视生成进度条……深藏功与名）', choices: [] },
-        { text: '别急，真正的高手等图时连眉毛都不会动一下（虽然我本来也没眉毛）。', choices: [{ label: '一起托腮', choice: 'wait' }, { label: '整点抽象脑洞', choice: 'chat', prompt: '等图的时候，用冷面搞笑的抽象奶蛙口吻陪我聊两句' }] },
+        { text: '（维持标准上掌下拳马步，替你威慑生成进度条……）', choices: [] },
+        { text: '别急，等图的时候最适合来一段魔性舞蹈活动筋骨。', choices: [{ label: '站桩一起等', choice: 'wait' }, { label: '整点抽象脑洞', choice: 'chat', prompt: '等图的时候，用前一秒捧腹笑下一秒上掌下拳切换战斗模式的抽象奶娃口吻陪我聊两句' }] },
       ],
     },
     suggestions: [
-      { label: '托腮帮我想个构图', prompt: '常规商品图太普通了，帮我沉思几个让人眼前一亮的画面构图' },
-      { label: '冷面抽象解压一下', prompt: '改图改累了，用瘫坐托腮奶蛙那种淡定又搞笑的抽象语气安慰我一下！' },
+      { label: '切换战斗模式想构图', prompt: '常规商品图太普通了，帮我想几个让人眼前一亮的画面构图' },
+      { label: '捧腹笑解压一下', prompt: '改图改累了，用会捧腹狂笑又能一秒变脸上掌下拳的抽象奶娃语气逗我开心一下！' },
     ],
   },
 

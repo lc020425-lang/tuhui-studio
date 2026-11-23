@@ -293,7 +293,7 @@ export class DafeiyuAssistant extends HTMLElement {
   }
 
   private avatarUrlFor(id: CharacterId) {
-    return new URL('../characters/' + id + '/avatar.webp?v=5', this.options.assetsBase).href;
+    return new URL('../characters/' + id + '/avatar.webp?v=10', this.options.assetsBase).href;
   }
 
   private render() {
@@ -472,9 +472,11 @@ export class DafeiyuAssistant extends HTMLElement {
       }),
     );
 
-    for (const slot of [0, 1, 3]) {
-      const dockBtn = this.shadow.querySelector<HTMLButtonElement>(`[data-dock-slot="${slot}"]`);
-      const spec = c.actions[slot];
+    const dockSlots = [0, 1, 3];
+    const specIndices = c.actions.length <= 3 ? [0, 1, 2] : [0, 1, 3];
+    for (let i = 0; i < dockSlots.length; i++) {
+      const dockBtn = this.shadow.querySelector<HTMLButtonElement>(`[data-dock-slot="${dockSlots[i]}"]`);
+      const spec = c.actions[specIndices[i]];
       if (dockBtn && spec) {
         dockBtn.dataset.dockAction = spec.action;
         dockBtn.title = spec.label + ' · ' + spec.title;

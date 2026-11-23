@@ -18,7 +18,7 @@ interface Particle {
   vrot: number;
 }
 
-const ASSET_VER = 'v=5';
+const ASSET_VER = 'v=10';
 const LOOP_ACTIONS = new Set<Action>(['idle', 'walk', 'thinking', 'sleep', 'drag']);
 const FROZEN_ACTION_DURATION: Partial<Record<Action, number>> = {
   wave: 2.2,

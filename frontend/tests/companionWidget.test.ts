@@ -308,9 +308,12 @@ describe('Desktop pet interactions and Blend S 10-character wardrobe', () => {
     expect(widget.shadowRoot!.querySelector<HTMLVideoElement>('video')!.src).toContain('/dafeiyu/characters/seven/special.webm');
     expect(widget.shadowRoot!.querySelector<HTMLImageElement>('.pet-poster')!.src).toContain('/dafeiyu/characters/seven/special.webp');
 
-    // Verify abstract meme characters Naiwa and Duodong switch continuous .webm videos cleanly
+    // Verify abstract meme characters Naiwa (3 actions: 捧腹笑, 上掌下拳, 魔性舞蹈) and Duodong switch continuous .webm videos cleanly
     widget.setCharacter('naiwa');
     expect(widget.preferences.displayName).toBe('奶娃');
+    expect(
+      Array.from(widget.shadowRoot!.querySelectorAll('.pet-actions button span')).map(el => el.textContent),
+    ).toEqual(['捧腹笑', '上掌下拳', '魔性舞蹈']);
     widget.play('special');
     expect(widget.shadowRoot!.querySelector<HTMLVideoElement>('video')!.src).toContain('/dafeiyu/characters/naiwa/special.webm');
     expect(widget.shadowRoot!.querySelector<HTMLImageElement>('.pet-poster')!.src).toContain('/dafeiyu/characters/naiwa/special.webp');
