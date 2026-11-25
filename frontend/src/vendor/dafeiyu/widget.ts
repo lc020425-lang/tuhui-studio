@@ -42,6 +42,8 @@ const MAX_NAME_LENGTH = 20;
 const VALID_ACTIONS = new Set<string>([
   'idle',
   'walk',
+  'run',
+  'stroll',
   'wave',
   'happy',
   'drag',
@@ -51,6 +53,10 @@ const VALID_ACTIONS = new Set<string>([
   'eat',
   'whale',
   'special',
+  'sprint',
+  'swan',
+  'strut',
+  'groove',
 ]);
 
 const cleanName = (value: unknown) =>
@@ -103,6 +109,8 @@ export class DafeiyuAssistant extends HTMLElement {
   private nudgeTimer?: ReturnType<typeof setTimeout>;
   private dockTimer?: ReturnType<typeof setTimeout>;
   private roamTimer?: ReturnType<typeof setTimeout>;
+  private keyWalkTimer?: ReturnType<typeof setTimeout>;
+  private roamStepCount = 0;
   private roamRaf = 0;
   private fallRaf = 0;
   private retryText = '';
@@ -184,6 +192,7 @@ export class DafeiyuAssistant extends HTMLElement {
     this.stopRoamStep();
     this.stopFall();
     clearTimeout(this.roamTimer);
+    clearTimeout(this.keyWalkTimer);
     clearTimeout(this.dockTimer);
     clearTimeout(this.bubbleTimer);
     clearTimeout(this.nudgeTimer);
@@ -293,7 +302,7 @@ export class DafeiyuAssistant extends HTMLElement {
   }
 
   private avatarUrlFor(id: CharacterId) {
-    return new URL('../characters/' + id + '/avatar.webp?v=10', this.options.assetsBase).href;
+    return new URL('../characters/' + id + '/avatar.webp?v=11', this.options.assetsBase).href;
   }
 
   private render() {
@@ -311,6 +320,7 @@ export class DafeiyuAssistant extends HTMLElement {
           <div class="pet-mini-actions">
             <button type="button" class="dock-btn" data-dock-slot="0" title="互动"></button>
             <button type="button" class="dock-btn" data-dock-slot="1" title="投喂"></button>
+            <button type="button" class="dock-btn" data-dock-slot="2" title="动作" hidden></button>
             <button type="button" class="dock-btn" data-dock-slot="3" title="专属动作"></button>
             <button type="button" class="dock-btn" data-do="open-wardrobe" title="切换桌宠形象" aria-label="切换桌宠形象">${icon('wardrobe', 13)}</button>
           </div>
@@ -460,6 +470,7 @@ export class DafeiyuAssistant extends HTMLElement {
   private renderCharacterControls() {
     const c = this.profile;
     const actionsBar = this.$('.pet-actions');
+    actionsBar.dataset.many = String(c.actions.length > 4);
     actionsBar.replaceChildren(
       ...c.actions.map((spec) => {
         const btn = document.createElement('button');
@@ -472,8 +483,12 @@ export class DafeiyuAssistant extends HTMLElement {
       }),
     );
 
-    const dockSlots = [0, 1, 3];
-    const specIndices = c.actions.length <= 3 ? [0, 1, 2] : [0, 1, 3];
+    const extraDockBtn = this.shadow.querySelector<HTMLButtonElement>('[data-dock-slot="2"]');
+    if (extraDockBtn) extraDockBtn.hidden = c.actions.length <= 4;
+
+    const dockSlots = c.actions.length > 4 ? [0, 1, 2, 3] : [0, 1, 3];
+    const specIndices =
+      c.actions.length > 4 ? [0, 1, 3, 4] : c.actions.length <= 3 ? [0, 1, 2] : [0, 1, 3];
     for (let i = 0; i < dockSlots.length; i++) {
       const dockBtn = this.shadow.querySelector<HTMLButtonElement>(`[data-dock-slot="${dockSlots[i]}"]`);
       const spec = c.actions[specIndices[i]];
@@ -908,6 +923,18 @@ export class DafeiyuAssistant extends HTMLElement {
           this.ceilingDocked = false;
           this.customPosition = true;
           this.position = { x: this.position!.x + x, y: this.position!.y + y };
+          if (x !== 0 && this.options.motion) {
+            this.player?.setFacing(x > 0 ? 1 : -1);
+            if (this.profile.walkGaitSpecs?.length) {
+              this.player?.play('walk');
+              clearTimeout(this.keyWalkTimer);
+              this.keyWalkTimer = setTimeout(() => {
+                if (!this.dragging && !this.roamRaf && !this.busy && !this.hostGenerating) {
+                  this.player?.play('idle');
+                }
+              }, 480);
+            }
+          }
           this.place();
           this.save();
         }
@@ -979,11 +1006,15 @@ export class DafeiyuAssistant extends HTMLElement {
       this.stopRoamStep(true);
       return;
     }
-    const nextDelay = 9000 + Math.floor(Math.random() * 9000);
+    const hasWalkClips = Boolean(this.profile.walkGaitSpecs?.length);
+    const nextDelay = hasWalkClips
+      ? 5500 + Math.floor(Math.random() * 6500)
+      : 9000 + Math.floor(Math.random() * 9000);
     this.roamTimer = setTimeout(() => this.beginRoamStep(), nextDelay);
   }
 
   private beginRoamStep() {
+    if (this.roamRaf) return;
     if (
       !this.options.motion ||
       !this.options.roam ||
@@ -1013,20 +1044,34 @@ export class DafeiyuAssistant extends HTMLElement {
     const goRight = curX < minX + 90 ? true : curX > maxX - 90 ? false : Math.random() < 0.5;
     const dist = 72 + Math.random() * 160;
     const targetX = clamp(curX + (goRight ? dist : -dist), minX, maxX);
-    if (Math.abs(targetX - curX) < 24) {
+    const distActual = Math.abs(targetX - curX);
+    if (distActual < 24) {
       this.syncRoaming();
       return;
     }
 
     const dir: 1 | -1 = targetX >= curX ? 1 : -1;
-    this.player?.setFacing(dir);
-    this.player?.play('walk');
-    const speed =
+    let gaitAction: Action = 'walk';
+    let speed =
       this.profile.locomotion === 'zoomies'
         ? 78
         : this.profile.locomotion === 'march'
           ? 52
           : 42;
+    const gaits = this.profile.walkGaitSpecs;
+    if (gaits?.length) {
+      const idx = this.roamStepCount++;
+      const runSpec = gaits.find((g) => g.action === 'run');
+      const nonRun = gaits.filter((g) => g.action !== 'run');
+      const chosen =
+        runSpec && (distActual >= (runSpec.minDist ?? 135) || idx % 3 === 2)
+          ? runSpec
+          : nonRun[idx % Math.max(1, nonRun.length)] || gaits[0];
+      gaitAction = chosen.action;
+      speed = chosen.speed;
+    }
+    this.player?.setFacing(dir);
+    this.player?.play(gaitAction);
     let last = performance.now();
 
     const step = (now: number) => {
@@ -1063,6 +1108,7 @@ export class DafeiyuAssistant extends HTMLElement {
   }
 
   private stopRoamStep(returnIdle = false) {
+    clearTimeout(this.roamTimer);
     if (this.roamRaf) {
       window.cancelAnimationFrame(this.roamRaf);
       this.roamRaf = 0;
@@ -1224,7 +1270,57 @@ export class DafeiyuAssistant extends HTMLElement {
   }
 
   play(action: Action) {
+    this.stopRoamStep();
+    let startedDash = false;
+    if (
+      (action === 'sprint' || action === 'strut') &&
+      !this.opened &&
+      this.options.motion &&
+      !this.dragging &&
+      this.position
+    ) {
+      const width = window.innerWidth;
+      const size = sizes[this.options.size];
+      const minX = 16;
+      const maxX = Math.max(minX, width - size - 16);
+      if (maxX - minX >= 60) {
+        const curX = this.position.x;
+        const goRight = curX < minX + 120 ? true : curX > maxX - 120 ? false : Math.random() < 0.5;
+        const travel = action === 'sprint' ? 240 : 160;
+        const targetX = clamp(curX + (goRight ? travel : -travel), minX, maxX);
+        const dir: 1 | -1 = targetX >= curX ? 1 : -1;
+        const speed = action === 'sprint' ? 84 : 54;
+        this.player?.setFacing(dir);
+        let last = performance.now();
+        startedDash = true;
+        const dashStep = (now: number) => {
+          this.roamRaf = 0;
+          if (!this.position || this.dragging || this.opened || !this.options.motion) {
+            this.syncRoaming();
+            return;
+          }
+          const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+          last = now;
+          const nextX = this.position.x + dir * speed * dt;
+          const reached = dir > 0 ? nextX >= targetX : nextX <= targetX;
+          this.customPosition = true;
+          this.position.x = reached ? targetX : nextX;
+          this.place();
+          if (reached) {
+            if (!this.dragging && !this.busy && !this.hostGenerating) {
+              this.player?.play('idle');
+            }
+            this.save();
+            this.syncRoaming();
+            return;
+          }
+          this.roamRaf = window.requestAnimationFrame(dashStep);
+        };
+        this.roamRaf = window.requestAnimationFrame(dashStep);
+      }
+    }
     this.player?.play(action);
+    if (!startedDash) this.syncRoaming();
     const l = this.profile.lines;
     const lines: Partial<Record<Action, string>> = {
       happy: l.happy,
@@ -1233,6 +1329,10 @@ export class DafeiyuAssistant extends HTMLElement {
       sleep: l.sleep,
       whale: l.special,
       special: l.special,
+      sprint: l.sprint,
+      swan: l.swan,
+      strut: l.strut,
+      groove: l.groove,
     };
     if (lines[action]) this.say(lines[action]!);
     this.emit('action', { action });

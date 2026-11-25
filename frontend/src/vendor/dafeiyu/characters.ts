@@ -15,6 +15,8 @@ export type CharacterId =
 export type Action =
   | 'idle'
   | 'walk'
+  | 'run'
+  | 'stroll'
   | 'wave'
   | 'happy'
   | 'drag'
@@ -23,7 +25,11 @@ export type Action =
   | 'sleep'
   | 'eat'
   | 'whale'
-  | 'special';
+  | 'special'
+  | 'sprint'
+  | 'swan'
+  | 'strut'
+  | 'groove';
 
 export type VfxTheme =
   | 'whale'
@@ -51,6 +57,12 @@ export interface CharacterThought {
   choices: Array<{ label: string; choice: string; prompt?: string }>;
 }
 
+export interface WalkGaitSpec {
+  action: 'walk' | 'run' | 'stroll';
+  speed: number;
+  minDist?: number;
+}
+
 export interface CharacterProfile {
   id: CharacterId;
   defaultName: string;
@@ -63,18 +75,21 @@ export interface CharacterProfile {
   mediaKind: 'video' | 'sprite';
   upsideDown?: boolean;
   locomotion: 'walk' | 'float' | 'pendulum' | 'march' | 'waddle' | 'zoomies';
+  walkGaitSpecs?: WalkGaitSpec[];
   vfx: VfxTheme;
   greeting: (name: string) => string;
   idleBubble: string;
-  actions:
-    | [PetActionSpec, PetActionSpec, PetActionSpec, PetActionSpec]
-    | [PetActionSpec, PetActionSpec, PetActionSpec];
+  actions: PetActionSpec[];
   lines: {
     happy: string;
     wave: string;
     eat: string;
     sleep: string;
     special: string;
+    sprint?: string;
+    swan?: string;
+    strut?: string;
+    groove?: string;
     drag: string;
     drop: string;
     pokeCombo: string;
@@ -577,19 +592,28 @@ export const CHARACTERS: Record<CharacterId, CharacterProfile> = {
     blendWord: 'Silly',
     modelName: '抽象奶蛙',
     styleLabel: '绿眼灰爪奶蛙',
-    tagline: '前一秒捧腹狂笑，下一秒上掌下拳切换战斗模式',
+    tagline: '捧腹笑切战斗架势，大步狂奔跳四小奶鹅样样精通',
     accent: '#6fa86f',
     cardBg: 'linear-gradient(135deg, #f5de56 0%, #6ba66d 100%)',
     mediaKind: 'video',
     locomotion: 'waddle',
+    walkGaitSpecs: [
+      { action: 'walk', speed: 56 },
+      { action: 'stroll', speed: 46 },
+      { action: 'run', speed: 98, minDist: 135 },
+    ],
     vfx: 'naiwa',
     greeting: (name) =>
-      '（挺着圆滚滚的大肚腩看你三秒，突然捧腹狂笑又瞬间收笑摆出上掌下拳）……你好，我是' + name + '。\n三大绝活：捧腹笑、上掌下拳、还有魔性闪身舞，随时陪你切换创作战斗模式！',
-    idleBubble: '（挺着大肚腩站桩呼吸，随时准备捧腹大笑或切换战斗模式）',
+      '（挺着圆滚滚的大肚腩大步走来，突然捧腹狂笑又一秒收笑摆出上掌下拳）……你好，我是' + name + '。\n七大绝活全齐了：捧腹笑、上掌下拳、魔性舞蹈、暴走狂奔、四小奶鹅、嚣张大步、街头搓手，平时遛弯也是真迈腿绝不飘移！',
+    idleBubble: '（挺着大肚腩站桩呼吸，随时准备迈开大步或切换战斗模式）',
     actions: [
       { action: 'happy', icon: 'heart', label: '捧腹笑', title: '双手捧住大肚腩仰天魔性狂笑' },
       { action: 'eat', icon: 'zap', label: '上掌下拳', title: '一秒收笑切换战斗模式：上掌下拳' },
       { action: 'special', icon: 'sparkle', label: '魔性舞蹈', title: '闪身步与狗熊哆嗦毛连贯舞蹈' },
+      { action: 'sprint', icon: 'run', label: '暴走狂奔', title: '摆臂迈开大灰脚蹼沿路全力冲刺狂奔' },
+      { action: 'swan', icon: 'music', label: '四小奶鹅', title: '召唤分身手拉手整齐跳起四小天鹅芭蕾' },
+      { action: 'strut', icon: 'walk', label: '嚣张大步', title: '挺起大肚腩背手迈出六亲不认的步伐' },
+      { action: 'groove', icon: 'hand', label: '街头搓手', title: '微蹲屈膝搓着小灰爪来一段街头慢摇' },
     ],
     lines: {
       happy: '哈哈哈哈哈哈！！（双手死死捧住圆滚滚大肚腩，抱头仰天笑到直不起腰！）',
@@ -597,10 +621,14 @@ export const CHARACTERS: Record<CharacterId, CharacterProfile> = {
       eat: '（笑容瞬间消失，马步一沉摆出标准【上掌下拳】——已切换战斗模式！！）',
       sleep: '（保持站桩呼吸放缓，绿眼珠放空进入省电待机……Zzz）',
       special: '（音乐起——闪身步接狗熊哆嗦毛，全套魔性舞蹈直接拉满！！）',
+      sprint: '（双臂猛摆，灰脚蹼哒哒哒踩出残影——我要跑快点，跑过改图DDL！！）',
+      swan: '（唰地召来三位奶娃兄弟手拉手：噔噔噔噔～四小奶鹅高雅芭蕾开跳！！）',
+      strut: '（双手往身后一背，圆肚腩高高挺起，迈着六亲不认的大步巡视全场！）',
+      groove: '（双膝微曲重心下沉，两只小灰爪搓出火星子——街头慢摇气氛组就位！）',
       drag: '（被拎在半空四肢疯狂扑腾，试图在空中强行摆出上掌下拳！）',
       drop: '咚！（双脚蹼稳稳扎住马步，上掌下拳气势丝毫不乱）',
-      pokeCombo: '（先捧腹爆笑三声，突然一秒变脸摆出上掌下拳：再戳直接开启战斗模式！）',
-      genDone: '（收起架势点了点头）图出来了，快去检阅战果！',
+      pokeCombo: '（先捧腹爆笑三声，突然叫齐四小奶鹅又秒切上掌下拳：全套绝活给你亮完了！）',
+      genDone: '（迈着嚣张大步走过来点了点头）图出来了，快去检阅战果！',
       idleThoughts: [
         { text: '（前一秒还在捧腹狂笑，下一秒突然上掌下拳凝视前方……情绪收放自如）', choices: [] },
         { text: '改图遇到瓶颈？先跟我捧腹大笑三秒，再上掌下拳进入战斗模式！', choices: [{ label: '捧腹笑', choice: 'pat' }, { label: '上掌下拳', choice: 'feed' }] },

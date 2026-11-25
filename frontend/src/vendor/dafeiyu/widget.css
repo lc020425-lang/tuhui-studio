@@ -141,6 +141,11 @@ svg {
 .pet-stage[data-locomotion='waddle'][data-gait='walk'] {
   animation: pet-video-waddle 0.56s ease-in-out infinite;
 }
+.pet-stage[data-character='naiwa'][data-gait='walk'],
+.pet-stage[data-character='naiwa'][data-gait='run'],
+.pet-stage[data-character='naiwa'][data-gait='stroll'] {
+  animation: none;
+}
 .pet-stage[data-locomotion='zoomies'][data-gait='walk'] {
   animation: pet-video-zoomies 0.32s ease-in-out infinite;
 }
@@ -442,8 +447,9 @@ svg {
 
 /* Chat View */
 .chat-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.pet-actions { display: flex; flex: none; align-items: center; justify-content: flex-start; gap: 4px; padding: 5px 12px; border-bottom: 1px solid var(--line-subtle, #edf0f6); }
-.pet-actions button { display: inline-flex; min-width: 0; min-height: 28px; flex: 1; align-items: center; justify-content: center; gap: 5px; padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 11px; line-height: 1.5; white-space: nowrap; transition: background-color 120ms ease, color 120ms ease; }
+.pet-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 4px; padding: 5px 12px; border-bottom: 1px solid var(--line-subtle, #edf0f6); }
+.pet-actions button { display: inline-flex; min-width: 0; min-height: 28px; flex: 1 1 0; align-items: center; justify-content: center; gap: 5px; padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 11px; line-height: 1.5; white-space: nowrap; transition: background-color 120ms ease, color 120ms ease; }
+.pet-actions[data-many='true'] button { flex: 1 1 calc(25% - 4px); }
 .pet-actions button:hover, .pet-actions button.is-playing { background: var(--accent-soft, #edf2ff); color: var(--accent); font-weight: 600; }
 .pet-actions button:active { background: var(--bg-active, #e4ebf9); }
 .messages { padding: 16px 14px 6px; overflow-y: auto; overscroll-behavior: contain; flex: 1; min-height: 60px; scroll-padding-block: 12px; }

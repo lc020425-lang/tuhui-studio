@@ -2,7 +2,16 @@ import { CHARACTERS, type Action, type CharacterId, type CharacterProfile } from
 
 export type { Action };
 
-type PoseKey = 'idle' | 'happy' | 'eat' | 'sleep' | 'special';
+type PoseKey =
+  | 'idle'
+  | 'happy'
+  | 'eat'
+  | 'sleep'
+  | 'special'
+  | 'sprint'
+  | 'swan'
+  | 'strut'
+  | 'groove';
 
 interface Particle {
   x: number;
@@ -18,14 +27,18 @@ interface Particle {
   vrot: number;
 }
 
-const ASSET_VER = 'v=10';
-const LOOP_ACTIONS = new Set<Action>(['idle', 'walk', 'thinking', 'sleep', 'drag']);
+const ASSET_VER = 'v=11';
+const LOOP_ACTIONS = new Set<Action>(['idle', 'walk', 'run', 'stroll', 'thinking', 'sleep', 'drag']);
 const FROZEN_ACTION_DURATION: Partial<Record<Action, number>> = {
   wave: 2.2,
   happy: 3.8,
   eat: 4.2,
   whale: 4.5,
   special: 4.5,
+  sprint: 4.5,
+  swan: 5.5,
+  strut: 3.5,
+  groove: 3.5,
   drop: 0.6,
 };
 
@@ -41,6 +54,16 @@ function poseKeyForAction(action: Action): PoseKey {
     case 'special':
     case 'whale':
       return 'special';
+    case 'sprint':
+    case 'run':
+      return 'sprint';
+    case 'swan':
+      return 'swan';
+    case 'strut':
+      return 'strut';
+    case 'groove':
+    case 'stroll':
+      return 'groove';
     default:
       return 'idle';
   }
@@ -150,19 +173,29 @@ export class PetPlayer {
   private videoUrl(id: CharacterId, action: Action) {
     if (this.isWideVideoCharacter(id)) {
       const file =
-        action === 'walk' || action === 'drop'
+        action === 'walk' ||
+        action === 'run' ||
+        action === 'stroll' ||
+        action === 'drop' ||
+        action === 'sprint' ||
+        action === 'swan' ||
+        action === 'strut' ||
+        action === 'groove'
           ? 'idle'
           : action === 'special'
             ? 'whale'
             : action;
       return new URL(file + '.webm', this.base).href;
     }
+    const hasWalkClips = Boolean(CHARACTERS[id]?.walkGaitSpecs?.length);
     const file =
-      action === 'walk' || action === 'drop'
+      action === 'drop'
         ? 'idle'
-        : action === 'whale'
-          ? 'special'
-          : action;
+        : (action === 'walk' || action === 'run' || action === 'stroll') && !hasWalkClips
+          ? 'idle'
+          : action === 'whale'
+            ? 'special'
+            : action;
     return new URL(id + '/' + file + '.webm?' + ASSET_VER, this.charactersRoot()).href;
   }
 
@@ -335,7 +368,8 @@ export class PetPlayer {
           vrot: (Math.random() - 0.5) * 3,
         });
       }
-    } else if (action === 'special') {
+    } else if (action === 'special' || action === 'swan' || action === 'groove') {
+      const useNote = action === 'swan' || c.vfx === 'music';
       for (let i = 0; i < 8; i++) {
         const ang = (i / 8) * Math.PI * 2;
         this.spawn({
@@ -346,7 +380,7 @@ export class PetPlayer {
           size: 9,
           maxLife: 1.2,
           color: i % 2 === 0 ? c.accent : '#ffd35c',
-          kind: c.vfx === 'music' ? 'note' : 'star',
+          kind: useNote ? 'note' : 'star',
           vrot: 3.2,
         });
       }

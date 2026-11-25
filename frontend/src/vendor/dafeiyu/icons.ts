@@ -33,6 +33,7 @@ const paths: Record<string, string> = {
   wardrobe:
     '<path d="M8.5 3 12 6.5 15.5 3 20 5.5l-2 4.5v10a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V10L4 5.5 8.5 3Z"/><path d="M12 6.5V21"/>',
   walk: '<circle cx="13" cy="4.5" r="2"/><path d="m9.5 21 2-6.5 2.5 2.5V21M7 13l3.5-4 3 1.5 3.5 1.5M11.5 14.5l1-5.5"/>',
+  run: '<circle cx="14.5" cy="4.5" r="2"/><path d="M5 19l4.5-3.5 2-4.5-3.5-1.5L5.5 12M11.5 11l3.5 2 3.5-1.5M11.5 14.5l3 2.5 1.5 4"/>',
 };
 export function icon(name: string, size = 20) {
   return (

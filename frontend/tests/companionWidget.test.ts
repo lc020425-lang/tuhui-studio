@@ -308,15 +308,34 @@ describe('Desktop pet interactions and Blend S 10-character wardrobe', () => {
     expect(widget.shadowRoot!.querySelector<HTMLVideoElement>('video')!.src).toContain('/dafeiyu/characters/seven/special.webm');
     expect(widget.shadowRoot!.querySelector<HTMLImageElement>('.pet-poster')!.src).toContain('/dafeiyu/characters/seven/special.webp');
 
-    // Verify abstract meme characters Naiwa (3 actions: 捧腹笑, 上掌下拳, 魔性舞蹈) and Duodong switch continuous .webm videos cleanly
+    // Verify abstract meme characters Naiwa (7 actions + dedicated non-floating walk/run/stroll locomotion) and Duodong switch continuous .webm videos cleanly
     widget.setCharacter('naiwa');
     expect(widget.preferences.displayName).toBe('奶娃');
     expect(
       Array.from(widget.shadowRoot!.querySelectorAll('.pet-actions button span')).map(el => el.textContent),
-    ).toEqual(['捧腹笑', '上掌下拳', '魔性舞蹈']);
+    ).toEqual(['捧腹笑', '上掌下拳', '魔性舞蹈', '暴走狂奔', '四小奶鹅', '嚣张大步', '街头搓手']);
     widget.play('special');
     expect(widget.shadowRoot!.querySelector<HTMLVideoElement>('video')!.src).toContain('/dafeiyu/characters/naiwa/special.webm');
     expect(widget.shadowRoot!.querySelector<HTMLImageElement>('.pet-poster')!.src).toContain('/dafeiyu/characters/naiwa/special.webp');
+    widget.play('sprint');
+    expect(widget.shadowRoot!.querySelector<HTMLVideoElement>('video')!.src).toContain('/dafeiyu/characters/naiwa/sprint.webm');
+    expect(widget.shadowRoot!.querySelector<HTMLImageElement>('.pet-poster')!.src).toContain('/dafeiyu/characters/naiwa/sprint.webp');
+    widget.play('swan');
+    expect(widget.shadowRoot!.querySelector<HTMLVideoElement>('video')!.src).toContain('/dafeiyu/characters/naiwa/swan.webm');
+    expect(widget.shadowRoot!.querySelector<HTMLImageElement>('.pet-poster')!.src).toContain('/dafeiyu/characters/naiwa/swan.webp');
+    widget.play('strut');
+    expect(widget.shadowRoot!.querySelector<HTMLVideoElement>('video')!.src).toContain('/dafeiyu/characters/naiwa/strut.webm');
+    expect(widget.shadowRoot!.querySelector<HTMLImageElement>('.pet-poster')!.src).toContain('/dafeiyu/characters/naiwa/strut.webp');
+    widget.play('groove');
+    expect(widget.shadowRoot!.querySelector<HTMLVideoElement>('video')!.src).toContain('/dafeiyu/characters/naiwa/groove.webm');
+    expect(widget.shadowRoot!.querySelector<HTMLImageElement>('.pet-poster')!.src).toContain('/dafeiyu/characters/naiwa/groove.webp');
+    // Locomotion gaits use dedicated walk/run/stroll .webm animations instead of floating on idle.webm
+    widget.play('walk');
+    expect(widget.shadowRoot!.querySelector<HTMLVideoElement>('video')!.src).toContain('/dafeiyu/characters/naiwa/walk.webm');
+    widget.play('run');
+    expect(widget.shadowRoot!.querySelector<HTMLVideoElement>('video')!.src).toContain('/dafeiyu/characters/naiwa/run.webm');
+    widget.play('stroll');
+    expect(widget.shadowRoot!.querySelector<HTMLVideoElement>('video')!.src).toContain('/dafeiyu/characters/naiwa/stroll.webm');
     widget.setCharacter('duodong');
     expect(widget.preferences.displayName).toBe('比格多栋');
     widget.play('special');
@@ -374,5 +393,65 @@ describe('Desktop pet interactions and Blend S 10-character wardrobe', () => {
     expect(area.classList.contains('ceiling-docked')).toBe(true);
     expect(Number.parseInt(area.style.top, 10)).toBeLessThanOrEqual(8);
     expect(widget.shadowRoot!.querySelector('.pet-bubble-text')!.textContent).toContain('天花板');
+  });
+
+  it('displaces pet smoothly during motion-enabled sprint without overlapping roam RAF loops', () => {
+    vi.useFakeTimers();
+    Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 900, configurable: true });
+    const rafCallbacks = new Map<number, FrameRequestCallback>();
+    let rafSeq = 0;
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(id => {
+      rafCallbacks.delete(id);
+    });
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => {
+      const id = ++rafSeq;
+      rafCallbacks.set(id, cb);
+      return id;
+    });
+    try {
+      const widget = new DafeiyuAssistant();
+      widget.configure({
+        endpoint: '/api/companion/chat',
+        configEndpoint: '/api/companion/config',
+        assetsBase: '/dafeiyu/pet/',
+        storageKey: 'fish-motion-sprint',
+        lockedEndpoint: true,
+        fetcher: request,
+        motion: true,
+        roam: true,
+        size: 'small',
+        bottomInset: 76,
+      });
+      document.body.append(widget);
+      widgets.push(widget);
+      widget.setCharacter('naiwa');
+
+      const area = widget.shadowRoot!.querySelector<HTMLElement>('.pet-area')!;
+      const startLeft = Number.parseFloat(area.style.left);
+
+      widget.play('sprint');
+      // Pending roam timers should be cleared so only a single dash RAF loop runs
+      expect(rafCallbacks.size).toBe(1);
+      vi.advanceTimersByTime(15_000);
+      expect(rafCallbacks.size).toBe(1);
+
+      // Step frames until the sprint finishes
+      let now = performance.now();
+      for (let i = 0; i < 80 && rafCallbacks.size > 0; i += 1) {
+        now += 50;
+        const batch = [...rafCallbacks.entries()];
+        rafCallbacks.clear();
+        for (const [, fn] of batch) fn(now);
+      }
+
+      const endLeft = Number.parseFloat(area.style.left);
+      expect(Math.abs(endLeft - startLeft)).toBeGreaterThan(100);
+      // After reaching the target, the character returns to idle and does not keep running in place
+      expect(widget.shadowRoot!.querySelector<HTMLVideoElement>('video')!.src).toContain('/dafeiyu/characters/naiwa/idle.webm');
+      expect(cancelSpy).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
