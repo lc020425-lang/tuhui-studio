@@ -869,7 +869,7 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
           contents: options.geminiContents ?? [{ role: 'user', parts }],
           generationConfig: {
             responseModalities: ['TEXT', 'IMAGE'],
-            imageConfig: geminiImageConfig({ ...options, aspectRatio: options.aspectRatio || aspectRatio(options) }),
+            imageConfig: geminiImageConfig(options),
             ...(options.seed !== undefined ? { seed: options.seed } : {}),
           },
         }),

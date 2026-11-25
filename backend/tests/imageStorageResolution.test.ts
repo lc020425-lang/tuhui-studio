@@ -9,6 +9,94 @@ vi.mock('../src/utils/logger', () => ({ logger: { warn: vi.fn() } }));
 import { LocalImageStorage, setUploadDirectory } from '../src/services/imageStorage';
 import { readStoredImageBase64, storedImageBytes } from '../src/services/imageChatHistory';
 
+async function createGeometricTestImage(
+  width: number,
+  height: number,
+  format: 'png' | 'jpeg' | 'webp' = 'png',
+): Promise<Buffer> {
+  const border = Math.max(8, Math.round(Math.min(width, height) * 0.03));
+  const cx = width / 2;
+  const cy = height / 2;
+  const radius = Math.round(Math.min(width, height) * 0.24);
+  const step = Math.max(32, Math.round(Math.min(width, height) / 8));
+  const gridLines: string[] = [];
+  for (let x = step; x < width; x += step) {
+    gridLines.push(`<line x1="${x}" y1="0" x2="${x}" y2="${height}" stroke="#cbd5e1" stroke-width="2"/>`);
+  }
+  for (let y = step; y < height; y += step) {
+    gridLines.push(`<line x1="0" y1="${y}" x2="${width}" y2="${y}" stroke="#cbd5e1" stroke-width="2"/>`);
+  }
+  const svg = [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
+    `<rect width="${width}" height="${height}" fill="#e2e8f0"/>`,
+    ...gridLines,
+    `<rect x="${border}" y="0" width="${width - border * 2}" height="${border}" fill="#0050dc"/>`,
+    `<rect x="${border}" y="${height - border}" width="${width - border * 2}" height="${border}" fill="#dca000"/>`,
+    `<rect x="0" y="${border}" width="${border}" height="${height - border * 2}" fill="#00aaaa"/>`,
+    `<rect x="${width - border}" y="${border}" width="${border}" height="${height - border * 2}" fill="#b400b4"/>`,
+    `<circle cx="${cx}" cy="${cy}" r="${radius}" fill="#dc1428"/>`,
+    '</svg>',
+  ].join('');
+  return sharp(Buffer.from(svg)).toFormat(format).toBuffer();
+}
+
+async function inspectGeometricOutput(buffer: Buffer) {
+  const { data, info } = await sharp(buffer).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  let minRedX = info.width;
+  let maxRedX = -1;
+  let minRedY = info.height;
+  let maxRedY = -1;
+  let topBorderPixels = 0;
+  let bottomBorderPixels = 0;
+  let leftBorderPixels = 0;
+  let rightBorderPixels = 0;
+  let padWhitePixels = 0;
+
+  for (let y = 0; y < info.height; y += 1) {
+    for (let x = 0; x < info.width; x += 1) {
+      const idx = (y * info.width + x) * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      if (r > 180 && g < 70 && b < 70) {
+        if (x < minRedX) minRedX = x;
+        if (x > maxRedX) maxRedX = x;
+        if (y < minRedY) minRedY = y;
+        if (y > maxRedY) maxRedY = y;
+      } else if (r < 60 && g > 40 && g < 130 && b > 170) {
+        topBorderPixels += 1;
+      } else if (r > 170 && g > 120 && g < 200 && b < 60) {
+        bottomBorderPixels += 1;
+      } else if (r < 60 && g > 130 && b > 130) {
+        leftBorderPixels += 1;
+      } else if (r > 130 && g < 60 && b > 130) {
+        rightBorderPixels += 1;
+      } else if (r >= 252 && g >= 252 && b >= 252) {
+        padWhitePixels += 1;
+      }
+    }
+  }
+
+  const circleWidth = maxRedX >= minRedX ? maxRedX - minRedX + 1 : 0;
+  const circleHeight = maxRedY >= minRedY ? maxRedY - minRedY + 1 : 0;
+  const circleDistortion = circleWidth && circleHeight
+    ? Math.abs(circleWidth - circleHeight) / Math.max(circleWidth, circleHeight)
+    : 1;
+
+  return {
+    width: info.width,
+    height: info.height,
+    circleWidth,
+    circleHeight,
+    circleDistortion,
+    topBorderPixels,
+    bottomBorderPixels,
+    leftBorderPixels,
+    rightBorderPixels,
+    padWhitePixels,
+  };
+}
+
 describe('generation resolution storage', () => {
   it('preserves large Gemini originals byte-for-byte for signed history and rejects traversal', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'drawing-chat-original-'));
@@ -140,5 +228,184 @@ describe('generation resolution storage', () => {
       expect([original.width, original.height]).toEqual([2048, 2048]);
       expect(original.isPalette).toBe(false);
     } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  describe('fixed-size worker output enforcement without stretching or cropping', () => {
+    it.each([
+      {
+        label: 'minimal repro #1: landscape 1536x1024 upstream normalized to square 1024x1024',
+        inputW: 1536,
+        inputH: 1024,
+        targetW: 1024,
+        targetH: 1024,
+        expectPadding: true,
+      },
+      {
+        label: 'minimal repro #2: small square 512x512 upstream normalized to landscape 1536x1024',
+        inputW: 512,
+        inputH: 512,
+        targetW: 1536,
+        targetH: 1024,
+        expectPadding: true,
+      },
+      {
+        label: 'control #3: matching-ratio 768x512 upstream upscaled to 1536x1024',
+        inputW: 768,
+        inputH: 512,
+        targetW: 1536,
+        targetH: 1024,
+        expectPadding: false,
+      },
+      {
+        label: 'control #4: matching-ratio 512x768 upstream upscaled to 1024x1536',
+        inputW: 512,
+        inputH: 768,
+        targetW: 1024,
+        targetH: 1536,
+        expectPadding: false,
+      },
+      {
+        label: 'online case: portrait 768x1024 target receiving 1774x887 horizontal upstream',
+        inputW: 1774,
+        inputH: 887,
+        targetW: 768,
+        targetH: 1024,
+        expectPadding: true,
+      },
+      {
+        label: 'online case: portrait 768x1024 target receiving same-ratio oversized 1086x1448 upstream',
+        inputW: 1086,
+        inputH: 1448,
+        targetW: 768,
+        targetH: 1024,
+        expectPadding: false,
+      },
+      {
+        label: 'online case: portrait 1536x2048 target receiving square 1536x1536 upstream',
+        inputW: 1536,
+        inputH: 1536,
+        targetW: 1536,
+        targetH: 2048,
+        expectPadding: true,
+      },
+      {
+        label: 'near-ratio 2:3 (1024x1536) upstream to 3:4 (1536x2048) target must contain-pad instead of stretching',
+        inputW: 1024,
+        inputH: 1536,
+        targetW: 1536,
+        targetH: 2048,
+        expectPadding: true,
+      },
+    ])('$label', async ({ inputW, inputH, targetW, targetH, expectPadding }) => {
+      const root = await mkdtemp(path.join(tmpdir(), 'drawing-fixed-size-'));
+      try {
+        const input = await createGeometricTestImage(inputW, inputH, 'png');
+        const storage = new LocalImageStorage(root);
+        const saved = await storage.save(
+          'fixed-case',
+          { imageUrl: `data:image/png;base64,${input.toString('base64')}`, duration: 0 },
+          { width: targetW, height: targetH, upscale: true },
+        );
+        const diskPath = path.join(root, path.basename(saved.imageUrl));
+        const outputBytes = await readFile(diskPath);
+        const inspected = await inspectGeometricOutput(outputBytes);
+
+        expect([inspected.width, inspected.height]).toEqual([targetW, targetH]);
+        expect(inspected.circleDistortion).toBeLessThan(0.02);
+        expect(inspected.topBorderPixels).toBeGreaterThan(0);
+        expect(inspected.bottomBorderPixels).toBeGreaterThan(0);
+        expect(inspected.leftBorderPixels).toBeGreaterThan(0);
+        expect(inspected.rightBorderPixels).toBeGreaterThan(0);
+        if (expectPadding) {
+          expect(inspected.padWhitePixels).toBeGreaterThan(0);
+        } else {
+          expect(inspected.padWhitePixels).toBe(0);
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+
+    it('preserves priority order: preserveOriginal, limitFileSize, and omitted target dimensions override fixed-size normalization', async () => {
+      const root = await mkdtemp(path.join(tmpdir(), 'drawing-priority-order-'));
+      try {
+        const storage = new LocalImageStorage(root);
+        const input = await createGeometricTestImage(1536, 1024, 'png');
+        const dataUrl = `data:image/png;base64,${input.toString('base64')}`;
+
+        // 1. preserveOriginal (continuous image chat / guided & native mask edits) wins over upscale + target size
+        const preserved = await storage.save(
+          'priority-preserve',
+          { imageUrl: dataUrl, duration: 0 },
+          { width: 1024, height: 1024, upscale: true, preserveOriginal: true },
+        );
+        const preservedBytes = await readFile(path.join(root, path.basename(preserved.imageUrl)));
+        expect(preservedBytes.equals(input)).toBe(true);
+        const preservedMeta = await sharp(preservedBytes).metadata();
+        expect([preservedMeta.width, preservedMeta.height]).toEqual([1536, 1024]);
+
+        // 2. limitFileSize (<5MB cap) wins over fixed-size padding and keeps source aspect ratio
+        const limited = await storage.save(
+          'priority-limit',
+          { imageUrl: dataUrl, duration: 0 },
+          { width: 1024, height: 1024, upscale: true, limitFileSize: true },
+        );
+        const limitedBytes = await readFile(path.join(root, path.basename(limited.imageUrl)));
+        expect(limitedBytes.length).toBeLessThan(5_000_000);
+        const limitedMeta = await sharp(limitedBytes).metadata();
+        expect([limitedMeta.width, limitedMeta.height]).toEqual([1536, 1024]);
+
+        // 3. Auto / omitted target dimensions keep upstream dimensions up to maxDimension
+        const autoSized = await storage.save(
+          'priority-auto',
+          { imageUrl: dataUrl, duration: 0 },
+          { upscale: true },
+        );
+        const autoBytes = await readFile(path.join(root, path.basename(autoSized.imageUrl)));
+        expect(autoBytes.equals(input)).toBe(true);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+
+    it('preserves alpha transparency when contain-padding PNG/WebP and flattens onto white for JPEG', async () => {
+      const root = await mkdtemp(path.join(tmpdir(), 'drawing-alpha-pad-'));
+      try {
+        const storage = new LocalImageStorage(root);
+        const svg = [
+          '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">',
+          '<circle cx="256" cy="256" r="180" fill="#dc1428"/>',
+          '</svg>',
+        ].join('');
+        const transparentSquare = await sharp(Buffer.from(svg)).png().toBuffer();
+        const dataUrl = `data:image/png;base64,${transparentSquare.toString('base64')}`;
+
+        const savedPng = await storage.save(
+          'alpha-png',
+          { imageUrl: dataUrl, duration: 0 },
+          { width: 1536, height: 1024, upscale: true },
+        );
+        const pngOut = await readFile(path.join(root, path.basename(savedPng.imageUrl)));
+        const pngRaw = await sharp(pngOut).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+        expect([pngRaw.info.width, pngRaw.info.height]).toEqual([1536, 1024]);
+        // Top-left padded pixel remains fully transparent
+        expect(pngRaw.data[3]).toBe(0);
+
+        const savedJpeg = await storage.save(
+          'alpha-jpg',
+          { imageUrl: dataUrl, duration: 0 },
+          { width: 1536, height: 1024, upscale: true, outputFormat: 'jpeg' },
+        );
+        const jpgOut = await readFile(path.join(root, path.basename(savedJpeg.imageUrl)));
+        const jpgRaw = await sharp(jpgOut).raw().toBuffer({ resolveWithObject: true });
+        expect([jpgRaw.info.width, jpgRaw.info.height]).toEqual([1536, 1024]);
+        // Top-left padded pixel flattened onto white (#ffffff)
+        expect(jpgRaw.data[0]).toBeGreaterThan(245);
+        expect(jpgRaw.data[1]).toBeGreaterThan(245);
+        expect(jpgRaw.data[2]).toBeGreaterThan(245);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
   });
 });

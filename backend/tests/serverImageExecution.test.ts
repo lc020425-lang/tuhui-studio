@@ -235,6 +235,7 @@ describe('worker native mask capability revalidation', () => {
     const body = vi.mocked(fetch).mock.calls[0][1]?.body as FormData;
     expect(body.get('mask')).toBeInstanceOf(Blob);
     expect(mocks.save).toHaveBeenCalledOnce();
+    expect(mocks.save.mock.calls[0][2]).toMatchObject({ preserveOriginal: true });
   });
 });
 
@@ -269,5 +270,65 @@ describe('guided mask editing through the worker', () => {
     expect([...output.subarray((256 * 512 + 384) * 4, (256 * 512 + 384) * 4 + 4)]).toEqual([0, 255, 0, 255]);
     const completion = mocks.imageUpdateMany.mock.calls.find(([update]) => update.data.status === 'completed')?.[0];
     expect(completion.data).toMatchObject({ width: 512, height: 512 });
+  });
+
+  it('normalizes an upstream horizontal 1774x887 img2img result to exact 768x1024 on disk through runGenerationAttempt', async () => {
+    const { mkdtemp, readFile, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const path = await import('node:path');
+    const actualStorage = await vi.importActual<typeof ActualImageStorage>('../src/services/imageStorage');
+    const root = await mkdtemp(path.join(tmpdir(), 'worker-e2e-fixed-768x1024-'));
+    try {
+      const realStorage = new actualStorage.LocalImageStorage(root);
+      mocks.save.mockImplementation((id, res, opts) => realStorage.save(id, res, opts));
+
+      const sourceRef = await sharp({ create: { width: 800, height: 400, channels: 3, background: '#f1f5f9' } }).png().toBuffer();
+      const upstreamSvg = [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="1774" height="887" viewBox="0 0 1774 887">',
+        '<rect width="1774" height="887" fill="#e2e8f0"/>',
+        '<circle cx="887" cy="443.5" r="220" fill="#dc1428"/>',
+        '</svg>',
+      ].join('');
+      const upstreamLandscape = await sharp(Buffer.from(upstreamSvg)).png().toBuffer();
+      const portraitPayload = {
+        ...JSON.parse(task.jobPayload),
+        width: 768,
+        height: 1024,
+        sourceImage: `data:image/png;base64,${sourceRef.toString('base64')}`,
+      };
+      const portraitTask = { ...task, width: 768, height: 1024, storageDir: root, jobPayload: JSON.stringify(portraitPayload) };
+      mocks.imageFind.mockImplementation(async ({ select }) => (
+        select.imageUrl ? { imageUrl: '', thumbnailUrl: '' } : select.provider ? portraitTask : { status: 'running' }
+      ));
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(
+        JSON.stringify({ data: [{ b64_json: upstreamLandscape.toString('base64') }] }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )));
+
+      await runGenerationAttempt({ generationId: task.id, schemaVersion: 1 });
+      const completion = mocks.imageUpdateMany.mock.calls.find(([update]) => update.data.status === 'completed')?.[0];
+      expect(completion?.data.imageUrl).toMatch(/^\/uploads\/task-1-.*\.png$/);
+
+      const savedFile = path.join(root, path.basename(completion.data.imageUrl));
+      const savedBytes = await readFile(savedFile);
+      const { data, info } = await sharp(savedBytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      expect([info.width, info.height]).toEqual([768, 1024]);
+
+      let minX = info.width; let maxX = -1; let minY = info.height; let maxY = -1;
+      for (let y = 0; y < info.height; y++) {
+        for (let x = 0; x < info.width; x++) {
+          const i = (y * info.width + x) * 4;
+          if (data[i] > 180 && data[i + 1] < 70 && data[i + 2] < 70) {
+            minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+            minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+          }
+        }
+      }
+      const circleW = maxX - minX + 1;
+      const circleH = maxY - minY + 1;
+      expect(Math.abs(circleW - circleH) / Math.max(circleW, circleH)).toBeLessThan(0.02);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

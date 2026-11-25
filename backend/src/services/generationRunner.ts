@@ -635,7 +635,7 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
           ...(request.outputFormat ? { outputFormat: request.outputFormat } : {}),
           ...(typeof request.outputCompression === 'number' ? { outputCompression: request.outputCompression } : {}),
           ...(request.limitFileSize ? { limitFileSize: true } : {}),
-          ...(request.chatTurnId ? { preserveOriginal: true } : {}),
+          ...(request.chatTurnId || request.mask ? { preserveOriginal: true } : {}),
           ...(resolved.proxyUrl ? { proxyUrl: resolved.proxyUrl } : {}),
         });
     let modelParts: string | undefined;

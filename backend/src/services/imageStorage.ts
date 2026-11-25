@@ -421,7 +421,7 @@ export class LocalImageStorage implements ImageStorage {
       throw new Error('Generated image format is not supported');
     }
 
-    // 按请求尺寸保留（最大 4096px，至少沿用 2048px 上限），除非显式启用 upscale 否则不放大小图。
+    // 按请求尺寸保留（最大 4096px，至少沿用 2048px 上限）；worker 显式启用目标尺寸对齐时，精确收敛到 width×height。
     const maxDimension = storedImageMaxDimension(requestedSize?.width, requestedSize?.height);
     const wantsFormatConversion = Boolean(
       !requestedSize?.limitFileSize
@@ -429,20 +429,22 @@ export class LocalImageStorage implements ImageStorage {
       && requestedSize?.outputFormat
       && (requestedSize.outputFormat !== metadata.format || typeof requestedSize.outputCompression === 'number'),
     );
-    const wantsUpscale = Boolean(
+    const wantsTargetDimensions = Boolean(
       !requestedSize?.limitFileSize
       && !requestedSize?.preserveOriginal
-      && requestedSize?.upscale === true
+      && typeof requestedSize?.upscale === 'boolean'
       && requestedSize.width
       && requestedSize.height,
     );
-    if (wantsFormatConversion || wantsUpscale) {
+    const wantsUpscale = Boolean(wantsTargetDimensions && requestedSize?.upscale === true);
+    if (wantsFormatConversion || wantsTargetDimensions) {
       const processed = await postProcessGeneratedImage(input, `image/${metadata.format}`, {
         targetWidth: requestedSize?.width,
         targetHeight: requestedSize?.height,
         outputFormat: requestedSize?.outputFormat,
         outputCompression: requestedSize?.outputCompression,
         upscaleIfSmaller: wantsUpscale,
+        enforceTargetDimensions: wantsTargetDimensions,
         maxDimension,
       });
       input = processed.buffer;

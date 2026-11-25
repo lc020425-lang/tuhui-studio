@@ -63,10 +63,30 @@ function buildPrompt(opts: GenerateOptions): string {
   return opts.sourceImage ? buildProductFirstImagePrompt(prompt) : prompt;
 }
 
-function aspectRatio(width = 1024, height = 1024): '1:1' | '4:3' | '3:4' | '16:9' | '9:16' {
+function imagenAspectRatio(width = 1024, height = 1024): '1:1' | '4:3' | '3:4' | '16:9' | '9:16' {
   const target = width / height;
   const options = [['1:1', 1], ['4:3', 4 / 3], ['3:4', 3 / 4], ['16:9', 16 / 9], ['9:16', 9 / 16]] as const;
-  return options.reduce((best, item) => Math.abs(target - item[1]) < Math.abs(target - best[1]) ? item : best)[0];
+  return options.reduce((best, item) => Math.abs(Math.log(target / item[1])) < Math.abs(Math.log(target / best[1])) ? item : best)[0];
+}
+
+function geminiContentAspectRatio(
+  width = 1024,
+  height = 1024,
+): '1:1' | '4:5' | '5:4' | '3:4' | '4:3' | '2:3' | '3:2' | '9:16' | '16:9' | '21:9' {
+  const target = width / height;
+  const options = [
+    ['1:1', 1],
+    ['4:5', 4 / 5],
+    ['5:4', 5 / 4],
+    ['3:4', 3 / 4],
+    ['4:3', 4 / 3],
+    ['2:3', 2 / 3],
+    ['3:2', 3 / 2],
+    ['9:16', 9 / 16],
+    ['16:9', 16 / 9],
+    ['21:9', 21 / 9],
+  ] as const;
+  return options.reduce((best, item) => Math.abs(Math.log(target / item[1])) < Math.abs(Math.log(target / best[1])) ? item : best)[0];
 }
 
 /** Resolution is supported by Gemini 3 image models and the relay's Nano Banana aliases. */
@@ -75,7 +95,7 @@ export function geminiImageConfig(options: GenerateOptions): { aspectRatio: stri
   const sized = (/^gemini-3[.-]/.test(model) || model.includes('nano-banana')) && !model.includes('lite');
   const edge = Math.max(options.width ?? 1024, options.height ?? 1024);
   return {
-    aspectRatio: options.aspectRatio || aspectRatio(options.width, options.height),
+    aspectRatio: options.aspectRatio || geminiContentAspectRatio(options.width, options.height),
     ...(sized ? { imageSize: options.imageSize || (edge > 2048 ? '4K' : edge > 1024 ? '2K' : '1K') } : {}),
   };
 }
@@ -228,7 +248,7 @@ async function generateWithPredict(
     instances: [{ prompt: buildPrompt(opts) }],
     parameters: {
       sampleCount: 1,
-      aspectRatio: aspectRatio(opts.width, opts.height),
+      aspectRatio: imagenAspectRatio(opts.width, opts.height),
       outputOptions: { mimeType: 'image/png' },
       ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
     },

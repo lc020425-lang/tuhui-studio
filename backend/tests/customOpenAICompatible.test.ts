@@ -72,6 +72,23 @@ describe('Custom Gemini real image-to-image protocol', () => {
     expect(geminiImageConfig({ model: 'gemini-3-pro-image', prompt: 'cat', width: 4096, height: 2304 }).imageSize).toBe('4K');
   });
 
+  it.each([
+    [768, 1024, '3:4'],
+    [1536, 2048, '3:4'],
+    [1024, 1536, '2:3'],
+    [1536, 1024, '3:2'],
+    [1024, 1280, '4:5'],
+    [1568, 672, '21:9'],
+  ] as const)('forwards exact Gemini native aspectRatio %s for %sx%s instead of coercing to 5 legacy ratios', async (width, height, expectedRatio) => {
+    mockFetch(JSON.stringify({
+      candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'aW1hZ2U=' } }] } }],
+    }));
+    const provider = new CustomOpenAICompatibleProvider(capabilities, 'gemini');
+    await provider.generate({ model: 'gemini-image-model', prompt: 'product shot', width, height, sourceImage }, credentials);
+    const body = JSON.parse(String(vi.mocked(fetch).mock.calls[0]?.[1]?.body));
+    expect(body.generationConfig.imageConfig.aspectRatio).toBe(expectedRatio);
+  });
+
   it('rejects wrappers without native history when continuing a conversation', async () => {
     mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=', mime_type: 'image/png' }] }));
     const provider = new CustomOpenAICompatibleProvider(capabilities, 'gemini');
