@@ -148,6 +148,17 @@ export async function applyOutboundProxyFromDatabase(): Promise<string | null> {
   return composed;
 }
 
+function proxyTargetIdentity(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    return `${parsed.protocol}//${parsed.hostname.toLowerCase()}:${parsed.port || ''}`;
+  } catch {
+    return trimmed;
+  }
+}
+
 function validateProxyUrl(url: string): void {
   if (!url) return;
   if (!isSupportedProxyUrl(url)) {
@@ -167,13 +178,20 @@ export async function updateOutboundProxy(
   if (enabled && !url) {
     throw new HttpError(400, 'An enabled outbound proxy requires a URL');
   }
+  const currentPassword = decryptSiteConfigSecret(
+    current.get(OUTBOUND_PROXY_KEYS.password) || '',
+    OUTBOUND_PROXY_KEYS.password,
+  );
+  const proxyHostChanged = Boolean(currentPublic.url)
+    && Boolean(url)
+    && proxyTargetIdentity(url) !== proxyTargetIdentity(currentPublic.url);
+  if (proxyHostChanged && currentPassword && !update.password && !update.clearPassword) {
+    throw new HttpError(400, '修改代理地址后请重新输入或清除代理密码');
+  }
   if (enabled) {
     const password = update.clearPassword
       ? ''
-      : (update.password || decryptSiteConfigSecret(
-        current.get(OUTBOUND_PROXY_KEYS.password) || '',
-        OUTBOUND_PROXY_KEYS.password,
-      ));
+      : (update.password || currentPassword);
     const probe = await testOutboundProxy({
       url,
       username,
@@ -191,10 +209,6 @@ export async function updateOutboundProxy(
     throw new HttpError(400, 'proxy password is too long');
   }
 
-  const currentPassword = decryptSiteConfigSecret(
-    current.get(OUTBOUND_PROXY_KEYS.password) || '',
-    OUTBOUND_PROXY_KEYS.password,
-  );
   let password = currentPassword;
   if (update.clearPassword) password = '';
   else if (update.password) password = update.password;
@@ -245,12 +259,18 @@ export async function testOutboundProxy(draft?: OutboundProxyUpdate): Promise<Ou
     if (!url) {
       proxyUrl = null;
     } else {
+      const savedPassword = decryptSiteConfigSecret(
+        current.get(OUTBOUND_PROXY_KEYS.password) || '',
+        OUTBOUND_PROXY_KEYS.password,
+      );
+      const proxyHostChanged = Boolean(publicConfig.url)
+        && proxyTargetIdentity(url) !== proxyTargetIdentity(publicConfig.url);
+      if (proxyHostChanged && savedPassword && !draft.password && !draft.clearPassword) {
+        throw new HttpError(400, '修改代理地址后请重新输入或清除代理密码');
+      }
       const password = draft.clearPassword
         ? ''
-        : (draft.password || decryptSiteConfigSecret(
-          current.get(OUTBOUND_PROXY_KEYS.password) || '',
-          OUTBOUND_PROXY_KEYS.password,
-        ));
+        : (draft.password || savedPassword);
       proxyUrl = composeProxyUrl(url, draft.username ?? publicConfig.username, password);
     }
   }

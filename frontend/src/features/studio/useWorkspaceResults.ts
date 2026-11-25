@@ -20,7 +20,7 @@ export function useWorkspaceResults(userId: string | null) {
     if (!userId) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let failures = 0;
+    const failuresById = new Map<string, number>();
     let polling = false;
     const current = () => !disposed && useUserStore.getState().userId === userId;
     const poll = async () => {
@@ -29,8 +29,12 @@ export function useWorkspaceResults(userId: string | null) {
       clearTimeout(timer);
       try {
         const pending = useGenerateStore.getState().tasks.flatMap(task => task.results
-          .filter(result => result.status === 'pending' && (!result.id.startsWith('pending-') || result.idempotencyKey))
+          .filter(result => result.status === 'pending' && !result.submitting && (!result.id.startsWith('pending-') || result.idempotencyKey))
           .map(result => ({ task, result })));
+        const activeIds = new Set(pending.map(({ result }) => result.id));
+        for (const trackedId of [...failuresById.keys()]) {
+          if (!activeIds.has(trackedId)) failuresById.delete(trackedId);
+        }
         for (const { task, result } of pending) {
           if (!current()) return;
           let generationId = result.id;
@@ -39,12 +43,13 @@ export function useWorkspaceResults(userId: string | null) {
               const recovered = await getGenerationByIdempotencyKey(result.idempotencyKey!);
               if (!current()) return;
               updateTaskResult(task.id, generationId, { id: recovered.id, error: undefined });
+              failuresById.delete(generationId);
               generationId = recovered.id;
             }
             watchedResultIds.current.add(generationId);
             const st = await getGenerateStatus(generationId);
             if (!current()) return;
-            failures = 0;
+            failuresById.delete(generationId);
             if (st.status === 'completed' && st.imageUrl) {
               if (result.phase !== 'download') {
                 updateTaskResult(task.id, generationId, {
@@ -76,7 +81,7 @@ export function useWorkspaceResults(userId: string | null) {
             }
           } catch (error: any) {
             if (!current()) return;
-            failures += 1;
+            failuresById.set(generationId, (failuresById.get(generationId) ?? 0) + 1);
             const status = error?.response?.status;
             updateTaskResult(task.id, generationId, { error: status === 404
               ? generationId.startsWith('pending-') ? '正在使用原幂等键确认提交结果，请勿重复提交' : '暂未找到任务，结果待确认，请勿重复提交'
@@ -92,7 +97,8 @@ export function useWorkspaceResults(userId: string | null) {
       if (current()) {
         // Background tabs keep a short interval (browsers throttle it anyway) so a result
         // is ready the moment the user returns; returning also polls at once.
-        const delay = nextPollDelay({ failures, visibleMs: 2_000, hiddenMs: 5_000 });
+        const minFailures = failuresById.size > 0 ? Math.min(...failuresById.values()) : 0;
+        const delay = nextPollDelay({ failures: minFailures, visibleMs: 2_000, hiddenMs: 5_000 });
         timer = setTimeout(() => void poll(), delay);
       }
     };

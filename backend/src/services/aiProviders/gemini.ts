@@ -7,7 +7,13 @@ import {
   GeminiContentPart,
 } from './types';
 import { modelListEndpoint, requestAvailableModels } from './modelDiscovery';
-import { fetchThroughProxy, getGlobalOutboundProxyUrl, ProviderFetch } from './proxyFetch';
+import {
+  combineAbortSignals,
+  fetchThroughProxy,
+  getGlobalOutboundProxyUrl,
+  imageRequestTimeoutSeconds,
+  ProviderFetch,
+} from './proxyFetch';
 import { imageStylePrefix } from './imageStyles';
 import { buildProductFirstImagePrompt } from './productImagePrompt';
 import { finalImagePartIndex, partInlineImage } from '../imageChatHistory';
@@ -162,10 +168,12 @@ async function fetchGemini(
   endpoint: URL,
   credentials: ProviderCredentials,
   body: unknown,
+  signal?: AbortSignal,
+  onPhase?: GenerateOptions['onPhase'],
 ): Promise<globalThis.Response> {
-  const configuredTimeout = Number(process.env.IMAGE_REQUEST_TIMEOUT_SECONDS);
-  const timeoutSeconds = Number.isFinite(configuredTimeout) && configuredTimeout >= 30 && configuredTimeout <= 3600 ? configuredTimeout : 600;
+  const timeoutSeconds = imageRequestTimeoutSeconds();
   try {
+    onPhase?.('generate');
     return await geminiRequest(credentials)(endpoint, {
       method: 'POST',
       headers: {
@@ -173,9 +181,12 @@ async function fetchGemini(
         'x-goog-api-key': credentials.apiKey,
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutSeconds * 1_000),
+      signal: combineAbortSignals(timeoutSeconds * 1_000, signal),
     });
   } catch (error) {
+    if (signal?.aborted) {
+      throw new Error('Gemini request was aborted');
+    }
     if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name)) {
       throw new Error('Gemini request timed out');
     }
@@ -208,7 +219,7 @@ async function generateWithContent(
       imageConfig: geminiImageConfig(opts),
       ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
     },
-  });
+  }, opts.signal, opts.onPhase);
 
   const payload = await response.json().catch(() => ({})) as GeminiContentResponse;
   if (!response.ok) {
@@ -252,7 +263,7 @@ async function generateWithPredict(
       outputOptions: { mimeType: 'image/png' },
       ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
     },
-  });
+  }, opts.signal, opts.onPhase);
 
   const payload = await response.json().catch(() => ({})) as ImagenResponse;
   if (!response.ok) {

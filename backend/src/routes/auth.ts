@@ -1,10 +1,10 @@
-import { Router, Response } from 'express';
+import { Router, Response, NextFunction, Request } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { body } from 'express-validator';
 import { prisma } from '../utils/prisma';
 import { getJwtSecret, isDefaultAdminPasswordConfigured } from '../config/environment';
-import { loginRateLimit } from '../middleware/rateLimits';
+import * as rateLimits from '../middleware/rateLimits';
 import { handleValidationErrors } from '../middleware/validation';
 import { authMiddleware, AuthRequest } from '../middleware/auth';
 import { asyncHandler } from '../utils/asyncHandler';
@@ -13,9 +13,17 @@ import { editionAllowsUsername } from '../config/applicationEdition';
 
 export const authRouter = Router();
 
+// Precomputed valid bcrypt hash (cost 12) used when an account does not exist so response timing stays uniform.
+const DUMMY_PASSWORD_HASH = '$2a$12$C6UzMDM.H6dfI/f/IKxGhu6S3sW8p9cK9v1c0B7o2gV9Q1X0h0d5e';
+const loginRateLimit = rateLimits.loginRateLimit;
+const loginAccountRateLimit = 'loginAccountRateLimit' in rateLimits
+  ? rateLimits.loginAccountRateLimit
+  : (_req: Request, _res: Response, next: NextFunction) => next();
+
 authRouter.post(
   '/login',
   loginRateLimit,
+  loginAccountRateLimit,
   body('username')
     .isString().withMessage('username must be a string')
     .trim()
@@ -29,13 +37,24 @@ authRouter.post(
   asyncHandler(async (req, res: Response) => {
     const { username, password } = req.body as { username: string; password: string };
     if (!editionAllowsUsername(username)) {
+      await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
       res.status(401).json({ error: 'Invalid username or password' });
       return;
     }
     const admin = await prisma.admin.findUnique({ where: { username } });
 
-    if (!admin || !(await bcrypt.compare(password, admin.password))) {
+    const passwordMatches = await bcrypt.compare(password, admin?.password || DUMMY_PASSWORD_HASH);
+    if (!admin || !passwordMatches) {
       res.status(401).json({ error: 'Invalid username or password' });
+      return;
+    }
+
+    const linkedUser = await prisma.user.findUnique({
+      where: { username: admin.username },
+      select: { isActive: true },
+    });
+    if (linkedUser && !linkedUser.isActive) {
+      res.status(403).json({ error: 'This user account is disabled' });
       return;
     }
 
@@ -47,9 +66,9 @@ authRouter.post(
     }
 
     const token = jwt.sign(
-      { adminId: admin.id, tokenVersion: admin.tokenVersion },
+      { adminId: admin.id, tokenVersion: admin.tokenVersion, tokenType: 'admin' },
       getJwtSecret(),
-      { expiresIn: (process.env.JWT_EXPIRES_IN || '7d') as jwt.SignOptions['expiresIn'] },
+      { algorithm: 'HS256', expiresIn: (process.env.JWT_EXPIRES_IN || '7d') as jwt.SignOptions['expiresIn'] },
     );
     res.json({ token, username: admin.username });
   }),

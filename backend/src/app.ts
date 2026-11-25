@@ -23,7 +23,7 @@ import { updatesRouter } from './routes/updates';
 import { getBuildInfo } from './services/buildInfo';
 import { validUpdaterAuthorization } from './services/updateCredentials';
 import { getUpdateReadiness } from './services/updateReadiness';
-import { canReadGeneratedImage } from './services/imageAccess';
+import { canReadGeneratedImage, timingSafeTokenEqual } from './services/imageAccess';
 import { findStudyReferenceImage } from './services/studyReferenceAccess';
 import { isPersonalEdition } from './config/applicationEdition';
 
@@ -47,10 +47,15 @@ function corsOptions(): CorsOptions {
 
 function createUploadStaticMiddleware(): express.RequestHandler {
   const staticOptions = {
-    maxAge: environment.isProduction ? '1d' : 0,
+    maxAge: environment.isProduction ? 300_000 : 0,
     immutable: false,
     // Stored originals keep provider/browser bytes as-is; never let a browser sniff them as another type.
-    setHeaders: (res: Response) => res.setHeader('X-Content-Type-Options', 'nosniff'),
+    setHeaders: (res: Response) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (environment.isProduction && !res.getHeader('Cache-Control')) {
+        res.setHeader('Cache-Control', 'private, max-age=300, must-revalidate');
+      }
+    },
   };
 
   return async (req, res, next) => {
@@ -68,16 +73,17 @@ function createUploadStaticMiddleware(): express.RequestHandler {
               { thumbnailUrl: publicUrl },
             ],
           },
-          select: { storageDir: true, isPublic: true, accessToken: true },
+          select: { storageDir: true, isPublic: true, accessToken: true, user: { select: { isActive: true } } },
         });
       if (image) {
+        const privateAccess = isPersonalEdition() || !image.isPublic;
+        const ownerInactive = 'user' in image && image.user?.isActive === false;
         const accessToken = typeof req.query.access_token === 'string' ? req.query.access_token : '';
-        if (!canReadGeneratedImage(image, accessToken)) {
+        if ((privateAccess && ownerInactive) || !canReadGeneratedImage(image, accessToken)) {
           res.sendStatus(404);
           return;
         }
         const root = await resolveImageStorageDirectory(image.storageDir, [publicUrl]);
-        const privateAccess = isPersonalEdition() || !image.isPublic;
         if (privateAccess) res.setHeader('Cache-Control', 'private, no-store');
         express.static(root, { ...staticOptions, ...(privateAccess ? { cacheControl: false, maxAge: 0 } : {}) })(req, res, error => {
           if (error) next(error);
@@ -87,16 +93,22 @@ function createUploadStaticMiddleware(): express.RequestHandler {
       }
 
       if (publicUrl.startsWith('/uploads/image-chat/')) {
+        const chatPathMatch = /^\/uploads\/image-chat\/([A-Za-z0-9_-]{1,64})\/[^/]+$/.exec(publicUrl);
+        if (!chatPathMatch) {
+          res.sendStatus(404);
+          return;
+        }
+        const sessionId = chatPathMatch[1];
         const turn = await prisma.imageChatTurn.findFirst({
-          where: { referenceImages: { contains: publicUrl } },
+          where: { sessionId, referenceImages: { contains: publicUrl } },
           select: { referenceImages: true, generation: { select: { storageDir: true } } },
         });
         const token = typeof req.query.access_token === 'string' ? req.query.access_token : '';
-        const reference = parseStoredReferences(turn?.referenceImages).find(image => image.url === publicUrl);
-        if (reference?.accessToken && token === reference.accessToken) {
+        const reference = parseStoredReferences(turn?.referenceImages).find(item => item.url === publicUrl);
+        if (timingSafeTokenEqual(reference?.accessToken, token)) {
           const root = await resolveImageStorageDirectory(turn?.generation?.storageDir, [publicUrl]);
-          res.setHeader('Cache-Control', 'private, max-age=0, must-revalidate');
-          express.static(root, { ...staticOptions, maxAge: 0 })(req, res, error => {
+          res.setHeader('Cache-Control', 'private, no-store');
+          express.static(root, { ...staticOptions, cacheControl: false, maxAge: 0 })(req, res, error => {
             if (error) next(error);
             else res.sendStatus(404);
           });
@@ -105,11 +117,27 @@ function createUploadStaticMiddleware(): express.RequestHandler {
       }
 
       if (publicUrl.startsWith('/uploads/suite-presets/')) {
+        if (!/^\/uploads\/suite-presets\/[^/]+$/.test(publicUrl)) {
+          res.sendStatus(404);
+          return;
+        }
         const preset = await prisma.productSuitePreset.findFirst({
-          where: { referenceImages: { contains: publicUrl } },
-          select: { storageDir: true },
+          where: { isActive: true, referenceImages: { contains: publicUrl } },
+          select: { storageDir: true, referenceImages: true },
         });
+        let matchedPreset = false;
         if (preset) {
+          try {
+            const parsed: unknown = JSON.parse(preset.referenceImages || '[]');
+            matchedPreset = Array.isArray(parsed) && parsed.some(entry => (
+              entry === publicUrl
+              || (entry && typeof entry === 'object' && (entry as { url?: unknown }).url === publicUrl)
+            ));
+          } catch {
+            matchedPreset = false;
+          }
+        }
+        if (preset && matchedPreset) {
           const root = await resolveImageStorageDirectory(preset.storageDir, [publicUrl]);
           express.static(root, staticOptions)(req, res, error => {
             if (error) next(error);
@@ -163,6 +191,12 @@ import { maintenanceGate, maintenanceStatus } from './services/maintenance';
 export function createApp(): express.Express {
   const app = express();
   app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    next();
+  });
   app.set('trust proxy', getTrustProxySetting());
   app.use(cors(corsOptions()));
   // Recovery controls stay authenticated and usable while the shared maintenance hold is active.

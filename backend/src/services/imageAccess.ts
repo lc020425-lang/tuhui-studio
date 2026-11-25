@@ -1,6 +1,14 @@
+import { timingSafeEqual } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
 import { isPersonalEdition } from '../config/applicationEdition';
+
+export function timingSafeTokenEqual(expected: string | null | undefined, candidate: unknown): boolean {
+  if (!expected || typeof candidate !== 'string' || !candidate) return false;
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  const candidateBuf = Buffer.from(candidate, 'utf8');
+  return expectedBuf.length === candidateBuf.length && timingSafeEqual(expectedBuf, candidateBuf);
+}
 
 export interface ImageAccessRecord {
   imageUrl: string;
@@ -26,7 +34,7 @@ export function thumbnailUrlForAccess(record: ImageAccessRecord): string {
 
 export function canReadGeneratedImage(record: Pick<ImageAccessRecord, 'isPublic' | 'accessToken'>, token: unknown): boolean {
   if (record.isPublic && !isPersonalEdition()) return true;
-  return Boolean(record.accessToken && typeof token === 'string' && token === record.accessToken);
+  return timingSafeTokenEqual(record.accessToken, token);
 }
 
 export async function migratePrivateImageAccessTokens(prisma: PrismaClient): Promise<number> {

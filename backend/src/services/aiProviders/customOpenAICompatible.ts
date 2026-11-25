@@ -2,12 +2,23 @@ import sharp from 'sharp';
 import { AIProvider, GenerateOptions, GenerateResult, ModelCapabilities, ProviderCredentials, ProviderGenerationError } from './types';
 import { applyImageStyle } from './imageStyles';
 import { modelListEndpoint, requestAvailableModels } from './modelDiscovery';
-import { fetchThroughProxy, getGlobalOutboundProxyUrl, outboundFetch } from './proxyFetch';
+import {
+  combineAbortSignals,
+  fetchThroughProxy,
+  getGlobalOutboundProxyUrl,
+  imageRequestTimeoutSeconds,
+  isLoopbackUrl,
+  outboundFetch,
+  sleepWithSignal,
+} from './proxyFetch';
 import { geminiImageConfig } from './gemini';
 import { finalImagePartIndex } from '../imageChatHistory';
 import { environment } from '../../config/environment';
+import { isPreWorkNetworkError } from '../../utils/networkErrors';
 import { fetchSafeRemoteBytes } from '../../utils/safeRemoteUrl';
 import type { GeminiContentPart } from './types';
+
+export { imageRequestTimeoutSeconds };
 
 import { LANGUAGE_GROUP_CAPABILITY_KEY, isCustomVideoApiProtocol, isCustomLanguageApiProtocol, type CustomApiProtocol } from './protocols';
 // Preserve the existing public import path while sharing one lightweight protocol catalog.
@@ -273,21 +284,12 @@ function readSourceImage(sourceImage: string): SourceImage {
   };
 }
 
-const DEFAULT_IMAGE_REQUEST_TIMEOUT_SECONDS = 600;
-
-/** 4K presets routinely take two to five minutes, so one request may run this long. */
-export function imageRequestTimeoutSeconds(): number {
-  const parsed = Number(process.env.IMAGE_REQUEST_TIMEOUT_SECONDS);
-  return Number.isFinite(parsed) && parsed >= 30 && parsed <= 3600
-    ? Math.floor(parsed)
-    : DEFAULT_IMAGE_REQUEST_TIMEOUT_SECONDS;
-}
-
 async function requestJson(
   url: URL,
   init: RequestInit,
   proxyUrl?: string | null,
   onPhase?: GenerateOptions['onPhase'],
+  externalSignal?: AbortSignal,
 ): Promise<unknown> {
   // Only rejections issued before the upstream starts work are retried. A timeout or a
   // gateway error may already have produced (and billed) an image, so it is never resent.
@@ -295,8 +297,17 @@ async function requestJson(
   const timeoutSeconds = imageRequestTimeoutSeconds();
   let lastError: Error | undefined;
   for (let attempt = 1; attempt <= 3; attempt += 1) {
+    if (externalSignal?.aborted) {
+      throw new ProviderGenerationError('生图任务已取消或失去执行锁', { error_type: 'aborted', retryable: false });
+    }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutSeconds * 1_000);
+    let timedOut = false;
+    const onExternalAbort = () => controller.abort();
+    externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutSeconds * 1_000);
     try {
       onPhase?.('generate');
       const response = await outboundFetch(url, { ...init, signal: controller.signal }, proxyUrl);
@@ -316,7 +327,7 @@ async function requestJson(
         const retryable = noAccounts || rejectedBeforeWork.has(response.status);
         lastError = new ProviderGenerationError(message, { status_code: response.status, retryable });
         if (retryable && attempt < 3) {
-          await new Promise(resolve => setTimeout(resolve, attempt === 1 ? 5_000 : 12_000));
+          await sleepWithSignal(attempt === 1 ? 5_000 : 12_000, externalSignal);
           continue;
         }
         throw lastError;
@@ -345,16 +356,20 @@ async function requestJson(
         throw new Error(`绘图上游返回了无法识别的响应格式（${contentType || 'unknown'}）`);
       }
     } catch (error) {
-      if (error instanceof Error && error.name === 'AbortError') {
+      if (externalSignal?.aborted) {
+        throw new ProviderGenerationError('生图任务已取消或失去执行锁', { error_type: 'aborted', retryable: false });
+      }
+      if (timedOut || (error instanceof Error && error.name === 'AbortError')) {
         throw new ProviderGenerationError(`绘图上游请求超过 ${timeoutSeconds} 秒`, { error_type: 'timeout', retryable: false });
       }
-      if (isConnectTimeout(error)) {
+      if (isPreWorkNetworkError(error)) {
         // The request never reached the upstream, so the queue may safely try again.
         throw new ProviderGenerationError('绘图上游连接超时', { error_type: 'connect_timeout', retryable: true });
       }
       throw error;
     } finally {
       clearTimeout(timer);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
     }
   }
   throw lastError || new Error('绘图上游请求失败');
@@ -511,6 +526,9 @@ function rewriteProviderLoopbackUrl(imageUrl: string, baseUrl: string): string {
   try {
     const remote = new URL(imageUrl);
     const provider = new URL(baseUrl);
+    // Only normalize same-host loopback providers (e.g. localhost -> 127.0.0.1);
+    // never redirect a remote provider hostname onto the local machine's 127.0.0.1.
+    if (!isLoopbackUrl(provider)) return imageUrl;
     if (remote.hostname !== provider.hostname) return imageUrl;
     remote.protocol = provider.protocol;
     remote.hostname = '127.0.0.1';
@@ -539,6 +557,7 @@ async function hydrateGrokImageResult(
   result: GenerateResult,
   credentials: ProviderCredentials,
   startedAt: number,
+  signal?: AbortSignal,
 ): Promise<GenerateResult> {
   if (result.imageUrl.startsWith('data:')) return result;
 
@@ -575,7 +594,7 @@ async function hydrateGrokImageResult(
       headers: {
         Accept: 'image/png,image/jpeg,image/webp,application/octet-stream',
       },
-      signal: AbortSignal.timeout(20_000),
+      signal: combineAbortSignals(20_000, signal),
       maxRedirects: 3,
       maxBytes: environment.maxImageBytes,
       tooLargeMessage: 'Grok 上游返回的图片体积超过限制',
@@ -746,15 +765,15 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
         ? [options.sourceImage]
         : [];
     const payload = referenceList.length > 0
-      ? await this.generateOpenAIEdit(credentials, common, referenceList, options.mask, headers, options.onPhase)
+      ? await this.generateOpenAIEdit(credentials, common, referenceList, options.mask, headers, options.onPhase, options.signal)
       : await requestJson(endpoint(credentials.baseUrl, 'images/generations'), {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify(common),
-      }, credentials.proxyUrl, options.onPhase);
+      }, credentials.proxyUrl, options.onPhase, options.signal);
     const grok = shouldRequestGrokBase64Image(options.model);
     const result = openAIImageResult(payload, startedAt, grok, mimeTypeForOutputFormat(options.outputFormat));
-    return grok ? hydrateGrokImageResult(result, credentials, startedAt) : result;
+    return grok ? hydrateGrokImageResult(result, credentials, startedAt, options.signal) : result;
   }
 
   private async generateOpenAIEdit(
@@ -764,6 +783,7 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
     maskDataUri: string | undefined,
     headers: Record<string, string>,
     onPhase?: GenerateOptions['onPhase'],
+    signal?: AbortSignal,
   ): Promise<unknown> {
     const list = (Array.isArray(sourceImages) ? sourceImages : [sourceImages]).slice(0, 16);
     const sources = list.map(readSourceImage);
@@ -785,7 +805,7 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
         method: 'POST',
         headers,
         body: form,
-      }, credentials.proxyUrl, onPhase);
+      }, credentials.proxyUrl, onPhase, signal);
     } catch (error) {
       const message = error instanceof Error ? error.message : '图生图请求失败';
       if (/404|not supported|not_found|images api/i.test(message)) {
@@ -827,7 +847,7 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
         stream: false,
         ...(options.seed !== undefined ? { seed: options.seed } : {}),
       }),
-    }, credentials.proxyUrl, options.onPhase);
+    }, credentials.proxyUrl, options.onPhase, options.signal);
     try {
       return openAIChatImageResult(payload, startedAt);
     } catch (error) {
@@ -876,6 +896,7 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
       },
       credentials.proxyUrl,
       options.onPhase,
+      options.signal,
     );
     try {
       return geminiImageResult(payload, startedAt);

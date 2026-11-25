@@ -1,8 +1,11 @@
 import dns from 'node:dns/promises';
+import type { LookupAddress } from 'node:dns';
 import { isIP } from 'node:net';
+import { Agent } from 'undici';
 import { HttpError } from './httpError';
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const NATIVE_FETCH = globalThis.fetch;
 
 export function isBlockedIpv4(address: string): boolean {
   const octets = address.split('.').map(Number);
@@ -91,7 +94,7 @@ export function isBlockedIpAddress(address: string): boolean {
   }
 
   // NAT64 well-known (64:ff9b::/96) and local-use (64:ff9b:1::/48)
-  if (hextets[0] === 0x0064 && hextets[1] === 0xff9b && (isAllZeroPrefix(0) || true)) {
+  if (hextets[0] === 0x0064 && hextets[1] === 0xff9b) {
     if (hextets[2] === 0 && hextets[3] === 0 && hextets[4] === 0 && hextets[5] === 0) {
       return isBlockedIpv4(ipv4FromHextets(hextets[6], hextets[7]));
     }
@@ -102,6 +105,11 @@ export function isBlockedIpAddress(address: string): boolean {
   if (hextets[0] === 0x2002) {
     return isBlockedIpv4(ipv4FromHextets(hextets[1], hextets[2]));
   }
+
+  // Teredo (2001::/32), Benchmarking (2001:2::/48), ORCHID (2001:10::/28), ORCHIDv2 (2001:20::/28)
+  if (hextets[0] === 0x2001 && hextets[1] === 0x0000) return true;
+  if (hextets[0] === 0x2001 && hextets[1] === 0x0002 && hextets[2] === 0x0000) return true;
+  if (hextets[0] === 0x2001 && ((hextets[1] & 0xfff0) === 0x0010 || (hextets[1] & 0xfff0) === 0x0020)) return true;
 
   // Discard (100::/64), documentation (2001:db8::/32), unique local (fc00::/7),
   // link-local (fe80::/10), site-local (fec0::/10), multicast (ff00::/8)
@@ -115,6 +123,23 @@ export function isBlockedIpAddress(address: string): boolean {
   return false;
 }
 
+const BLOCKED_HOST_SUFFIXES = [
+  '.localhost',
+  '.local',
+  '.internal',
+  '.home.arpa',
+  '.lan',
+  '.corp',
+  '.home',
+  '.intranet',
+  '.nip.io',
+  '.sslip.io',
+  '.xip.io',
+  '.localtest.me',
+  '.lvh.me',
+  '.vcap.me',
+];
+
 export async function assertSafeRemoteUrl(
   target: URL,
   options: {
@@ -122,32 +147,38 @@ export async function assertSafeRemoteUrl(
     lookup?: typeof dns.lookup;
     skipDnsLookup?: boolean;
   } = {},
-): Promise<void> {
+): Promise<LookupAddress[]> {
   const errorMessage = options.errorMessage || '不允许访问该远程地址';
   if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password) {
     throw new HttpError(400, errorMessage);
   }
 
-  const hostname = target.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const hostname = target.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
   if (
     !hostname
     || hostname === 'localhost'
-    || hostname.endsWith('.localhost')
-    || hostname.endsWith('.local')
-    || hostname.endsWith('.internal')
+    || BLOCKED_HOST_SUFFIXES.some(suffix => hostname.endsWith(suffix))
   ) {
     throw new HttpError(400, errorMessage);
   }
 
-  if (isIP(hostname)) {
+  const ipVersion = isIP(hostname);
+  if (ipVersion) {
     if (isBlockedIpAddress(hostname)) throw new HttpError(400, errorMessage);
-    return;
+    return [{ address: hostname, family: ipVersion }];
   }
 
-  if (options.skipDnsLookup) return;
+  // Reject single-label hostnames (e.g. Docker/K8s internal services like http://redis:6379 or http://metadata)
+  if (!hostname.includes('.')) {
+    throw new HttpError(400, errorMessage);
+  }
+
+  // In outbound-proxy mode, DNS resolution happens on the proxy host; local ISP DNS may be
+  // unreachable or poisoned (e.g. GFW fake 2001::/32 or Clash 198.18.x.x), so stop after lexical/IP checks.
+  if (options.skipDnsLookup) return [];
 
   const lookupFn = options.lookup ?? dns.lookup;
-  let addresses: Array<{ address: string }>;
+  let addresses: LookupAddress[];
   try {
     addresses = await lookupFn(hostname, { all: true, verbatim: true });
   } catch {
@@ -156,6 +187,7 @@ export async function assertSafeRemoteUrl(
   if (!addresses.length || addresses.some(record => isBlockedIpAddress(record.address))) {
     throw new HttpError(400, errorMessage);
   }
+  return addresses;
 }
 
 export async function readResponseBytesWithLimit(
@@ -232,8 +264,9 @@ export async function fetchSafeRemoteBytes(
     }
 
     const trustedOrigin = Boolean(options.allowTrustedOrigin && current.origin === options.allowTrustedOrigin);
+    let resolvedAddresses: LookupAddress[] = [];
     if (!trustedOrigin) {
-      await assertSafeRemoteUrl(current, {
+      resolvedAddresses = await assertSafeRemoteUrl(current, {
         errorMessage: unsafeMessage,
         lookup: options.lookup,
         skipDnsLookup: options.skipDnsLookup,
@@ -247,29 +280,57 @@ export async function fetchSafeRemoteBytes(
       headers.Authorization = options.authHeaderForTrustedOrigin;
     }
 
-    const response = await options.fetcher(current.toString(), {
-      method: 'GET',
-      headers,
-      redirect: 'manual',
-      signal: options.signal,
-    });
-
-    if (REDIRECT_STATUSES.has(response.status)) {
-      const location = response.headers.get('location')?.trim();
-      await response.body?.cancel().catch(() => undefined);
-      if (!location || hop >= maxRedirects) {
-        throw new HttpError(502, '远程地址重定向无效或次数过多');
-      }
-      try {
-        current = new URL(location, current);
-      } catch {
-        throw new HttpError(400, unsafeMessage);
-      }
-      continue;
+    let pinnedAgent: Agent | null = null;
+    if (!trustedOrigin && !options.skipDnsLookup && !options.lookup && resolvedAddresses.length > 0 && globalThis.fetch === NATIVE_FETCH) {
+      const pinned = resolvedAddresses;
+      pinnedAgent = new Agent({
+        headersTimeout: 0,
+        bodyTimeout: 0,
+        connect: {
+          lookup: (_hostname, lookupOpts, callback) => {
+            const optsObj = (lookupOpts || {}) as { all?: boolean; family?: number };
+            if (optsObj.all) {
+              const matched = optsObj.family ? pinned.filter(item => item.family === optsObj.family) : pinned;
+              callback(null, matched.length > 0 ? matched : pinned);
+              return;
+            }
+            const chosen = (optsObj.family ? pinned.find(item => item.family === optsObj.family) : undefined) ?? pinned[0];
+            callback(null, chosen.address, chosen.family);
+          },
+        },
+      });
     }
 
-    const bytes = await readResponseBytesWithLimit(response, options.maxBytes, tooLargeMessage);
-    return { response, bytes, finalUrl: current };
+    let response: Response;
+    try {
+      const init: RequestInit & { dispatcher?: Agent } = {
+        method: 'GET',
+        headers,
+        redirect: 'manual',
+        signal: options.signal,
+        ...(pinnedAgent ? { dispatcher: pinnedAgent } : {}),
+      };
+      response = await options.fetcher(current.toString(), init);
+
+      if (REDIRECT_STATUSES.has(response.status)) {
+        const location = response.headers.get('location')?.trim();
+        await response.body?.cancel().catch(() => undefined);
+        if (!location || hop >= maxRedirects) {
+          throw new HttpError(502, '远程地址重定向无效或次数过多');
+        }
+        try {
+          current = new URL(location, current);
+        } catch {
+          throw new HttpError(400, unsafeMessage);
+        }
+        continue;
+      }
+
+      const bytes = await readResponseBytesWithLimit(response, options.maxBytes, tooLargeMessage);
+      return { response, bytes, finalUrl: current };
+    } finally {
+      if (pinnedAgent) void pinnedAgent.close().catch(() => undefined);
+    }
   }
 
   throw new HttpError(502, '远程地址重定向次数过多');

@@ -11,6 +11,48 @@ const agents = new Map<string, Dispatcher>();
 const MAX_CACHED_PROXY_AGENTS = 16;
 const HTTP_PROTOCOLS = new Set(['http:', 'https:']);
 const SOCKS_PROTOCOLS = new Set(['socks:', 'socks5:', 'socks5h:', 'socks4:', 'socks4a:']);
+const NATIVE_FETCH = globalThis.fetch;
+const DEFAULT_IMAGE_REQUEST_TIMEOUT_SECONDS = 600;
+let cachedDirectAgent: Agent | null = null;
+
+function directDispatcher(): Agent {
+  if (!cachedDirectAgent) {
+    // Disable Undici's 300s default headersTimeout/bodyTimeout so 4K image tasks
+    // bounded by IMAGE_REQUEST_TIMEOUT_SECONDS (default 600s) are controlled solely by AbortSignal.
+    cachedDirectAgent = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
+  }
+  return cachedDirectAgent;
+}
+
+/** 4K presets routinely take two to five minutes, so one request may run this long. */
+export function imageRequestTimeoutSeconds(): number {
+  const parsed = Number(process.env.IMAGE_REQUEST_TIMEOUT_SECONDS);
+  return Number.isFinite(parsed) && parsed >= 30 && parsed <= 3600
+    ? Math.floor(parsed)
+    : DEFAULT_IMAGE_REQUEST_TIMEOUT_SECONDS;
+}
+
+export function combineAbortSignals(timeoutMs: number, externalSignal?: AbortSignal): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  return externalSignal ? AbortSignal.any([timeoutSignal, externalSignal]) : timeoutSignal;
+}
+
+export function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 export function isSupportedProxyUrl(value: string): boolean {
   try {
@@ -39,7 +81,7 @@ function httpProxyAgent(proxyUrl: string): ProxyAgent {
   const token = username || password
     ? `Basic ${Buffer.from(`${username}:${password}`, 'utf8').toString('base64')}`
     : undefined;
-  return new ProxyAgent({ uri: parsed.origin, token });
+  return new ProxyAgent({ uri: parsed.origin, token, headersTimeout: 0, bodyTimeout: 0 });
 }
 
 function socksProxy(proxyUrl: string): SocksProxy {
@@ -57,6 +99,8 @@ function socksProxy(proxyUrl: string): SocksProxy {
 function socksAgent(proxyUrl: string): Agent {
   const proxy = socksProxy(proxyUrl);
   return new Agent({
+    headersTimeout: 0,
+    bodyTimeout: 0,
     connect(options, callback) {
       const destination = {
         host: String(options.servername || options.hostname || options.host || ''),
@@ -160,6 +204,9 @@ export function outboundFetch(
 ): Promise<globalThis.Response> {
   const proxyUrl = overrideProxyUrl?.trim() || globalOutboundProxyUrl;
   if (!proxyUrl || isLoopbackUrl(input)) {
+    if (globalThis.fetch === NATIVE_FETCH && !(init as { dispatcher?: unknown } | undefined)?.dispatcher) {
+      return fetch(input, { ...init, dispatcher: directDispatcher() } as RequestInit & { dispatcher: Dispatcher });
+    }
     return fetch(input, init);
   }
   return fetchThroughProxy(proxyUrl, input, init);

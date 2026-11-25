@@ -75,7 +75,10 @@ export async function mutateAgentMessage(messageId: string, mutation: MessageMut
   throw new HttpError(409, '消息状态已变化，请重新读取');
 }
 
-export async function synchronizeAgentGeneration(messageId: string, generationId: string): Promise<string | null> {
+export async function synchronizeAgentGenerationWithSession(
+  messageId: string,
+  generationId: string,
+): Promise<{ status: string; sessionId: string } | null> {
   return prisma.$transaction(async tx => {
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${messageId}, 0))::text`;
     // 同步期间阻止图片状态继续变更，避免读到running后覆盖稍后提交的completed。
@@ -85,13 +88,14 @@ export async function synchronizeAgentGeneration(messageId: string, generationId
       select: {
         id: true, status: true,
         generation: { select: { status: true, userId: true } },
-        message: { select: { role: true, session: { select: { userId: true } } } },
+        message: { select: { role: true, sessionId: true, session: { select: { userId: true } } } },
       },
     });
     if (!image?.generation || image.message.role !== 'assistant' || image.generation.userId !== image.message.session.userId) return null;
     const status = image.generation.status;
+    const sessionId = image.message.sessionId;
     if (!['pending', 'running', 'completed', 'failed'].includes(status)) return null;
-    if (image.status === status) return status;
+    if (image.status === status) return { status, sessionId };
     if (['completed', 'failed'].includes(image.status) || image.status === 'running' && status === 'pending') return null;
     const changed = await tx.agentChatImage.updateMany({
       where: { id: image.id, messageId, generationId, status: image.status },
@@ -99,8 +103,13 @@ export async function synchronizeAgentGeneration(messageId: string, generationId
     });
     if (!changed.count) return null;
     await mutateAgentMessage(messageId, () => ({ imageCount: { increment: 0 } }), tx);
-    return status;
+    return { status, sessionId };
   });
+}
+
+export async function synchronizeAgentGeneration(messageId: string, generationId: string): Promise<string | null> {
+  const result = await synchronizeAgentGenerationWithSession(messageId, generationId);
+  return result?.status ?? null;
 }
 
 export function isActiveMessage(message: Pick<AgentMessageState, 'status' | 'cancelRequestedAt'>): boolean {

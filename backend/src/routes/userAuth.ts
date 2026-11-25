@@ -1,4 +1,4 @@
-import { Router, Response } from 'express';
+import { Router, Response, NextFunction, Request } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { body } from 'express-validator';
@@ -34,8 +34,12 @@ const usernameValidation = body('username')
   .trim()
   .isLength({ min: 1, max: 64 }).withMessage('username must contain 1 to 64 characters');
 
+const DUMMY_PASSWORD_HASH = '$2a$12$C6UzMDM.H6dfI/f/IKxGhu6S3sW8p9cK9v1c0B7o2gV9Q1X0h0d5e';
 const ordinaryUsernamePattern = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,31}$/;
 const userLoginRateLimit = rateLimits.userLoginRateLimit;
+const loginAccountRateLimit = 'loginAccountRateLimit' in rateLimits
+  ? rateLimits.loginAccountRateLimit
+  : (_req: Request, _res: Response, next: NextFunction) => next();
 const registerRateLimit = 'userRegisterRateLimit' in rateLimits
   ? rateLimits.userRegisterRateLimit
   : userLoginRateLimit;
@@ -46,15 +50,15 @@ function createUserToken(user: { id: string; tokenVersion: number }): string {
   return jwt.sign(
     { userId: user.id, tokenVersion: user.tokenVersion, tokenType: 'user' },
     getJwtSecret(),
-    { expiresIn: tokenExpiry() },
+    { algorithm: 'HS256', expiresIn: tokenExpiry() },
   );
 }
 
 function createAdminToken(admin: { id: string; tokenVersion: number }): string {
   return jwt.sign(
-    { adminId: admin.id, tokenVersion: admin.tokenVersion },
+    { adminId: admin.id, tokenVersion: admin.tokenVersion, tokenType: 'admin' },
     getJwtSecret(),
-    { expiresIn: tokenExpiry() },
+    { algorithm: 'HS256', expiresIn: tokenExpiry() },
   );
 }
 
@@ -74,6 +78,7 @@ function currentLocalDay(): { date: string; start: Date; end: Date } {
 userAuthRouter.post(
   '/login',
   userLoginRateLimit,
+  loginAccountRateLimit,
   usernameValidation,
   body('password')
     .isString().withMessage('password must be a string')
@@ -84,6 +89,7 @@ userAuthRouter.post(
   asyncHandler(async (req, res: Response) => {
     const { username, password } = req.body as { username: string; password: string };
     if (!editionAllowsUsername(username)) {
+      await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
       res.status(401).json({ error: 'Invalid username or password' });
       return;
     }
@@ -145,7 +151,8 @@ userAuthRouter.post(
       throw new HttpError(400, '用户名格式不正确（支持 3-32 位普通用户名，或前缀@cqyxcy.com 邮箱账号）');
     }
     const user = existingUser;
-    if (!user || !(await bcrypt.compare(password, user.password))) {
+    const userPasswordMatches = await bcrypt.compare(password, user?.password || DUMMY_PASSWORD_HASH);
+    if (!user || !userPasswordMatches) {
       res.status(401).json({ error: 'Invalid username or password' });
       return;
     }
@@ -210,7 +217,7 @@ userAuthRouter.post(
     }
     const username = `${normalizedPrefix}${CORPORATE_EMAIL_DOMAIN}`;
     const [existingUser, reservedAdmin] = await Promise.all([
-      prisma.user.findUnique({ where: { username }, select: { id: true, approvalStatus: true } }),
+      prisma.user.findUnique({ where: { username }, select: { id: true, approvalStatus: true, isActive: true, dailyGenerationQuota: true } }),
       prisma.admin.findUnique({ where: { username }, select: { id: true } }),
     ]);
     if (reservedAdmin) {
@@ -220,12 +227,12 @@ userAuthRouter.post(
       if (existingUser.approvalStatus === 'pending') {
         throw new HttpError(409, '该邮箱账号已提交过注册申请，请等待管理员审核同意');
       }
-      if (existingUser.approvalStatus !== 'rejected') {
+      if (existingUser.approvalStatus !== 'rejected' || existingUser.isActive || existingUser.dailyGenerationQuota > 0) {
         throw new HttpError(409, '该邮箱账号已被注册，请更换前缀或直接登录');
       }
       const passwordHash = await bcrypt.hash(password, 12);
       const resubmitted = await prisma.user.updateMany({
-        where: { id: existingUser.id, approvalStatus: 'rejected' },
+        where: { id: existingUser.id, approvalStatus: 'rejected', isActive: false },
         data: {
           displayName: normalizedPrefix.slice(0, 40),
           email: username,

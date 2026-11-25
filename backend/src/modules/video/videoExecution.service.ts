@@ -44,6 +44,7 @@ export async function advanceStoredVideo(video: GeneratedVideo) {
 }
 
 const activeVideoPolls = new Map<string, Promise<GeneratedVideo>>();
+const VIDEO_MAX_ACTIVE_AGE_MS = 24 * 60 * 60 * 1_000;
 
 function isPermanentPollingError(error: unknown): boolean {
   return (error instanceof VideoProviderError && !error.retryable)
@@ -68,8 +69,30 @@ async function refreshRemoteVideo(video: GeneratedVideo): Promise<GeneratedVideo
         taskId: current.remoteTaskId,
       }, configuredProvider.credentials);
     });
+    if (
+      !['completed', 'failed'].includes(remote.status)
+      && Date.now() - current.createdAt.getTime() > VIDEO_MAX_ACTIVE_AGE_MS
+    ) {
+      const expired = await failVideoGeneration(
+        current.id,
+        '视频生成超过 24 小时未完成，已自动超时结束',
+        {},
+        { userId: current.userId, definitive: true },
+      );
+      return expired || await prisma.generatedVideo.findFirst({ where: { id: video.id, userId: video.userId } }) || current;
+    }
     return await persistRemoteVideoResult(current, remote, configuredProvider.credentials, lease);
   } catch (error) {
+    // 404 表示上游任务明确不存在或已过期，可以终止并释放轮询。
+    if (error instanceof VideoProviderError && error.statusCode === 404) {
+      const failed = await failVideoGeneration(
+        video.id,
+        '上游视频任务不存在或已过期',
+        {},
+        { userId: video.userId, definitive: true },
+      ).catch(() => null);
+      return failed || await prisma.generatedVideo.findFirst({ where: { id: video.id, userId: video.userId } }) || video;
+    }
     // 查询鉴权/配置失效不证明生成失败，保留任务与额度等待修复配置后核对。
     if (!isPermanentPollingError(error)) throw error;
     return await prisma.generatedVideo.findFirst({ where: { id: video.id, userId: video.userId } }) || video;
@@ -125,7 +148,21 @@ export async function recoverInterruptedVideoGenerations(): Promise<number> {
       OR: [{ submissionLeaseUntil: { lte: now } }, { submissionLeaseUntil: null, updatedAt: { lt: new Date(now.getTime() - 300_000) } }] },
     data: { acceptanceState: 'unknown_acceptance', error: '供应商受理结果暂不确定，请核对原任务' },
   });
-  return result.count;
+  // Long-expired unknown_acceptance rows are transitioned to terminal failed without refunding quota
+  // (since upstream acceptance could not be disproved), preventing them from staying queued indefinitely.
+  const expiredUnknown = await prisma.generatedVideo.updateMany({
+    where: {
+      status: 'queued',
+      acceptanceState: 'unknown_acceptance',
+      createdAt: { lt: new Date(now.getTime() - VIDEO_MAX_ACTIVE_AGE_MS) },
+    },
+    data: {
+      status: 'failed',
+      completedAt: now,
+      error: '供应商受理结果长期未确认（超过 24 小时），任务已自动关闭',
+    },
+  });
+  return result.count + expiredUnknown.count;
 }
 
 /** Accepts validated input; owns quota, idempotency and conservative unknown acceptance. */

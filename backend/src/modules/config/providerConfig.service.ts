@@ -12,6 +12,26 @@ export function normaliseBaseUrl(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim().replace(/\/+$/, '') : null;
 }
 
+export function urlOriginOrNull(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  try {
+    return new URL(trimmed).origin;
+  } catch {
+    return null;
+  }
+}
+
+export function sanitizeConnectionTestError(error: unknown): string {
+  const detail = error instanceof Error ? error.message : 'Unknown provider error';
+  return String(redactLogValue(detail))
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+}
+
 export function normaliseProxyUrl(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
@@ -64,11 +84,15 @@ export function storedOrSubmittedApiKey(
   provider: string,
   submittedApiKey: string,
   clearApiKey = false,
-): { apiKey: string; encryptedApiKey: string } {
+): { apiKey: string; encryptedApiKey: string; reusedStored: boolean } {
   const currentPlaintext = existing ? decryptApiKey(existing.apiKey, provider) : '';
   const keepExisting = !clearApiKey && Boolean(existing) && (submittedApiKey === '' || submittedApiKey === maskApiKey(currentPlaintext));
   const apiKey = clearApiKey ? '' : keepExisting ? currentPlaintext : submittedApiKey;
-  return { apiKey, encryptedApiKey: keepExisting ? existing!.apiKey : encryptApiKey(apiKey, provider) };
+  return {
+    apiKey,
+    encryptedApiKey: keepExisting ? existing!.apiKey : encryptApiKey(apiKey, provider),
+    reusedStored: keepExisting && Boolean(currentPlaintext),
+  };
 }
 
 export function resolvedProviderProxy(
@@ -111,8 +135,7 @@ export async function listCustomProviderModels(
       ...(proxyUrl ? { proxyUrl } : {}),
     });
   } catch (error) {
-    const detail = error instanceof Error ? error.message : 'Unknown provider error';
-    throw new HttpError(502, `Connection test failed: ${String(redactLogValue(detail)).slice(0, 500)}`);
+    throw new HttpError(502, `Connection test failed: ${sanitizeConnectionTestError(error)}`);
   }
 }
 

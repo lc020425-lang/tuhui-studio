@@ -421,7 +421,8 @@ export function ProductImagePage() {
     setRefreshing(true);
     const owner = useUserStore.getState().userId;
     try {
-      await Promise.all(results.filter(item => !item.id.startsWith('pending-')).map(async item => {
+      const targets = results.filter(item => !item.id.startsWith('pending-'));
+      const settled = await Promise.allSettled(targets.map(async item => {
         const current = await getGenerateStatus(item.id);
         if (useUserStore.getState().userId !== owner) return;
         if (current.status === 'completed' || current.status === 'failed') updateTaskResult(activeTaskId, item.id, {
@@ -430,6 +431,12 @@ export function ProductImagePage() {
         });
       }));
       await refreshQuota();
+      const failedCount = settled.filter(item => item.status === 'rejected').length;
+      if (targets.length > 0 && failedCount === targets.length) {
+        toast.error('批次刷新失败，请稍后重试');
+      } else if (failedCount > 0) {
+        toast(`部分结果刷新失败（${failedCount}/${targets.length}），其余已更新`);
+      }
     } catch { toast.error('批次刷新失败，请稍后重试'); }
     finally { setRefreshing(false); }
   };

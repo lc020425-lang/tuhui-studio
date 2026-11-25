@@ -28,6 +28,8 @@ export interface GenerateOptions {
   seed?: number;
   /** Server-generated identifier used to isolate provider-side temporary work. */
   jobId?: string;
+  /** Worker/request cancellation signal propagated to outbound HTTP and subprocess calls. */
+  signal?: AbortSignal;
   /** Called once when the outbound model request starts. Repeat calls are ignored by the runner. */
   onPhase?: (phase: 'generate') => void;
   /**

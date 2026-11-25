@@ -61,15 +61,23 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
     return;
   }
   const token = authHeader.slice(7);
-  let payload: { adminId?: unknown; tokenVersion?: unknown };
+  let payload: { adminId?: unknown; tokenVersion?: unknown; tokenType?: unknown };
   try {
-    payload = jwt.verify(token, getJwtSecret()) as { adminId?: unknown; tokenVersion?: unknown };
+    payload = jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] }) as {
+      adminId?: unknown;
+      tokenVersion?: unknown;
+      tokenType?: unknown;
+    };
   } catch {
     res.status(401).json({ error: 'Invalid or expired token' });
     return;
   }
 
-  if (typeof payload.adminId !== 'string' || !Number.isInteger(payload.tokenVersion)) {
+  if (
+    typeof payload.adminId !== 'string'
+    || !Number.isInteger(payload.tokenVersion)
+    || (payload.tokenType !== undefined && payload.tokenType !== 'admin')
+  ) {
     res.status(401).json({ error: 'Invalid or expired token' });
     return;
   }
@@ -104,7 +112,7 @@ export async function userAuthMiddleware(req: UserAuthRequest, res: Response, ne
   const token = authHeader.slice(7);
   let payload: { userId?: unknown; tokenVersion?: unknown; tokenType?: unknown };
   try {
-    payload = jwt.verify(token, getJwtSecret()) as {
+    payload = jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] }) as {
       userId?: unknown;
       tokenVersion?: unknown;
       tokenType?: unknown;
@@ -188,7 +196,7 @@ export async function requireSessionUnlessLoopback(req: Request, res: Response, 
   }
   const token = authHeader.slice(7);
   try {
-    const payload = jwt.verify(token, getJwtSecret()) as {
+    const payload = jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] }) as {
       userId?: unknown; adminId?: unknown; tokenVersion?: unknown; tokenType?: unknown;
     };
     if (payload.tokenType === 'user' && typeof payload.userId === 'string' && Number.isInteger(payload.tokenVersion)) {
@@ -201,7 +209,11 @@ export async function requireSessionUnlessLoopback(req: Request, res: Response, 
         return;
       }
     }
-    if (typeof payload.adminId === 'string' && Number.isInteger(payload.tokenVersion)) {
+    if (
+      typeof payload.adminId === 'string'
+      && Number.isInteger(payload.tokenVersion)
+      && (payload.tokenType === undefined || payload.tokenType === 'admin')
+    ) {
       const admin = await prisma.admin.findUnique({
         where: { id: payload.adminId },
         select: { id: true, username: true, tokenVersion: true },

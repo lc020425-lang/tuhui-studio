@@ -7,14 +7,21 @@ import { handleValidationErrors } from '../../middleware/validation';
 import { prisma } from '../../utils/prisma';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { HttpError } from '../../utils/httpError';
-import { redactLogValue } from '../../utils/logger';
 import { getProvider, normalizeCustomApiProtocol, resolveProviderApiKey } from '../../services/aiProviders';
 import { getGlobalOutboundProxyUrl } from '../../services/aiProviders/proxyFetch';
 import { verifyNativeWebSearch } from '../../services/nativeWebSearchVerification';
 import rateLimit from 'express-rate-limit';
 import { loadProviderImagePresets } from '../../services/imageModelPresets';
 import { modelValidators, apiKeyValidator, clearApiKeyValidator, baseUrlValidator, proxyUrlValidator, clearProxyUrlValidator, customApiProtocolValidator, providerNameParamValidation, supportedProviderParamValidation, customProviderParamValidation, customProviderSaveValidators } from './validation';
-import { normaliseBaseUrl, storedOrSubmittedApiKey, resolvedProviderProxy, listCustomProviderModels, deleteProviderConfig, createCustomProvider, updateCustomProvider, saveBuiltInProvider } from './providerConfig.service';
+import { normaliseBaseUrl, sanitizeConnectionTestError, storedOrSubmittedApiKey, resolvedProviderProxy, listCustomProviderModels, deleteProviderConfig, createCustomProvider, updateCustomProvider, saveBuiltInProvider, urlOriginOrNull } from './providerConfig.service';
+
+const BUILTIN_PROVIDER_DEFAULT_ORIGINS: Readonly<Record<string, string>> = {
+  openai: 'https://api.openai.com',
+  gemini: 'https://generativelanguage.googleapis.com',
+  grok: 'https://api.x.ai',
+  doubao: 'https://ark.cn-beijing.volces.com',
+  aicat: 'https://988665.xyz',
+};
 
 export function registerProviderConfigRoutes(configRouter: Router): void {
   configRouter.get('/admin/all', asyncHandler<AuthRequest>(async (_req, res: Response) => {
@@ -49,6 +56,12 @@ export function registerProviderConfigRoutes(configRouter: Router): void {
         return;
       }
       const baseUrl = submitted.baseUrl === undefined ? existing?.baseUrl || null : normaliseBaseUrl(submitted.baseUrl);
+      const existingOrigin = urlOriginOrNull(existing?.baseUrl) || BUILTIN_PROVIDER_DEFAULT_ORIGINS[providerName] || null;
+      const targetOrigin = urlOriginOrNull(baseUrl) || BUILTIN_PROVIDER_DEFAULT_ORIGINS[providerName] || null;
+      const usedStoredOrEnvKey = stored.reusedStored || (!submitted.apiKey.trim() && Boolean(apiKey));
+      if (usedStoredOrEnvKey && submitted.baseUrl !== undefined && targetOrigin !== existingOrigin) {
+        throw new HttpError(400, '修改 Base URL 后请重新输入 API Key 再进行连接测试');
+      }
       const proxy = resolvedProviderProxy(existing, providerName, submitted.proxyUrl, submitted.clearProxyUrl);
       if (providerName === 'gemini' && !proxy.plaintext && !getGlobalOutboundProxyUrl()) {
         res.status(400).json({ error: 'Gemini requires an HTTP proxy configuration' });
@@ -58,8 +71,7 @@ export function registerProviderConfigRoutes(configRouter: Router): void {
         const models = await getProvider(providerName).listModels({ apiKey, baseUrl, proxyUrl: proxy.plaintext });
         res.json({ success: true, models });
       } catch (error) {
-        const detail = error instanceof Error ? error.message : 'Unknown provider error';
-        throw new HttpError(502, `Connection test failed: ${String(redactLogValue(detail)).slice(0, 500)}`);
+        throw new HttpError(502, `Connection test failed: ${sanitizeConnectionTestError(error)}`);
       }
     }),
   );
@@ -151,8 +163,11 @@ export function registerProviderConfigRoutes(configRouter: Router): void {
       };
       const existing = await prisma.apiConfig.findUnique({ where: { provider } });
       if (!existing) throw new HttpError(404, `Provider ${provider} not found`);
-      const { apiKey } = storedOrSubmittedApiKey(existing, provider, submitted.apiKey);
+      const { apiKey, reusedStored } = storedOrSubmittedApiKey(existing, provider, submitted.apiKey);
       const baseUrl = submitted.baseUrl === undefined ? existing.baseUrl : normaliseBaseUrl(submitted.baseUrl);
+      if (reusedStored && submitted.baseUrl !== undefined && urlOriginOrNull(baseUrl) !== urlOriginOrNull(existing.baseUrl)) {
+        throw new HttpError(400, '修改 Base URL 后请重新输入 API Key 再进行连接测试');
+      }
       const apiProtocol = submitted.apiProtocol === undefined
         ? normalizeCustomApiProtocol(existing.apiProtocol)
         : normalizeCustomApiProtocol(submitted.apiProtocol);

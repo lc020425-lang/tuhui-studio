@@ -1,8 +1,12 @@
 const REMEMBER_STORAGE_KEY = 'ai-draw-remembered-login';
 const MAX_USERNAME_LEN = 64;
-const MAX_PASSWORD_LEN = 72;
 
-interface StoredRememberPayload {
+interface StoredRememberPayloadV2 {
+  v: 2;
+  u: string;
+}
+
+interface LegacyStoredRememberPayloadV1 {
   v: 1;
   n: string;
   u: string;
@@ -12,14 +16,6 @@ interface StoredRememberPayload {
 export interface RememberedCredentials {
   username: string;
   password: string;
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 1) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
 }
 
 function base64ToBytes(encoded: string): Uint8Array {
@@ -40,68 +36,54 @@ function maskBytes(input: Uint8Array, nonce: Uint8Array): Uint8Array {
   return out;
 }
 
-function randomNonce(length = 16): Uint8Array {
-  const nonce = new Uint8Array(length);
-  if (typeof globalThis.crypto?.getRandomValues === 'function') {
-    globalThis.crypto.getRandomValues(nonce);
-    return nonce;
-  }
-  for (let i = 0; i < length; i += 1) {
-    nonce[i] = Math.floor(Math.random() * 256);
-  }
-  return nonce;
-}
-
+/**
+ * Loads only the remembered username (never stores or returns passwords from localStorage).
+ * Any legacy v1 payload containing an obfuscated password is scrubbed immediately on load.
+ */
 export function loadRememberedCredentials(): RememberedCredentials | null {
   try {
     const raw = globalThis.localStorage?.getItem(REMEMBER_STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StoredRememberPayload> | null;
-    if (
-      !parsed
-      || parsed.v !== 1
-      || typeof parsed.n !== 'string'
-      || typeof parsed.u !== 'string'
-      || typeof parsed.p !== 'string'
-    ) {
+    const parsed = JSON.parse(raw) as Partial<StoredRememberPayloadV2 | LegacyStoredRememberPayloadV1> | null;
+    if (!parsed) {
       globalThis.localStorage?.removeItem(REMEMBER_STORAGE_KEY);
       return null;
     }
-    const nonce = base64ToBytes(parsed.n);
-    if (nonce.length < 8 || nonce.length > 64) {
-      globalThis.localStorage?.removeItem(REMEMBER_STORAGE_KEY);
-      return null;
+    if (parsed.v === 2 && typeof parsed.u === 'string') {
+      const username = parsed.u.trim();
+      if (!username || username.length > MAX_USERNAME_LEN) {
+        globalThis.localStorage?.removeItem(REMEMBER_STORAGE_KEY);
+        return null;
+      }
+      return { username, password: '' };
     }
-    const decoder = new TextDecoder();
-    const username = decoder.decode(maskBytes(base64ToBytes(parsed.u), nonce));
-    const password = decoder.decode(maskBytes(base64ToBytes(parsed.p), nonce));
-    if (
-      !username
-      || !password
-      || username.length > MAX_USERNAME_LEN
-      || password.length > MAX_PASSWORD_LEN
-    ) {
-      globalThis.localStorage?.removeItem(REMEMBER_STORAGE_KEY);
-      return null;
+    // Migrate and scrub legacy v1 payload so passwords are removed from localStorage immediately.
+    if (parsed.v === 1 && typeof parsed.n === 'string' && typeof parsed.u === 'string') {
+      const nonce = base64ToBytes(parsed.n);
+      if (nonce.length >= 8 && nonce.length <= 64) {
+        const username = new TextDecoder().decode(maskBytes(base64ToBytes(parsed.u), nonce)).trim();
+        if (username && username.length <= MAX_USERNAME_LEN) {
+          saveRememberedCredentials(username);
+          return { username, password: '' };
+        }
+      }
     }
-    return { username, password };
+    globalThis.localStorage?.removeItem(REMEMBER_STORAGE_KEY);
+    return null;
   } catch {
     try { globalThis.localStorage?.removeItem(REMEMBER_STORAGE_KEY); } catch { /* ignore */ }
     return null;
   }
 }
 
-export function saveRememberedCredentials(username: string, password: string): void {
-  if (!username || !password) return;
-  if (username.length > MAX_USERNAME_LEN || password.length > MAX_PASSWORD_LEN) return;
+export function saveRememberedCredentials(username: string, _password?: string): void {
+  const trimmed = username.trim();
+  if (!trimmed || trimmed.length > MAX_USERNAME_LEN) return;
   try {
-    const encoder = new TextEncoder();
-    const nonce = randomNonce(16);
-    const payload: StoredRememberPayload = {
-      v: 1,
-      n: bytesToBase64(nonce),
-      u: bytesToBase64(maskBytes(encoder.encode(username), nonce)),
-      p: bytesToBase64(maskBytes(encoder.encode(password), nonce)),
+    // Store username only; passwords must be managed by the browser password manager via autocomplete.
+    const payload: StoredRememberPayloadV2 = {
+      v: 2,
+      u: trimmed,
     };
     globalThis.localStorage?.setItem(REMEMBER_STORAGE_KEY, JSON.stringify(payload));
   } catch {

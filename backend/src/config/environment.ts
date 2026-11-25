@@ -38,7 +38,17 @@ export const environment = {
 };
 
 export function getJwtSecret(): string {
-  return process.env.JWT_SECRET || 'secret';
+  const configured = process.env.JWT_SECRET?.trim();
+  if (configured) {
+    if (process.env.NODE_ENV === 'production' && (DEFAULT_JWT_SECRETS.has(configured) || configured.length < 32)) {
+      throw new Error('JWT_SECRET must be a non-default value of at least 32 characters in production');
+    }
+    return configured;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('JWT_SECRET is required in production');
+  }
+  return 'secret';
 }
 
 export function isDefaultAdminPasswordConfigured(): boolean {

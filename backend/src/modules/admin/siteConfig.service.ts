@@ -36,6 +36,55 @@ const SITE_CONFIG_KEYS = new Set([
   'global_system_prompt',
 ]);
 
+const SITE_CONFIG_URL_KEYS = [
+  'infinite_canvas_url',
+  'model_library_source_url',
+  'doubao_base_url',
+  'doubao_text_base_url',
+  'doubao_vision_base_url',
+  TEXT_MODEL_KEYS.baseUrl,
+  MULTIMODAL_MODEL_KEYS.baseUrl,
+  WEB_SEARCH_KEYS.baseUrl,
+] as const;
+
+function isForbiddenStorageDirectory(dir: string): boolean {
+  const resolved = path.resolve(dir);
+  const parsedRoot = path.parse(resolved).root;
+  if (resolved === parsedRoot) return true;
+  const rawNormalized = dir.trim().replace(/\\/g, '/').toLowerCase();
+  const resolvedNormalized = resolved.replace(/\\/g, '/').toLowerCase();
+  const candidates = [rawNormalized, resolvedNormalized];
+  const forbiddenExactOrPrefix = [
+    '/etc', '/usr', '/bin', '/sbin', '/proc', '/sys', '/dev', '/boot', '/root', '/var/run',
+    'c:/windows', 'c:/program files', 'c:/program files (x86)',
+  ];
+  if (candidates.some(candidate => (
+    forbiddenExactOrPrefix.some(prefix => candidate === prefix || candidate.startsWith(`${prefix}/`))
+  ))) {
+    return true;
+  }
+  const frontendDistDir = process.env.FRONTEND_DIST_DIR?.trim();
+  // Allow subdirectories like ./uploads or ./videos inside backend root, but forbid backend root itself,
+  // backend/src, backend/dist, backend/prisma, backend/node_modules, and the frontend dist bundle directory.
+  const backendRoot = path.resolve(__dirname, '../../..');
+  const relFromBackend = path.relative(backendRoot, resolved);
+  if (relFromBackend === '') return true;
+  if (!relFromBackend.startsWith('..') && !path.isAbsolute(relFromBackend)) {
+    const firstSegment = relFromBackend.split(/[\\/]/)[0]?.toLowerCase();
+    if (firstSegment && ['src', 'dist', 'prisma', 'node_modules'].includes(firstSegment)) {
+      return true;
+    }
+  }
+  if (frontendDistDir) {
+    const resolvedFrontendDist = path.resolve(frontendDistDir);
+    const relFromFrontend = path.relative(resolvedFrontendDist, resolved);
+    if (relFromFrontend === '' || (!relFromFrontend.startsWith('..') && !path.isAbsolute(relFromFrontend))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 const DEFAULT_IMAGE_MODEL_KEYS = ['default_provider', 'default_model'] as const;
 
 function parseConfiguredModels(value: string): string[] {
@@ -134,7 +183,7 @@ export function validateSiteConfigPatch(input: unknown): boolean {
       }
     }
   }
-  for (const urlKey of ['infinite_canvas_url', 'model_library_source_url'] as const) {
+  for (const urlKey of SITE_CONFIG_URL_KEYS) {
     if (urlKey in value) {
       const candidateUrl = String(value[urlKey] || '').trim();
       if (candidateUrl) {
@@ -183,6 +232,9 @@ export function validateSiteConfigPatch(input: unknown): boolean {
       const dir = String(value[key]).trim();
       if (dir && !path.isAbsolute(dir) && !dir.startsWith('./') && !dir.startsWith('.\\')) {
         throw new Error(`${key} must be an absolute path or start with ./`);
+      }
+      if (dir && isForbiddenStorageDirectory(dir)) {
+        throw new Error(`${key} cannot point to a system or application code directory`);
       }
     }
   }

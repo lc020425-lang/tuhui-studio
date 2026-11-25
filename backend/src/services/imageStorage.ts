@@ -293,6 +293,21 @@ async function requestRemoteImageThroughProxy(
   }
 }
 
+async function assertProxySafeRemoteHost(url: URL): Promise<void> {
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!hostname || isIP(hostname)) return;
+  let addresses: LookupAddress[];
+  try {
+    addresses = await dns.lookup(hostname, { all: true, verbatim: true });
+  } catch {
+    // Allow remote-only hostnames to resolve via the outbound proxy (e.g. SOCKS5h).
+    return;
+  }
+  if (addresses.some(record => isBlockedIpAddress(record.address))) {
+    throw new Error('Remote image URL is not allowed');
+  }
+}
+
 async function downloadImage(
   source: string,
   maxBytes = environment.maxImageBytes,
@@ -305,6 +320,7 @@ async function downloadImage(
     assertSafeRemoteUrl(current);
 
     if (effectiveProxyUrl && !isLoopbackUrl(current)) {
+      await assertProxySafeRemoteHost(current);
       const response = await requestRemoteImageThroughProxy(current, effectiveProxyUrl, headers);
       const status = response.status;
       if (status >= 300 && status < 400) {

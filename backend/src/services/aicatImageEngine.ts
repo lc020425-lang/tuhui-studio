@@ -47,6 +47,7 @@ export interface ProcessOptions {
   cwd: string;
   env: NodeJS.ProcessEnv;
   timeoutMs: number;
+  signal?: AbortSignal;
 }
 
 export interface ProcessResult {
@@ -54,6 +55,7 @@ export interface ProcessResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  aborted?: boolean;
 }
 
 export type ProcessRunner = (
@@ -75,11 +77,54 @@ function appendCaptured(current: string, chunk: Buffer): string {
   return combined.length <= CAPTURE_LIMIT ? combined : combined.slice(-CAPTURE_LIMIT);
 }
 
+const AICAT_ALLOWED_ENV_KEYS = [
+  'PATH', 'Path', 'PATHEXT', 'SYSTEMROOT', 'SystemRoot', 'COMSPEC', 'ComSpec', 'WINDIR',
+  'TMP', 'TEMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ',
+  'PYTHONIOENCODING', 'PYTHONUTF8', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
+  'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE', 'NODE_EXTRA_CA_CERTS',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
+  'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
+] as const;
+
+/** Forward only safe runtime/network variables so host secrets never enter the Python subprocess. */
+export function buildAicatProcessEnv(apiKey: string, sourceEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of AICAT_ALLOWED_ENV_KEYS) {
+    const value = sourceEnv[key];
+    if (value !== undefined) env[key] = value;
+  }
+  env.AICAT_API_KEY = apiKey;
+  return env;
+}
+
+function terminateChildProcess(child: ReturnType<typeof spawn>): void {
+  if (child.killed || child.exitCode !== null) return;
+  if (process.platform === 'win32' && child.pid) {
+    const killer = spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore' });
+    killer.unref();
+    return;
+  }
+  try {
+    child.kill('SIGTERM');
+  } catch {
+    return;
+  }
+  const forceKill = setTimeout(() => {
+    if (!child.killed && child.exitCode === null) {
+      try { child.kill('SIGKILL'); } catch { /* already exited */ }
+    }
+  }, 2_000);
+  forceKill.unref();
+}
+
 async function runProcess(
   executable: string,
   args: string[],
   options: ProcessOptions,
 ): Promise<ProcessResult> {
+  if (options.signal?.aborted) {
+    return { exitCode: null, stdout: '', stderr: '', timedOut: false, aborted: true };
+  }
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args, {
       cwd: options.cwd,
@@ -90,11 +135,23 @@ async function runProcess(
     let stdout = '';
     let stderr = '';
     let timedOut = false;
+    let aborted = false;
     let settled = false;
+
+    const cleanup = () => {
+      clearTimeout(timeout);
+      options.signal?.removeEventListener('abort', onAbort);
+    };
+
+    const onAbort = () => {
+      aborted = true;
+      terminateChildProcess(child);
+    };
+    options.signal?.addEventListener('abort', onAbort, { once: true });
 
     const timeout = setTimeout(() => {
       timedOut = true;
-      child.kill();
+      terminateChildProcess(child);
     }, options.timeoutMs);
     timeout.unref();
 
@@ -107,18 +164,15 @@ async function runProcess(
     child.once('error', error => {
       if (settled) return;
       settled = true;
-      clearTimeout(timeout);
-      // 确保子进程被终止，防止僵尸进程
-      if (!child.killed) {
-        child.kill('SIGTERM');
-      }
+      cleanup();
+      terminateChildProcess(child);
       reject(error);
     });
     child.once('close', exitCode => {
       if (settled) return;
       settled = true;
-      clearTimeout(timeout);
-      resolve({ exitCode, stdout, stderr, timedOut });
+      cleanup();
+      resolve({ exitCode, stdout, stderr, timedOut, aborted });
     });
   });
 }
@@ -278,9 +332,11 @@ async function readEngineResult(resultPath: string, processResult: ProcessResult
   } catch {
     // The structured result file is authoritative; stdout is diagnostic only.
   }
-  const reason = processResult.timedOut
-    ? 'AICAT Python bootstrap timed out'
-    : `AICAT Python bootstrap returned no result file (exit ${processResult.exitCode ?? 'unknown'})`;
+  const reason = processResult.aborted
+    ? 'AICAT Python bootstrap was aborted'
+    : processResult.timedOut
+      ? 'AICAT Python bootstrap timed out'
+      : `AICAT Python bootstrap returned no result file (exit ${processResult.exitCode ?? 'unknown'})`;
   throw new Error(reason);
 }
 
@@ -393,7 +449,8 @@ export class AicatImageEngine {
         reference_quality: 90,
         overwrite: false,
       };
-      const result = await this.runBootstrap(jobId, payload, credentials, timeout + 30, jobDirectory);
+      options.onPhase?.('generate');
+      const result = await this.runBootstrap(jobId, payload, credentials, timeout + 30, jobDirectory, options.signal);
       const diagnostics = diagnosticsFromResult(result, jobId);
       if (result.success !== true) {
         throw new ProviderGenerationError(
@@ -438,6 +495,7 @@ export class AicatImageEngine {
     credentials: ProviderCredentials,
     timeout: number,
     existingJobDirectory?: string,
+    signal?: AbortSignal,
   ): Promise<EngineResult> {
     const runtime = await this.dependencies.resolveRuntime();
     let jobDirectory = existingJobDirectory || '';
@@ -462,8 +520,9 @@ export class AicatImageEngine {
         ],
         {
           cwd: path.dirname(runtime.scriptPath),
-          env: { ...process.env, AICAT_API_KEY: credentials.apiKey },
+          env: buildAicatProcessEnv(credentials.apiKey),
           timeoutMs: timeout * 1000,
+          signal,
         },
       );
       return await readEngineResult(resultPath, processResult);

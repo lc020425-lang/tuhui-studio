@@ -4,23 +4,33 @@ import { trackMaintenanceWork } from '../../services/maintenance';
 import { advanceStoredVideo, recoverInterruptedVideoGenerations } from './videoExecution.service';
 
 const completedDownloadBackoff = new Map<string, { failures: number; nextRetryAt: number }>();
+const activePollBackoff = new Map<string, { failures: number; nextRetryAt: number }>();
 const MAX_BACKOFF_ENTRIES = 500;
 const BASE_BACKOFF_MS = 60_000;
 const MAX_BACKOFF_MS = 60 * 60_000;
 
-function recordRemoteMaterializeFailure(id: string): void {
-  const prev = completedDownloadBackoff.get(id);
+function recordBackoff(
+  map: Map<string, { failures: number; nextRetryAt: number }>,
+  id: string,
+  baseMs = BASE_BACKOFF_MS,
+): void {
+  const prev = map.get(id);
   const failures = (prev?.failures ?? 0) + 1;
-  const delay = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * Math.pow(2, failures - 1));
-  if (!prev && completedDownloadBackoff.size >= MAX_BACKOFF_ENTRIES) {
-    const oldest = completedDownloadBackoff.keys().next().value;
-    if (oldest !== undefined) completedDownloadBackoff.delete(oldest);
+  const delay = Math.min(MAX_BACKOFF_MS, baseMs * Math.pow(2, failures - 1));
+  if (!prev && map.size >= MAX_BACKOFF_ENTRIES) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
   }
-  completedDownloadBackoff.set(id, { failures, nextRetryAt: Date.now() + delay });
+  map.set(id, { failures, nextRetryAt: Date.now() + delay });
+}
+
+function recordRemoteMaterializeFailure(id: string): void {
+  recordBackoff(completedDownloadBackoff, id);
 }
 
 export function resetVideoDownloadBackoff(): void {
   completedDownloadBackoff.clear();
+  activePollBackoff.clear();
 }
 
 let timer: NodeJS.Timeout | undefined;
@@ -57,15 +67,24 @@ export async function reconcileVideoPage() {
     if (isRemoteCompleted) {
       const state = completedDownloadBackoff.get(row.id);
       if (state && now < state.nextRetryAt) continue;
+    } else {
+      const pollState = activePollBackoff.get(row.id);
+      if (pollState && now < pollState.nextRetryAt) continue;
     }
     try {
       const updated = await advanceStoredVideo(row);
       if (isRemoteCompleted) {
         if (updated.videoUrl.startsWith('/videos/')) completedDownloadBackoff.delete(row.id);
         else recordRemoteMaterializeFailure(row.id);
+      } else if (['completed', 'failed'].includes(updated.status) || updated.progress !== row.progress || updated.status !== row.status) {
+        activePollBackoff.delete(row.id);
+      } else if (updated.updatedAt.getTime() === row.updatedAt.getTime()) {
+        // Polling returned unchanged row (e.g. permanent 401/403 config error preserved for admin repair): back off.
+        recordBackoff(activePollBackoff, row.id, 30_000);
       }
     } catch {
       if (isRemoteCompleted) recordRemoteMaterializeFailure(row.id);
+      else recordBackoff(activePollBackoff, row.id, 30_000);
       logger.warn('Video reconciliation deferred', { id: row.id });
     }
   }

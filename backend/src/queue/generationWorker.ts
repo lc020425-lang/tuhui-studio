@@ -45,7 +45,7 @@ export function createGenerationWorker(
     connection: redisConnectionOptions('consumer'),
     autorun: options.autorun ?? true,
     concurrency: Math.max(1, concurrency),
-    maxStalledCount: 2,
+    maxStalledCount: 1,
   });
 
   worker.on('completed', job => {

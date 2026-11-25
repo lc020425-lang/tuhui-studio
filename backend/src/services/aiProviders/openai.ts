@@ -9,7 +9,7 @@ import {
 } from './types';
 import { applyImageStyle } from './imageStyles';
 import { modelListEndpoint, requestAvailableModels } from './modelDiscovery';
-import { outboundFetch } from './proxyFetch';
+import { imageRequestTimeoutSeconds, outboundFetch } from './proxyFetch';
 
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1/';
 const DALL_E_2_MAX_SOURCE_BYTES = 4 * 1024 * 1024;
@@ -204,10 +204,13 @@ export class OpenAIProvider implements AIProvider {
     const client = new OpenAI({
       apiKey: credentials.apiKey,
       baseURL: credentials.baseUrl || undefined,
-      timeout: 120_000,
-      maxRetries: 2,
-      fetch: outboundFetch as typeof fetch,
+      timeout: imageRequestTimeoutSeconds() * 1_000,
+      maxRetries: 0,
+      fetch: ((input: Parameters<typeof outboundFetch>[0], init?: RequestInit) => (
+        outboundFetch(input, init, credentials.proxyUrl)
+      )) as typeof fetch,
     });
+    const requestOptions = opts.signal ? { signal: opts.signal } : undefined;
     const resolved = resolveImageModel(opts.model);
     const prompt = promptWithStyle(opts);
     validatePrompt(prompt, resolved.kind);
@@ -224,6 +227,7 @@ export class OpenAIProvider implements AIProvider {
       const image = await toFile(source.buffer, `source.${sourceExtension(source.mimeType)}`, { type: source.mimeType });
       const mask = maskSource ? await toFile(maskSource.buffer, 'mask.png', { type: 'image/png' }) : undefined;
 
+      opts.onPhase?.('generate');
       if (resolved.kind === 'gpt-image') {
         const response = await client.images.edit({
           model: resolved.model,
@@ -232,7 +236,7 @@ export class OpenAIProvider implements AIProvider {
           prompt,
           size: normalizeGptImageSize(opts.width, opts.height),
           quality: gptImageQuality(opts.quality),
-        });
+        }, requestOptions);
         return resultFromImage(response.data?.[0], startedAt);
       }
 
@@ -244,10 +248,11 @@ export class OpenAIProvider implements AIProvider {
         n: 1,
         size: normalizeDallE2Size(opts.width, opts.height),
         response_format: 'b64_json',
-      });
+      }, requestOptions);
       return resultFromImage(response.data?.[0], startedAt);
     }
 
+    opts.onPhase?.('generate');
     if (resolved.kind === 'gpt-image') {
       const response = await client.images.generate({
         model: resolved.model,
@@ -256,7 +261,7 @@ export class OpenAIProvider implements AIProvider {
         size: normalizeGptImageSize(opts.width, opts.height),
         quality: gptImageQuality(opts.quality),
         output_format: 'png',
-      });
+      }, requestOptions);
       return resultFromImage(response.data?.[0], startedAt);
     }
 
@@ -268,7 +273,7 @@ export class OpenAIProvider implements AIProvider {
         size: normalizeDallE3Size(opts.width, opts.height),
         quality: opts.quality === 'hd' || opts.quality === 'high' ? 'hd' : 'standard',
         response_format: 'url',
-      });
+      }, requestOptions);
       return resultFromImage(response.data?.[0], startedAt);
     }
 
@@ -278,7 +283,7 @@ export class OpenAIProvider implements AIProvider {
       n: 1,
       size: normalizeDallE2Size(opts.width, opts.height),
       response_format: 'url',
-    });
+    }, requestOptions);
     return resultFromImage(response.data?.[0], startedAt);
   }
 }

@@ -119,7 +119,7 @@ describe('session and feature-state composition', () => {
     expect(useUserStore.getState().token).toBeNull();
   });
 
-  it('clears saved login credentials only for the matching user after a password change', async () => {
+  it('stores only the remembered username without passwords and scrubs legacy v1 password blobs', async () => {
     const {
       saveRememberedCredentials,
       loadRememberedCredentials,
@@ -127,10 +127,29 @@ describe('session and feature-state composition', () => {
     } = await import('../src/core/auth/rememberCredentials');
 
     saveRememberedCredentials('alice@cqyxcy.com', 'OldSecret#1');
+    expect(localStorage.getItem('ai-draw-remembered-login') || '').not.toContain('OldSecret#1');
     clearRememberedCredentialsForUser('bob@cqyxcy.com');
-    expect(loadRememberedCredentials()).toEqual({ username: 'alice@cqyxcy.com', password: 'OldSecret#1' });
+    expect(loadRememberedCredentials()).toEqual({ username: 'alice@cqyxcy.com', password: '' });
 
     clearRememberedCredentialsForUser('ALICE@CQYXCY.COM');
     expect(loadRememberedCredentials()).toBeNull();
+
+    // Legacy v1 payload with obfuscated password is scrubbed to v2 username-only on load
+    const nonce = new Uint8Array(16).fill(7);
+    const mask = (text: string) => {
+      const bytes = new TextEncoder().encode(text);
+      const out = new Uint8Array(bytes.length);
+      for (let i = 0; i < bytes.length; i += 1) out[i] = bytes[i] ^ (nonce[i % nonce.length] ^ ((i * 31 + 17) & 0xff));
+      return btoa(String.fromCharCode(...out));
+    };
+    localStorage.setItem('ai-draw-remembered-login', JSON.stringify({
+      v: 1,
+      n: btoa(String.fromCharCode(...nonce)),
+      u: mask('legacy@cqyxcy.com'),
+      p: mask('LegacySecret#9'),
+    }));
+    expect(loadRememberedCredentials()).toEqual({ username: 'legacy@cqyxcy.com', password: '' });
+    const migrated = JSON.parse(localStorage.getItem('ai-draw-remembered-login') || '{}');
+    expect(migrated).toEqual({ v: 2, u: 'legacy@cqyxcy.com' });
   });
 });

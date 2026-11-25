@@ -80,8 +80,8 @@ export function UserLoginPage() {
   const [initialRemembered] = useState(() => loadRememberedCredentials());
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState(() => initialRemembered?.username ?? '');
-  const [password, setPassword] = useState(() => initialRemembered?.password ?? '');
-  const [rememberPassword, setRememberPassword] = useState(() => Boolean(initialRemembered));
+  const [password, setPassword] = useState('');
+  const [rememberUsername, setRememberUsername] = useState(() => Boolean(initialRemembered));
   const [showPassword, setShowPassword] = useState(false);
   const [regPrefix, setRegPrefix] = useState('');
   const [regPassword, setRegPassword] = useState('');
@@ -156,8 +156,8 @@ export function UserLoginPage() {
     try {
       const session = await userLogin(trimmedUsername, password);
       if (!isCurrent()) return;
-      if (rememberPassword) {
-        saveRememberedCredentials(trimmedUsername, password);
+      if (rememberUsername) {
+        saveRememberedCredentials(trimmedUsername);
       } else {
         clearRememberedCredentials();
       }
@@ -485,11 +485,11 @@ export function UserLoginPage() {
                 <label className="login-remember">
                   <input
                     type="checkbox"
-                    checked={rememberPassword}
+                    checked={rememberUsername}
                     disabled={loading || pendingRedirect}
                     onChange={event => {
                       const next = event.target.checked;
-                      setRememberPassword(next);
+                      setRememberUsername(next);
                       if (!next) {
                         clearRememberedCredentials();
                       }
@@ -499,7 +499,7 @@ export function UserLoginPage() {
                   <span className="login-remember-box" aria-hidden="true">
                     <Check size={11} strokeWidth={3} />
                   </span>
-                  <span className="login-remember-text">记住密码</span>
+                  <span className="login-remember-text">记住账号</span>
                 </label>
                 <span className="login-session-note">每次新开网页需验证进入</span>
               </div>

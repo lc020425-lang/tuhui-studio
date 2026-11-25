@@ -1,3 +1,4 @@
+import dns from 'node:dns/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CustomOpenAICompatibleProvider,
@@ -311,7 +312,7 @@ describe('Custom OpenAI images Grok base64 request', () => {
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
   });
 
-  it('materializes a Grok URL hosted on the provider itself', async () => {
+  it('materializes a Grok URL hosted on a remote provider without rewriting it to 127.0.0.1', async () => {
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -320,7 +321,7 @@ describe('Custom OpenAI images Grok base64 request', () => {
           data: [{ url: 'https://provider.invalid/v1/files/generated.png' }],
         }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
-      expect(url).toBe('https://127.0.0.1/v1/files/generated.png');
+      expect(url).toBe('https://provider.invalid/v1/files/generated.png');
       return new Response(png, { status: 200, headers: { 'content-type': 'image/png' } });
     }));
     const provider = new CustomOpenAICompatibleProvider(grokCapabilities, 'openai-images');
@@ -329,6 +330,28 @@ describe('Custom OpenAI images Grok base64 request', () => {
       prompt: 'edit',
       sourceImage,
     }, credentials);
+    expect(result.imageUrl).toBe(`data:image/png;base64,${png.toString('base64')}`);
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2);
+  });
+
+  it('rewrites localhost Grok file URLs to 127.0.0.1 only when baseUrl itself is loopback', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/images/edits')) {
+        return new Response(JSON.stringify({
+          data: [{ url: 'http://localhost:8787/v1/files/generated.png' }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      expect(url).toBe('http://127.0.0.1:8787/v1/files/generated.png');
+      return new Response(png, { status: 200, headers: { 'content-type': 'image/png' } });
+    }));
+    const provider = new CustomOpenAICompatibleProvider(grokCapabilities, 'openai-images');
+    const result = await provider.generate({
+      model: 'grok-imagine-image-quality',
+      prompt: 'edit',
+      sourceImage,
+    }, { apiKey: 'test-key', baseUrl: 'http://localhost:8787/v1' });
     expect(result.imageUrl).toBe(`data:image/png;base64,${png.toString('base64')}`);
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2);
   });
@@ -360,6 +383,7 @@ describe('Custom OpenAI images Grok base64 request', () => {
   });
 
   it('tells the operator to configure a proxy when a Grok CDN URL times out', async () => {
+    vi.spyOn(dns, 'lookup').mockResolvedValue([{ address: '104.18.32.7', family: 4 }] as never);
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith('/images/generations')) {

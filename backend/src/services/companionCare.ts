@@ -95,20 +95,36 @@ export function buildCareNudges(weather: CompanionWeather | null, notes: Array<{
   return nudges;
 }
 
-async function loadBrief(fetcher: CareFetch, signal?: AbortSignal): Promise<CompanionCareBrief> {
+async function loadBrief(fetcher: CareFetch): Promise<CompanionCareBrief> {
   const timeoutSignal = AbortSignal.timeout(CARE_FETCH_TIMEOUT_MS);
-  const effectiveSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-  const weather = await fetchCompanionWeather('两江新区', fetcher, effectiveSignal, LIANGJIANG).catch(() => null);
-  const page = await fetcher(NEWS_PAGE, { signal: effectiveSignal, headers: { accept: 'text/html' } }).catch(() => null);
+  const weather = await fetchCompanionWeather('两江新区', fetcher, timeoutSignal, LIANGJIANG).catch(() => null);
+  const page = await fetcher(NEWS_PAGE, { signal: timeoutSignal, headers: { accept: 'text/html' } }).catch(() => null);
   const html = page?.ok ? await page.text().catch(() => '') : '';
   const notes = parseLiangjiangNotes(html);
   return { place: '重庆两江新区', weather, notes, nudges: buildCareNudges(weather, notes), fetchedAt: new Date().toISOString() };
 }
 
+function awaitWithCallerSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      value => { signal.removeEventListener('abort', onAbort); resolve(value); },
+      error => { signal.removeEventListener('abort', onAbort); reject(error); },
+    );
+  });
+}
+
 export async function getCompanionCareBrief(fetcher: CareFetch = (input, init) => outboundFetch(input, init), signal?: AbortSignal, now = Date.now()): Promise<CompanionCareBrief> {
   if (cache && now - cache.at < CACHE_MS) return cache.brief;
   if (!inFlight) {
-    inFlight = loadBrief(fetcher, signal)
+    // Do not bind the shared in-flight request to the first caller's AbortSignal so one disconnect
+    // cannot cancel concurrent callers waiting on the same brief.
+    inFlight = loadBrief(fetcher)
       .then(brief => {
         if (brief.weather || brief.notes.length) cache = { at: now, brief };
         return brief;
@@ -117,7 +133,7 @@ export async function getCompanionCareBrief(fetcher: CareFetch = (input, init) =
         inFlight = null;
       });
   }
-  return inFlight;
+  return awaitWithCallerSignal(inFlight, signal);
 }
 
 export function resetCompanionCareCache() {

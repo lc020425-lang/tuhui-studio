@@ -34,6 +34,13 @@ export const generateRouter = Router();
 const ALLOWED_SIZES = new Set(['256x256', '512x512', '1024x1024', '1024x1280', '768x1024', '1024x1536', '1024x1792', '1024x768', '1536x1024', '1792x1024', '2048x2048', '4096x4096']);
 const isConfiguredProviderIdentifier = (value: string) => isSupportedProvider(value) || isCustomProviderName(value);
 
+function sanitizePublicStatusError(value: string): string {
+  return value
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
+    .replace(/sk-[A-Za-z0-9_-]{12,}/g, 'sk-[REDACTED]')
+    .slice(0, 300);
+}
+
 function publicGenerationDiagnostics(value: string | undefined, attempts = 0) {
   const empty = {
     errorType: null,
@@ -74,6 +81,8 @@ generateRouter.post('/references', userAuthMiddleware, requireAnyUserPermission(
 
 generateRouter.post(
   '/',
+  userAuthMiddleware,
+  requireAnyUserPermission('canUseWorkspace', 'canUseProductSuite'),
   generateRateLimit,
   body('prompt')
     .isString().withMessage('prompt must be a string')
@@ -194,8 +203,6 @@ generateRouter.post(
     return ALLOWED_SIZES.has(`${width}x${height}`);
   }).withMessage('width and height combination is not supported'),
   handleValidationErrors,
-  userAuthMiddleware,
-  requireAnyUserPermission('canUseWorkspace', 'canUseProductSuite'),
   asyncHandler<UserAuthRequest>(async (req, res: Response) => {
     const request: GenerateImageRequest = {
       ...(req.body.referenceIds ? {referenceIds:req.body.referenceIds} : {}),
@@ -286,9 +293,13 @@ generateRouter.get(
     const expectedMs = status.status === 'pending' || status.status === 'running'
       ? expectedGenerationMs({ provider, model, width, height, execution: status.execution })
       : undefined;
+    const diag = publicGenerationDiagnostics(diagnostics, attempts);
     res.json({
       ...status,
-      ...publicGenerationDiagnostics(diagnostics, attempts),
+      ...diag,
+      error: status.error
+        ? (('publicError' in diag && diag.publicError) || sanitizePublicStatusError(status.error))
+        : status.error,
       imageUrl: imageUrlForAccess(image),
       // A small preview the page can show at once while the full-size original loads.
       thumbnailUrl: thumbnailUrlForAccess(image),

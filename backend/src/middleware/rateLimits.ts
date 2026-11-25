@@ -1,28 +1,49 @@
 import rateLimit from 'express-rate-limit';
+import type { Request } from 'express';
 import { environment } from '../config/environment';
 import { getSiteConfigValue } from '../utils/siteConfig';
+import type { UserAuthRequest } from './auth';
 
 const commonOptions = {
   standardHeaders: 'draft-7' as const,
   legacyHeaders: false,
 };
 
-// 登录限流：从站点配置读取，后台可改，默认 15 分钟 5 次
+function rateLimitClientIp(req: Request): string {
+  return (req.ip || req.socket?.remoteAddress || 'unknown').trim().toLowerCase();
+}
+
+async function configuredLoginRateLimit(): Promise<number> {
+  const val = await getSiteConfigValue('login_rate_limit');
+  const parsed = val ? Number.parseInt(val, 10) : Number.NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : environment.loginRateLimit;
+}
+
+// 登录限流（按 IP）：从站点配置读取，后台可改，默认 15 分钟 5 次
 export const loginRateLimit = rateLimit({
   ...commonOptions,
   windowMs: 15 * 60 * 1000,
-  max: async () => {
-    const val = await getSiteConfigValue('login_rate_limit');
-    return val ? Number.parseInt(val, 10) : environment.loginRateLimit;
-  },
+  max: configuredLoginRateLimit,
   skipSuccessfulRequests: true,
   message: { error: 'Too many login attempts; try again later' },
 });
 
+// 登录限流（按账号名防多 IP 撞库）：每账号 15 分钟最多失败 10 次（若后台配置更严则取更严值）
+export const loginAccountRateLimit = rateLimit({
+  ...commonOptions,
+  windowMs: 15 * 60 * 1000,
+  max: async () => Math.max(await configuredLoginRateLimit(), 10),
+  skipSuccessfulRequests: true,
+  skip: req => typeof req.body?.username !== 'string' || !req.body.username.trim(),
+  keyGenerator: req => `account:${String(req.body.username).trim().toLowerCase().slice(0, 64)}`,
+  message: { error: 'Too many login attempts for this account; try again later' },
+});
+
+// 统一登录入口同样遵守后台 login_rate_limit（同时覆盖管理员和普通用户）
 export const userLoginRateLimit = rateLimit({
   ...commonOptions,
   windowMs: 15 * 60 * 1000,
-  limit: 10,
+  max: configuredLoginRateLimit,
   skipSuccessfulRequests: true,
   message: { error: 'Too many sign-in attempts; try again later' },
 });
@@ -34,13 +55,18 @@ export const userRegisterRateLimit = rateLimit({
   message: { error: '注册请求过于频繁，请稍后再试' },
 });
 
-// 生成限流：从站点配置读取，默认 1 小时 20 次（匹配并发 8 + 留余量）
+// 生成限流：优先按已登录用户 ID 维度限流，避免共享公司 NAT 出口的团队成员互相触发限流
 export const generateRateLimit = rateLimit({
   ...commonOptions,
   windowMs: 60 * 60 * 1000,
   max: async () => {
     const val = await getSiteConfigValue('generate_rate_limit');
-    return val ? Number.parseInt(val, 10) : environment.generateRateLimit;
+    const parsed = val ? Number.parseInt(val, 10) : Number.NaN;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : environment.generateRateLimit;
+  },
+  keyGenerator: req => {
+    const userId = (req as UserAuthRequest).userId;
+    return userId ? `user:${userId}` : `ip:${rateLimitClientIp(req)}`;
   },
   message: { error: 'Generation rate limit exceeded; try again later' },
 });

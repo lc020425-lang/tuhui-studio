@@ -171,6 +171,32 @@ function isAllowedVideoContentType(contentType: string): boolean {
     || ['application/octet-stream', 'binary/octet-stream', 'application/mp4'].includes(contentType);
 }
 
+async function assertProxySafeVideoHost(url: URL, allowPrivateHosts: boolean): Promise<void> {
+  if (allowPrivateHosts) return;
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!hostname || isIP(hostname)) return;
+  let addresses: LookupAddress[];
+  try {
+    addresses = await dns.lookup(hostname, { all: true, verbatim: true });
+  } catch {
+    return;
+  }
+  if (addresses.some(record => isBlockedIpAddress(record.address))) {
+    throw new Error('Remote video URL is not allowed');
+  }
+}
+
+function isSuspiciousNonVideoPrefix(prefix: Buffer): boolean {
+  const sample = prefix.subarray(0, 64).toString('utf8').trimStart().toLowerCase();
+  return sample.startsWith('<!doctype')
+    || sample.startsWith('<html')
+    || sample.startsWith('<svg')
+    || sample.startsWith('<script')
+    || sample.startsWith('<?xml')
+    || sample.startsWith('{"error"')
+    || sample.startsWith('{"message"');
+}
+
 async function openRemoteVideo(
   source: string,
   options: SaveRemoteVideoOptions = {},
@@ -187,6 +213,7 @@ async function openRemoteVideo(
     }
 
     if (shouldUseProxyForVideoUrl(current, allowPrivateHosts, effectiveProxyUrl)) {
+      await assertProxySafeVideoHost(current, allowPrivateHosts);
       const controller = new AbortController();
       let timedOut = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -340,6 +367,8 @@ export class LocalVideoStorage {
     const temporary = `${target}.${randomUUID()}.tmp`;
     let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
     let total = 0;
+    let headerProbe = Buffer.alloc(0);
+    let headerChecked = false;
     try {
       handle = await fs.open(temporary, 'wx');
       for await (const value of opened.chunks) {
@@ -353,7 +382,20 @@ export class LocalVideoStorage {
           opened.abort();
           throw new Error('Remote video exceeds the configured size limit');
         }
+        if (!headerChecked) {
+          headerProbe = Buffer.concat([headerProbe, chunk.subarray(0, Math.max(0, 64 - headerProbe.length))]);
+          if (headerProbe.length >= 16) {
+            headerChecked = true;
+            if (isSuspiciousNonVideoPrefix(headerProbe)) {
+              opened.abort();
+              throw new Error('Remote response is not a valid video payload');
+            }
+          }
+        }
         await handle.write(chunk);
+      }
+      if (!headerChecked && headerProbe.length > 0 && isSuspiciousNonVideoPrefix(headerProbe)) {
+        throw new Error('Remote response is not a valid video payload');
       }
       if (total === 0) throw new Error('Remote video response was empty');
       if (Number.isFinite(opened.declaredLength) && opened.declaredLength > 0 && total !== opened.declaredLength) {

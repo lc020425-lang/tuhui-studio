@@ -50,6 +50,9 @@ export async function failGeneration(
   id: string, error: string, diagnostics: object = {},
   guard: { onlyUnstarted?: boolean; expectedAttempts?: number; canFail?: () => Promise<boolean>; releaseIdempotencyKey?: boolean } = {},
 ): Promise<boolean> {
+  const safeError = error
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
+    .replace(/sk-[A-Za-z0-9_-]{12,}/g, 'sk-[REDACTED]');
   let agentTurnId: string | undefined;
   const failed = await withDatabaseRetry('Compensate failed generation', () => prisma.$transaction(async tx => {
     const record = await tx.generatedImage.findUnique({
@@ -67,7 +70,7 @@ export async function failGeneration(
       data: {
         status: 'failed',
         completedAt: new Date(),
-        error,
+        error: safeError,
         ...(guard.releaseIdempotencyKey ? { idempotencyKey: null } : {}),
         diagnostics: JSON.stringify({ ...generationProgressFromDiagnostics(record.diagnostics), ...diagnostics }),
         // A failed task never runs again; drop its source image instead of keeping it forever.
@@ -77,7 +80,7 @@ export async function failGeneration(
     if (!changed.count) return false;
     if (record.imageChatTurn) await tx.imageChatTurn.updateMany({
       where: { generationId: id, status: { in: ['pending', 'running'] } },
-      data: { status: 'failed', error, completedAt: new Date() },
+      data: { status: 'failed', error: safeError, completedAt: new Date() },
     });
     await releaseGenerationSlot(tx, record.userId, record.createdAt);
     await recordGenerationFailure(tx, localDayBounds(record.createdAt).date, record.provider);

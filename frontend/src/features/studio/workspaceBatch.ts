@@ -39,6 +39,7 @@ export async function submitWorkspaceBatch(input: {
     id: 'pending-' + submittedAt + '-' + index,
     idempotencyKey: createIdempotencyKey(),
     submittedAt,
+    submitting: true,
     status: 'pending' as const,
     imageUrl: '',
     scenePrompt: prompt,
@@ -55,12 +56,13 @@ export async function submitWorkspaceBatch(input: {
           },
         );
         if (sameOwner())
-          store.updateTaskResult(taskId, slot.id, { id: result.id, status: 'pending', error: undefined });
+          store.updateTaskResult(taskId, slot.id, { id: result.id, status: 'pending', submitting: false, error: undefined });
       } catch (error) {
         if (!sameOwner()) return;
         const ambiguous = isAmbiguousGenerationError(error);
         store.updateTaskResult(taskId, slot.id, {
           status: ambiguous ? 'pending' : 'failed',
+          submitting: false,
           error: ambiguous
             ? '提交结果待确认，正在使用原幂等键查询，请勿重复提交'
             : error instanceof Error

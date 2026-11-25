@@ -44,6 +44,8 @@ export interface GenerateResult {
   idempotencyKey?: string;
   /** Local submit time (ms), for the expected-time progress and view timing. */
   submittedAt?: number;
+  /** True while the initial POST /api/generate request is still in-flight, preventing premature idempotency 404 polls. */
+  submitting?: boolean;
   /** Typical submit-to-visible time of similar recent tasks. */
   expectedMs?: number | null;
   status: 'pending' | 'completed' | 'failed';
@@ -208,21 +210,33 @@ const getActiveGenerateWorkflowStorageKey = () => (
 
 const generateWorkflowStorage: StateStorage = {
   getItem: () => {
-    const storageKey = getActiveGenerateWorkflowStorageKey();
-    return storageKey && typeof window !== 'undefined'
-      ? window.localStorage.getItem(storageKey)
-      : null;
+    try {
+      const storageKey = getActiveGenerateWorkflowStorageKey();
+      return storageKey && typeof window !== 'undefined'
+        ? window.localStorage.getItem(storageKey)
+        : null;
+    } catch {
+      return null;
+    }
   },
   setItem: (_name, value) => {
-    const storageKey = getActiveGenerateWorkflowStorageKey();
-    if (storageKey && typeof window !== 'undefined') {
-      window.localStorage.setItem(storageKey, value);
+    try {
+      const storageKey = getActiveGenerateWorkflowStorageKey();
+      if (storageKey && typeof window !== 'undefined') {
+        window.localStorage.setItem(storageKey, value);
+      }
+    } catch {
+      // Ignore QuotaExceededError / private-mode storage failures so UI state stays responsive
     }
   },
   removeItem: () => {
-    const storageKey = getActiveGenerateWorkflowStorageKey();
-    if (storageKey && typeof window !== 'undefined') {
-      window.localStorage.removeItem(storageKey);
+    try {
+      const storageKey = getActiveGenerateWorkflowStorageKey();
+      if (storageKey && typeof window !== 'undefined') {
+        window.localStorage.removeItem(storageKey);
+      }
+    } catch {
+      // Ignore storage access errors
     }
   },
 };

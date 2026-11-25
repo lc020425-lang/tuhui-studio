@@ -13,7 +13,7 @@ import { normalizeLanguageApiProtocol } from '../../services/languageClient';
 import { loadLanguageModelConfig } from '../../services/languageModelConfig';
 import { languageModelLabel } from '../../services/languageModelConfig';
 import { isHttpUrl, apiKeyValidator } from './validation';
-import { normaliseBaseUrl, listCustomProviderModels } from './providerConfig.service';
+import { normaliseBaseUrl, listCustomProviderModels, urlOriginOrNull } from './providerConfig.service';
 
 const languageGroupValidator = param('group')
   .isIn(['language', 'text', 'multimodal'])
@@ -134,7 +134,7 @@ export function registerLanguageConfigRoutes(configRouter: Router): void {
       const group = normalizeLanguageModelGroup(req.params.group);
       const keys = languageKeys(group);
       const existing = await prisma.siteConfig.findMany({
-        where: { key: { in: [keys.apiKey, MULTIMODAL_MODEL_KEYS.apiKey] } },
+        where: { key: { in: [keys.apiKey, keys.baseUrl, MULTIMODAL_MODEL_KEYS.apiKey, MULTIMODAL_MODEL_KEYS.baseUrl] } },
       });
       const existingValues = Object.fromEntries(existing.map(item => [item.key, item.value]));
       const submittedApiKey = String(req.body.apiKey || '').trim();
@@ -143,11 +143,16 @@ export function registerLanguageConfigRoutes(configRouter: Router): void {
         : existingValues[MULTIMODAL_MODEL_KEYS.apiKey]
           ? decryptSiteConfigSecret(existingValues[MULTIMODAL_MODEL_KEYS.apiKey], MULTIMODAL_MODEL_KEYS.apiKey)
           : '';
+      const targetBaseUrl = normaliseBaseUrl(req.body.baseUrl);
+      const storedBaseUrl = existingValues[keys.baseUrl] || existingValues[MULTIMODAL_MODEL_KEYS.baseUrl] || '';
+      if (!submittedApiKey && storedApiKey && urlOriginOrNull(targetBaseUrl) !== urlOriginOrNull(storedBaseUrl)) {
+        throw new HttpError(400, '修改 Base URL 后请重新输入 API Key 再拉取模型列表');
+      }
       const apiKey = submittedApiKey || storedApiKey;
       if (!apiKey) throw new HttpError(400, 'An API key is required to discover language models');
       const apiProtocol = normalizeLanguageApiProtocol(req.body.apiProtocol);
 
-      const models = await listCustomProviderModels(apiKey, normaliseBaseUrl(req.body.baseUrl), apiProtocol);
+      const models = await listCustomProviderModels(apiKey, targetBaseUrl, apiProtocol);
       res.json({ success: true, models });
     }),
   );

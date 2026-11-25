@@ -5,7 +5,7 @@ import { subscribeQueueChannel, withControlRedis } from '../../queue/redis';
 export type AgentNotice =
   | { type: 'cancel'; messageId: string; sessionId: string }
   | { type: 'message'; messageId: string; sessionId: string }
-  | { type: 'generation'; messageId: string; generationId: string; status: string };
+  | { type: 'generation'; messageId: string; generationId: string; status: string; sessionId?: string };
 export type AgentEvent = AgentNotice & { eventId: string; occurredAt: string };
 const databaseName = (() => { try { return new URL(process.env.DATABASE_URL || '').pathname; } catch { return 'default'; } })();
 const channel = 'tuhui:agent:' + databaseName + ':events:v1';

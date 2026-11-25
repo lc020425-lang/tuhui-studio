@@ -491,7 +491,11 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
 
   const claimed = await withDatabaseRetry('Mark generation running', () => (
     prisma.generatedImage.updateMany({
-      where: { id: record.id, status: { in: ['pending', 'running'] } },
+      where: {
+        id: record.id,
+        status: { in: ['pending', 'running'] },
+        ...(typeof record.attempts === 'number' ? { attempts: record.attempts } : {}),
+      },
       data: {
         status: 'running',
         attempts: { increment: 1 },
@@ -573,6 +577,7 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
     const generation = Promise.resolve().then(() => resolved.provider.generate(
       {
         ...(guidedEdit?.options ?? baseOptions),
+        signal,
         onPhase: phase => {
           reported = true;
           clock.enter(phase);
@@ -594,6 +599,16 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
       select: { status: true },
     });
     if (!currentRecord || !['pending', 'running'].includes(currentRecord.status)) {
+      const discardedProgress = await clock.finish().catch(() => undefined);
+      realtimeMonitorService.recordFinish({
+        id: record.id,
+        provider: resolved.providerName,
+        model: resolved.model,
+        status: 'failed',
+        durationMs: result.duration,
+        timings: discardedProgress?.timings,
+        failureCode: 'discarded_late_result',
+      });
       logger.warn(`Discarding late generation result [${resolved.providerName}] id=${record.id} status=${currentRecord?.status || 'missing'}`);
       return;
     }
@@ -661,7 +676,11 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
       prisma.$transaction(async tx => {
         assertOwned();
         const changed = await tx.generatedImage.updateMany({
-          where: { id: record.id, status: 'running' },
+          where: {
+            id: record.id,
+            status: 'running',
+            ...(typeof record.attempts === 'number' ? { attempts: currentAttempt } : {}),
+          },
           data: {
             status: 'completed',
             imageUrl: stored!.imageUrl,

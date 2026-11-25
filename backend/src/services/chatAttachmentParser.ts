@@ -16,24 +16,59 @@ const DOCUMENT_WORKER = String.raw`const { parentPort, workerData } = require('n
   let text = '';
   if (workerData.extension === 'pdf') {
     const pdfjs = await import(workerData.pdfjs);
-    const task = pdfjs.getDocument({ data, isEvalSupported: false, useSystemFonts: false, disableFontFace: true, stopAtErrors: true });
+    const task = pdfjs.getDocument({
+      data,
+      isEvalSupported: false,
+      useSystemFonts: false,
+      disableFontFace: true,
+      disableAutoFetch: true,
+      maxImageSize: 0,
+      stopAtErrors: true,
+    });
     const doc = await task.promise;
     try {
       if (doc.numPages > 30) throw new Error('PDF 最多支持 30 页，请拆分后上传');
+      const maxAccumulated = workerData.limit + 4096;
       for (let page = 1; page <= doc.numPages && text.length <= workerData.limit; page++) {
         const value = await (await doc.getPage(page)).getTextContent();
-        text += value.items.map(item => typeof item.str === 'string' ? item.str + (item.hasEOL ? '\n' : ' ') : '').join('') + '\n';
+        for (const item of value.items) {
+          if (typeof item.str !== 'string') continue;
+          text += item.str + (item.hasEOL ? '\n' : ' ');
+          if (text.length > maxAccumulated) break;
+        }
+        text += '\n';
       }
     } finally { await task.destroy(); }
   } else {
-    const { unzipSync, strFromU8 } = require(workerData.fflate);
-    const files = unzipSync(data, { filter: file => {
-      if (file.name !== 'word/document.xml') return false;
-      if (file.originalSize > 4 * 1024 * 1024) throw new Error('DOCX 解压内容过大，请精简文档');
-      return true;
-    } });
-    if (!files['word/document.xml']) throw new Error('这不是有效的 DOCX 文档');
-    const xml = strFromU8(files['word/document.xml']);
+    const { Unzip, UnzipInflate, strFromU8 } = require(workerData.fflate);
+    const MAX_DOCX_XML_BYTES = 4 * 1024 * 1024;
+    const MAX_ZIP_ENTRIES = 500;
+    let entryCount = 0;
+    let foundDocument = false;
+    let decodedBytes = 0;
+    const chunks = [];
+    const unzipper = new Unzip(file => {
+      entryCount += 1;
+      if (entryCount > MAX_ZIP_ENTRIES) throw new Error('DOCX 压缩包条目过多，请精简文档');
+      if (file.name !== 'word/document.xml') return;
+      if (foundDocument) throw new Error('DOCX 文档结构异常');
+      foundDocument = true;
+      if (file.originalSize > MAX_DOCX_XML_BYTES) throw new Error('DOCX 解压内容过大，请精简文档');
+      file.ondata = (err, chunk) => {
+        if (err) throw err;
+        decodedBytes += chunk.byteLength;
+        if (decodedBytes > MAX_DOCX_XML_BYTES) throw new Error('DOCX 解压内容过大，请精简文档');
+        chunks.push(chunk);
+      };
+      file.start();
+    });
+    unzipper.register(UnzipInflate);
+    unzipper.push(data, true);
+    if (!foundDocument || !decodedBytes) throw new Error('这不是有效的 DOCX 文档');
+    const merged = new Uint8Array(decodedBytes);
+    let offset = 0;
+    for (const chunk of chunks) { merged.set(chunk, offset); offset += chunk.byteLength; }
+    const xml = strFromU8(merged);
     if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Error('不支持带自定义实体的文档');
     const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
     text = (xml.match(/<w:t(?:\s[^>]*)?>[\s\S]*?<\/w:t>|<w:tab\b[^>]*\/>|<\/w:p>/g) || []).map(part => {

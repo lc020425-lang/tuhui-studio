@@ -7,7 +7,7 @@ import {
 } from './types';
 import { modelListEndpoint, requestAvailableModels } from './modelDiscovery';
 import { imageStylePrefix } from './imageStyles';
-import { outboundFetch } from './proxyFetch';
+import { combineAbortSignals, imageRequestTimeoutSeconds, outboundFetch } from './proxyFetch';
 
 const DEFAULT_BASE_URL = 'https://api.x.ai/v1';
 
@@ -139,6 +139,7 @@ export class GrokProvider implements AIProvider {
 
     let response: globalThis.Response;
     try {
+      opts.onPhase?.('generate');
       response = await outboundFetch(endpointFor(credentials.baseUrl), {
         method: 'POST',
         headers: {
@@ -146,10 +147,12 @@ export class GrokProvider implements AIProvider {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(request),
-        // b64_json 模式响应体大(高清图)+图生图本身慢，给足 180s
-        signal: AbortSignal.timeout(180_000),
-      });
+        signal: combineAbortSignals(imageRequestTimeoutSeconds() * 1_000, opts.signal),
+      }, credentials.proxyUrl);
     } catch (error) {
+      if (opts.signal?.aborted) {
+        throw new Error('Grok request was aborted');
+      }
       if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name)) {
         throw new Error('Grok request timed out');
       }

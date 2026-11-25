@@ -29,7 +29,10 @@ describe('companion web search', () => {
     mocks.research.mockResolvedValue({ query: '红色保温杯 实拍', sources: [{ title: '商品页', url: 'https://example.com/item', snippet: '白色背景' }], images: [] });
     const onChunk = vi.fn();
     await answerCompanion({ messages: [{ role: 'user', content: '联网查红色保温杯' }] }, new AbortController().signal, onChunk);
-    expect(mocks.research).toHaveBeenCalledWith('联网查红色保温杯');
+    expect(mocks.research).toHaveBeenCalledWith('联网查红色保温杯', expect.objectContaining({
+      signal: expect.any(AbortSignal),
+      downloadImages: false,
+    }));
     expect(onChunk).toHaveBeenCalledWith('已查到参考。');
   });
 });

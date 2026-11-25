@@ -8,14 +8,13 @@ import { prisma } from '../../utils/prisma';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { encryptApiKey } from '../../utils/apiKeyCrypto';
 import { HttpError } from '../../utils/httpError';
-import { redactLogValue } from '../../utils/logger';
 import { customLanguageApiProtocols, isCustomLanguageApiProtocol } from '../../services/aiProviders';
 import { isLanguageModelGroup } from '../../services/modelGroups';
 import { decryptSiteConfigSecret, encryptSiteConfigSecret, SUB2API_MODEL_SYNC_KEYS } from '../../utils/siteConfigSecret';
 import { Sub2ApiCatalogBinding, syncSub2ApiModels } from '../../services/sub2apiModelSync';
 import { saveImageModelPresets } from '../../services/imageModelPresets';
 import { isHttpUrl, apiKeyValidator } from './validation';
-import { normaliseBaseUrl, configuredCustomCapabilities } from './providerConfig.service';
+import { normaliseBaseUrl, configuredCustomCapabilities, sanitizeConnectionTestError, urlOriginOrNull } from './providerConfig.service';
 
 export function registerSub2ApiRoutes(configRouter: Router): void {
   configRouter.get('/admin/sub2api', asyncHandler<AuthRequest>(async (_req, res: Response) => {
@@ -64,22 +63,25 @@ export function registerSub2ApiRoutes(configRouter: Router): void {
     asyncHandler<AuthRequest>(async (req, res: Response) => {
       const keys = SUB2API_MODEL_SYNC_KEYS;
       const existing = await prisma.siteConfig.findMany({
-        where: { key: { in: [keys.adminKey] } },
+        where: { key: { in: [keys.adminKey, keys.baseUrl] } },
       });
       const values = Object.fromEntries(existing.map(config => [config.key, config.value]));
       const submittedAdminKey = String(req.body.apiKey || '').trim();
       const storedAdminKey = decryptSiteConfigSecret(values[keys.adminKey] || '', keys.adminKey);
+      const baseUrl = new URL(normaliseBaseUrl(req.body.baseUrl)!).origin;
+      const storedOrigin = urlOriginOrNull(values[keys.baseUrl]);
+      if (!submittedAdminKey && storedAdminKey && storedOrigin && baseUrl !== storedOrigin) {
+        throw new HttpError(400, '修改 Sub2API 地址后请重新输入管理密钥');
+      }
       const adminKey = submittedAdminKey || storedAdminKey;
       if (!adminKey) throw new HttpError(400, 'A Sub2API management key is required');
-      const baseUrl = new URL(normaliseBaseUrl(req.body.baseUrl)!).origin;
       const userId = Number(req.body.userId);
 
       let result: Awaited<ReturnType<typeof syncSub2ApiModels>>;
       try {
         result = await syncSub2ApiModels(baseUrl, adminKey, userId);
       } catch (error) {
-        const detail = error instanceof Error ? error.message : 'Unknown Sub2API error';
-        throw new HttpError(502, `Sub2API model sync failed: ${String(redactLogValue(detail)).slice(0, 500)}`);
+        throw new HttpError(502, `Sub2API model sync failed: ${sanitizeConnectionTestError(error)}`);
       }
 
       const encryptedBindings = encryptSiteConfigSecret(JSON.stringify(result.bindings), keys.bindings);

@@ -6,7 +6,7 @@ import {
   ProviderCredentials,
 } from './types';
 import { modelListEndpoint, requestAvailableModels } from './modelDiscovery';
-import { outboundFetch } from './proxyFetch';
+import { combineAbortSignals, imageRequestTimeoutSeconds, outboundFetch } from './proxyFetch';
 import { imageStylePrefix } from './imageStyles';
 import { buildProductFirstImagePrompt } from './productImagePrompt';
 
@@ -122,6 +122,7 @@ export class DoubaoProvider implements AIProvider {
 
     let response: globalThis.Response;
     try {
+      opts.onPhase?.('generate');
       response = await outboundFetch(endpointFor(credentials.baseUrl), {
         method: 'POST',
         headers: {
@@ -129,9 +130,12 @@ export class DoubaoProvider implements AIProvider {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(120_000),
-      });
+        signal: combineAbortSignals(imageRequestTimeoutSeconds() * 1_000, opts.signal),
+      }, credentials.proxyUrl);
     } catch (error) {
+      if (opts.signal?.aborted) {
+        throw new Error('Doubao request was aborted');
+      }
       if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name)) {
         throw new Error('Doubao request timed out');
       }

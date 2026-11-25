@@ -1,5 +1,7 @@
 import { isMaintenanceActive, trackMaintenanceWork } from './maintenance';
 import { pruneStagedReferences } from './workspaceReferences';
+import { removeAttachmentCleanup } from './chatAttachments';
+import { getVideoStorage, resolveVideoStorageDirectory } from './videoStorage';
 import { imageArtifacts } from './imageArtifacts';
 import { promises as fs } from 'fs';
 import sharp from 'sharp';
@@ -522,6 +524,60 @@ export async function executeMediaCleanup(
   return run;
 }
 
+export async function pruneOrphanChatAttachments(now = Date.now()): Promise<number> {
+  if (!prisma.chatAttachment?.findMany) return 0;
+  const policy = await loadRetentionPolicy();
+  const retentionHours = policy.imageRetentionHours > 0 ? policy.imageRetentionHours : DEFAULT_IMAGE_RETENTION_HOURS;
+  const cutoff = new Date(now - Math.max(24, retentionHours) * 3600_000);
+  const candidates = await prisma.chatAttachment.findMany({
+    where: { createdAt: { lt: cutoff }, messages: { none: {} } },
+    orderBy: { createdAt: 'asc' },
+    take: 50,
+    select: { id: true, storageDir: true },
+  });
+  let removed = 0;
+  for (const candidate of candidates) {
+    try {
+      await removeAttachmentCleanup({ id: candidate.id, storageDir: candidate.storageDir });
+      const deleted = await prisma.chatAttachment.deleteMany({
+        where: { id: candidate.id, messages: { none: {} } },
+      });
+      removed += deleted.count;
+    } catch (error) {
+      logger.warn(`Unable to prune orphan chat attachment ${candidate.id}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return removed;
+}
+
+export async function pruneExpiredFailedVideos(now = Date.now()): Promise<number> {
+  if (!prisma.generatedVideo?.findMany) return 0;
+  const policy = await loadRetentionPolicy();
+  if (policy.logRetentionHours <= 0) return 0;
+  const cutoff = new Date(now - policy.logRetentionHours * 3600_000);
+  const candidates = await prisma.generatedVideo.findMany({
+    where: { status: 'failed', createdAt: { lt: cutoff } },
+    orderBy: { createdAt: 'asc' },
+    take: 50,
+    select: { id: true, videoUrl: true, storageDir: true },
+  });
+  let removed = 0;
+  for (const video of candidates) {
+    try {
+      if (video.videoUrl?.startsWith('/videos/')) {
+        const dir = await resolveVideoStorageDirectory(video.storageDir, video.videoUrl);
+        const ok = await getVideoStorage(dir).remove(video.videoUrl);
+        if (!ok) continue;
+      }
+      const deleted = await prisma.generatedVideo.deleteMany({ where: { id: video.id, status: 'failed' } });
+      removed += deleted.count;
+    } catch (error) {
+      logger.warn(`Unable to prune expired failed video ${video.id}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return removed;
+}
+
 export function startMediaRetentionScheduler(): void {
   configureSharpMemoryBounds();
   if (schedulerTimer || initialTimer) return;
@@ -530,6 +586,8 @@ export function startMediaRetentionScheduler(): void {
     if (isMaintenanceActive()) return;
     void trackMaintenanceWork(async () => {
       await pruneStagedReferences().catch(() => logger.warn('Staged reference pruning deferred'));
+      await pruneOrphanChatAttachments().catch(() => logger.warn('Orphan chat attachment pruning deferred'));
+      await pruneExpiredFailedVideos().catch(() => logger.warn('Expired failed video pruning deferred'));
       await executeMediaCleanup({ scope: 'policy', trigger: 'auto' }).catch(error => {
         logger.warn(`Automatic media retention cleanup skipped: ${error instanceof Error ? error.message : String(error)}`);
       });

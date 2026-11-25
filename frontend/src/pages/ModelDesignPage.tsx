@@ -65,6 +65,7 @@ import {
 import {
   getCurrentUser,
   getGenerateStatus,
+  getGenerationByIdempotencyKey,
   getImageModelProviders,
   IMAGE_ASPECT_RATIOS,
   keepGeneratedImage,
@@ -241,46 +242,73 @@ export function ModelDesignPage() {
   );
   const effectivePrompt = manualPrompt !== null ? manualPrompt : autoPrompt;
 
-  // Poll active pending/running results
+  // Stable polling signature so updating one slot does not tear down/reset the polling timer
+  const activePollSignature = useMemo(
+    () => results
+      .filter(item => item.status === 'pending' || item.status === 'running')
+      .map(item => `${item.id}:${item.idempotencyKey || ''}`)
+      .join('|'),
+    [results],
+  );
+
+  // Poll active pending/running results (including ambiguous temp-* slots via idempotencyKey)
   useEffect(() => {
-    const hasPending = results.some(item => item.status === 'pending' || item.status === 'running');
-    if (!hasPending) return;
+    if (!activePollSignature) return;
     let cancelled = false;
+    let polling = false;
     const poll = async () => {
-      const active = resultsRef.current.filter(item =>
-        (item.status === 'pending' || item.status === 'running') && !item.id.startsWith('temp-'),
-      );
-      if (!active.length) return;
-      let anyFinished = false;
-      await Promise.all(active.map(async slot => {
-        try {
-          const st = await getGenerateStatus(slot.id);
+      if (polling || cancelled) return;
+      polling = true;
+      try {
+        const now = Date.now();
+        const active = resultsRef.current.filter(item =>
+          (item.status === 'pending' || item.status === 'running')
+          && (!item.id.startsWith('temp-') || (Boolean(item.idempotencyKey) && (Boolean(item.error) || now - item.createdAt > 5_000))),
+        );
+        if (!active.length) return;
+        let anyFinished = false;
+        const patches = new Map<string, Partial<StudioResultSlot>>();
+        await Promise.allSettled(active.map(async slot => {
+          let resolvedId = slot.id;
+          if (resolvedId.startsWith('temp-')) {
+            if (!slot.idempotencyKey) return;
+            const recovered = await getGenerationByIdempotencyKey(slot.idempotencyKey);
+            if (cancelled) return;
+            resolvedId = recovered.id;
+          }
+          const st = await getGenerateStatus(resolvedId);
           if (cancelled) return;
           if (st.status === 'completed' || st.status === 'failed') anyFinished = true;
-          setResults(prev => prev.map(item => (item.id === slot.id ? {
-            ...item,
+          patches.set(slot.id, {
+            id: resolvedId,
             status: st.status,
-            imageUrl: st.imageUrl || item.imageUrl,
-            thumbnailUrl: st.thumbnailUrl || item.thumbnailUrl,
-            error: st.publicError || st.error || undefined,
-            duration: st.duration || item.duration,
+            imageUrl: st.imageUrl || slot.imageUrl,
+            thumbnailUrl: st.thumbnailUrl || slot.thumbnailUrl,
+            error: st.status === 'failed' ? (st.publicError || st.error || '生成失败') : undefined,
+            duration: st.duration || slot.duration,
             expectedMs: st.expectedMs,
-            phase: st.phase ?? item.phase,
-            phaseStartedAt: st.phaseStartedAt ?? item.phaseStartedAt,
-          } : item)));
-        } catch {
-          // Keep polling on transient network blip
+            phase: st.phase ?? slot.phase,
+            phaseStartedAt: st.phaseStartedAt ?? slot.phaseStartedAt,
+          });
+        }));
+        if (!cancelled && patches.size > 0) {
+          setResults(prev => prev.map(item => {
+            const patch = patches.get(item.id);
+            return patch ? { ...item, ...patch } : item;
+          }));
         }
-      }));
-      if (anyFinished && !cancelled && token) {
-        void getCurrentUser().then(me => {
-          if (useUserStore.getState().token === token) applyProfile(token, me);
-        }).catch(() => undefined);
+        if (anyFinished && !cancelled && token) {
+          void getCurrentUser().then(me => {
+            if (useUserStore.getState().token === token) applyProfile(token, me);
+          }).catch(() => undefined);
+        }
+      } finally {
+        polling = false;
       }
     };
     const timer = setInterval(() => void poll(), 2200);
     return () => { cancelled = true; clearInterval(timer); };
-  }, [results, token, applyProfile]);
+  }, [activePollSignature, token, applyProfile]);
 
   const toggleSfw = () => {
     if (sfw) {
@@ -478,6 +506,9 @@ export function ModelDesignPage() {
       }));
       setResults(prev => [...pendingSlots, ...prev].slice(0, 32));
 
+      let acceptedCount = 0;
+      let ambiguousCount = 0;
+      let failedCount = 0;
       await Promise.all(pendingSlots.map(async slot => {
         try {
           const accepted = await submitGenerationWithIdempotency(
@@ -489,24 +520,39 @@ export function ModelDesignPage() {
               }
             },
           );
+          acceptedCount += 1;
           setResults(prev => prev.map(item => (item.id === slot.id ? {
             ...item,
             id: accepted.id,
             status: accepted.status || (accepted.pending ? 'pending' : 'completed'),
             imageUrl: accepted.imageUrl || item.imageUrl,
+            error: undefined,
           } : item)));
         } catch (error) {
           const ambiguous = isAmbiguousGenerationError(error);
+          if (ambiguous) ambiguousCount += 1;
+          else failedCount += 1;
           setResults(prev => prev.map(item => (item.id === slot.id ? {
             ...item,
             status: ambiguous ? 'pending' : 'failed',
             error: ambiguous
-              ? '提交结果待确认，请稍后在右上角任务中心核对'
+              ? '提交结果待确认，正在自动通过幂等键恢复查询'
               : error instanceof Error ? error.message : '提交失败',
           } : item)));
         }
       }));
-      toast.success(`已提交 ${count} 张模特设计任务到生成队列`);
+      if (failedCount === 0 && ambiguousCount === 0) {
+        toast.success(`已提交 ${acceptedCount} 张模特设计任务到生成队列`);
+      } else if (acceptedCount === 0 && ambiguousCount === 0) {
+        toast.error('模特设计任务提交失败，请检查模型配置或剩余额度');
+      } else {
+        const parts = [
+          acceptedCount > 0 ? `已提交 ${acceptedCount} 张` : '',
+          ambiguousCount > 0 ? `${ambiguousCount} 张待确认` : '',
+          failedCount > 0 ? `${failedCount} 张失败` : '',
+        ].filter(Boolean);
+        toast(parts.join('，'));
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '提交模特设计任务失败');
     } finally {

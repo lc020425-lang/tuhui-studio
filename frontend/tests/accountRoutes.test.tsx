@@ -217,7 +217,7 @@ describe('real-router account redirects', () => {
     routerAt('/login');
     const userField = screen.getByLabelText('用户名') as HTMLInputElement;
     const passField = screen.getByLabelText('密码') as HTMLInputElement;
-    const rememberBox = screen.getByRole('checkbox', { name: '记住密码' }) as HTMLInputElement;
+    const rememberBox = screen.getByRole('checkbox', { name: '记住账号' }) as HTMLInputElement;
     expect(rememberBox.checked).toBe(false);
 
     fireEvent.change(userField, { target: { value: 'alice' } });
@@ -227,7 +227,7 @@ describe('real-router account redirects', () => {
     fireEvent.submit(screen.getByRole('button', { name: '继续进入' }).closest('form')!);
     await screen.findByRole('dialog', { name: '登录成功' });
 
-    // Stored payload in localStorage must not expose raw plaintext password
+    // Stored payload in localStorage must remember only the username, never the password
     const rawSaved = localStorage.getItem('ai-draw-remembered-login') || '';
     expect(rawSaved).toBeTruthy();
     expect(rawSaved).not.toContain('MySecret#2026');
@@ -239,11 +239,12 @@ describe('real-router account redirects', () => {
 
     routerAt('/login');
     expect((screen.getByLabelText('用户名') as HTMLInputElement).value).toBe('alice');
-    expect((screen.getByLabelText('密码') as HTMLInputElement).value).toBe('MySecret#2026');
-    const reopenedRemember = screen.getByRole('checkbox', { name: '记住密码' }) as HTMLInputElement;
+    expect((screen.getByLabelText('密码') as HTMLInputElement).value).toBe('');
+    const reopenedRemember = screen.getByRole('checkbox', { name: '记住账号' }) as HTMLInputElement;
     expect(reopenedRemember.checked).toBe(true);
 
-    // Unchecking immediately clears stored credentials for next visit while keeping current input text
+    // Unchecking immediately clears stored account for next visit while keeping current input text
+    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'MySecret#2026' } });
     fireEvent.click(reopenedRemember);
     expect(reopenedRemember.checked).toBe(false);
     expect(localStorage.getItem('ai-draw-remembered-login')).toBeNull();
@@ -261,7 +262,7 @@ describe('real-router account redirects', () => {
     routerAt('/login');
     fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'alice' } });
     fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'ValidPass1' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: '记住密码' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '记住账号' }));
     fireEvent.submit(screen.getByRole('button', { name: '继续进入' }).closest('form')!);
     await screen.findByRole('dialog', { name: '登录成功' });
 
@@ -279,6 +280,7 @@ describe('real-router account redirects', () => {
     });
 
     routerAt('/login');
+    fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'mallory' } });
     fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'WrongPass999' } });
     fireEvent.submit(screen.getByRole('button', { name: '继续进入' }).closest('form')!);
     await screen.findByRole('alert');
@@ -286,7 +288,7 @@ describe('real-router account redirects', () => {
     cleanup();
     routerAt('/login');
     expect((screen.getByLabelText('用户名') as HTMLInputElement).value).toBe('alice');
-    expect((screen.getByLabelText('密码') as HTMLInputElement).value).toBe('ValidPass1');
+    expect((screen.getByLabelText('密码') as HTMLInputElement).value).toBe('');
   });
 
   it('supports @cqyxcy.com registration with prefix input, dual password check, and independent eye toggles', async () => {

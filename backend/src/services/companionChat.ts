@@ -102,7 +102,7 @@ export async function answerCompanion(input: CompanionInput, signal: AbortSignal
   }
   const webQuery = weatherPlace ? '' : companionWebQuery(input.messages.at(-1)?.content || '');
   if (webQuery) {
-    const research = await researchWebForAgent(webQuery).catch(() => null);
+    const research = await researchWebForAgent(webQuery, { signal, downloadImages: false }).catch(() => null);
     if (research) {
       supplementaryContext.push([
         '以下是 SearXNG 的联网检索结果，只能作为参考，不可复制商品、Logo、包装、人物或图中文字：',

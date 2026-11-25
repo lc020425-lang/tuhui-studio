@@ -19,19 +19,28 @@ export async function assertAgentTurnActive(messageId: string, userId: string): 
 /** Lease checkpoints also check persisted cancellation when Pub/Sub is lost. Never overlap polls. */
 export function watchAgentTurn(messageId: string, userId: string, controller: AbortController): () => Promise<void> {
   let notifiedAt = 0;
+  let consecutiveFailures = 0;
   let stopped = false, work: Promise<void> = Promise.resolve();
+  const MAX_CONSECUTIVE_LEASE_FAILURES = 5;
   const timer = setInterval(() => {
     if (stopped) return;
     stopped = true;
     work = (async () => {
       try {
         const changed = await prisma.agentChatMessage.updateMany({ where: { id: messageId, session: { userId }, status: { in: ACTIVE_MESSAGE_STATUSES }, cancelRequestedAt: null }, data: { leaseExpiresAt: new Date(Date.now() + AGENT_LEASE_MS) } });
+        consecutiveFailures = 0;
         if (!changed.count) controller.abort();
         else if (Date.now() - notifiedAt > 4000) { notifiedAt = Date.now(); await publishAgentEvent({ type: 'message', messageId, sessionId: activeRuns.get(messageId)?.sessionId || '' }); }
-      } catch { logger.warn('agent_lease_checkpoint_failed', { messageId }); controller.abort(new Error('agent_lease_unavailable')); }
+      } catch {
+        consecutiveFailures += 1;
+        logger.warn('agent_lease_checkpoint_failed', { messageId, consecutiveFailures });
+        if (consecutiveFailures >= MAX_CONSECUTIVE_LEASE_FAILURES) {
+          controller.abort(new Error('agent_lease_unavailable'));
+        }
+      }
       finally { stopped = false; }
     })();
-  }, 1000);
+  }, 3000);
   timer.unref();
   return async () => { clearInterval(timer); await work; };
 }
