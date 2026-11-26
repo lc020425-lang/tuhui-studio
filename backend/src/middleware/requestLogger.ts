@@ -2,14 +2,39 @@ import { randomUUID } from 'node:crypto';
 import { Request, Response, NextFunction } from 'express';
 import { logger } from '../utils/logger';
 
-function formatRequestRoute(req: Request): string {
-  const baseUrl = req.baseUrl || '';
+function normalizePathname(url: string): string {
+  const queryIdx = url.indexOf('?');
+  const pathname = queryIdx >= 0 ? url.slice(0, queryIdx) : url;
+  if (!pathname || pathname === '/') return '/';
+  return pathname.replace(/\/+$/, '') || '/';
+}
+
+export function formatRequestRoute(req: Request): string {
+  const baseUrl = (req.baseUrl || '').replace(/\/+$/, '');
   const routePath = typeof req.route?.path === 'string' ? req.route.path : '';
   if (routePath) {
-    if (routePath === '/' && baseUrl) return baseUrl;
-    return `${baseUrl}${routePath}`;
+    if (baseUrl) {
+      return routePath === '/' ? baseUrl : `${baseUrl}${routePath}`;
+    }
+    // When a mounted sub-router forwards an error via next(err) to the root errorHandler,
+    // Express resets req.baseUrl to "" and restores req.path to the full pathname while
+    // leaving req.route.path relative to the sub-router (e.g. "/" or "/:id").
+    const fullPath = normalizePathname(req.originalUrl || req.path || '');
+    if (routePath === '*') return fullPath;
+    if (routePath === '/') return fullPath;
+    const fullSegments = fullPath.split('/').filter(Boolean);
+    const routeSegments = routePath.split('/').filter(Boolean);
+    if (fullSegments.length > routeSegments.length) {
+      const prefix = `/${fullSegments.slice(0, fullSegments.length - routeSegments.length).join('/')}`;
+      return `${prefix}${routePath}`;
+    }
+    return routePath;
   }
-  return `${baseUrl}${req.path}`;
+  if (baseUrl) {
+    const cleanPath = normalizePathname(req.path || '');
+    return cleanPath === '/' ? baseUrl : `${baseUrl}${cleanPath}`;
+  }
+  return normalizePathname(req.originalUrl || req.path || '');
 }
 
 export function requestLogger(req: Request, _res: Response, next: NextFunction) {

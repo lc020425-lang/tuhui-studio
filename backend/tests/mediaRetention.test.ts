@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, utimesSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -101,11 +101,13 @@ vi.mock('../src/utils/prisma', () => ({
 }));
 
 import { LocalImageStorage, setUploadDirectory } from '../src/services/imageStorage';
+import { setVideoUploadDirectory } from '../src/services/videoStorage';
 import {
   executeMediaCleanup,
   loadRetentionPolicy,
   measureDirectoryStats,
   previewMediaCleanup,
+  pruneExpiredVideoSourceFiles,
   stopMediaRetentionScheduler,
 } from '../src/services/mediaRetention';
 
@@ -315,6 +317,31 @@ describe('automated and manual media retention & memory cleanup', () => {
       expect(existsSync(newerFile)).toBe(false);
     } finally {
       removeSpy.mockRestore();
+    }
+  });
+
+  it('prunes expired temporary files in videos/sources while keeping fresh uploads', async () => {
+    const videoDir = path.join(tempDir, 'videos-root');
+    const sourcesDir = path.join(videoDir, 'sources');
+    mkdirSync(sourcesDir, { recursive: true });
+    setVideoUploadDirectory(videoDir);
+    try {
+      const now = Date.now();
+      const stale = path.join(sourcesDir, 'stale.mp4');
+      const fresh = path.join(sourcesDir, 'fresh.mp4');
+      writeFileSync(stale, Buffer.from('stale'));
+      writeFileSync(fresh, Buffer.from('fresh'));
+      const oldDate = new Date(now - 30 * 3600_000);
+      const freshDate = new Date(now - 2 * 3600_000);
+      utimesSync(stale, oldDate, oldDate);
+      utimesSync(fresh, freshDate, freshDate);
+
+      const removed = await pruneExpiredVideoSourceFiles(now);
+      expect(removed).toBe(1);
+      expect(existsSync(stale)).toBe(false);
+      expect(existsSync(fresh)).toBe(true);
+    } finally {
+      setVideoUploadDirectory(null);
     }
   });
 });

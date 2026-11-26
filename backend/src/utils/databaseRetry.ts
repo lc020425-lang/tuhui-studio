@@ -9,6 +9,8 @@ interface DatabaseRetryDetails {
 export interface DatabaseRetryOptions {
   maxAttempts?: number;
   initialDelayMs?: number;
+  maxDelayMs?: number;
+  jitter?: boolean;
   isRetryable?: (error: unknown) => boolean;
   onRetry?: (details: DatabaseRetryDetails) => void;
 }
@@ -47,6 +49,7 @@ export async function withDatabaseRetry<T>(
 ): Promise<T> {
   const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
   const initialDelayMs = Math.max(0, options.initialDelayMs ?? 300);
+  const maxDelayMs = options.maxDelayMs !== undefined ? Math.max(0, options.maxDelayMs) : Number.POSITIVE_INFINITY;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
@@ -57,7 +60,10 @@ export async function withDatabaseRetry<T>(
         : isTransientDatabaseError(error);
       if (attempt === maxAttempts || !retryable) throw error;
 
-      const delayMs = initialDelayMs * 2 ** (attempt - 1);
+      const baseDelayMs = Math.min(maxDelayMs, initialDelayMs * 2 ** (attempt - 1));
+      const delayMs = options.jitter && baseDelayMs > 0
+        ? Math.max(1, Math.round(baseDelayMs * (0.5 + Math.random())))
+        : baseDelayMs;
       options.onRetry?.({ operation, attempt, maxAttempts, delayMs, error });
       await wait(delayMs);
     }

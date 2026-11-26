@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../utils/prisma';
+import { readableProviderName } from '../../services/providerLabels';
 import { presentImageGenerationLog, presentVideoGenerationLog } from './logs.view';
 
 export type AdminLogKindFilter = 'all' | 'image' | 'video';
@@ -21,6 +22,23 @@ function escapeIlikePattern(value: string): string {
   return `%${value.replace(/[!%_]/g, '!$&')}%`;
 }
 
+function matchProviderIdsByLabel(
+  providerConfigs: Array<{ provider: string; displayName: string | null }>,
+  q: string,
+): string[] {
+  if (!q) return [];
+  const lower = q.toLowerCase();
+  const matched: string[] = [];
+  for (const config of providerConfigs) {
+    const rawDisplay = (config.displayName || '').toLowerCase();
+    const readable = readableProviderName(config.provider, config.displayName).toLowerCase();
+    if (rawDisplay.includes(lower) || readable.includes(lower)) {
+      matched.push(config.provider);
+    }
+  }
+  return matched;
+}
+
 function buildStatusPrismaFilter(status: AdminLogStatusFilter): Record<string, unknown> {
   if (status === 'completed') return { status: 'completed' };
   if (status === 'failed') return { status: 'failed' };
@@ -28,42 +46,55 @@ function buildStatusPrismaFilter(status: AdminLogStatusFilter): Record<string, u
   return {};
 }
 
-function buildImageWhere(status: AdminLogStatusFilter, q: string, hideEmptyPrompt: boolean): Prisma.GeneratedImageWhereInput {
+function buildImageWhere(
+  status: AdminLogStatusFilter,
+  q: string,
+  hideEmptyPrompt: boolean,
+  matchedProviders: string[] = [],
+): Prisma.GeneratedImageWhereInput {
   const andClauses: Prisma.GeneratedImageWhereInput[] = [];
   if (hideEmptyPrompt) andClauses.push({ prompt: { not: '' } });
   const statusFilter = buildStatusPrismaFilter(status);
   if (Object.keys(statusFilter).length) andClauses.push(statusFilter as Prisma.GeneratedImageWhereInput);
   if (q) {
-    andClauses.push({
-      OR: [
-        { id: { contains: q, mode: 'insensitive' } },
-        { prompt: { contains: q, mode: 'insensitive' } },
-        { provider: { contains: q, mode: 'insensitive' } },
-        { model: { contains: q, mode: 'insensitive' } },
-        { error: { contains: q, mode: 'insensitive' } },
-        { diagnostics: { contains: q, mode: 'insensitive' } },
-        { user: { is: { OR: [{ username: { contains: q, mode: 'insensitive' } }, { displayName: { contains: q, mode: 'insensitive' } }] } } },
-      ],
-    });
+    const orClauses: Prisma.GeneratedImageWhereInput[] = [
+      { id: { contains: q, mode: 'insensitive' } },
+      { prompt: { contains: q, mode: 'insensitive' } },
+      { provider: { contains: q, mode: 'insensitive' } },
+      { model: { contains: q, mode: 'insensitive' } },
+      { error: { contains: q, mode: 'insensitive' } },
+      { diagnostics: { contains: q, mode: 'insensitive' } },
+      { user: { is: { OR: [{ username: { contains: q, mode: 'insensitive' } }, { displayName: { contains: q, mode: 'insensitive' } }] } } },
+    ];
+    if (matchedProviders.length > 0) {
+      orClauses.push({ provider: { in: matchedProviders } });
+    }
+    andClauses.push({ OR: orClauses });
   }
   return andClauses.length ? { AND: andClauses } : {};
 }
 
-function buildVideoWhere(status: AdminLogStatusFilter, q: string): Prisma.GeneratedVideoWhereInput {
+function buildVideoWhere(
+  status: AdminLogStatusFilter,
+  q: string,
+  matchedProviders: string[] = [],
+): Prisma.GeneratedVideoWhereInput {
   const andClauses: Prisma.GeneratedVideoWhereInput[] = [];
   const statusFilter = buildStatusPrismaFilter(status);
   if (Object.keys(statusFilter).length) andClauses.push(statusFilter as Prisma.GeneratedVideoWhereInput);
   if (q) {
-    andClauses.push({
-      OR: [
-        { id: { contains: q, mode: 'insensitive' } },
-        { prompt: { contains: q, mode: 'insensitive' } },
-        { provider: { contains: q, mode: 'insensitive' } },
-        { model: { contains: q, mode: 'insensitive' } },
-        { error: { contains: q, mode: 'insensitive' } },
-        { user: { is: { OR: [{ username: { contains: q, mode: 'insensitive' } }, { displayName: { contains: q, mode: 'insensitive' } }] } } },
-      ],
-    });
+    const orClauses: Prisma.GeneratedVideoWhereInput[] = [
+      { id: { contains: q, mode: 'insensitive' } },
+      { prompt: { contains: q, mode: 'insensitive' } },
+      { provider: { contains: q, mode: 'insensitive' } },
+      { model: { contains: q, mode: 'insensitive' } },
+      { error: { contains: q, mode: 'insensitive' } },
+      { user: { is: { OR: [{ username: { contains: q, mode: 'insensitive' } }, { displayName: { contains: q, mode: 'insensitive' } }] } } },
+    ];
+    if (matchedProviders.length > 0) {
+      orClauses.push({ provider: { in: matchedProviders } });
+    }
+    andClauses.push({ OR: orClauses });
   }
   return andClauses.length ? { AND: andClauses } : {};
 }
@@ -88,8 +119,15 @@ export async function queryCombinedGenerationLogs(
   const q = typeof options.q === 'string' ? options.q.trim() : '';
   const hideEmptyPrompt = shouldHideEmptyPromptImages();
 
+  let preloadedProviderConfigs: Array<{ provider: string; displayName: string | null }> | null = null;
+  let matchedProviders: string[] = [];
+  if (q) {
+    preloadedProviderConfigs = await prisma.apiConfig.findMany({ select: { provider: true, displayName: true } });
+    matchedProviders = matchProviderIdsByLabel(preloadedProviderConfigs, q);
+  }
+
   if (kind === 'video') {
-    const where = buildVideoWhere(status, q);
+    const where = buildVideoWhere(status, q, matchedProviders);
     const [videos, total, providerConfigs] = await Promise.all([
       prisma.generatedVideo.findMany({
         where,
@@ -99,7 +137,9 @@ export async function queryCombinedGenerationLogs(
         include: { user: USER_SELECT },
       }),
       prisma.generatedVideo.count({ where }),
-      prisma.apiConfig.findMany({ select: { provider: true, displayName: true } }),
+      preloadedProviderConfigs
+        ? Promise.resolve(preloadedProviderConfigs)
+        : prisma.apiConfig.findMany({ select: { provider: true, displayName: true } }),
     ]);
     const providerLabels = new Map(providerConfigs.map(config => [config.provider, config.displayName]));
     return {
@@ -111,7 +151,7 @@ export async function queryCombinedGenerationLogs(
   }
 
   if (kind === 'image') {
-    const where = buildImageWhere(status, q, hideEmptyPrompt);
+    const where = buildImageWhere(status, q, hideEmptyPrompt, matchedProviders);
     const [images, total, providerConfigs] = await Promise.all([
       prisma.generatedImage.findMany({
         where,
@@ -121,7 +161,9 @@ export async function queryCombinedGenerationLogs(
         include: { user: USER_SELECT },
       }),
       prisma.generatedImage.count({ where }),
-      prisma.apiConfig.findMany({ select: { provider: true, displayName: true } }),
+      preloadedProviderConfigs
+        ? Promise.resolve(preloadedProviderConfigs)
+        : prisma.apiConfig.findMany({ select: { provider: true, displayName: true } }),
     ]);
     const providerLabels = new Map(providerConfigs.map(config => [config.provider, config.displayName]));
     return {
@@ -169,6 +211,12 @@ export async function queryCombinedGenerationLogs(
     if (hideEmptyPrompt) imageConditions.push(Prisma.sql`gi."prompt" <> ''`);
     if (q) {
       const pattern = escapeIlikePattern(q);
+      const imageProviderMatch = matchedProviders.length > 0
+        ? Prisma.sql`OR gi."provider" IN (${Prisma.join(matchedProviders)})`
+        : Prisma.empty;
+      const videoProviderMatch = matchedProviders.length > 0
+        ? Prisma.sql`OR gv."provider" IN (${Prisma.join(matchedProviders)})`
+        : Prisma.empty;
       imageConditions.push(Prisma.sql`(
         gi."id" ILIKE ${pattern} ESCAPE '!'
         OR gi."prompt" ILIKE ${pattern} ESCAPE '!'
@@ -178,6 +226,7 @@ export async function queryCombinedGenerationLogs(
         OR COALESCE(gi."diagnostics", '') ILIKE ${pattern} ESCAPE '!'
         OR COALESCE(u."username", '') ILIKE ${pattern} ESCAPE '!'
         OR COALESCE(u."displayName", '') ILIKE ${pattern} ESCAPE '!'
+        ${imageProviderMatch}
       )`);
       videoConditions.push(Prisma.sql`(
         gv."id" ILIKE ${pattern} ESCAPE '!'
@@ -187,12 +236,13 @@ export async function queryCombinedGenerationLogs(
         OR COALESCE(gv."error", '') ILIKE ${pattern} ESCAPE '!'
         OR COALESCE(u."username", '') ILIKE ${pattern} ESCAPE '!'
         OR COALESCE(u."displayName", '') ILIKE ${pattern} ESCAPE '!'
+        ${videoProviderMatch}
       )`);
     }
     const imageWhereSql = Prisma.join(imageConditions, ' AND ');
     const videoWhereSql = Prisma.join(videoConditions, ' AND ');
-    const imageWhere = buildImageWhere(status, q, hideEmptyPrompt);
-    const videoWhere = buildVideoWhere(status, q);
+    const imageWhere = buildImageWhere(status, q, hideEmptyPrompt, matchedProviders);
+    const videoWhere = buildVideoWhere(status, q, matchedProviders);
 
     [pageRows, imageCount, videoCount, providerConfigs] = await Promise.all([
       prisma.$queryRaw<Array<{ id: string; kind: 'image' | 'video'; createdAt: Date }>>(Prisma.sql`
@@ -212,7 +262,9 @@ export async function queryCombinedGenerationLogs(
       `),
       prisma.generatedImage.count({ where: imageWhere }),
       prisma.generatedVideo.count({ where: videoWhere }),
-      prisma.apiConfig.findMany({ select: { provider: true, displayName: true } }),
+      preloadedProviderConfigs
+        ? Promise.resolve(preloadedProviderConfigs)
+        : prisma.apiConfig.findMany({ select: { provider: true, displayName: true } }),
     ]);
   }
 

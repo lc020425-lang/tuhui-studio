@@ -27,6 +27,7 @@ vi.mock('../src/utils/prisma', () => {
     findUniqueOrThrow: vi.fn(async () => ({ ...mocks.record })),
     update: vi.fn(async ({ data }: { data: Record<string, any> }) => { Object.assign(mocks.record!, data); return { ...mocks.record }; }),
     findMany: vi.fn(async () => []),
+    delete: vi.fn(async () => ({ ...mocks.record })),
     updateMany: mocks.updateMany,
   };
   const prisma = {
@@ -75,11 +76,14 @@ vi.mock('../src/services/generationQuota', () => ({
 }));
 vi.mock('../src/services/videoStorage', () => ({
   getVideoUploadDirectory: () => '/test-videos', videoStorageDirectoryForRecord: (value: string) => value, resolveVideoStorageDirectory: (value: string) => value,
-  getVideoStorage: () => ({ save: mocks.saveVideo, remove: vi.fn() }),
+  getVideoStorage: () => ({ save: mocks.saveVideo, remove: vi.fn(async () => true) }),
 }));
 vi.mock('../src/utils/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
 import { videoRouter } from '../src/routes/video';
+import { publicOriginFromRequest } from '../src/modules/video/router';
+import { VideoProviderError } from '../src/services/videoProviderError';
+import { logger } from '../src/utils/logger';
 
 const id = '6f1b6d0e-8c1f-4a52-9c55-2f4a7a3c9e10';
 const createdAt = new Date('2026-10-26T01:00:00Z');
@@ -207,5 +211,36 @@ describe('video route terminal result lifecycle', () => {
     const response = await dispatch('GET', `/${id}`);
     expect(response.body).toMatchObject({ status: 'failed', error: 'Already failed' });
     expect(mocks.release).not.toHaveBeenCalled();
+  });
+
+  it('logs polling deferrals and user video deletions', async () => {
+    mocks.statusRemote.mockRejectedValueOnce(new VideoProviderError('Upstream 503', { statusCode: 503, retryable: true }));
+    const pollRes = await dispatch('GET', `/${id}`);
+    expect(pollRes.status).toBe(503);
+    expect(pollRes.body.pollWarning).toContain('HTTP 503');
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Video generation poll deferred'));
+
+    mocks.record!.status = 'completed';
+    mocks.record!.videoUrl = '/videos/completed.mp4';
+    const delRes = await dispatch('DELETE', `/${id}`);
+    expect(delRes.status).toBe(200);
+    expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('Video generation deleted by user'));
+  });
+
+  it('falls back to PUBLIC_APP_URL for localhost and private IPs while preserving public hosts', () => {
+    const prev = process.env.PUBLIC_APP_URL;
+    process.env.PUBLIC_APP_URL = 'https://draw.example.com/';
+    try {
+      const makeReq = (host: string, proto = 'https') => ({
+        protocol: proto,
+        get: (header: string) => (header.toLowerCase() === 'host' ? host : undefined),
+      }) as any;
+      expect(publicOriginFromRequest(makeReq('localhost:3001', 'http'))).toBe('https://draw.example.com');
+      expect(publicOriginFromRequest(makeReq('192.168.1.20:3001', 'http'))).toBe('https://draw.example.com');
+      expect(publicOriginFromRequest(makeReq('198-44-5-119.sslip.io', 'https'))).toBe('https://198-44-5-119.sslip.io');
+    } finally {
+      if (prev === undefined) delete process.env.PUBLIC_APP_URL;
+      else process.env.PUBLIC_APP_URL = prev;
+    }
   });
 });

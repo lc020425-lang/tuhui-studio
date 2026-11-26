@@ -247,7 +247,15 @@ export function OperationsTab({
 
     <section className="operations-metrics-grid" aria-label="区间统计">
       <MetricCard label="区间请求" value={summary?.total ?? '—'} hint={dashboard?.range ? dashboard.range.start + ' 至 ' + dashboard.range.end : '尚未加载'} icon={Activity} />
-      <MetricCard label="成功生图" value={summary?.imageSuccess ?? '—'} hint={summary ? '已保存 ' + summary.kept + ' 张 · 保存率 ' + summary.keepRate + '%' : '尚未加载'} icon={Image} tone="positive" />
+      <MetricCard
+        label="成功生图"
+        value={summary?.imageSuccess ?? '—'}
+        hint={summary
+          ? `已保存 ${summary.kept} 张 · 保存率 ${summary.keepRate}%${summary.videoSuccess ? ` · 视频成功 ${summary.videoSuccess} 条` : ''}`
+          : '尚未加载'}
+        icon={Image}
+        tone="positive"
+      />
       <MetricCard label="失败任务" value={summary?.failed ?? '—'} hint="图片与视频任务合计" icon={TriangleAlert} tone={summary?.failed ? 'danger' : 'neutral'} />
       <MetricCard label="处理中" value={summary?.pending ?? '—'} hint={queueHint} icon={Clock3} tone={summary?.pending ? 'warning' : 'neutral'} />
     </section>
@@ -333,7 +341,7 @@ export function OperationsTab({
             { label: '在线 Worker', value: runtime ? `${runtime.workers} 节点在线` : '1 节点在线', icon: HardDrive },
             { label: '队列状态', value: runtime ? `${runtime.active} 运行 / ${runtime.queued} 排队` : '空闲就绪', icon: Layers3 },
             { label: '启用渠道', value: `${activeProviders} / ${totalProviders} 个`, icon: ShieldCheck },
-            { label: '今日生图', value: `${dashboard?.todayImages ?? 0} 张`, icon: Image },
+            { label: '今日生图', value: dashboard?.todayVideos ? `${dashboard?.todayImages ?? 0} 张 / 视频 ${dashboard.todayVideos} 条` : `${dashboard?.todayImages ?? 0} 张`, icon: Image },
             { label: '服务健康', value: service.label, icon: Activity },
           ].map((row, idx) => {
             const Icon = row.icon;

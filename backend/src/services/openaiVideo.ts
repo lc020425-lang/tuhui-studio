@@ -5,7 +5,7 @@ interface ProviderCredentials {
   baseUrl: string;
   proxyUrl?: string | null;
 }
-import { VideoProviderError } from './videoProviderError';
+import { VideoProviderError, videoProviderResponseError } from './videoProviderError';
 import { outboundFetch } from './aiProviders/proxyFetch';
 
 const REQUEST_TIMEOUT_MS = 60_000;
@@ -82,7 +82,21 @@ function openAIVideoResolution(options: CreateVideoOptions): '480p' | '720p' | '
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+function firstRecord(...values: unknown[]): Record<string, unknown> {
+  for (const value of values) {
+    if (Array.isArray(value)) {
+      const entry = value.find(candidate => Object.keys(asRecord(candidate)).length > 0);
+      if (entry) return asRecord(entry);
+    }
+    const record = asRecord(value);
+    if (Object.keys(record).length > 0) return record;
+  }
+  return {};
 }
 
 function textValue(...values: unknown[]): string {
@@ -122,13 +136,16 @@ function progressValue(value: unknown, status: VideoStatus): number {
   return Math.min(99, Math.max(0, percent));
 }
 
-function parseOpenAIVideoTask(payload: unknown): RemoteVideoTask {
+export function parseOpenAIVideoTask(payload: unknown): RemoteVideoTask {
   const root = asRecord(payload);
-  const data = asRecord(root.data);
-  const task = Object.keys(data).length > 0 ? data : root;
-  const rawVideo = task.video ?? root.video;
-  const video = asRecord(rawVideo);
-  const output = asRecord(task.output ?? root.output);
+  const task = firstRecord(root.data, root.result, root.response, root);
+  const output = firstRecord(task.output, task.result, root.output);
+  const video = firstRecord(task.video, task.videos, output.video, output.videos, root.video, root.videos);
+  const rawVideo = typeof task.video === 'string'
+    ? task.video
+    : typeof root.video === 'string'
+      ? root.video
+      : undefined;
   const taskId = identifierValue(task.request_id, task.requestId, task.task_id, task.taskId, task.id, root.request_id, root.requestId, root.id);
   const videoId = identifierValue(task.video_id, task.videoId, video.id, root.video_id, root.videoId);
   if (video.respect_moderation === false) {
@@ -205,9 +222,12 @@ export function createOpenAIVideoPayload(options: CreateVideoOptions): Record<st
 
   const aspectRatio = options.aspectRatio || aspectRatioForSize(options.width, options.height);
   const resolution = openAIVideoResolution(options);
+  const prompt = options.negativePrompt
+    ? `${options.prompt}\nAvoid these elements: ${options.negativePrompt}`
+    : options.prompt;
   const payload: Record<string, unknown> = {
     model: options.model,
-    prompt: options.prompt,
+    prompt,
     duration: openAIVideoDuration(options),
     aspect_ratio: aspectRatio,
     resolution,
@@ -242,14 +262,7 @@ async function requestJson(url: string, init: RequestInit, proxyUrl?: string | n
     const response = await outboundFetch(url, { ...init, signal: controller.signal }, proxyUrl);
     const text = await response.text();
     if (!response.ok) {
-      throw new VideoProviderError(
-        `OpenAI video provider returned HTTP ${response.status}: ${text.slice(0, 400)}`,
-        {
-          statusCode: response.status,
-          retryable: response.status === 429 || response.status >= 500,
-          retryAfter: response.headers.get('retry-after') || undefined,
-        },
-      );
+      throw videoProviderResponseError('OpenAI video provider', response, text);
     }
     try {
       return text ? JSON.parse(text) : {};

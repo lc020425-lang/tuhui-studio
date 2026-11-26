@@ -25,6 +25,15 @@ export class VideoSubmissionError extends HttpError {
   }
 }
 
+function parseStoredKeyframeUrls(raw: string | null | undefined): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw || '[]');
+    return Array.isArray(parsed) ? parsed.filter((url): url is string => typeof url === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Never replay a dispatched or ambiguous paid request. CAS immediately before the provider call elects one sender. */
 export async function advanceStoredVideo(video: GeneratedVideo) {
   if (video.status === 'completed') return ensureLocalCompletedVideo(video);
@@ -34,13 +43,28 @@ export async function advanceStoredVideo(video: GeneratedVideo) {
   const routes = [{provider:video.provider, model:video.model, logical:false}];
   const first = await firstLoadableVideoRoute(routes, 0, mode).catch(async error => {
     if (!(error instanceof HttpError) || error.statusCode >= 500) throw error;
+    logger.warn(
+      `Video generation failed before submission [${video.provider}] id=${video.id} model=${video.model} mode=${mode} reason=${error.message}`,
+    );
     await failVideoGeneration(video.id, '视频未发送，所选通道已不可用', {}, {userId:video.userId,onlyUnsubmitted:true,definitive:true});
     return null;
   });
   if (!first) return video;
-  return dispatchQueuedVideo(video, routes, first, { mode, model:video.model, prompt:video.prompt, negativePrompt:video.negativePrompt,
-    sourceImageUrl:video.sourceImageUrl || undefined, keyframeUrls:JSON.parse(video.keyframeUrls || '[]'), width:video.width, height:video.height,
-    numFrames:video.numFrames, frameRate:video.frameRate, numInferenceSteps:video.numInferenceSteps ?? undefined, seed:video.seed ?? undefined },video.model);
+  return dispatchQueuedVideo(video, routes, first, {
+    mode,
+    model: video.model,
+    prompt: video.prompt,
+    negativePrompt: video.negativePrompt,
+    sourceImageUrl: video.sourceImageUrl || undefined,
+    sourceVideoUrl: mode === 'edit' ? (video.sourceImageUrl || undefined) : undefined,
+    keyframeUrls: parseStoredKeyframeUrls(video.keyframeUrls),
+    width: video.width,
+    height: video.height,
+    numFrames: video.numFrames,
+    frameRate: video.frameRate,
+    numInferenceSteps: video.numInferenceSteps ?? undefined,
+    seed: video.seed ?? undefined,
+  }, video.model);
 }
 
 const activeVideoPolls = new Map<string, Promise<GeneratedVideo>>();
@@ -97,6 +121,9 @@ async function refreshRemoteVideo(video: GeneratedVideo): Promise<GeneratedVideo
     }
     // 查询鉴权/配置失效不证明生成失败，保留任务与额度等待修复配置后核对。
     if (!isPermanentPollingError(error)) throw error;
+    logger.warn(
+      `Video generation poll error preserved [${video.provider}] id=${video.id} model=${video.model} remoteTaskId=${video.remoteTaskId || video.remoteVideoId || 'none'}: ${error instanceof Error ? error.message : String(error)}`,
+    );
     return await prisma.generatedVideo.findFirst({ where: { id: video.id, userId: video.userId } }) || video;
   } finally {
     await releaseVideoPollLease(video.id, lease).catch(releaseError => {
@@ -164,6 +191,12 @@ export async function recoverInterruptedVideoGenerations(): Promise<number> {
       error: '供应商受理结果长期未确认（超过 24 小时），任务已自动关闭',
     },
   });
+  if (result.count > 0) {
+    logger.warn(`Video startup recovery marked ${result.count} interrupted submission(s) as unknown_acceptance`);
+  }
+  if (expiredUnknown.count > 0) {
+    logger.warn(`Video recovery closed ${expiredUnknown.count} expired unknown_acceptance task(s) older than 24h`);
+  }
   return result.count + expiredUnknown.count;
 }
 
@@ -326,17 +359,21 @@ async function dispatchQueuedVideo(queuedVideo: GeneratedVideo, routes: Awaited<
 
 
 function extractReadableProviderError(raw: string): string {
-  const jsonMatch = /returned HTTP \d+:\s*(\{[\s\S]*\})\s*$/i.exec(raw);
-  if (!jsonMatch) return '';
+  const jsonStart = /returned HTTP \d+:\s*(\{[\s\S]*)$/i.exec(raw);
+  if (!jsonStart) return '';
+  const body = jsonStart[1].trim();
   let candidate = '';
   try {
-    const parsed = JSON.parse(jsonMatch[1]) as Record<string, unknown>;
+    const parsed = JSON.parse(body) as Record<string, unknown>;
     const errObj = parsed.error && typeof parsed.error === 'object' ? parsed.error as Record<string, unknown> : null;
     candidate = (errObj && typeof errObj.message === 'string' ? errObj.message : '')
       || (typeof parsed.error === 'string' ? parsed.error : '')
       || (typeof parsed.message === 'string' ? parsed.message : '');
   } catch {
-    return '';
+    // Handle truncated JSON bodies (e.g. clipped at 500 chars by videoProviderResponseError).
+    const msgMatch = /"(?:message|detail|error)"\s*:\s*"((?:\\.|[^"\\])+)"/i.exec(body);
+    if (!msgMatch) return '';
+    candidate = msgMatch[1].replace(/\\"/g, '"').replace(/\\n/g, ' ');
   }
   const lower = candidate.toLowerCase();
   if (/moderation|safety|policy|blocked|nsfw|content.?filter/.test(lower)) {

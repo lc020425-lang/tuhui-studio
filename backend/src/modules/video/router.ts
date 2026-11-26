@@ -20,6 +20,7 @@ import { VideoProviderError, videoProviderClientStatus } from '../../services/vi
 import { GROK_ASPECT_RATIOS } from '../../services/grokVideo';
 import { getVideoStorage, getVideoUploadDirectory, resolveVideoStorageDirectory } from '../../services/videoStorage';
 import { videoSourceUrlForAccess } from '../../services/videoAccess';
+import { pruneExpiredVideoSourceFiles } from '../../services/mediaRetention';
 import { isPublicHttpUrl } from './videoResult.service';
 import { serialiseVideo } from './video.view';
 import { ensureLocalCompletedVideo, pollRemoteVideo, submitVideo, VideoSubmissionError } from './videoExecution.service';
@@ -37,7 +38,6 @@ const VIDEO_SIZES = new Set([
 
 const MAX_SOURCE_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_SOURCE_VIDEO_BYTES = 25 * 1024 * 1024;
-const SOURCE_TTL_MS = 24 * 60 * 60 * 1000;
 
 const isConfiguredProviderIdentifier = (value: string) =>
   isSupportedProvider(value) || isCustomProviderName(value) || isLogicalProvider(value);
@@ -52,36 +52,22 @@ function applyProviderRetryAfter(res: Response, error: unknown): void {
   }
 }
 
-function publicOriginFromRequest(req: Request): string {
+export function publicOriginFromRequest(req: Request): string {
   const configured = (process.env.PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
   const host = (req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
-  const proto = (req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
-  if (host && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)) {
-    return `${proto}://${host}`;
+  const rawProto = (req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim().toLowerCase();
+  const proto = rawProto === 'http' || rawProto === 'https' ? rawProto : 'https';
+  const candidate = host ? `${proto}://${host}` : '';
+  if (candidate && isPublicHttpUrl(candidate)) {
+    return candidate;
   }
-  return configured || `${proto}://${host}`;
-}
-
-async function pruneOldSourceFiles(sourcesDir: string): Promise<void> {
-  try {
-    const entries = await fs.readdir(sourcesDir);
-    const cutoff = Date.now() - SOURCE_TTL_MS;
-    await Promise.all(entries.map(async name => {
-      const full = path.join(sourcesDir, name);
-      const st = await fs.stat(full).catch(() => null);
-      if (st && st.isFile() && st.mtimeMs < cutoff) {
-        await fs.rm(full, { force: true }).catch(() => undefined);
-      }
-    }));
-  } catch {
-    // ignore cleanup failures
-  }
+  return configured || candidate;
 }
 
 async function saveLocalSourceAsset(req: Request, buffer: Buffer, ext: string): Promise<string> {
   const sourcesDir = path.join(getVideoUploadDirectory(), 'sources');
   await fs.mkdir(sourcesDir, { recursive: true });
-  void pruneOldSourceFiles(sourcesDir);
+  void pruneExpiredVideoSourceFiles().catch(() => undefined);
   const filename = `${randomUUID()}.${ext}`;
   await fs.writeFile(path.join(sourcesDir, filename), buffer);
   return `${publicOriginFromRequest(req)}${videoSourceUrlForAccess(filename)}`;
@@ -301,6 +287,9 @@ videoRouter.get(
       try {
         video = await pollRemoteVideo(video);
       } catch (error) {
+        logger.warn(
+          `Video generation poll deferred [${video.provider}] id=${video.id} model=${video.model}: ${error instanceof Error ? error.message : String(error)}`,
+        );
         const warning = error instanceof VideoProviderError
           ? providerErrorMessage(error, 'Unable to refresh remote status')
           : 'Unable to refresh remote status';
@@ -328,7 +317,7 @@ videoRouter.delete(
   asyncHandler<UserAuthRequest>(async (req, res: Response) => {
     const video = await withDatabaseRetry('Read video generation for delete', () => prisma.generatedVideo.findFirst({
       where: { id: req.params.id, userId: req.userId! },
-      select: { id: true, status: true, acceptanceState: true, videoUrl: true, storageDir: true },
+      select: { id: true, provider: true, model: true, status: true, acceptanceState: true, videoUrl: true, storageDir: true },
     }));
     if (!video) throw new HttpError(404, 'Not found');
     if (!['completed', 'failed'].includes(video.status)) {
@@ -344,6 +333,9 @@ videoRouter.delete(
       if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') return;
       throw error;
     });
+    logger.info(
+      `Video generation deleted by user [${video.provider}] id=${video.id} userId=${req.userId} model=${video.model} status=${video.status}`,
+    );
     res.json({ success: true });
   }),
 );

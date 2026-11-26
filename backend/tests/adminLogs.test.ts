@@ -173,4 +173,51 @@ describe('bounded combined image and video log pages', () => {
       duration: 26000,
     });
   });
+
+  it('matches supplier display names in server-side log search for video and combined views', async () => {
+    mocks.videoCount.mockResolvedValue(1);
+    mocks.videos.mockResolvedValue([
+      {
+        id: 'vid-display',
+        provider,
+        model: 'grok-imagine-video-1.5',
+        prompt: '走秀',
+        status: 'completed',
+        createdAt: new Date('2026-11-26T09:25:16Z'),
+        completedAt: new Date('2026-11-26T09:25:42Z'),
+        videoUrl: '/videos/vid-display.mp4',
+        error: null,
+        userId: null,
+        user: null,
+      },
+    ]);
+    await logs({ page: 1, limit: 20, kind: 'video', q: '团队图像渠道' });
+    expect(mocks.configs).toHaveBeenCalledOnce();
+    const videoWhere = mocks.videos.mock.calls[0][0].where;
+    expect(JSON.stringify(videoWhere)).toContain(provider);
+  });
+
+  it('includes completed video metrics in /dashboard and /usage/model-trends', async () => {
+    const dashboardRoute = adminRouter.stack.find(layer => layer.route?.path === '/dashboard')!.route;
+    const dashboard: any = await new Promise((resolve, reject) =>
+      dashboardRoute.stack.at(-1)!.handle({ query: { start: '2026-10-18', end: '2026-10-19' } }, { json: resolve }, reject),
+    );
+    expect(dashboard).toMatchObject({
+      totalImages: 1,
+      totalVideos: 1,
+      todayImages: 1,
+      todayVideos: 1,
+      rangeSummary: { total: 2, totalImages: 1, totalVideos: 1, imageSuccess: 1, videoSuccess: 1 },
+    });
+
+    mocks.images.mockResolvedValueOnce([{ provider, model: 'image-model', createdAt: new Date('2026-10-18T10:00:00Z') }])
+      .mockResolvedValueOnce([]);
+    mocks.videos.mockResolvedValueOnce([{ provider, model: 'video-model', createdAt: new Date('2026-10-18T11:00:00Z') }]);
+    const trendsRoute = adminRouter.stack.find(layer => layer.route?.path === '/usage/model-trends')!.route;
+    const trends: any = await new Promise((resolve, reject) =>
+      trendsRoute.stack.at(-1)!.handle({ query: { start: '2026-10-18', end: '2026-10-19' } }, { json: resolve }, reject),
+    );
+    expect(trends.models.map((item: any) => item.model).sort()).toEqual(['image-model', 'video-model']);
+    expect(trends.points.some((point: any) => point.model === 'video-model' && point.generated === 1)).toBe(true);
+  });
 });

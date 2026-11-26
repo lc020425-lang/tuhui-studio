@@ -7,6 +7,7 @@ import { prisma } from '../../utils/prisma';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { getImageStorage, resolveImageStorageDirectory } from '../../services/imageStorage';
 import { HttpError } from '../../utils/httpError';
+import { logger } from '../../utils/logger';
 import { getVideoStorage, resolveVideoStorageDirectory } from '../../services/videoStorage';
 
 export function registerMediaRoutes(adminRouter: Router): void {
@@ -57,7 +58,7 @@ export function registerMediaRoutes(adminRouter: Router): void {
     asyncHandler<AuthRequest>(async (req, res: Response) => {
       const video = await prisma.generatedVideo.findUnique({
         where: { id: req.params.id },
-        select: { id: true, status: true, videoUrl: true, storageDir: true },
+        select: { id: true, userId: true, provider: true, model: true, status: true, videoUrl: true, storageDir: true },
       });
       if (!video) throw new HttpError(404, 'Not found');
       if (!['completed', 'failed'].includes(video.status)) {
@@ -73,6 +74,9 @@ export function registerMediaRoutes(adminRouter: Router): void {
         if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') return;
         throw error;
       });
+      logger.info(
+        `Video generation deleted by admin [${video.provider}] id=${video.id} adminId=${req.adminId || 'unknown'} userId=${video.userId} model=${video.model} status=${video.status}`,
+      );
       res.json({ success: true });
     }),
   );

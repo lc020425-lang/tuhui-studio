@@ -121,15 +121,15 @@ function buildRecordFromCompleted(seed: CompletedCallSeed): MonitorCallRecordVie
     },
   ];
 
-  const slowReasons: string[] = [];
-  if (durationMs >= 120_000) slowReasons.push('总耗时超过 120 秒');
-  if ((timings.generate ?? 0) >= 45_000) slowReasons.push('主要耗时集中在上游模型生成阶段');
-  if ((timings.download ?? 0) >= 8_000) slowReasons.push('结果图片拉取或转码落盘耗时较高');
-  if (attempt > 1) slowReasons.push(`经过 ${attempt} 次重试`);
-
   const endpoint = seed.endpoint || '/api/generate';
   const isVideo = endpoint === '/api/videos';
   const outputFile = seed.outputUrl ?? seed.imageUrl ?? null;
+
+  const slowReasons: string[] = [];
+  if (durationMs >= 120_000) slowReasons.push('总耗时超过 120 秒');
+  if ((timings.generate ?? 0) >= 45_000) slowReasons.push('主要耗时集中在上游模型生成阶段');
+  if ((timings.download ?? 0) >= 8_000) slowReasons.push(isVideo ? '结果视频下载落盘耗时较高' : '结果图片拉取或转码落盘耗时较高');
+  if (attempt > 1) slowReasons.push(`经过 ${attempt} 次重试`);
 
   const timelineEvents: MonitorTimelineEventView[] = [
     {
@@ -492,7 +492,7 @@ export class RealtimeMonitorService {
           diagItem('success', '成功数', successCount, '窗口内成功', 'success'),
           diagItem('failed', '失败数', failedCount, '窗口内失败', failedCount > 0 ? 'danger' : 'muted'),
           diagItem('upscaled', '超分补齐', upscaledCount, 'Lanczos3 智能超分', upscaledCount > 0 ? 'info' : 'muted'),
-          diagItem('success_rate', '成功率', `${successRate}%`, '窗口内生图成功率', successRate >= 90 ? 'success' : 'warning'),
+          diagItem('success_rate', '成功率', `${successRate}%`, '窗口内生成成功率', successRate >= 90 ? 'success' : 'warning'),
           diagItem('slow_total', '慢请求', slowOver120s, '总耗时超过 120 秒', slowOver120s > 0 ? 'warning' : 'muted'),
           diagItem('rate_limited', '限流数', rateLimitedCount, '窗口内 429 限流', rateLimitedCount > 0 ? 'warning' : 'muted'),
         ],

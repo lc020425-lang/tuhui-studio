@@ -247,13 +247,16 @@ export function createApp(): express.Express {
     }));
   }
 
+  // Attach request logging before body parsers and chat attachments so auth/400/413 rejections
+  // and multipart uploads receive X-Request-Id and structured http_request_finished logs.
+  app.use(requestLogger);
+
   // Authenticate large JSON bodies before parsing; keep these exceptions ahead
   // of the global 64kb parser and keep multipart attachments outside it.
   backendModules.installBodyPolicies(app, { user: userAuthMiddleware, admin: authMiddleware });
   app.use('/api/chat-attachments', chatAttachmentsRouter);
   app.use(express.json({ limit: '64kb', strict: true }));
   app.use(express.urlencoded({ extended: false, limit: '64kb', parameterLimit: 100 }));
-  app.use(requestLogger);
 
   app.use('/uploads', createUploadStaticMiddleware());
   app.use('/videos', createVideoStaticMiddleware());

@@ -2,14 +2,22 @@ import type { Prisma } from '@prisma/client';
 import { HttpError } from '../utils/httpError';
 import { isPersonalEdition } from '../config/applicationEdition';
 import { prisma } from '../utils/prisma';
+import { logger } from '../utils/logger';
 import { isTransientDatabaseError, withDatabaseRetry } from '../utils/databaseRetry';
 
 export type GenerationAction = 'workspace' | 'agent' | 'mask' | 'video' | 'product-suite' | 'model-design';
 
+// Serialize short quota transactions inside the current Node process to eliminate
+// same-process PostgreSQL Serializable (P2034) contention during burst submissions,
+// while preserving Serializable + jittered retry for cross-instance concurrency.
+let quotaTransactionTail: Promise<void> = Promise.resolve();
+
 export function withGenerationQuotaTransaction<T>(operation: string, action: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
-  return withDatabaseRetry(operation, () => prisma.$transaction(action, { isolationLevel: 'Serializable' }), {
-    maxAttempts: 6,
-    initialDelayMs: 100,
+  const execute = () => withDatabaseRetry(operation, () => prisma.$transaction(action, { isolationLevel: 'Serializable' }), {
+    maxAttempts: 10,
+    initialDelayMs: 40,
+    maxDelayMs: 1200,
+    jitter: true,
     isRetryable: error => {
       if (error instanceof HttpError) return false;
       if (isTransientDatabaseError(error)) return true;
@@ -19,7 +27,17 @@ export function withGenerationQuotaTransaction<T>(operation: string, action: (tx
       return ['DailyGenerationQuota', 'UserDailyGenerationQuota'].includes(meta?.modelName || '')
         || target.some(field => field === 'date' || /^UserDailyGenerationQuota_.*date_key$|^DailyGenerationQuota_date_key$/.test(field));
     },
+    onRetry: ({ attempt, maxAttempts, delayMs, error }) => {
+      if (attempt >= 3) {
+        const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'transient';
+        logger.warn(`${operation} retrying after ${code} in ${delayMs}ms (${attempt}/${maxAttempts})`);
+      }
+    },
   });
+
+  const run = quotaTransactionTail.then(execute, execute);
+  quotaTransactionTail = run.then(() => undefined, () => undefined);
+  return run;
 }
 
 const DEFAULT_MAX_DAILY_GENERATIONS = 50;

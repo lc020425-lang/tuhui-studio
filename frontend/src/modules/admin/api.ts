@@ -28,9 +28,21 @@ export interface DashboardRecentImage {
 
 export interface DashboardStats {
   totalImages?: number;
+  totalVideos?: number;
   todayImages?: number;
+  todayVideos?: number;
   range?: StatsRange;
-  rangeSummary?: { total: number; imageSuccess: number; kept: number; failed: number; pending: number; keepRate: number };
+  rangeSummary?: {
+    total: number;
+    totalImages?: number;
+    totalVideos?: number;
+    imageSuccess: number;
+    videoSuccess?: number;
+    kept: number;
+    failed: number;
+    pending: number;
+    keepRate: number;
+  };
   keepRate?: KeepRateStats;
   pendingApprovalCount?: number;
   providers?: Array<{ provider: string; isActive: boolean }>;

@@ -1,8 +1,9 @@
 import { isMaintenanceActive, trackMaintenanceWork } from './maintenance';
 import { pruneStagedReferences } from './workspaceReferences';
 import { removeAttachmentCleanup } from './chatAttachments';
-import { getVideoStorage, resolveVideoStorageDirectory } from './videoStorage';
+import { getVideoStorage, getVideoUploadDirectory, resolveVideoStorageDirectory } from './videoStorage';
 import { imageArtifacts } from './imageArtifacts';
+import path from 'path';
 import { promises as fs } from 'fs';
 import sharp from 'sharp';
 import { Prisma } from '@prisma/client';
@@ -578,6 +579,40 @@ export async function pruneExpiredFailedVideos(now = Date.now()): Promise<number
   return removed;
 }
 
+export const VIDEO_SOURCE_TTL_MS = 24 * 60 * 60_000;
+
+export async function pruneExpiredVideoSourceFiles(
+  now = Date.now(),
+  ttlMs = VIDEO_SOURCE_TTL_MS,
+): Promise<number> {
+  const sourcesDir = path.join(getVideoUploadDirectory(), 'sources');
+  let entries;
+  try {
+    entries = await fs.readdir(sourcesDir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  const cutoff = now - Math.max(0, ttlMs);
+  let removed = 0;
+  for (const entry of entries) {
+    if (entry.isSymbolicLink() || !entry.isFile()) continue;
+    const full = path.join(sourcesDir, entry.name);
+    try {
+      const st = await fs.lstat(full);
+      if (st.isFile() && st.mtimeMs < cutoff) {
+        await fs.rm(full, { force: true });
+        removed += 1;
+      }
+    } catch {
+      // Ignore files removed concurrently.
+    }
+  }
+  if (removed > 0) {
+    logger.info(`Pruned ${removed} expired temporary video source file(s)`);
+  }
+  return removed;
+}
+
 export function startMediaRetentionScheduler(): void {
   configureSharpMemoryBounds();
   if (schedulerTimer || initialTimer) return;
@@ -588,6 +623,7 @@ export function startMediaRetentionScheduler(): void {
       await pruneStagedReferences().catch(() => logger.warn('Staged reference pruning deferred'));
       await pruneOrphanChatAttachments().catch(() => logger.warn('Orphan chat attachment pruning deferred'));
       await pruneExpiredFailedVideos().catch(() => logger.warn('Expired failed video pruning deferred'));
+      await pruneExpiredVideoSourceFiles().catch(() => logger.warn('Expired video source file pruning deferred'));
       await executeMediaCleanup({ scope: 'policy', trigger: 'auto' }).catch(error => {
         logger.warn(`Automatic media retention cleanup skipped: ${error instanceof Error ? error.message : String(error)}`);
       });

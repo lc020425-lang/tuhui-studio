@@ -82,10 +82,15 @@ export async function reconcileVideoPage() {
         // Polling returned unchanged row (e.g. permanent 401/403 config error preserved for admin repair): back off.
         recordBackoff(activePollBackoff, row.id, 30_000);
       }
-    } catch {
+    } catch (error) {
       if (isRemoteCompleted) recordRemoteMaterializeFailure(row.id);
       else recordBackoff(activePollBackoff, row.id, 30_000);
-      logger.warn('Video reconciliation deferred', { id: row.id });
+      logger.warn('Video reconciliation deferred', {
+        id: row.id,
+        provider: row.provider,
+        model: row.model,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
   cursor = rows.length === 12 ? rows[rows.length - 1].id : '';
@@ -95,8 +100,10 @@ export function startVideoScheduler() {
   timer = setInterval(() => {
     if (!pending)
       pending = trackMaintenanceWork(reconcileVideoPage)
-        .catch(() => {
-          logger.warn('Video reconciliation unavailable');
+        .catch(error => {
+          logger.warn('Video reconciliation unavailable', {
+            error: error instanceof Error ? error.message : String(error),
+          });
         })
         .finally(() => {
           pending = undefined;

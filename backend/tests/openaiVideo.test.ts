@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createOpenAIVideoPayload } from '../src/services/openaiVideo';
+import { createOpenAIVideoPayload, parseOpenAIVideoTask } from '../src/services/openaiVideo';
 import { modelSupportsVideoMode, videoProviderForProtocol } from '../src/modules/video/videoProvider.service';
 import { OpenAIVideoProvider } from '../src/services/openaiVideo';
 import { GrokVideoProvider } from '../src/services/grokVideo';
@@ -84,5 +84,25 @@ describe('OpenAI / unified video protocol separation', () => {
     expect(modelSupportsVideoMode(caps, 'grok-video', 'grok-imagine-video-1.5', 'edit')).toBe(false);
     expect(modelSupportsVideoMode(agnesCaps, 'agnes-video', 'wan2.1', 'keyframes')).toBe(true);
     expect(modelSupportsVideoMode(agnesCaps, 'agnes-video', 'wan2.1', 'reference')).toBe(false);
+  });
+
+  it('appends negativePrompt when supplied and unwraps array data envelopes in status responses', () => {
+    const withNeg = createOpenAIVideoPayload(opts({ negativePrompt: 'blurry, watermark' }));
+    expect(withNeg.prompt).toBe('cinematic ocean waves\nAvoid these elements: blurry, watermark');
+    expect(withNeg).not.toHaveProperty('generate_audio');
+
+    const parsed = parseOpenAIVideoTask({
+      data: [{
+        id: 'task-arr-1',
+        status: 'completed',
+        video: { url: 'https://cdn.example/out.mp4' },
+      }],
+    });
+    expect(parsed).toMatchObject({
+      taskId: 'task-arr-1',
+      status: 'completed',
+      progress: 100,
+      videoUrl: 'https://cdn.example/out.mp4',
+    });
   });
 });

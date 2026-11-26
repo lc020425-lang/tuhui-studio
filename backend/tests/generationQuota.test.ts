@@ -1,6 +1,8 @@
 import type { Prisma } from '@prisma/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { releaseGenerationSlot, reserveGenerationSlot } from '../src/services/generationQuota';
+import { releaseGenerationSlot, reserveGenerationSlot, withGenerationQuotaTransaction } from '../src/services/generationQuota';
+import { withDatabaseRetry } from '../src/utils/databaseRetry';
+import { prisma } from '../src/utils/prisma';
 
 const tx = {
   siteConfig: { findMany: vi.fn() }, user: { findUnique: vi.fn(), updateMany: vi.fn() },
@@ -80,4 +82,52 @@ it('forces new personal images private even when the stored site setting allows 
   vi.stubEnv('APP_EDITION', 'personal');
   tx.siteConfig.findMany.mockResolvedValue([{ key: 'allow_public', value: 'true' }, { key: 'max_daily_gen', value: '100' }]);
   await expect(reserve()).resolves.toEqual({ allowPublic: false });
+});
+
+describe('quota concurrency serialization and retry jitter', () => {
+  it('caps and jitters retry delays when requested', async () => {
+    const delays: number[] = [];
+    let attempts = 0;
+    const result = await withDatabaseRetry('jitter test', async () => {
+      attempts += 1;
+      if (attempts < 4) {
+        const err = Object.assign(new Error('write conflict'), { code: 'P2034' });
+        throw err;
+      }
+      return 'ok';
+    }, {
+      maxAttempts: 5,
+      initialDelayMs: 10,
+      maxDelayMs: 25,
+      jitter: true,
+      onRetry: ({ delayMs }) => delays.push(delayMs),
+    });
+    expect(result).toBe('ok');
+    expect(delays).toHaveLength(3);
+    expect(delays.every(delay => delay >= 1 && delay <= 38)).toBe(true);
+  });
+
+  it('serializes concurrent in-process quota transactions to avoid P2034 contention', async () => {
+    let active = 0;
+    let maxActive = 0;
+    const txSpy = vi.spyOn(prisma, '$transaction').mockImplementation((async (fn: any) => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise(resolve => setTimeout(resolve, 10));
+      try {
+        return await fn(tx);
+      } finally {
+        active -= 1;
+      }
+    }) as any);
+    try {
+      const results = await Promise.all(
+        Array.from({ length: 8 }, (_, idx) => withGenerationQuotaTransaction(`burst-${idx}`, async () => idx)),
+      );
+      expect(results).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+      expect(maxActive).toBe(1);
+    } finally {
+      txSpy.mockRestore();
+    }
+  });
 });

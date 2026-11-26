@@ -25,10 +25,13 @@ export function registerAnalyticsRoutes(adminRouter: Router): void {
       const createdAt = { gte: range.start, lt: range.endExclusive };
       // 用数据库聚合代替「全量查出再在内存里 filter」：记录数随生成量线性增长，
       // 这里只需要按状态计数，交给 PostgreSQL 做 group by 即可。
-      const [imageStatusCounts, videoStatusCounts, todayImages, keptInRange, providers, recentImages, globalKeepRate, pendingApprovalCount] = await Promise.all([
+      const [imageStatusCounts, videoStatusCounts, todayImages, todayVideos, keptInRange, providers, recentImages, globalKeepRate, pendingApprovalCount] = await Promise.all([
         prisma.generatedImage.groupBy({ by: ['status'], where: { createdAt }, _count: { _all: true } }),
         prisma.generatedVideo.groupBy({ by: ['status'], where: { createdAt }, _count: { _all: true } }),
         prisma.generatedImage.count({ where: { createdAt: { gte: range.endDay, lt: range.endExclusive } } }),
+        typeof prisma.generatedVideo?.count === 'function'
+          ? prisma.generatedVideo.count({ where: { createdAt: { gte: range.endDay, lt: range.endExclusive } } })
+          : Promise.resolve(0),
         prisma.generatedImage.count({ where: { status: 'completed', lifecycle: 'kept', keptAt: { gte: range.start, lt: range.endExclusive } } }),
         prisma.apiConfig.findMany({ select: { provider: true, isActive: true, displayName: true } }),
         prisma.generatedImage.findMany({
@@ -49,16 +52,22 @@ export function registerAnalyticsRoutes(adminRouter: Router): void {
       const totalVideos = videoStatusCounts.reduce((sum, row) => sum + row._count._all, 0);
       const providerLabels = new Map(providers.map(provider => [provider.provider, provider.displayName]));
       const imageSuccess = countByStatus(imageStatusCounts, ['completed']);
+      const videoSuccess = countByStatus(videoStatusCounts, ['completed']);
       const kept = keptInRange;
       const failed = countByStatus(imageStatusCounts, ['failed']) + countByStatus(videoStatusCounts, ['failed']);
       const pending = countByStatus(imageStatusCounts, PENDING_STATUSES) + countByStatus(videoStatusCounts, PENDING_STATUSES);
       res.json({
         range: { start: range.startKey, end: range.endKey, days: range.days },
         totalImages,
+        totalVideos,
         todayImages,
+        todayVideos,
         rangeSummary: {
           total: totalImages + totalVideos,
+          totalImages,
+          totalVideos,
           imageSuccess,
+          videoSuccess,
           kept,
           failed,
           pending,
@@ -81,11 +90,17 @@ export function registerAnalyticsRoutes(adminRouter: Router): void {
     handleValidationErrors,
     asyncHandler<AuthRequest>(async (req, res: Response) => {
       const range = parseStatsRange(req.query as Record<string, unknown>);
-      const [generated, keptRows, providerConfigs] = await Promise.all([
+      const [generatedImages, generatedVideos, keptRows, providerConfigs] = await Promise.all([
         prisma.generatedImage.findMany({
           where: { status: 'completed', createdAt: { gte: range.start, lt: range.endExclusive } },
           select: { provider: true, model: true, createdAt: true },
         }),
+        typeof prisma.generatedVideo?.findMany === 'function'
+          ? prisma.generatedVideo.findMany({
+              where: { status: 'completed', createdAt: { gte: range.start, lt: range.endExclusive } },
+              select: { provider: true, model: true, createdAt: true },
+            })
+          : Promise.resolve([]),
         prisma.generatedImage.findMany({
           where: { status: 'completed', lifecycle: 'kept', keptAt: { gte: range.start, lt: range.endExclusive } },
           select: { provider: true, model: true, keptAt: true },
@@ -105,7 +120,8 @@ export function registerAnalyticsRoutes(adminRouter: Router): void {
         point[field] += 1;
         points.set(pointKey, point);
       };
-      generated.forEach(item => bump(item.provider, item.model, range.dayKey(item.createdAt), 'generated'));
+      generatedImages.forEach(item => bump(item.provider, item.model, range.dayKey(item.createdAt), 'generated'));
+      generatedVideos.forEach(item => bump(item.provider, item.model, range.dayKey(item.createdAt), 'generated'));
       keptRows.forEach(item => item.keptAt && bump(item.provider, item.model, range.dayKey(item.keptAt), 'kept'));
       const models = Array.from(totals.values()).sort((a, b) => b.generated - a.generated || b.kept - a.kept).map(item => ({
         ...item,
