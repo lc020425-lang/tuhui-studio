@@ -4,40 +4,60 @@ import {
   CreateVideoOptions,
   normalizeVideoStatus,
   RemoteVideoTask,
+  VideoStatus,
 } from './agnesVideo';
 import { VideoProviderError, videoProviderResponseError } from './videoProviderError';
 
+export const GROK_ASPECT_RATIOS = [
+  '16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9', '5:2',
+] as const;
+
+export type GrokAspectRatio = (typeof GROK_ASPECT_RATIOS)[number];
+export type GrokResolution = '480p' | '720p' | '1080p';
+
+function normalizeApiBase(baseUrl: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  const parsed = new URL(trimmed);
+  const cleanPath = parsed.pathname.replace(/\/+$/, '');
+  if (!cleanPath) {
+    parsed.pathname = '/v1';
+    return parsed.toString().replace(/\/+$/, '');
+  }
+  return trimmed;
+}
+
 function endpoint(baseUrl: string | null | undefined, path: string): URL {
   const trimmed = baseUrl?.trim();
-  if (!trimmed) throw new VideoProviderError('A Base URL is required for Grok video generation', { statusCode: 400, retryable: false });
+  if (!trimmed) {
+    throw new VideoProviderError('A Base URL is required for Grok video generation', { statusCode: 400, retryable: false });
+  }
   try {
-    return new URL(`${trimmed.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`);
+    const normalized = normalizeApiBase(trimmed);
+    return new URL(`${normalized}/${path.replace(/^\/+/, '')}`);
   } catch {
     throw new VideoProviderError('Invalid Base URL for Grok video generation', { statusCode: 400, retryable: false });
   }
 }
 
-export function resolveGrokVideoAssetUrl(assetUrl: string, baseUrl: string | null | undefined): string {
+export function resolveGrokVideoAssetUrl(assetUrl: string, baseUrl?: string | null): string {
   const trimmed = assetUrl.trim();
   if (!trimmed) return '';
-
   let resolved: URL;
   try {
     resolved = new URL(trimmed);
   } catch {
     if (!baseUrl?.trim()) return trimmed;
     try {
-      resolved = new URL(trimmed, `${baseUrl.replace(/\/+$/, '')}/`);
+      const normalized = normalizeApiBase(baseUrl);
+      resolved = new URL(trimmed, `${normalized}/`);
     } catch {
       return trimmed;
     }
   }
-
   if (!['http:', 'https:'].includes(resolved.protocol) || resolved.username || resolved.password) {
     return trimmed;
   }
   if (!baseUrl?.trim()) return resolved.toString();
-
   try {
     const provider = new URL(baseUrl);
     if (['localhost', '127.0.0.1', '[::1]'].includes(resolved.hostname)) {
@@ -118,7 +138,7 @@ function errorValue(value: unknown): string {
   return textValue(error.message, error.detail, error.error);
 }
 
-function progressValue(value: unknown, status: RemoteVideoTask['status']): number {
+function progressValue(value: unknown, status: VideoStatus): number {
   const parsed = typeof value === 'string'
     ? Number.parseFloat(value.replace('%', ''))
     : typeof value === 'number' ? value : Number.NaN;
@@ -128,41 +148,144 @@ function progressValue(value: unknown, status: RemoteVideoTask['status']): numbe
   return Math.max(0, Math.min(100, Math.round(normalized)));
 }
 
-export function isGrokVideoModel(model: string | undefined): boolean {
+export function isGrokVideoModel(model: string): boolean {
   return /grok[-_.]?imagine[-_.]?video/i.test(model || '');
 }
 
-export function grokVideoAspectRatio(width: number, height: number): '1:1' | '16:9' | '9:16' {
-  if (Math.abs(width - height) / Math.max(width, height) < 0.08) return '1:1';
-  return width > height ? '16:9' : '9:16';
+export function isGrokVideoEditModel(model: string): boolean {
+  return /^grok[-_.]?imagine[-_.]?video$/i.test((model || '').trim());
 }
 
-/** Grok accepts a small set of resolution tiers rather than arbitrary pixel sizes. */
-export function grokVideoResolution(width: number, height: number): '480p' | '720p' {
-  return Math.max(width, height) >= 768 ? '720p' : '480p';
+export function supports1080pVideoModel(model: string): boolean {
+  const normalized = (model || '').trim().toLowerCase();
+  if (/^grok[-_.]?imagine[-_.]?video$/.test(normalized)) return false;
+  if (/grok[-_.]?imagine[-_.]?video[-_.]?1\.5/.test(normalized)) return true;
+  if (/1080/.test(normalized) || /^wan-3\.0$/.test(normalized)) return true;
+  if (/seedance-2\.[05]-480p|seedance-2\.[05]-720p/.test(normalized)) return false;
+  return true;
+}
+
+export function maxDurationForVideoModel(model: string): number {
+  const normalized = (model || '').trim().toLowerCase();
+  if (/30s/.test(normalized)) return 30;
+  if (isGrokVideoModel(normalized)) return 15;
+  if (/seedance-2\.5/.test(normalized)) return 15;
+  if (/seedance-2\.0/.test(normalized)) return 12;
+  return 15;
+}
+
+export function grokVideoAspectRatio(width: number, height: number, explicit?: string): GrokAspectRatio {
+  if (explicit && (GROK_ASPECT_RATIOS as readonly string[]).includes(explicit.trim())) {
+    return explicit.trim() as GrokAspectRatio;
+  }
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
+  const target = safeW / safeH;
+  let best: GrokAspectRatio = '16:9';
+  let bestDist = Infinity;
+  for (const ratio of GROK_ASPECT_RATIOS) {
+    const [rw, rh] = ratio.split(':').map(Number);
+    const dist = Math.abs(Math.log(target) - Math.log(rw / rh));
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = ratio;
+    }
+  }
+  return best;
+}
+
+export function grokVideoResolution(
+  width: number,
+  height: number,
+  options?: { model?: string; mode?: string; explicit?: string },
+): GrokResolution {
+  const explicit = options?.explicit?.trim().toLowerCase();
+  let tier: GrokResolution;
+  if (explicit === '480p' || explicit === '720p' || explicit === '1080p') {
+    tier = explicit;
+  } else if (Math.min(width, height) >= 1080 || Math.max(width, height) >= 1440) {
+    tier = '1080p';
+  } else if (Math.max(width, height) >= 768) {
+    tier = '720p';
+  } else {
+    tier = '480p';
+  }
+  if (tier === '1080p') {
+    if (options?.mode === 'reference') return '720p';
+    if (options?.model && !supports1080pVideoModel(options.model)) return '720p';
+  }
+  return tier;
 }
 
 function durationSeconds(options: CreateVideoOptions): number {
-  return Math.max(1, Math.min(15, Math.round((options.numFrames - 1) / options.frameRate)));
+  const maxDur = maxDurationForVideoModel(options.model);
+  const raw = typeof options.duration === 'number' && Number.isFinite(options.duration)
+    ? Math.round(options.duration)
+    : Math.round((options.numFrames - 1) / Math.max(1, options.frameRate));
+  return Math.max(1, Math.min(maxDur, raw));
+}
+
+export function createGrokVideoEditPayload(options: CreateVideoOptions): Record<string, unknown> {
+  if (!isGrokVideoEditModel(options.model)) {
+    throw new VideoProviderError('视频编辑模式仅支持 grok-imagine-video 模型', { statusCode: 400, retryable: false });
+  }
+  const videoUrl = (options.sourceVideoUrl || options.sourceImageUrl || '').trim();
+  if (!videoUrl) {
+    throw new VideoProviderError('视频编辑模式需要提供源视频 URL', { statusCode: 400, retryable: false });
+  }
+  const prompt = options.negativePrompt
+    ? `${options.prompt}\nAvoid these elements: ${options.negativePrompt}`
+    : options.prompt;
+  return {
+    model: options.model,
+    prompt,
+    video: { url: videoUrl },
+  };
 }
 
 export function createGrokVideoPayload(options: CreateVideoOptions): Record<string, unknown> {
   if (options.mode === 'keyframes') {
     throw new VideoProviderError('The Grok video protocol does not support keyframe generation', { statusCode: 400, retryable: false });
   }
+  if (options.mode === 'edit') {
+    return createGrokVideoEditPayload(options);
+  }
   const prompt = options.negativePrompt
     ? `${options.prompt}\nAvoid these elements: ${options.negativePrompt}`
     : options.prompt;
   const payload: Record<string, unknown> = {
     model: options.model,
-    prompt,
     duration: durationSeconds(options),
-    aspect_ratio: grokVideoAspectRatio(options.width, options.height),
-    resolution: grokVideoResolution(options.width, options.height),
+    aspect_ratio: grokVideoAspectRatio(options.width, options.height, options.aspectRatio),
+    resolution: grokVideoResolution(options.width, options.height, {
+      model: options.model,
+      mode: options.mode,
+      explicit: options.resolution,
+    }),
   };
+  if (prompt) {
+    payload.prompt = prompt;
+  }
+  if (typeof options.generateAudio === 'boolean') {
+    payload.generate_audio = options.generateAudio;
+  }
   if (options.mode === 'image' && options.sourceImageUrl) {
     payload.image_url = options.sourceImageUrl;
     payload.image = { url: options.sourceImageUrl };
+  } else if (options.mode === 'first_last') {
+    const urls = (options.keyframeUrls || []).map(u => u.trim()).filter(Boolean);
+    if (urls.length < 2) {
+      throw new VideoProviderError('首尾帧模式需要提供首帧和尾帧两张图片', { statusCode: 400, retryable: false });
+    }
+    payload.image_url = urls[0];
+    payload.image = { url: urls[0] };
+    payload.last_frame = { url: urls[1] };
+  } else if (options.mode === 'reference') {
+    const urls = (options.keyframeUrls || []).map(u => u.trim()).filter(Boolean);
+    if (urls.length === 0) {
+      throw new VideoProviderError('多图参考模式至少需要一张参考图片', { statusCode: 400, retryable: false });
+    }
+    payload.reference_images = urls.slice(0, 4).map(url => ({ url }));
   }
   return payload;
 }
@@ -171,7 +294,7 @@ function grokVideoContentPath(taskId: string): string {
   return `videos/${encodeURIComponent(taskId)}/content`;
 }
 
-export function withResolvedGrokVideoUrl(task: RemoteVideoTask, baseUrl: string | null | undefined): RemoteVideoTask {
+export function withResolvedGrokVideoUrl(task: RemoteVideoTask, baseUrl?: string | null): RemoteVideoTask {
   const requestId = task.taskId || task.videoId;
   const asset = task.videoUrl || (task.status === 'completed' && requestId ? grokVideoContentPath(requestId) : '');
   return {
@@ -186,69 +309,62 @@ export function parseGrokVideoTask(payload: unknown): RemoteVideoTask {
   const output = firstRecord(task.output, task.result, root.output);
   const video = firstRecord(task.video, task.videos, output.video, output.videos, root.video, root.videos);
   const rawVideo = typeof task.video === 'string' ? task.video : undefined;
+
+  const taskId = identifierValue(
+    task.request_id, task.requestId,
+    task.task_id, task.taskId,
+    task.job_id, task.jobId,
+    task.generation_id, task.generationId,
+    task.id,
+    root.request_id, root.requestId,
+  );
+  const videoId = identifierValue(task.video_id, task.videoId, video.id, root.video_id, root.videoId);
+
+  if (video.respect_moderation === false) {
+    return {
+      taskId,
+      videoId,
+      status: 'failed',
+      progress: 0,
+      videoUrl: '',
+      error: '生成的视频被内容安全审核拦截，请调整提示词后重试',
+    };
+  }
+
   const videoUrl = textValue(
-    video.url,
-    video.video_url,
-    video.videoUrl,
-    video.download_url,
-    video.downloadUrl,
-    video.content,
-    video.content_url,
-    output.url,
-    output.video_url,
-    output.videoUrl,
-    output.content,
-    task.video_url,
-    task.videoUrl,
-    task.download_url,
-    task.downloadUrl,
-    task.content,
-    task.content_url,
-    rawVideo,
-    task.url,
-    root.url,
-    root.video_url,
+    video.url, video.video_url, video.videoUrl, video.download_url, video.downloadUrl, video.content, video.content_url,
+    output.url, output.video_url, output.videoUrl, output.content,
+    task.video_url, task.videoUrl, task.download_url, task.downloadUrl, task.content, task.content_url,
+    rawVideo, task.url, root.url, root.video_url,
   );
   const rawStatus = task.status ?? task.state ?? root.status ?? root.state;
-  const status = videoUrl && rawStatus === undefined ? 'completed' : normalizeVideoStatus(rawStatus);
-  const taskId = identifierValue(
-    task.request_id,
-    task.requestId,
-    task.task_id,
-    task.taskId,
-    task.job_id,
-    task.jobId,
-    task.generation_id,
-    task.generationId,
-    task.id,
-    root.request_id,
-    root.requestId,
-  );
+  const normalizedStatus = videoUrl && rawStatus === undefined ? 'completed' : normalizeVideoStatus(rawStatus);
+  const rawProgress = task.progress ?? task.percentage ?? output.progress;
+  const parsedProgress = progressValue(rawProgress, normalizedStatus);
+  const status: VideoStatus = normalizedStatus === 'queued' && parsedProgress > 0 ? 'in_progress' : normalizedStatus;
+
   return {
     taskId,
-    videoId: identifierValue(task.video_id, task.videoId, video.id, root.video_id, root.videoId),
+    videoId,
     status,
-    progress: progressValue(task.progress ?? task.percentage ?? output.progress, status),
+    progress: parsedProgress,
     videoUrl,
-    error: textValue(
-      errorValue(task.error),
-      errorValue(output.error),
-      errorValue(root.error),
-      task.message,
-    ),
+    error: textValue(errorValue(task.error), errorValue(output.error), errorValue(root.error), task.message),
   };
 }
 
 export class GrokVideoProvider {
   async create(options: CreateVideoOptions, credentials: ProviderCredentials): Promise<RemoteVideoTask> {
-    const payload = await requestJson(endpoint(credentials.baseUrl, 'videos/generations'), {
+    const path = options.mode === 'edit' ? 'videos/edits' : 'videos/generations';
+    const bodyPayload = createGrokVideoPayload(options);
+    const payload = await requestJson(endpoint(credentials.baseUrl, path), {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${credentials.apiKey}`,
         Accept: 'application/json',
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(createGrokVideoPayload(options)),
+      body: JSON.stringify(bodyPayload),
     }, credentials.proxyUrl);
     const task = parseGrokVideoTask(payload);
     if (!task.taskId && !task.videoId) {
@@ -257,10 +373,7 @@ export class GrokVideoProvider {
     return withResolvedGrokVideoUrl(task, credentials.baseUrl);
   }
 
-  async status(
-    ids: { videoId: string; taskId: string },
-    credentials: ProviderCredentials,
-  ): Promise<RemoteVideoTask> {
+  async status(ids: { taskId?: string; videoId?: string }, credentials: ProviderCredentials): Promise<RemoteVideoTask> {
     const requestId = ids.taskId || ids.videoId;
     if (!requestId) throw new Error('Grok video task has no remote request identifier');
     const headers = { Authorization: `Bearer ${credentials.apiKey}`, Accept: 'application/json' };

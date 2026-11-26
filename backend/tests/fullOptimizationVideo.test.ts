@@ -51,11 +51,11 @@ vi.mock('../src/middleware/rateLimits', () => ({ generateRateLimit: (_req: any, 
 vi.mock('../src/services/aiProviders', () => ({ isCustomProviderName: () => true, isSupportedProvider: () => false, normalizeProviderName: (value: any) => value,
   normalizeCustomApiProtocol: (value: any) => value, isCustomVideoApiProtocol: () => true, parseCustomModelCapabilities: () => ({ 'fixture-video': { textToVideo: true } }) }));
 vi.mock('../src/services/agnesVideo', () => ({ AgnesVideoProvider: class { create = state.createRemote; status = state.statusRemote; } }));
-vi.mock('../src/services/grokVideo', () => ({ GrokVideoProvider: class {}, isGrokVideoModel: () => false, resolveGrokVideoAssetUrl: (url: string) => url }));
+vi.mock('../src/services/grokVideo', () => ({ GrokVideoProvider: class {}, GROK_ASPECT_RATIOS: ['16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9', '5:2'], isGrokVideoModel: () => false, isGrokVideoEditModel: () => false, resolveGrokVideoAssetUrl: (url: string) => url }));
 vi.mock('../src/utils/apiKeyCrypto', () => ({ decryptApiKey: () => 'fixture-only' }));
 vi.mock('../src/services/aiConcurrency', () => ({ withAiConcurrencyLimit: (action: any) => action() }));
-vi.mock('../src/services/videoStorage', () => ({ getVideoStorage: () => ({ save: vi.fn(), remove: vi.fn() }), getVideoUploadDirectory: () => '/fixture', videoStorageDirectoryForRecord: (value: any) => value }));
-vi.mock('../src/services/videoAccess', () => ({ videoUrlForAccess: (row: any) => row.videoUrl }));
+vi.mock('../src/services/videoStorage', () => ({ getVideoStorage: () => ({ save: vi.fn(), remove: vi.fn() }), getVideoUploadDirectory: () => '/fixture', videoStorageDirectoryForRecord: (value: any) => value, resolveVideoStorageDirectory: (value: any) => value }));
+vi.mock('../src/services/videoAccess', () => ({ videoUrlForAccess: (row: any) => row.videoUrl, videoSourceUrlForAccess: (name: string) => `/videos/sources/${name}` }));
 vi.mock('../src/utils/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('../src/services/imageHosting', () => ({ uploadImageToImgBB: vi.fn() }));
 vi.mock('../src/utils/siteConfigSecret', () => ({ decryptSiteConfigSecret: vi.fn(), IMAGE_HOSTING_KEYS: {} }));

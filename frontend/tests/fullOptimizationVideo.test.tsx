@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const api = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), detail: vi.fn(), providers: vi.fn() }));
-vi.mock('../src/api', () => ({ getVideoGenerations: api.list, createVideoGeneration: api.create, getVideoGeneration: api.detail, getVideoModelProviders: api.providers, uploadVideoImage: vi.fn(), providerModelLabel: (_: unknown, model: string) => model }));
+vi.mock('../src/api', () => ({ getVideoGenerations: api.list, createVideoGeneration: api.create, getVideoGeneration: api.detail, getVideoModelProviders: api.providers, uploadVideoImage: vi.fn(), uploadVideoSource: vi.fn(), deleteVideoGeneration: vi.fn(), providerModelLabel: (_: unknown, model: string) => model }));
 vi.mock('../src/components/agent/TeamSkillPicker', () => ({ TeamSkillPicker: () => null }));
 vi.mock('../src/components/layout/PageToolbar', () => ({ PageToolbar: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }));

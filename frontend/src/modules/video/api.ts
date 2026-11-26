@@ -1,8 +1,8 @@
 import { apiClient as api } from '../../core/http/client';
 
 export type VideoAcceptanceState = 'not_submitted' | 'submitting' | 'accepted' | 'unknown_acceptance' | 'reconciled' | 'rejected';
-export type VideoGenerationMode = 'text' | 'image' | 'keyframes';
-type VideoGenerationStatus = 'queued' | 'in_progress' | 'completed' | 'failed';
+export type VideoGenerationMode = 'text' | 'image' | 'first_last' | 'reference' | 'edit' | 'keyframes';
+export type VideoGenerationStatus = 'queued' | 'in_progress' | 'completed' | 'failed';
 
 export interface VideoGeneration {
   id: string;
@@ -43,11 +43,16 @@ export interface CreateVideoGenerationPayload {
   negativePrompt?: string;
   mode: VideoGenerationMode;
   sourceImageUrl?: string;
+  sourceVideoUrl?: string;
   keyframeUrls?: string[];
-  width: number;
-  height: number;
-  numFrames: number;
-  frameRate: number;
+  width?: number;
+  height?: number;
+  duration?: number;
+  aspectRatio?: string;
+  resolution?: '480p' | '720p' | '1080p';
+  generateAudio?: boolean;
+  numFrames?: number;
+  frameRate?: number;
   numInferenceSteps?: number;
   seed?: number;
 }
@@ -61,6 +66,9 @@ export const getVideoGenerations = (limit = 30) =>
 export const getVideoGeneration = (id: string) =>
   api.get<VideoGeneration>(`/videos/${encodeURIComponent(id)}`).then(r => r.data);
 
+export const deleteVideoGeneration = (id: string) =>
+  api.delete<{ success: boolean }>(`/videos/${encodeURIComponent(id)}`).then(r => r.data);
+
 export interface HostedVideoImage {
   url: string;
   width: number | null;
@@ -69,3 +77,12 @@ export interface HostedVideoImage {
 
 export const uploadVideoImage = (data: { image: string; name?: string }) =>
   api.post<HostedVideoImage>('/videos/images', data).then(r => r.data);
+
+export interface HostedVideoSource {
+  url: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+export const uploadVideoSource = (data: { video: string; name?: string }) =>
+  api.post<HostedVideoSource>('/videos/source-video', data).then(r => r.data);

@@ -27,6 +27,7 @@ export interface CapabilityVerification {
 export interface PublicProvider {
   provider: string;
   label?: string;
+  apiProtocol?: string;
   models: string[];
   /** Display names; set for 推荐模型 (logical models) whose ids are routing slugs. */
   modelLabels?: Record<string, string>;

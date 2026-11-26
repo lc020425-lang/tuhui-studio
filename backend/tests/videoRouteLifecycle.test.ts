@@ -62,7 +62,7 @@ vi.mock('../src/services/agnesVideo', () => ({
   AgnesVideoProvider: class { create = mocks.createRemote; status = mocks.statusRemote; },
 }));
 vi.mock('../src/services/grokVideo', () => ({
-  GrokVideoProvider: class {}, isGrokVideoModel: () => false,
+  GrokVideoProvider: class {}, GROK_ASPECT_RATIOS: ['16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9', '5:2'], isGrokVideoModel: () => false, isGrokVideoEditModel: () => false,
   resolveGrokVideoAssetUrl: (url: string) => url,
 }));
 vi.mock('../src/services/aiConcurrency', () => ({ withAiConcurrencyLimit: (action: () => unknown) => action() }));
@@ -74,7 +74,7 @@ vi.mock('../src/services/generationQuota', () => ({
   },
 }));
 vi.mock('../src/services/videoStorage', () => ({
-  getVideoUploadDirectory: () => '/test-videos', videoStorageDirectoryForRecord: (value: string) => value,
+  getVideoUploadDirectory: () => '/test-videos', videoStorageDirectoryForRecord: (value: string) => value, resolveVideoStorageDirectory: (value: string) => value,
   getVideoStorage: () => ({ save: mocks.saveVideo, remove: vi.fn() }),
 }));
 vi.mock('../src/utils/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));

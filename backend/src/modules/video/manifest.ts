@@ -8,5 +8,6 @@ export const manifest: BackendModule = {
   ],
   bodyPolicies: [
     { path: '/api/videos/images', session: 'user', jsonLimit: '8mb' },
+    { path: '/api/videos/source-video', session: 'user', jsonLimit: '40mb' },
   ],
 };

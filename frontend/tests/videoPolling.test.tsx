@@ -5,7 +5,7 @@ const api = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), providers: vi.fn
 vi.mock('../src/api', () => ({
   getVideoGenerations: api.list, getVideoGeneration: api.detail, getVideoModelProviders: api.providers,
   createVideoGeneration: api.create, providerModelLabel: (_provider: unknown, model: string) => model,
-  uploadVideoImage: vi.fn(),
+  uploadVideoImage: vi.fn(), uploadVideoSource: vi.fn(), deleteVideoGeneration: vi.fn(),
 }));
 vi.mock('../src/components/agent/TeamSkillPicker', () => ({ TeamSkillPicker: () => null }));
 vi.mock('../src/components/layout/PageToolbar', () => ({ PageToolbar: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));

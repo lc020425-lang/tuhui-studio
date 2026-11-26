@@ -10,7 +10,7 @@ import { errorHandler } from './middleware/errorHandler';
 import { requestLogger } from './middleware/requestLogger';
 import { environment, getTrustProxySetting } from './config/environment';
 import { resolveImageStorageDirectory } from './services/imageStorage';
-import { resolveVideoStorageDirectory } from './services/videoStorage';
+import { getVideoUploadDirectory, resolveVideoStorageDirectory } from './services/videoStorage';
 import { frontendStaticOptions } from './services/frontendStatic';
 import { prisma } from './utils/prisma';
 import { parseStoredReferences } from './services/imageChatHistory';
@@ -18,7 +18,7 @@ import { logger } from './utils/logger';
 import { asyncHandler } from './utils/asyncHandler';
 import { getHealthStatus, getRuntimeStatus } from './services/runtimeStatus';
 import { authMiddleware, requireSessionUnlessLoopback, userAuthMiddleware } from './middleware/auth';
-import { isValidVideoAccessToken } from './services/videoAccess';
+import { isValidVideoAccessToken, isValidVideoSourceAccessToken, isValidVideoSourceFilename } from './services/videoAccess';
 import { updatesRouter } from './routes/updates';
 import { getBuildInfo } from './services/buildInfo';
 import { validUpdaterAuthorization } from './services/updateCredentials';
@@ -164,6 +164,21 @@ function createVideoStaticMiddleware(): express.RequestHandler {
   return async (req, res, next) => {
     const relativePath = req.path.replace(/^\/+/, '');
     const publicUrl = `/videos/${relativePath}`;
+    const sourceMatch = /^sources\/([^/]+)$/.exec(relativePath);
+    if (sourceMatch) {
+      const filename = sourceMatch[1];
+      if (!isValidVideoSourceFilename(filename) || !isValidVideoSourceAccessToken(filename, req.query.access_token)) {
+        res.sendStatus(404);
+        return;
+      }
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      express.static(getVideoUploadDirectory(), staticOptions)(req, res, error => {
+        if (error) next(error);
+        else res.sendStatus(404);
+      });
+      return;
+    }
     try {
       const video = await prisma.generatedVideo.findFirst({
         where: { videoUrl: publicUrl },

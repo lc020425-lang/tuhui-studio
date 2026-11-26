@@ -28,3 +28,26 @@ export function isValidVideoAccessToken(
   const submitted = Buffer.from(candidate);
   return expected.length === submitted.length && timingSafeEqual(expected, submitted);
 }
+
+const SOURCE_FILENAME_PATTERN = /^[a-f0-9-]{8,64}\.(?:mp4|mov|webm|jpg|jpeg|png|webp)$/i;
+
+export function isValidVideoSourceFilename(filename: string): boolean {
+  return SOURCE_FILENAME_PATTERN.test(filename);
+}
+
+export function videoSourceAccessToken(filename: string): string {
+  return createHmac('sha256', getJwtSecret())
+    .update(`video-source:${filename}`)
+    .digest('base64url');
+}
+
+export function videoSourceUrlForAccess(filename: string): string {
+  return `/videos/sources/${encodeURIComponent(filename)}?access_token=${encodeURIComponent(videoSourceAccessToken(filename))}`;
+}
+
+export function isValidVideoSourceAccessToken(filename: string, candidate: unknown): boolean {
+  if (!isValidVideoSourceFilename(filename) || typeof candidate !== 'string' || !candidate) return false;
+  const expected = Buffer.from(videoSourceAccessToken(filename));
+  const submitted = Buffer.from(candidate);
+  return expected.length === submitted.length && timingSafeEqual(expected, submitted);
+}

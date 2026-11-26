@@ -1,4 +1,8 @@
-import { Response, Router } from 'express';
+import path from 'path';
+import { promises as fs } from 'fs';
+import { randomUUID } from 'crypto';
+import sharp from 'sharp';
+import { Request, Response, Router } from 'express';
 import { body, param, query } from 'express-validator';
 import { generateRateLimit, videoImageUploadRateLimit } from '../../middleware/rateLimits';
 import { handleValidationErrors } from '../../middleware/validation';
@@ -7,11 +11,15 @@ import { asyncHandler } from '../../utils/asyncHandler';
 import { prisma } from '../../utils/prisma';
 import { HttpError } from '../../utils/httpError';
 import { withDatabaseRetry } from '../../utils/databaseRetry';
+import { logger } from '../../utils/logger';
 import { isCustomProviderName, isSupportedProvider, normalizeProviderName } from '../../services/aiProviders';
 import { isLogicalProvider } from '../../services/logicalProvider';
 import { uploadImageToImgBB } from '../../services/imageHosting';
 import { decryptSiteConfigSecret, IMAGE_HOSTING_KEYS } from '../../utils/siteConfigSecret';
 import { VideoProviderError, videoProviderClientStatus } from '../../services/videoProviderError';
+import { GROK_ASPECT_RATIOS } from '../../services/grokVideo';
+import { getVideoStorage, getVideoUploadDirectory, resolveVideoStorageDirectory } from '../../services/videoStorage';
+import { videoSourceUrlForAccess } from '../../services/videoAccess';
 import { isPublicHttpUrl } from './videoResult.service';
 import { serialiseVideo } from './video.view';
 import { ensureLocalCompletedVideo, pollRemoteVideo, submitVideo, VideoSubmissionError } from './videoExecution.service';
@@ -19,22 +27,20 @@ import { ensureLocalCompletedVideo, pollRemoteVideo, submitVideo, VideoSubmissio
 export const videoRouter = Router();
 
 const VIDEO_SIZES = new Set([
+  // 1080p presets
+  '1920x1080', '1620x1080', '1080x1920', '1080x1080', '1440x1080', '1080x1440', '1080x1620', '2520x1080', '2700x1080',
   // 720p presets
-  '1152x768',
-  '1152x648',
-  '648x1152',
-  '768x768',
-  '1024x768',
-  '768x1024',
+  '1280x720', '1152x648', '1152x768', '720x1280', '648x1152', '768x768', '1024x768', '768x1024', '768x1152', '1680x720', '1800x720',
   // 480p presets
-  '720x480',
-  '640x360',
-  '360x640',
-  '480x480',
-  '640x480',
-  '480x640',
+  '640x360', '720x480', '360x640', '480x480', '640x480', '480x640', '480x720', '840x360', '900x360',
 ]);
-const isConfiguredProviderIdentifier = (value: string) => isSupportedProvider(value) || isCustomProviderName(value) || isLogicalProvider(value);
+
+const MAX_SOURCE_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_SOURCE_VIDEO_BYTES = 25 * 1024 * 1024;
+const SOURCE_TTL_MS = 24 * 60 * 60 * 1000;
+
+const isConfiguredProviderIdentifier = (value: string) =>
+  isSupportedProvider(value) || isCustomProviderName(value) || isLogicalProvider(value);
 
 function providerErrorMessage(error: unknown, fallback: string): string {
   return error instanceof VideoProviderError && error.statusCode ? `视频供应商暂时无法查询（HTTP ${error.statusCode}）` : fallback;
@@ -44,6 +50,54 @@ function applyProviderRetryAfter(res: Response, error: unknown): void {
   if (error instanceof VideoProviderError && error.retryAfter) {
     res.set('Retry-After', error.retryAfter);
   }
+}
+
+function publicOriginFromRequest(req: Request): string {
+  const configured = (process.env.PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
+  const host = (req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+  const proto = (req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
+  if (host && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)) {
+    return `${proto}://${host}`;
+  }
+  return configured || `${proto}://${host}`;
+}
+
+async function pruneOldSourceFiles(sourcesDir: string): Promise<void> {
+  try {
+    const entries = await fs.readdir(sourcesDir);
+    const cutoff = Date.now() - SOURCE_TTL_MS;
+    await Promise.all(entries.map(async name => {
+      const full = path.join(sourcesDir, name);
+      const st = await fs.stat(full).catch(() => null);
+      if (st && st.isFile() && st.mtimeMs < cutoff) {
+        await fs.rm(full, { force: true }).catch(() => undefined);
+      }
+    }));
+  } catch {
+    // ignore cleanup failures
+  }
+}
+
+async function saveLocalSourceAsset(req: Request, buffer: Buffer, ext: string): Promise<string> {
+  const sourcesDir = path.join(getVideoUploadDirectory(), 'sources');
+  await fs.mkdir(sourcesDir, { recursive: true });
+  void pruneOldSourceFiles(sourcesDir);
+  const filename = `${randomUUID()}.${ext}`;
+  await fs.writeFile(path.join(sourcesDir, filename), buffer);
+  return `${publicOriginFromRequest(req)}${videoSourceUrlForAccess(filename)}`;
+}
+
+function detectVideoContainerExt(buffer: Buffer, declaredMime: string): string | null {
+  if (buffer.length < 12) return null;
+  if (buffer.subarray(4, 8).toString('ascii') === 'ftyp') {
+    const brand = buffer.subarray(8, 12).toString('ascii');
+    if (brand === 'qt  ' || declaredMime.includes('quicktime')) return 'mov';
+    return 'mp4';
+  }
+  if (buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3) {
+    return 'webm';
+  }
+  return null;
 }
 
 const providerValidator = body('provider')
@@ -66,42 +120,128 @@ videoRouter.post(
       where: { key: IMAGE_HOSTING_KEYS.apiKey },
     }));
     const apiKey = config ? decryptSiteConfigSecret(config.value, IMAGE_HOSTING_KEYS.apiKey) : '';
-    if (!apiKey) throw new HttpError(400, '管理员尚未配置 ImgBB API Key');
-    const image = await uploadImageToImgBB(req.body.image, apiKey, req.body.name);
-    res.status(201).json(image);
+    if (apiKey) {
+      try {
+        const image = await uploadImageToImgBB(req.body.image, apiKey, req.body.name);
+        res.status(201).json(image);
+        return;
+      } catch (imgbbError) {
+        logger.warn(`ImgBB upload failed, falling back to local signed video source storage: ${String(imgbbError)}`);
+      }
+    }
+    const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=\r\n]+)$/i.exec(req.body.image);
+    if (!match) throw new HttpError(400, '请选择 PNG、JPG 或 WebP 图片');
+    const raw = Buffer.from(match[2].replace(/[\r\n]/g, ''), 'base64');
+    if (!raw.length || raw.length > MAX_SOURCE_IMAGE_BYTES) throw new HttpError(400, '图片不能超过 5MB');
+    let normalized: Buffer;
+    let width: number | null = null;
+    let height: number | null = null;
+    try {
+      const pipeline = sharp(raw, { limitInputPixels: 80_000_000, failOn: 'error' })
+        .rotate()
+        .resize({ width: 4096, height: 4096, fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 92, mozjpeg: true });
+      const info = await pipeline.toBuffer({ resolveWithObject: true });
+      normalized = info.data;
+      width = info.info.width ?? null;
+      height = info.info.height ?? null;
+    } catch {
+      throw new HttpError(400, '图片文件无效或已损坏');
+    }
+    const url = await saveLocalSourceAsset(req, normalized, 'jpg');
+    res.status(201).json({ url, width, height });
+  }),
+);
+
+videoRouter.post(
+  '/source-video',
+  videoImageUploadRateLimit,
+  body('video').isString().withMessage('video must be a data URL'),
+  body('name').optional().isString().trim().isLength({ max: 128 }).withMessage('name must contain at most 128 characters'),
+  handleValidationErrors,
+  userAuthMiddleware,
+  requireUserPermission('canUseWorkspace'),
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const match = /^data:(video\/(?:mp4|quicktime|webm));base64,([A-Za-z0-9+/=\r\n]+)$/i.exec(req.body.video);
+    if (!match) throw new HttpError(400, '请选择 MP4、MOV 或 WebM 视频文件');
+    const mimeType = match[1].toLowerCase();
+    const raw = Buffer.from(match[2].replace(/[\r\n]/g, ''), 'base64');
+    if (!raw.length || raw.length > MAX_SOURCE_VIDEO_BYTES) {
+      throw new HttpError(400, '源视频大小不能超过 25MB（建议 8.7 秒以内 720p MP4）');
+    }
+    const ext = detectVideoContainerExt(raw, mimeType);
+    if (!ext) throw new HttpError(400, '视频文件格式无效或已损坏');
+    const url = await saveLocalSourceAsset(req, raw, ext);
+    res.status(201).json({ url, mimeType, sizeBytes: raw.length });
   }),
 );
 
 videoRouter.post(
   '/',
   generateRateLimit,
-  body('prompt').isString().trim().isLength({ min: 1, max: 4000 }).withMessage('prompt must contain 1 to 4000 characters'),
+  body('prompt').optional({ values: 'null' }).isString().trim().isLength({ max: 4000 }).withMessage('prompt must contain at most 4000 characters'),
   body('negativePrompt').optional().isString().trim().isLength({ max: 2000 }).withMessage('negativePrompt must contain at most 2000 characters'),
   providerValidator,
   body('model').isString().trim().isLength({ min: 1, max: 128 }).withMessage('model must contain 1 to 128 characters'),
-  body('mode').isIn(['text', 'image', 'keyframes']).withMessage('mode must be text, image or keyframes'),
-  body('sourceImageUrl').optional().isString().trim().isLength({ max: 2048 }).custom(isPublicHttpUrl).withMessage('sourceImageUrl must be a public HTTP(S) URL'),
-  body('keyframeUrls').optional().isArray({ min: 2, max: 8 }).withMessage('keyframeUrls must contain 2 to 8 URLs'),
-  body('keyframeUrls.*').optional().isString().trim().isLength({ max: 2048 }).custom(isPublicHttpUrl).withMessage('each keyframe must be a public HTTP(S) URL'),
-  body('width').isInt({ min: 256, max: 2048 }).toInt().withMessage('width must be an integer from 256 to 2048'),
-  body('height').isInt({ min: 256, max: 2048 }).toInt().withMessage('height must be an integer from 256 to 2048'),
-  body('numFrames').isInt({ min: 1, max: 441 }).toInt().custom(value => (value - 1) % 8 === 0).withMessage('numFrames must be at most 441 and satisfy 8n + 1'),
-  body('frameRate').isInt({ min: 1, max: 60 }).toInt().withMessage('frameRate must be an integer from 1 to 60'),
+  body('mode').isIn(['text', 'image', 'first_last', 'reference', 'edit', 'keyframes']).withMessage('mode must be text, image, first_last, reference, edit or keyframes'),
+  body('sourceImageUrl').optional({ values: 'falsy' }).isString().trim().isLength({ max: 2048 }).custom(isPublicHttpUrl).withMessage('sourceImageUrl must be a public HTTP(S) URL'),
+  body('sourceVideoUrl').optional({ values: 'falsy' }).isString().trim().isLength({ max: 2048 }).custom(isPublicHttpUrl).withMessage('sourceVideoUrl must be a public HTTP(S) URL'),
+  body('keyframeUrls').optional().isArray({ min: 1, max: 8 }).withMessage('keyframeUrls must contain 1 to 8 URLs'),
+  body('keyframeUrls.*').optional().isString().trim().isLength({ max: 2048 }).custom(isPublicHttpUrl).withMessage('each reference/keyframe must be a public HTTP(S) URL'),
+  body('width').optional().isInt({ min: 256, max: 2880 }).toInt().withMessage('width must be an integer from 256 to 2880'),
+  body('height').optional().isInt({ min: 256, max: 2880 }).toInt().withMessage('height must be an integer from 256 to 2880'),
+  body('duration').optional().isInt({ min: 1, max: 30 }).toInt().withMessage('duration must be an integer from 1 to 30'),
+  body('aspectRatio').optional().isString().trim().isIn([...GROK_ASPECT_RATIOS]).withMessage('aspectRatio is not supported'),
+  body('resolution').optional().isString().trim().isIn(['480p', '720p', '1080p']).withMessage('resolution must be 480p, 720p or 1080p'),
+  body('generateAudio').optional().isBoolean().toBoolean(),
+  body('numFrames').optional().isInt({ min: 1, max: 721 }).toInt().custom(value => (value - 1) % 8 === 0).withMessage('numFrames must be at most 721 and satisfy 8n + 1'),
+  body('frameRate').optional().isInt({ min: 1, max: 60 }).toInt().withMessage('frameRate must be an integer from 1 to 60'),
   body('numInferenceSteps').optional().isInt({ min: 1, max: 100 }).toInt().withMessage('numInferenceSteps must be an integer from 1 to 100'),
   body('seed').optional().isInt({ min: 0, max: 2147483647 }).toInt().withMessage('seed must be a 32-bit non-negative integer'),
   body('requestKey').optional().isString().trim().isLength({ min: 1, max: 128 }).withMessage('requestKey必须为1至128个字符'),
-  body().custom((_value, { req }) => VIDEO_SIZES.has(`${req.body.width}x${req.body.height}`)).withMessage('width and height combination is not supported'),
+  body().custom((_value, { req }) => {
+    const prompt = typeof req.body.prompt === 'string' ? req.body.prompt.trim() : '';
+    if (req.body.mode !== 'image' && !prompt) return false;
+    return true;
+  }).withMessage('prompt is required for the selected mode'),
+  body().custom((_value, { req }) => {
+    if (req.body.mode === 'edit') return true;
+    const width = req.body.width ?? 1280;
+    const height = req.body.height ?? 720;
+    return VIDEO_SIZES.has(`${width}x${height}`);
+  }).withMessage('width and height combination is not supported'),
   body().custom((_value, { req }) => {
     if (req.body.mode === 'image') return isPublicHttpUrl(req.body.sourceImageUrl);
+    if (req.body.mode === 'edit') return isPublicHttpUrl(req.body.sourceVideoUrl || req.body.sourceImageUrl);
+    if (req.body.mode === 'first_last') return Array.isArray(req.body.keyframeUrls) && req.body.keyframeUrls.length === 2;
+    if (req.body.mode === 'reference') return Array.isArray(req.body.keyframeUrls) && req.body.keyframeUrls.length >= 1 && req.body.keyframeUrls.length <= 4;
     if (req.body.mode === 'keyframes') return Array.isArray(req.body.keyframeUrls) && req.body.keyframeUrls.length >= 2;
     return true;
-  }).withMessage('the selected mode requires its source image URL(s)'),
+  }).withMessage('the selected mode requires its source media URL(s)'),
   handleValidationErrors,
   userAuthMiddleware,
   requireUserPermission('canUseWorkspace'),
   asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const frameRate = typeof req.body.frameRate === 'number' ? req.body.frameRate : 24;
+    const duration = typeof req.body.duration === 'number' ? req.body.duration : undefined;
+    const numFrames = typeof req.body.numFrames === 'number'
+      ? req.body.numFrames
+      : duration !== undefined
+        ? Math.min(721, Math.max(25, duration * 24 + 1))
+        : 121;
+    const width = typeof req.body.width === 'number' ? req.body.width : 1280;
+    const height = typeof req.body.height === 'number' ? req.body.height : 720;
+
     try {
-      const video = await submitVideo(req.userId!, req.body);
+      const video = await submitVideo(req.userId!, {
+        ...req.body,
+        prompt: typeof req.body.prompt === 'string' ? req.body.prompt.trim() : '',
+        width,
+        height,
+        frameRate,
+        numFrames,
+        ...(duration !== undefined ? { duration } : {}),
+      });
       res.status(202).json(serialiseVideo(video));
     } catch (error) {
       if (error instanceof VideoSubmissionError && error.retryAfter) res.set('Retry-After', error.retryAfter);
@@ -154,11 +294,9 @@ videoRouter.get(
       where: { id: req.params.id, userId: req.userId! },
     }));
     if (!video) throw new HttpError(404, 'Not found');
-
     if (video.status === 'completed') {
       video = await ensureLocalCompletedVideo(video);
     }
-
     if (!['completed', 'failed'].includes(video.status) && (video.remoteVideoId || video.remoteTaskId)) {
       try {
         video = await pollRemoteVideo(video);
@@ -177,7 +315,35 @@ videoRouter.get(
         return;
       }
     }
-
     res.json(serialiseVideo(video));
+  }),
+);
+
+videoRouter.delete(
+  '/:id',
+  videoIdValidator,
+  handleValidationErrors,
+  userAuthMiddleware,
+  requireUserPermission('canUseWorkspace'),
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const video = await withDatabaseRetry('Read video generation for delete', () => prisma.generatedVideo.findFirst({
+      where: { id: req.params.id, userId: req.userId! },
+      select: { id: true, status: true, acceptanceState: true, videoUrl: true, storageDir: true },
+    }));
+    if (!video) throw new HttpError(404, 'Not found');
+    if (!['completed', 'failed'].includes(video.status)) {
+      throw new HttpError(409, '进行中的视频任务暂不能删除，请等待完成或失败后再操作');
+    }
+    if (video.videoUrl.startsWith('/videos/')) {
+      const storageDirectory = await resolveVideoStorageDirectory(video.storageDir, video.videoUrl);
+      await getVideoStorage(storageDirectory).remove(video.videoUrl).catch(err => {
+        logger.warn(`Failed removing local video file for ${video.id}: ${String(err)}`);
+      });
+    }
+    await prisma.generatedVideo.delete({ where: { id: video.id } }).catch(error => {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') return;
+      throw error;
+    });
+    res.json({ success: true });
   }),
 );

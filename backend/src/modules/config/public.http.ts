@@ -31,6 +31,7 @@ function publicProvider(config: {
   return {
     provider: config.provider,
     label: custom ? config.displayName || config.provider : BUILT_IN_LABELS[config.provider] || config.provider,
+    ...(config.apiProtocol ? { apiProtocol: config.apiProtocol } : {}),
     capabilityVerification: parseCapabilityVerification(config.capabilityVerification, models, config.apiProtocol || 'openai-messages'),
     models,
     aspectRatios: Object.fromEntries(models

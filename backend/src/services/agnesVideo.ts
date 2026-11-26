@@ -2,7 +2,7 @@ import { ProviderCredentials } from './aiProviders/types';
 import { outboundFetch } from './aiProviders/proxyFetch';
 import { VideoProviderError, videoProviderResponseError } from './videoProviderError';
 
-export type VideoMode = 'text' | 'image' | 'keyframes';
+export type VideoMode = 'text' | 'image' | 'first_last' | 'reference' | 'edit' | 'keyframes';
 export type VideoStatus = 'queued' | 'in_progress' | 'completed' | 'failed';
 
 export interface CreateVideoOptions {
@@ -11,11 +11,16 @@ export interface CreateVideoOptions {
   negativePrompt?: string;
   mode: VideoMode;
   sourceImageUrl?: string;
+  sourceVideoUrl?: string;
   keyframeUrls?: string[];
   width: number;
   height: number;
   numFrames: number;
   frameRate: number;
+  duration?: number;
+  aspectRatio?: string;
+  resolution?: string;
+  generateAudio?: boolean;
   numInferenceSteps?: number;
   seed?: number;
 }
@@ -151,12 +156,15 @@ export function createVideoPayload(options: CreateVideoOptions): Record<string, 
   if (options.mode === 'image' && options.sourceImageUrl) {
     payload.mode = 'ti2vid';
     payload.image = options.sourceImageUrl;
-  } else if (options.mode === 'keyframes') {
+  } else if ((options.mode === 'keyframes' || options.mode === 'first_last') && (options.keyframeUrls?.length || 0) >= 2) {
     payload.mode = 'keyframes';
     payload.extra_body = {
       mode: 'keyframes',
       image: options.keyframeUrls || [],
     };
+  } else if (options.mode === 'reference' && (options.keyframeUrls?.length || 0) > 0) {
+    payload.mode = 'ti2vid';
+    payload.image = options.keyframeUrls![0];
   } else {
     payload.mode = 'ti2vid';
   }

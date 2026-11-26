@@ -1,16 +1,37 @@
-import { Image as ImageIcon, Images, Type } from 'lucide-react';
+import { ArrowLeftRight, Image as ImageIcon, Images, Layers, Scissors, Type } from 'lucide-react';
 import type { PublicProvider, VideoGeneration, VideoGenerationMode } from '../../api';
 
 export const MAX_VIDEO_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_VIDEO_SOURCE_BYTES = 25 * 1024 * 1024;
 
-export const VIDEO_MODES: Array<{ id: VideoGenerationMode; label: string; icon: typeof Type }> = [
-  { id: 'text', label: '文生视频', icon: Type },
-  { id: 'image', label: '图生视频', icon: ImageIcon },
-  { id: 'keyframes', label: '关键帧', icon: Images },
+export interface VideoModeMeta {
+  id: VideoGenerationMode;
+  label: string;
+  shortLabel: string;
+  hint: string;
+  icon: typeof Type;
+}
+
+export const VIDEO_MODES: VideoModeMeta[] = [
+  { id: 'text', label: '文生视频', shortLabel: '文生', hint: '纯文字描述直接成片', icon: Type },
+  { id: 'image', label: '图生视频', shortLabel: '图生', hint: '上传首帧图驱动画面运动', icon: ImageIcon },
+  { id: 'first_last', label: '首尾帧', shortLabel: '首尾帧', hint: '指定起止画面自然过渡', icon: ArrowLeftRight },
+  { id: 'reference', label: '多图参考', shortLabel: '多图参考', hint: '1~4 张参考图锁定人物/商品/画风', icon: Layers },
+  { id: 'edit', label: '视频编辑', shortLabel: '视频编辑', hint: '改风格/换背景/加元素（≤8.7s）', icon: Scissors },
+  { id: 'keyframes', label: '关键帧', shortLabel: '关键帧', hint: '多关键帧插值（Agnes）', icon: Images },
 ];
 
-export type VideoResolutionTier = '480p' | '720p';
-export type VideoAspectRatio = '16:9' | '3:2' | '9:16' | '1:1' | '4:3' | '3:4';
+export const VIDEO_MODE_LABELS: Record<VideoGenerationMode, string> = {
+  text: '文生视频',
+  image: '图生视频',
+  first_last: '首尾帧',
+  reference: '多图参考',
+  edit: '视频编辑',
+  keyframes: '关键帧',
+};
+
+export type VideoResolutionTier = '480p' | '720p' | '1080p';
+export type VideoAspectRatio = '16:9' | '9:16' | '1:1' | '4:3' | '3:4' | '3:2' | '2:3' | '21:9' | '5:2';
 
 export interface VideoSizePreset {
   ratio: VideoAspectRatio;
@@ -18,41 +39,136 @@ export interface VideoSizePreset {
   detail: string;
   width: number;
   height: number;
+  extended?: boolean;
 }
 
 export const VIDEO_RESOLUTION_TIERS: { id: VideoResolutionTier; label: string; hint: string }[] = [
-  { id: '480p', label: '480p', hint: '标清 · 更快' },
+  { id: '480p', label: '480p', hint: '标清 · 极速' },
   { id: '720p', label: '720p', hint: '高清 · 推荐' },
+  { id: '1080p', label: '1080p', hint: '超清 · 细节' },
 ];
 
 export const VIDEO_SIZE_PRESETS: Record<VideoResolutionTier, VideoSizePreset[]> = {
   '480p': [
     { ratio: '16:9', label: '16:9', detail: '640 x 360', width: 640, height: 360 },
-    { ratio: '3:2', label: '3:2', detail: '720 x 480', width: 720, height: 480 },
     { ratio: '9:16', label: '9:16', detail: '360 x 640', width: 360, height: 640 },
     { ratio: '1:1', label: '1:1', detail: '480 x 480', width: 480, height: 480 },
     { ratio: '4:3', label: '4:3', detail: '640 x 480', width: 640, height: 480 },
     { ratio: '3:4', label: '3:4', detail: '480 x 640', width: 480, height: 640 },
+    { ratio: '3:2', label: '3:2', detail: '720 x 480', width: 720, height: 480 },
+    { ratio: '2:3', label: '2:3', detail: '480 x 720', width: 480, height: 720, extended: true },
+    { ratio: '21:9', label: '21:9', detail: '840 x 360', width: 840, height: 360, extended: true },
+    { ratio: '5:2', label: '5:2', detail: '900 x 360', width: 900, height: 360, extended: true },
   ],
   '720p': [
     { ratio: '16:9', label: '16:9', detail: '1152 x 648', width: 1152, height: 648 },
-    { ratio: '3:2', label: '3:2', detail: '1152 x 768', width: 1152, height: 768 },
     { ratio: '9:16', label: '9:16', detail: '648 x 1152', width: 648, height: 1152 },
     { ratio: '1:1', label: '1:1', detail: '768 x 768', width: 768, height: 768 },
     { ratio: '4:3', label: '4:3', detail: '1024 x 768', width: 1024, height: 768 },
     { ratio: '3:4', label: '3:4', detail: '768 x 1024', width: 768, height: 1024 },
+    { ratio: '3:2', label: '3:2', detail: '1152 x 768', width: 1152, height: 768 },
+    { ratio: '2:3', label: '2:3', detail: '768 x 1152', width: 768, height: 1152, extended: true },
+    { ratio: '21:9', label: '21:9', detail: '1680 x 720', width: 1680, height: 720, extended: true },
+    { ratio: '5:2', label: '5:2', detail: '1800 x 720', width: 1800, height: 720, extended: true },
+  ],
+  '1080p': [
+    { ratio: '16:9', label: '16:9', detail: '1920 x 1080', width: 1920, height: 1080 },
+    { ratio: '9:16', label: '9:16', detail: '1080 x 1920', width: 1080, height: 1920 },
+    { ratio: '1:1', label: '1:1', detail: '1080 x 1080', width: 1080, height: 1080 },
+    { ratio: '4:3', label: '4:3', detail: '1440 x 1080', width: 1440, height: 1080 },
+    { ratio: '3:4', label: '3:4', detail: '1080 x 1440', width: 1080, height: 1440 },
+    { ratio: '3:2', label: '3:2', detail: '1620 x 1080', width: 1620, height: 1080 },
+    { ratio: '2:3', label: '2:3', detail: '1080 x 1620', width: 1080, height: 1620, extended: true },
+    { ratio: '21:9', label: '21:9', detail: '2520 x 1080', width: 2520, height: 1080, extended: true },
+    { ratio: '5:2', label: '5:2', detail: '2700 x 1080', width: 2700, height: 1080, extended: true },
   ],
 };
 
+export const VIDEO_CAMERA_CHIPS = [
+  { label: '缓慢推近', text: '镜头缓慢推近主体' },
+  { label: '环绕运镜', text: '平滑环绕运镜展示细节' },
+  { label: '固定机位', text: '固定机位稳定拍摄' },
+  { label: '手持跟拍', text: '电影感手持跟拍' },
+  { label: '航拍俯冲', text: '航拍视角流畅推进' },
+  { label: '慢动作', text: '升格慢动作展现质感' },
+  { label: '柔和自然光', text: '柔和自然光影与细腻景深' },
+  { label: '无字幕水印', text: '画面干净无文字无水印' },
+];
+
+export const VIDEO_EDIT_CHIPS = [
+  { label: '动漫风格', text: '把画面整体转换为日系手绘动漫风格，保持人物动作不变' },
+  { label: '赛博霓虹', text: '改为夜晚赛博朋克霓虹光影氛围，保持构图与动作一致' },
+  { label: '黄昏晚霞', text: '将光线改为金色黄昏暖阳与柔和晚霞，其余内容保持不变' },
+  { label: '电影调色', text: '提升为胶片电影质感色调与柔光阴影，保持主体完全一致' },
+];
+
+export function isGrokVideoModelName(model: string): boolean {
+  return /grok[-_.]?imagine[-_.]?video/i.test(model || '');
+}
+
+export function isGrokEditModelName(model: string): boolean {
+  return /^grok[-_.]?imagine[-_.]?video$/i.test((model || '').trim());
+}
+
+export function isModernVideoProvider(provider: PublicProvider | undefined, model: string): boolean {
+  if (isGrokVideoModelName(model)) return true;
+  if (/seedance|wan-3|sora|veo|kling/i.test(model || '')) return true;
+  return provider?.apiProtocol === 'grok-video';
+}
+
+export function supports1080pForModel(model: string, mode: VideoGenerationMode): boolean {
+  if (mode === 'reference' || mode === 'edit') return false;
+  const normalized = (model || '').trim().toLowerCase();
+  if (/^grok[-_.]?imagine[-_.]?video$/.test(normalized)) return false;
+  if (/grok[-_.]?imagine[-_.]?video[-_.]?1\.5/.test(normalized)) return true;
+  if (/1080/.test(normalized) || /^wan-3\.0$/.test(normalized)) return true;
+  if (/seedance-2\.[05]-480p|seedance-2\.[05]-720p/.test(normalized)) return false;
+  return true;
+}
+
+export function maxDurationForModel(model: string): number {
+  const normalized = (model || '').trim().toLowerCase();
+  if (/30s/.test(normalized)) return 30;
+  if (isGrokVideoModelName(normalized)) return 15;
+  if (/seedance-2\.5/.test(normalized)) return 15;
+  if (/seedance-2\.0/.test(normalized)) return 12;
+  return 15;
+}
+
 export function resolutionTierForSize(width: number, height: number): VideoResolutionTier {
+  if (Math.min(width, height) >= 1080 || Math.max(width, height) >= 1440) return '1080p';
   return Math.max(width, height) >= 768 ? '720p' : '480p';
 }
 
+export function aspectRatioForSize(width: number, height: number): VideoAspectRatio {
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
+  const target = safeW / safeH;
+  const ratios: VideoAspectRatio[] = ['16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9', '5:2'];
+  let best: VideoAspectRatio = '16:9';
+  let bestDist = Infinity;
+  for (const ratio of ratios) {
+    const [rw, rh] = ratio.split(':').map(Number);
+    const dist = Math.abs(Math.log(target) - Math.log(rw / rh));
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = ratio;
+    }
+  }
+  return best;
+}
+
+export function durationSecondsFromVideo(video: Pick<VideoGeneration, 'numFrames' | 'frameRate'>): number {
+  const fps = video.frameRate > 0 ? video.frameRate : 24;
+  return Math.max(1, Math.round((video.numFrames - 1) / fps));
+}
+
 export const VIDEO_DURATIONS = [
-  { label: '3 秒', frames: 81 },
-  { label: '5 秒', frames: 121 },
-  { label: '10 秒', frames: 241 },
-  { label: '18 秒', frames: 441 },
+  { label: '3 秒', seconds: 3, frames: 73 },
+  { label: '5 秒', seconds: 5, frames: 121 },
+  { label: '8 秒', seconds: 8, frames: 193 },
+  { label: '10 秒', seconds: 10, frames: 241 },
+  { label: '15 秒', seconds: 15, frames: 361 },
 ];
 
 export const VIDEO_STATUS_LABELS = {
@@ -69,9 +185,14 @@ export interface VideoFormState {
   negativePrompt: string;
   mode: VideoGenerationMode;
   sourceImageUrl: string;
+  sourceVideoUrl: string;
   keyframeUrls: string[];
   width: number;
   height: number;
+  duration: number;
+  aspectRatio: VideoAspectRatio;
+  resolution: VideoResolutionTier;
+  generateAudio: boolean;
   numFrames: number;
   frameRate: number;
   numInferenceSteps: number;
@@ -85,9 +206,14 @@ export const initialVideoForm: VideoFormState = {
   negativePrompt: '',
   mode: 'text',
   sourceImageUrl: '',
+  sourceVideoUrl: '',
   keyframeUrls: ['', ''],
   width: VIDEO_SIZE_PRESETS['720p'][0].width,
   height: VIDEO_SIZE_PRESETS['720p'][0].height,
+  duration: 5,
+  aspectRatio: '16:9',
+  resolution: '720p',
+  generateAudio: true,
   numFrames: 121,
   frameRate: 24,
   numInferenceSteps: 30,
@@ -103,16 +229,32 @@ export function filterVideoProvidersByMode(
       ...provider,
       models: provider.models.filter(model => {
         const capabilities = provider.capabilities?.[model];
-        if (mode === 'text') return capabilities?.textToVideo === true;
-        if (mode === 'image') return capabilities?.imageToVideo === true;
-        return capabilities?.keyframes === true;
+        if (!capabilities) return false;
+        const isGrokFamily = provider.apiProtocol === 'grok-video' || isGrokVideoModelName(model);
+        if (mode === 'text') return capabilities.textToVideo === true;
+        if (mode === 'image') return capabilities.imageToVideo === true;
+        if (mode === 'keyframes') return capabilities.keyframes === true;
+        if (mode === 'first_last') return capabilities.keyframes === true || (capabilities.imageToVideo === true && isGrokFamily);
+        if (mode === 'reference') return capabilities.imageToVideo === true && isGrokFamily;
+        if (mode === 'edit') return isGrokEditModelName(model) && (capabilities.textToVideo === true || capabilities.imageToVideo === true);
+        return false;
       }),
     }))
     .filter(provider => provider.models.length > 0);
 }
 
+export function availableVideoModes(providers: PublicProvider[]): VideoModeMeta[] {
+  if (providers.length === 0) {
+    return VIDEO_MODES.filter(m => ['text', 'image', 'first_last', 'reference', 'edit'].includes(m.id));
+  }
+  const visible = VIDEO_MODES.filter(mode => {
+    if (mode.id === 'text' || mode.id === 'image') return true;
+    return filterVideoProvidersByMode(providers, mode.id).length > 0;
+  });
+  return visible.length > 0 ? visible : VIDEO_MODES.slice(0, 2);
+}
+
 export function retainVideoProgress(previous: VideoGeneration, next: VideoGeneration): VideoGeneration {
-  // A completed/failed task is immutable. Slow upstream reads must not reopen it.
   if ((previous.status === 'completed' || previous.status === 'failed') && previous.status !== next.status) return previous;
   if (previous.status === 'in_progress' && next.status === 'queued') return previous;
   return { ...next, progress: Math.max(previous.progress, next.progress) };
@@ -125,4 +267,11 @@ export function formatVideoDate(value: string): string {
     hour: '2-digit',
     minute: '2-digit',
   }).format(new Date(value));
+}
+
+export function formatElapsed(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }

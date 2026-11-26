@@ -169,12 +169,15 @@ export async function recoverInterruptedVideoGenerations(): Promise<number> {
 export async function submitVideo(userId: string, input: VideoSubmissionInput): Promise<GeneratedVideo> {
   const mode = input.mode;
   const requestKey = typeof input.requestKey === 'string' ? input.requestKey : null;
+  const effectiveSourceUrl = mode === 'edit' ? (input.sourceVideoUrl || input.sourceImageUrl || '') : (input.sourceImageUrl || '');
   const requestHash = requestFingerprint({
     provider: input.provider, model: input.model, mode,
     prompt: input.prompt, negativePrompt: input.negativePrompt || '',
-    sourceImageUrl: input.sourceImageUrl || '', keyframeUrls: input.keyframeUrls || [],
+    sourceImageUrl: effectiveSourceUrl, keyframeUrls: input.keyframeUrls || [],
     width: input.width, height: input.height, numFrames: input.numFrames,
-    frameRate: input.frameRate, numInferenceSteps: input.numInferenceSteps, seed: input.seed,
+    frameRate: input.frameRate, duration: input.duration,
+    aspectRatio: input.aspectRatio, resolution: input.resolution, generateAudio: input.generateAudio,
+    numInferenceSteps: input.numInferenceSteps, seed: input.seed,
   });
   const reuse = () => findVideoSubmission(userId, requestKey, requestHash);
   const existing = await reuse();
@@ -189,12 +192,17 @@ export async function submitVideo(userId: string, input: VideoSubmissionInput): 
     prompt: input.prompt,
     negativePrompt: input.negativePrompt || '',
     mode,
-    sourceImageUrl: input.sourceImageUrl,
+    sourceImageUrl: effectiveSourceUrl || undefined,
+    sourceVideoUrl: mode === 'edit' ? (effectiveSourceUrl || undefined) : undefined,
     keyframeUrls: input.keyframeUrls,
     width: input.width,
     height: input.height,
     numFrames: input.numFrames,
     frameRate: input.frameRate,
+    duration: input.duration,
+    aspectRatio: input.aspectRatio,
+    resolution: input.resolution,
+    generateAudio: input.generateAudio,
     numInferenceSteps: input.numInferenceSteps,
     seed: input.seed,
   };
@@ -261,7 +269,10 @@ async function dispatchQueuedVideo(queuedVideo: GeneratedVideo, routes: Awaited<
         const unknown = await markVideoAcceptanceUnknown(id, userId, owner);
         return unknown || video;
       }
-      const message = error instanceof VideoProviderError ? `视频供应商拒绝请求（HTTP ${error.statusCode || 'unknown'}）` : '视频请求在提交前被拒绝';
+      const detail = error instanceof VideoProviderError ? extractReadableProviderError(error.message) : '';
+      const message = error instanceof VideoProviderError
+        ? `视频供应商拒绝请求（HTTP ${error.statusCode || 'unknown'}）${detail ? `：${detail}` : ''}`
+        : '视频请求在提交前被拒绝';
       if (route.logical) {
         const { isChannelHealthSignal, isFailoverEligible, recordChannelFailure } = await import('../../services/modelRouting');
         const statusCode = error instanceof VideoProviderError ? error.statusCode : undefined;
@@ -302,4 +313,47 @@ async function dispatchQueuedVideo(queuedVideo: GeneratedVideo, routes: Awaited<
       logger.warn(`Unable to release video poll lease for ${id}: ${String(releaseError)}`);
     });
   }
+}
+
+
+function extractReadableProviderError(raw: string): string {
+  const jsonMatch = /returned HTTP \d+:\s*(\{[\s\S]*\})\s*$/i.exec(raw);
+  if (!jsonMatch) return '';
+  let candidate = '';
+  try {
+    const parsed = JSON.parse(jsonMatch[1]) as Record<string, unknown>;
+    const errObj = parsed.error && typeof parsed.error === 'object' ? parsed.error as Record<string, unknown> : null;
+    candidate = (errObj && typeof errObj.message === 'string' ? errObj.message : '')
+      || (typeof parsed.error === 'string' ? parsed.error : '')
+      || (typeof parsed.message === 'string' ? parsed.message : '');
+  } catch {
+    return '';
+  }
+  const lower = candidate.toLowerCase();
+  if (/moderation|safety|policy|blocked|nsfw|content.?filter/.test(lower)) {
+    return '内容未通过上游安全审核，请调整提示词或参考素材';
+  }
+  if (/duration|8\.7|seconds|too long/.test(lower)) {
+    return '视频时长超出当前模型允许范围';
+  }
+  if (/resolution|1080p|720p|aspect/.test(lower)) {
+    return '当前模型或模式不支持所选分辨率/比例';
+  }
+  if (/insufficient|quota|balance|credit|billing/.test(lower)) {
+    return '上游视频渠道余额或配额不足';
+  }
+  if (/rate.?limit|too many requests/.test(lower)) {
+    return '上游请求过于频繁，请稍后重试';
+  }
+  if (/model.*not|unsupported model|no available channel/.test(lower)) {
+    return '上游渠道暂不支持所选视频模型';
+  }
+  if (/image|video|url|download|fetch/.test(lower)) {
+    return '参考图片或源视频链接无法被上游正常读取';
+  }
+  const sanitized = candidate
+    .replace(/\b(sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._-]{8,})\b/gi, '[redacted]')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return sanitized.slice(0, 120);
 }
