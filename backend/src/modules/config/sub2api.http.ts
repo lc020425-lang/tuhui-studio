@@ -134,7 +134,7 @@ export function registerSub2ApiRoutes(configRouter: Router): void {
     body('bindingId').isString().matches(/^[a-f0-9]{24}$/).withMessage('bindingId is invalid'),
     body('group').isIn(['language', 'text', 'multimodal', 'image', 'video']).withMessage('group is invalid'),
     body('apiProtocol').isIn([
-      ...customLanguageApiProtocols, 'openai-images', 'openai-chat', 'agnes-video', 'grok-video',
+      ...customLanguageApiProtocols, 'openai-images', 'openai-chat', 'openai-video', 'grok-video', 'agnes-video',
     ]).withMessage('apiProtocol is invalid'),
     body('textToImage').optional().isBoolean().toBoolean(),
     body('imageToImage').optional().isBoolean().toBoolean(),
@@ -169,8 +169,8 @@ export function registerSub2ApiRoutes(configRouter: Router): void {
       if (group === 'image' && !['openai-images', 'openai-chat'].includes(apiProtocol)) {
         throw new HttpError(400, 'Drawing models require OpenAI Images or OpenAI Chat Image protocol');
       }
-      if (group === 'video' && !['agnes-video', 'grok-video'].includes(apiProtocol)) {
-        throw new HttpError(400, 'Video models require Agnes Video or Grok Video protocol');
+      if (group === 'video' && !['openai-video', 'grok-video', 'agnes-video'].includes(apiProtocol)) {
+        throw new HttpError(400, 'Video models require OpenAI Video, Grok Video, or Agnes Video protocol');
       }
 
       const providerHash = createHash('sha256')

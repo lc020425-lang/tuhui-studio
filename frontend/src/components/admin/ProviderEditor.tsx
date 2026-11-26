@@ -5,7 +5,7 @@ import { CustomApiProtocol, ImageAspectRatio, ImageModelPreset, ImageOutputQuali
 import { RequestFeedback, useAdminRequest } from './adminRequests';
 import type { ModelCapabilities } from '../../api';
 import { ModelCapabilityFields } from './ModelCapabilityFields';
-import { IMAGE_PRESET_QUALITIES, IMAGE_SCALE_OPTIONS, MAX_PROVIDER_MODELS, PROVIDER_GROUP_LABELS, ProviderGroup, ProviderRow, apiProtocolOptions, capabilitiesForProtocol, defaultApiProtocol, defaultImagePreset, imagePresetSummary, imagePresetsForSave, imageScaleFromSizes, imageSizesForScale, modelNameMatchesGroup, modelSupportsGroup, protocolCapabilityLabels, toggleProviderModel, uniqueModels } from './providerModels';
+import { IMAGE_PRESET_QUALITIES, IMAGE_SCALE_OPTIONS, MAX_PROVIDER_MODELS, PROVIDER_GROUP_LABELS, ProviderGroup, ProviderRow, apiProtocolOptions, capabilitiesForProtocol, defaultApiProtocol, defaultImagePreset, imagePresetSummary, imagePresetsForSave, imageScaleFromSizes, imageSizesForScale, modelNameMatchesGroup, modelSupportsGroup, protocolCapabilityLabels, toggleProviderModel, uniqueModels, videoModelProtocolCheck, videoModelSpecSummary, videoProtocolMeta } from './providerModels';
 
 function ImagePresetFields({ provider, model, onChange }: {
   provider: ProviderRow; model: string;
@@ -242,6 +242,26 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved, onCl
               updateConnection({ apiProtocol, ...(group === 'image' && apiProtocol !== 'openai-images' ? { capabilities: Object.fromEntries(Object.entries(provider.capabilities || {}).map(([model, caps]) => [model, { ...caps, maskEditing: false }])) } : {}) });
             }}>{apiProtocolOptions(group).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
           </div>
+          {group === 'video' && (() => {
+            const meta = videoProtocolMeta(protocol);
+            return (
+              <div className="mt-3 rounded-xl border border-[var(--line)] bg-[var(--bg-subtle)]/70 p-3 text-xs space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-[var(--fg)]">{meta.shortLabel}</span>
+                  <code className="rounded bg-[var(--bg-panel)] px-2 py-0.5 font-mono text-[11px] text-[var(--fg-muted)]">{meta.endpoint}</code>
+                </div>
+                <p className="text-[var(--fg-muted)] leading-5">适用模型：{meta.modelsHint}</p>
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {meta.modes.map(modeLabel => (
+                    <span key={modeLabel} className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)]">
+                      {modeLabel}
+                    </span>
+                  ))}
+                </div>
+                <p className="text-[11px] text-[var(--fg-subtle)]">{meta.note}</p>
+              </div>
+            );
+          })()}
         </section>}
 
         <section className="admin-provider-section">
@@ -272,11 +292,37 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved, onCl
             <div className="admin-model-import-head">
               <span>可导入 {selectable.length} 个</span>
               <div className="flex gap-3">
+                {group === 'video' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const compatible = selectable.filter(model => videoModelProtocolCheck(model, protocol).matched);
+                      setSelection(compatible.slice(0, Math.max(0, MAX_PROVIDER_MODELS - provider.models.length)));
+                    }}
+                    className="admin-text-action"
+                  >
+                    仅选适配当前协议
+                  </button>
+                )}
                 <button type="button" onClick={() => setSelection(selectable.slice(0, Math.max(0, MAX_PROVIDER_MODELS - provider.models.length)))} className="admin-text-action">全选可导入</button>
                 <button type="button" onClick={() => setSelection([])} className="admin-text-action">取消全选</button>
               </div>
             </div>
-            <div className="model-import-list max-h-52 overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--bg-panel)] p-2">{selectable.map(model => <label key={model} className="flex items-center gap-2 rounded-lg px-2 py-2 text-xs hover:bg-[var(--bg-subtle)]"><input type="checkbox" checked={selection.includes(model)} onChange={event => setSelection(current => event.target.checked ? [...current, model] : current.filter(item => item !== model))} disabled={provider.models.length + selection.length >= MAX_PROVIDER_MODELS && !selection.includes(model) && !provider.models.includes(model)} /><span className="min-w-0 flex-1 break-all font-mono">{model}</span>{discovered && !discovered.includes(model) && <span className="admin-model-known">已配置</span>}</label>)}</div>
+            <div className="model-import-list max-h-52 overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--bg-panel)] p-2">{selectable.map(model => {
+              const check = group === 'video' ? videoModelProtocolCheck(model, protocol) : null;
+              return (
+                <label key={model} className="flex items-center gap-2 rounded-lg px-2 py-2 text-xs hover:bg-[var(--bg-subtle)]">
+                  <input type="checkbox" checked={selection.includes(model)} onChange={event => setSelection(current => event.target.checked ? [...current, model] : current.filter(item => item !== model))} disabled={provider.models.length + selection.length >= MAX_PROVIDER_MODELS && !selection.includes(model) && !provider.models.includes(model)} />
+                  <span className="min-w-0 flex-1 break-all font-mono">{model}</span>
+                  {check && (
+                    check.matched
+                      ? <span className="shrink-0 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700 dark:text-emerald-300">适配</span>
+                      : <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-medium text-amber-700 dark:text-amber-300">建议 {check.recommendedLabel}</span>
+                  )}
+                  {discovered && !discovered.includes(model) && <span className="admin-model-known">已配置</span>}
+                </label>
+              );
+            })}</div>
             <button type="button" disabled={!selection.length} onClick={() => { markDirty(); setProvider(current => selection.reduce((result, model) => toggleProviderModel(result, model, group), current)); setSelection([]); }} className="btn-ghost inline-flex h-8 w-fit items-center gap-1.5 rounded-full px-3.5 text-xs"><Plus size={13} />导入已勾选模型 ({selection.length})</button>
           </div>}
           <p className="admin-model-protocol-note">{group === 'language' ? '每个模型独立配置能力；未知与未验证能力不会自动启用联网。' : custom
@@ -292,6 +338,16 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved, onCl
                   : <span className="admin-model-toggle is-static" aria-hidden="true" />}
                 <span className="admin-model-id">{model}</span>
                 {!expanded && presetAvailable && <span className="admin-model-summary">{imagePresetSummary(provider, model)}</span>}
+                {group === 'video' && (() => {
+                  const check = videoModelProtocolCheck(model, protocol);
+                  return check.matched ? (
+                    <span className="admin-model-summary">{videoModelSpecSummary(model, protocol)}</span>
+                  ) : (
+                    <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-medium text-amber-700 dark:text-amber-300" title={`该模型更适合 ${check.recommendedLabel} 协议`}>
+                      协议不匹配 · 建议 {check.recommendedLabel}
+                    </span>
+                  );
+                })()}
                 <button type="button" onClick={() => toggle(model)} className="admin-model-remove" aria-label={`移除模型 ${model}`}><Trash2 size={13} /></button>
               </div>
               {group === 'language' && <ModelCapabilityFields model={model} protocol={protocol} capability={{ ...capabilitiesForProtocol(protocol, group), ...provider.capabilities?.[model] }} verification={provider.capabilityVerification?.[model]} onChange={patch => updateCapability(model, patch)} onVerify={custom ? () => verifySearch(model) : undefined} verifyDisabled={busy || dirtyFlag || !provider.provider || !provider.isActive} verifying={nativeSearch.loading && verifyingModel === model} />}

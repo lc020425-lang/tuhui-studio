@@ -110,20 +110,44 @@ export function isGrokEditModelName(model: string): boolean {
   return /^grok[-_.]?imagine[-_.]?video$/i.test((model || '').trim());
 }
 
+export function videoProtocolLabel(provider: PublicProvider | undefined, model: string): string {
+  if (provider?.apiProtocol === 'grok-video' || (!provider?.apiProtocol && isGrokVideoModelName(model))) {
+    return 'Grok / xAI Video';
+  }
+  if (provider?.apiProtocol === 'openai-video') return 'OpenAI 通用视频';
+  if (provider?.apiProtocol === 'agnes-video') return 'Agnes 开源视频';
+  if (/seedance|wan-3|sora|veo|kling|hailuo|vidu/i.test(model || '')) return 'OpenAI 通用视频';
+  return '视频协议';
+}
+
+export function isGrokProtocolProvider(provider: PublicProvider | undefined, model: string): boolean {
+  if (provider?.apiProtocol) return provider.apiProtocol === 'grok-video';
+  return isGrokVideoModelName(model);
+}
+
 export function isModernVideoProvider(provider: PublicProvider | undefined, model: string): boolean {
+  if (provider?.apiProtocol === 'grok-video' || provider?.apiProtocol === 'openai-video') return true;
+  if (provider?.apiProtocol === 'agnes-video') return false;
   if (isGrokVideoModelName(model)) return true;
-  if (/seedance|wan-3|sora|veo|kling/i.test(model || '')) return true;
-  return provider?.apiProtocol === 'grok-video';
+  if (/seedance|wan-3|sora|veo|kling|hailuo|vidu/i.test(model || '')) return true;
+  return false;
+}
+
+export function maxResolutionForModel(model: string, mode: VideoGenerationMode): VideoResolutionTier {
+  if (mode === 'edit') return '720p';
+  const normalized = (model || '').trim().toLowerCase();
+  if (/480p/.test(normalized)) return '480p';
+  if (mode === 'reference') return '720p';
+  if (/^grok[-_.]?imagine[-_.]?video$/.test(normalized)) return '720p';
+  if (/720p/.test(normalized) && !/1080/.test(normalized)) return '720p';
+  if (/seedance-2\.0/.test(normalized)) return '720p';
+  if (/grok[-_.]?imagine[-_.]?video[-_.]?1\.5/.test(normalized)) return '1080p';
+  if (/1080/.test(normalized) || /^wan-3\.0$/.test(normalized)) return '1080p';
+  return '1080p';
 }
 
 export function supports1080pForModel(model: string, mode: VideoGenerationMode): boolean {
-  if (mode === 'reference' || mode === 'edit') return false;
-  const normalized = (model || '').trim().toLowerCase();
-  if (/^grok[-_.]?imagine[-_.]?video$/.test(normalized)) return false;
-  if (/grok[-_.]?imagine[-_.]?video[-_.]?1\.5/.test(normalized)) return true;
-  if (/1080/.test(normalized) || /^wan-3\.0$/.test(normalized)) return true;
-  if (/seedance-2\.[05]-480p|seedance-2\.[05]-720p/.test(normalized)) return false;
-  return true;
+  return maxResolutionForModel(model, mode) === '1080p';
 }
 
 export function maxDurationForModel(model: string): number {
@@ -230,13 +254,17 @@ export function filterVideoProvidersByMode(
       models: provider.models.filter(model => {
         const capabilities = provider.capabilities?.[model];
         if (!capabilities) return false;
-        const isGrokFamily = provider.apiProtocol === 'grok-video' || isGrokVideoModelName(model);
+        const protocol = provider.apiProtocol;
+        const isGrokProto = protocol ? protocol === 'grok-video' : isGrokVideoModelName(model);
+        const isModernProto = protocol
+          ? protocol === 'grok-video' || protocol === 'openai-video'
+          : isGrokVideoModelName(model) || /seedance|wan-3|sora|veo|kling|hailuo|vidu/i.test(model);
         if (mode === 'text') return capabilities.textToVideo === true;
         if (mode === 'image') return capabilities.imageToVideo === true;
-        if (mode === 'keyframes') return capabilities.keyframes === true;
-        if (mode === 'first_last') return capabilities.keyframes === true || (capabilities.imageToVideo === true && isGrokFamily);
-        if (mode === 'reference') return capabilities.imageToVideo === true && isGrokFamily;
-        if (mode === 'edit') return isGrokEditModelName(model) && (capabilities.textToVideo === true || capabilities.imageToVideo === true);
+        if (mode === 'keyframes') return (!protocol || protocol === 'agnes-video') && capabilities.keyframes === true;
+        if (mode === 'first_last') return capabilities.keyframes === true || (capabilities.imageToVideo === true && isModernProto);
+        if (mode === 'reference') return capabilities.imageToVideo === true && isModernProto;
+        if (mode === 'edit') return isGrokProto && isGrokEditModelName(model) && (capabilities.textToVideo === true || capabilities.imageToVideo === true);
         return false;
       }),
     }))

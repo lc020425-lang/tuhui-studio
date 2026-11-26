@@ -14,7 +14,7 @@ import { ProviderEditor } from './ProviderEditor';
 import {
   PROVIDER_FILTER_LABELS, PROVIDER_GROUP_LABELS, ProviderGroup, ProviderRow, defaultApiProtocol,
   providerBelongsToGroup, providerConnectionSummary, providerGroupTags, providerIssues,
-  providerModelSummary, uniqueModels,
+  providerModelSummary, providerProtocolShortLabel, uniqueModels,
 } from './providerModels';
 
 type Filter = 'all' | ProviderGroup;
@@ -340,6 +340,14 @@ export function ProvidersTab() {
                     {PROVIDER_GROUP_LABELS[group]}
                   </span>
                 ))}
+                {(() => {
+                  const protoTag = providerProtocolShortLabel(entry.row, entry.groups);
+                  return protoTag ? (
+                    <span className="inline-flex items-center rounded-full border border-[var(--line)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--fg-muted)]">
+                      {protoTag}
+                    </span>
+                  ) : null;
+                })()}
                 {entry.groups.includes('language') && (
                   <span
                     className={

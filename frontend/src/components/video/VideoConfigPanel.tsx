@@ -30,11 +30,12 @@ import {
   VIDEO_RESOLUTION_TIERS,
   VIDEO_SIZE_PRESETS,
   isGrokEditModelName,
-  isGrokVideoModelName,
+  isGrokProtocolProvider,
   isModernVideoProvider,
   maxDurationForModel,
+  maxResolutionForModel,
   resolutionTierForSize,
-  supports1080pForModel,
+  videoProtocolLabel,
   type VideoFormState,
   type VideoModeMeta,
   type VideoResolutionTier,
@@ -373,15 +374,16 @@ export function VideoConfigPanel({
   const [showExtendedRatios, setShowExtendedRatios] = useState(false);
 
   const isModern = isModernVideoProvider(selectedProvider, form.model);
-  const isGrok = isGrokVideoModelName(form.model);
-  const can1080p = supports1080pForModel(form.model, form.mode);
+  const isGrok = isGrokProtocolProvider(selectedProvider, form.model);
+  const maxRes = maxResolutionForModel(form.model, form.mode);
+  const can720p = maxRes !== '480p';
+  const can1080p = maxRes === '1080p';
   const maxDuration = maxDurationForModel(form.model);
+  const protocolName = videoProtocolLabel(selectedProvider, form.model);
 
-  const resolutionTier = can1080p
-    ? resolutionTierForSize(form.width, form.height)
-    : resolutionTierForSize(form.width, form.height) === '1080p'
-      ? '720p'
-      : resolutionTierForSize(form.width, form.height);
+  const rawTier = resolutionTierForSize(form.width, form.height);
+  const resolutionTier: VideoResolutionTier =
+    !can720p ? '480p' : !can1080p && rawTier === '1080p' ? '720p' : rawTier;
 
   const allSizesForTier = VIDEO_SIZE_PRESETS[resolutionTier];
   const visibleSizes = useMemo(() => {
@@ -468,10 +470,11 @@ export function VideoConfigPanel({
 
           {form.model && (
             <div className="video-model-badges">
-              <span className="video-capability-tag">{can1080p ? '最高 1080p' : '最高 720p'}</span>
+              <span className="video-capability-tag">{protocolName}</span>
+              <span className="video-capability-tag">最高 {maxRes}</span>
               {form.mode !== 'edit' && <span className="video-capability-tag tabular">1–{maxDuration} 秒</span>}
               {isGrok && form.mode !== 'edit' && <span className="video-capability-tag">原生 9 比例</span>}
-              {isGrokEditModelName(form.model) && <span className="video-capability-tag is-accent">支持视频编辑</span>}
+              {isGrok && isGrokEditModelName(form.model) && <span className="video-capability-tag is-accent">支持视频编辑</span>}
             </div>
           )}
 
@@ -695,7 +698,7 @@ export function VideoConfigPanel({
               </span>
               <div className="video-tier-grid is-3col" role="group" aria-label="清晰度档位">
                 {VIDEO_RESOLUTION_TIERS.map(tier => {
-                  const disabled = tier.id === '1080p' && !can1080p;
+                  const disabled = (tier.id === '1080p' && !can1080p) || (tier.id === '720p' && !can720p);
                   const active = resolutionTier === tier.id;
                   return (
                     <button

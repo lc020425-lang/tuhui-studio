@@ -223,7 +223,7 @@ describe('per-model image presets', () => {
     else expect(screen.getByRole('spinbutton', { name: 'mixed 最大工具调用次数' })).toHaveValue(null);
     if (group === 'video') {
       for (const label of ['文生视频', '图生视频', '关键帧']) expect(screen.queryByRole('checkbox', { name: label })).toBeNull();
-      expect(screen.getByText(/文生视频 · 图生视频 · 关键帧/)).toBeInTheDocument();
+      expect(screen.getByText(/文生视频 · 图生视频 · 首尾帧 · 多图参考/)).toBeInTheDocument();
     } else {
       expect(screen.getByRole('checkbox', { name: 'mixed 文本' })).toBeChecked();
       expect(screen.getByRole('checkbox', { name: 'mixed 多模态' })).toBeChecked();
@@ -234,7 +234,7 @@ describe('per-model image presets', () => {
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
       imagePresets: initial.imagePresets,
       capabilities: { mixed: group === 'video'
-        ? { textToImage: false, imageToImage: false, strength: false, textToVideo: true, imageToVideo: true, keyframes: true }
+        ? { textToImage: false, imageToImage: false, strength: false, textToVideo: true, imageToVideo: true, keyframes: false }
         : { textToImage: true, imageToImage: false, strength: false, text: true, multimodal: true, streaming: false, structuredOutput: false, nativeWebSearch: false } },
     })));
     expect(imagePresetsForSave({ ...initial, imagePresets: undefined }, group)).toBeUndefined();

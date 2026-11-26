@@ -12,11 +12,11 @@ import {
   durationSecondsFromVideo,
   filterVideoProvidersByMode,
   initialVideoForm,
-  isGrokVideoModelName,
+  isGrokProtocolProvider,
   maxDurationForModel,
+  maxResolutionForModel,
   resolutionTierForSize,
   retainVideoProgress,
-  supports1080pForModel,
   type VideoFormState,
   type VideoResolutionTier,
 } from '../components/video/videoPresets';
@@ -230,23 +230,24 @@ function VideoWorkspace() {
     }));
   }, [availableProviders, form.model, form.provider]);
 
-  // Auto step-down 1080p -> 720p or clamp duration if user switches to a model/mode with lower caps
+  // Auto step-down resolution (1080p -> 720p / 480p) or clamp duration if user switches to a model/mode with lower caps
   useEffect(() => {
     if (!form.model) return;
-    const allow1080 = supports1080pForModel(form.model, form.mode);
+    const maxTier = maxResolutionForModel(form.model, form.mode);
     const maxDur = maxDurationForModel(form.model);
     const currentTier = resolutionTierForSize(form.width, form.height);
-    const needsTierStepDown = !allow1080 && currentTier === '1080p';
+    const rank = { '480p': 0, '720p': 1, '1080p': 2 } as const;
+    const needsTierStepDown = rank[currentTier] > rank[maxTier];
     const needsDurClamp = form.duration > maxDur;
     if (!needsTierStepDown && !needsDurClamp) return;
     setForm(previous => {
       const next = { ...previous };
       if (needsTierStepDown) {
         const matched =
-          VIDEO_SIZE_PRESETS['720p'].find(s => s.ratio === previous.aspectRatio) || VIDEO_SIZE_PRESETS['720p'][0];
+          VIDEO_SIZE_PRESETS[maxTier].find(s => s.ratio === previous.aspectRatio) || VIDEO_SIZE_PRESETS[maxTier][0];
         next.width = matched.width;
         next.height = matched.height;
-        next.resolution = '720p';
+        next.resolution = maxTier;
         next.aspectRatio = matched.ratio;
       }
       if (needsDurClamp) {
@@ -519,7 +520,7 @@ function VideoWorkspace() {
     setSubmitWarning('');
     requests.current.change += 1;
     try {
-      const isGrok = isGrokVideoModelName(form.model);
+      const isGrok = isGrokProtocolProvider(selectedProvider, form.model);
       const video = await createVideoGeneration({
         requestKey: requestKey.current.key,
         provider: form.provider,

@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import { createOpenAIVideoPayload } from '../src/services/openaiVideo';
+import { modelSupportsVideoMode, videoProviderForProtocol } from '../src/modules/video/videoProvider.service';
+import { OpenAIVideoProvider } from '../src/services/openaiVideo';
+import { GrokVideoProvider } from '../src/services/grokVideo';
+import { AgnesVideoProvider } from '../src/services/agnesVideo';
+import { VideoProviderError } from '../src/services/videoProviderError';
+import type { CreateVideoOptions } from '../src/services/agnesVideo';
+
+const opts = (overrides: Partial<CreateVideoOptions> = {}): CreateVideoOptions => ({
+  model: 'seedance-2.5-720p-pro',
+  prompt: 'cinematic ocean waves',
+  mode: 'text',
+  width: 1152,
+  height: 648,
+  numFrames: 121,
+  frameRate: 24,
+  ...overrides,
+});
+
+describe('OpenAI / unified video protocol separation', () => {
+  it('builds clean payloads for Seedance and Wan without Grok-specific audio flags', () => {
+    const p1 = createOpenAIVideoPayload(opts({ duration: 10, generateAudio: true }));
+    expect(p1).toEqual({
+      model: 'seedance-2.5-720p-pro',
+      prompt: 'cinematic ocean waves',
+      duration: 10,
+      aspect_ratio: '16:9',
+      resolution: '720p',
+    });
+    expect(p1).not.toHaveProperty('generate_audio');
+
+    expect(createOpenAIVideoPayload(opts({ model: 'seedance-2.5-480p-mini', width: 1920, height: 1080 }))).toMatchObject({
+      resolution: '480p',
+    });
+    expect(createOpenAIVideoPayload(opts({ model: 'wan-3.0-720p-30s', duration: 28, width: 1920, height: 1080 }))).toMatchObject({
+      duration: 28,
+      resolution: '720p',
+    });
+    expect(createOpenAIVideoPayload(opts({ model: 'wan-3.0-1080p', width: 1920, height: 1080 }))).toMatchObject({
+      resolution: '1080p',
+    });
+  });
+
+  it('supports image, first_last, and reference modes and rejects edit/keyframes with HTTP 400', () => {
+    expect(createOpenAIVideoPayload(opts({
+      mode: 'first_last',
+      keyframeUrls: ['https://cdn.example/s.png', 'https://cdn.example/e.png'],
+    }))).toMatchObject({
+      image_url: 'https://cdn.example/s.png',
+      image: { url: 'https://cdn.example/s.png' },
+      last_frame: { url: 'https://cdn.example/e.png' },
+    });
+
+    expect(createOpenAIVideoPayload(opts({
+      mode: 'reference',
+      model: 'wan-3.0-1080p',
+      width: 1920,
+      height: 1080,
+      keyframeUrls: ['https://cdn.example/r1.png'],
+    }))).toMatchObject({
+      resolution: '720p',
+      reference_images: [{ url: 'https://cdn.example/r1.png' }],
+    });
+
+    expect(() => createOpenAIVideoPayload(opts({ mode: 'edit', sourceVideoUrl: 'https://cdn.example/v.mp4' })))
+      .toThrow(VideoProviderError);
+    expect(() => createOpenAIVideoPayload(opts({ mode: 'keyframes', keyframeUrls: ['https://cdn.example/a.png', 'https://cdn.example/b.png'] })))
+      .toThrow(VideoProviderError);
+  });
+
+  it('routes providers and mode support strictly by protocol', () => {
+    const caps = { textToImage: false, imageToImage: false, strength: false, textToVideo: true, imageToVideo: true, keyframes: false };
+    const agnesCaps = { ...caps, keyframes: true };
+
+    expect(videoProviderForProtocol('openai-video', 'seedance-2.5-720p-pro')).toBeInstanceOf(OpenAIVideoProvider);
+    expect(videoProviderForProtocol('grok-video', 'grok-imagine-video-1.5')).toBeInstanceOf(GrokVideoProvider);
+    expect(videoProviderForProtocol('agnes-video', 'wan2.1')).toBeInstanceOf(AgnesVideoProvider);
+
+    expect(modelSupportsVideoMode(caps, 'openai-video', 'seedance-2.5-720p-pro', 'first_last')).toBe(true);
+    expect(modelSupportsVideoMode(caps, 'openai-video', 'seedance-2.5-720p-pro', 'reference')).toBe(true);
+    expect(modelSupportsVideoMode(caps, 'openai-video', 'grok-imagine-video', 'edit')).toBe(false);
+    expect(modelSupportsVideoMode(caps, 'grok-video', 'grok-imagine-video', 'edit')).toBe(true);
+    expect(modelSupportsVideoMode(caps, 'grok-video', 'grok-imagine-video-1.5', 'edit')).toBe(false);
+    expect(modelSupportsVideoMode(agnesCaps, 'agnes-video', 'wan2.1', 'keyframes')).toBe(true);
+    expect(modelSupportsVideoMode(agnesCaps, 'agnes-video', 'wan2.1', 'reference')).toBe(false);
+  });
+});

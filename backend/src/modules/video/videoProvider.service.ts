@@ -11,6 +11,7 @@ import {
 import type { ModelCapabilities } from '../../services/aiProviders/types';
 import { AgnesVideoProvider, type VideoMode } from '../../services/agnesVideo';
 import { GrokVideoProvider, isGrokVideoEditModel, isGrokVideoModel } from '../../services/grokVideo';
+import { OpenAIVideoProvider } from '../../services/openaiVideo';
 import { isLogicalProvider } from '../../services/logicalProvider';
 
 export interface VideoRoute {
@@ -33,16 +34,24 @@ export function modelSupportsVideoMode(
   if (!capabilities) return false;
   if (mode === 'text') return capabilities.textToVideo === true;
   if (mode === 'image') return capabilities.imageToVideo === true;
-  if (mode === 'keyframes') return capabilities.keyframes === true;
-  const isGrokFamily = apiProtocol === 'grok-video' || isGrokVideoModel(model);
+  if (mode === 'keyframes') {
+    return apiProtocol === 'agnes-video' && capabilities.keyframes === true;
+  }
   if (mode === 'first_last') {
-    return capabilities.keyframes === true || (capabilities.imageToVideo === true && isGrokFamily);
+    if (apiProtocol === 'grok-video' || apiProtocol === 'openai-video') {
+      return capabilities.imageToVideo === true || capabilities.keyframes === true;
+    }
+    return capabilities.keyframes === true;
   }
   if (mode === 'reference') {
-    return capabilities.imageToVideo === true && isGrokFamily;
+    return (apiProtocol === 'grok-video' || apiProtocol === 'openai-video') && capabilities.imageToVideo === true;
   }
   if (mode === 'edit') {
-    return isGrokVideoEditModel(model) && (capabilities.textToVideo === true || capabilities.imageToVideo === true);
+    return (
+      apiProtocol === 'grok-video'
+      && isGrokVideoEditModel(model)
+      && (capabilities.textToVideo === true || capabilities.imageToVideo === true)
+    );
   }
   return false;
 }
@@ -102,7 +111,7 @@ export async function loadVideoProvider(provider: string, model: string, mode: V
   }
   const capabilities = parseCustomModelCapabilities(config.capabilities)[model];
   if (!modelSupportsVideoMode(capabilities, apiProtocol, model, mode)) {
-    throw new HttpError(400, '所选模型不支持当前视频生成模式');
+    throw new HttpError(400, '所选模型或通道协议不支持当前视频生成模式');
   }
   if (!config.apiKey || !config.baseUrl) throw new HttpError(400, '视频供应商的 API 密钥或 Base URL 未配置');
   const proxyUrl = 'decryptProxyUrl' in apiKeyCrypto && typeof apiKeyCrypto.decryptProxyUrl === 'function'
@@ -118,8 +127,11 @@ export async function loadVideoProvider(provider: string, model: string, mode: V
   };
 }
 
-export function videoProviderForProtocol(apiProtocol: CustomVideoApiProtocol, model: string): GrokVideoProvider | AgnesVideoProvider {
-  return apiProtocol === 'grok-video' || isGrokVideoModel(model)
-    ? new GrokVideoProvider()
-    : new AgnesVideoProvider();
+export function videoProviderForProtocol(
+  apiProtocol: CustomVideoApiProtocol,
+  model: string,
+): GrokVideoProvider | OpenAIVideoProvider | AgnesVideoProvider {
+  if (apiProtocol === 'grok-video') return new GrokVideoProvider();
+  if (apiProtocol === 'openai-video') return new OpenAIVideoProvider();
+  return isGrokVideoModel(model) ? new GrokVideoProvider() : new AgnesVideoProvider();
 }

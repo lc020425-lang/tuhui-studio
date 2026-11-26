@@ -142,11 +142,119 @@ export const apiProtocolOptions = (group: ProviderGroup): Array<{ value: CustomA
   { value: 'openai-chat', label: 'OpenAI Chat Completions（聊天接口）' },
   { value: 'gemini', label: 'Gemini generateContent（原生接口）' },
 ] : [
-  { value: 'agnes-video', label: 'Agnes Video（视频接口）' },
-  { value: 'grok-video', label: 'Grok / xAI Video（视频接口）' },
+  { value: 'openai-video', label: 'OpenAI / 通用视频（Seedance / Wan / Sora / Veo）' },
+  { value: 'grok-video', label: 'Grok / xAI Video（Grok 视频 + 编辑）' },
+  { value: 'agnes-video', label: 'Agnes / 开源视频（帧数 / 关键帧）' },
 ];
 export const defaultApiProtocol = (group: ProviderGroup): CustomApiProtocol => apiProtocolOptions(group)[0].value;
-export const suggestedVideoApiProtocol = (model: string) => /grok[-_.]?imagine[-_.]?video/i.test(model) ? 'grok-video' as const : 'agnes-video' as const;
+export type VideoApiProtocol = 'openai-video' | 'grok-video' | 'agnes-video';
+export interface VideoProtocolMeta {
+  id: VideoApiProtocol;
+  shortLabel: string;
+  endpoint: string;
+  modelsHint: string;
+  modes: string[];
+  note: string;
+}
+export const VIDEO_PROTOCOL_META: Record<VideoApiProtocol, VideoProtocolMeta> = {
+  'openai-video': {
+    id: 'openai-video',
+    shortLabel: 'OpenAI 通用视频',
+    endpoint: 'POST /v1/videos/generations · /v1/videos',
+    modelsHint: 'Seedance 2.0/2.5、Wan 3.0、Sora、Veo、Kling、Hailuo、Vidu',
+    modes: ['文生视频', '图生视频', '首尾帧', '多图参考'],
+    note: '标准聚合/OpenAI 异步视频接口；不含 Grok 专属视频编辑与音效参数。',
+  },
+  'grok-video': {
+    id: 'grok-video',
+    shortLabel: 'Grok / xAI Video',
+    endpoint: 'POST /v1/videos/generations · /v1/videos/edits',
+    modelsHint: 'grok-imagine-video-1.5、grok-imagine-video-1.5-lite、grok-imagine-video',
+    modes: ['文生视频', '图生视频', '首尾帧', '多图参考', '视频编辑', '原生音效'],
+    note: 'xAI 原生视频接口；1.5 支持 1080p 与 9 比例，grok-imagine-video 支持视频编辑（≤8.7s）。',
+  },
+  'agnes-video': {
+    id: 'agnes-video',
+    shortLabel: 'Agnes 开源视频',
+    endpoint: 'POST /v1/video/generations',
+    modelsHint: 'Wan 2.1 等自建 Agnes / 开源视频服务',
+    modes: ['文生视频', '图生视频', '关键帧'],
+    note: '按帧数、帧率、推理步数与随机种子控制的开源视频协议。',
+  },
+};
+export const videoProtocolMeta = (protocol: string | undefined): VideoProtocolMeta =>
+  protocol === 'grok-video'
+    ? VIDEO_PROTOCOL_META['grok-video']
+    : protocol === 'agnes-video'
+      ? VIDEO_PROTOCOL_META['agnes-video']
+      : VIDEO_PROTOCOL_META['openai-video'];
+export const suggestedVideoApiProtocol = (model: string): VideoApiProtocol => {
+  const name = model.trim().toLowerCase();
+  if (/grok[-_.]?imagine[-_.]?video/i.test(name)) return 'grok-video';
+  if (/(seedance|wan[-_.]?3|sora|veo|kling|hailuo|vidu|runway|luma|jimeng|pixverse|minimax.*video)/i.test(name)) {
+    return 'openai-video';
+  }
+  return 'agnes-video';
+};
+export function videoModelProtocolCheck(model: string, protocol: string | undefined): {
+  matched: boolean;
+  recommended: VideoApiProtocol;
+  recommendedLabel: string;
+} {
+  const name = model.trim().toLowerCase();
+  const current: VideoApiProtocol =
+    protocol === 'grok-video' ? 'grok-video' : protocol === 'agnes-video' ? 'agnes-video' : 'openai-video';
+  if (/grok[-_.]?imagine[-_.]?video/i.test(name)) {
+    return {
+      matched: current === 'grok-video',
+      recommended: 'grok-video',
+      recommendedLabel: VIDEO_PROTOCOL_META['grok-video'].shortLabel,
+    };
+  }
+  if (/(seedance|wan[-_.]?3|sora|veo|kling|hailuo|vidu|runway|luma|jimeng|pixverse|minimax.*video)/i.test(name)) {
+    return {
+      matched: current === 'openai-video',
+      recommended: 'openai-video',
+      recommendedLabel: VIDEO_PROTOCOL_META['openai-video'].shortLabel,
+    };
+  }
+  if (/(wan[-_.]?2|agnes|cogvideo|hunyuan)/i.test(name)) {
+    const ok = current === 'agnes-video' || current === 'openai-video';
+    return {
+      matched: ok,
+      recommended: 'agnes-video',
+      recommendedLabel: VIDEO_PROTOCOL_META['agnes-video'].shortLabel,
+    };
+  }
+  return {
+    matched: current !== 'grok-video',
+    recommended: 'openai-video',
+    recommendedLabel: VIDEO_PROTOCOL_META['openai-video'].shortLabel,
+  };
+}
+export function videoModelSpecSummary(model: string, protocol: string | undefined): string {
+  const name = model.trim().toLowerCase();
+  if (/^grok[-_.]?imagine[-_.]?video$/.test(name)) return '最高 720p · 1–15s · 支持视频编辑';
+  if (/grok[-_.]?imagine[-_.]?video[-_.]?1\.5/.test(name)) return '最高 1080p · 1–15s · 9 比例 · 原生音效';
+  if (/seedance-2\.5-480p/.test(name)) return '480p 专用 · 1–15s';
+  if (/seedance-2\.5-720p/.test(name)) return '最高 720p · 1–15s';
+  if (/seedance-2\.0/.test(name)) return '最高 720p · 1–12s';
+  if (/wan-3\.0.*30s/.test(name)) return '最高 720p · 1–30s';
+  if (/wan-3\.0.*1080/.test(name)) return '最高 1080p · 1–15s';
+  if (/wan-3\.0/.test(name)) return '最高 1080p · 1–15s';
+  if (protocol === 'agnes-video') return '帧数 · 帧率 · 关键帧';
+  return '文生 / 图生 / 首尾帧 / 多图参考';
+}
+export function providerProtocolShortLabel(provider: ProviderRow, groups: ProviderGroup[]): string | null {
+  if (provider.kind !== 'custom' || !provider.apiProtocol) return null;
+  if (groups.includes('video')) return videoProtocolMeta(provider.apiProtocol).shortLabel;
+  if (groups.includes('image')) {
+    if (provider.apiProtocol === 'openai-images') return 'OpenAI Images';
+    if (provider.apiProtocol === 'openai-chat') return 'OpenAI Chat 绘图';
+    if (provider.apiProtocol === 'gemini') return 'Gemini 原生';
+  }
+  return null;
+}
 export function modelNameMatchesGroup(model: string, group: ProviderGroup) {
   const name = model.trim().toLowerCase();
   if (!name) return false;
@@ -178,9 +286,9 @@ export function capabilitiesForProtocol(protocol: string | undefined, group: Pro
     return { textToImage: false, imageToImage: false, strength: false, text: true, multimodal: true };
   }
   if (group === 'video') {
-    return protocol === 'grok-video'
-      ? { textToImage: false, imageToImage: false, strength: false, textToVideo: true, imageToVideo: true, keyframes: false }
-      : { textToImage: false, imageToImage: false, strength: false, textToVideo: true, imageToVideo: true, keyframes: true };
+    return protocol === 'agnes-video'
+      ? { textToImage: false, imageToImage: false, strength: false, textToVideo: true, imageToVideo: true, keyframes: true }
+      : { textToImage: false, imageToImage: false, strength: false, textToVideo: true, imageToVideo: true, keyframes: false };
   }
   if (protocol === 'openai-images') {
     return { textToImage: true, imageToImage: true, strength: true, maskEditing: true };
@@ -193,12 +301,13 @@ export function capabilitiesForProtocol(protocol: string | undefined, group: Pro
 
 /** Short labels for the protocol note shown above the model list. */
 export function protocolCapabilityLabels(protocol: string | undefined, group: ProviderGroup): string[] {
+  if (group === 'video') {
+    return videoProtocolMeta(protocol).modes;
+  }
   const capabilities = capabilitiesForProtocol(protocol, group);
   const labels: Array<[keyof ModelCapabilities, string]> = group === 'language'
     ? [['text', '文本'], ['multimodal', '看图']]
-    : group === 'video'
-      ? [['textToVideo', '文生视频'], ['imageToVideo', '图生视频'], ['keyframes', '关键帧']]
-      : [['textToImage', '文生图'], ['imageToImage', '图生图'], ['strength', '强度'], ['maskEditing', '蒙版改图']];
+    : [['textToImage', '文生图'], ['imageToImage', '图生图'], ['strength', '强度'], ['maskEditing', '蒙版改图']];
   return labels.filter(([key]) => capabilities[key] === true).map(([, label]) => label);
 }
 

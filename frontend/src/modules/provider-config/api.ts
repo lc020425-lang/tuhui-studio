@@ -17,7 +17,7 @@ export interface AdminProvider extends PublicProvider {
 }
 
 export type LanguageApiProtocol = 'openai-completions' | 'openai-messages' | 'openai-responses' | 'anthropic-messages' | 'google-gemini';
-export type CustomApiProtocol = 'openai-images' | 'openai-chat' | 'gemini' | 'agnes-video' | 'grok-video' | LanguageApiProtocol;
+export type CustomApiProtocol = 'openai-images' | 'openai-chat' | 'gemini' | 'openai-video' | 'grok-video' | 'agnes-video' | LanguageApiProtocol;
 
 export interface AdminLanguageModelConfig {
   group: 'language' | 'text' | 'multimodal';
@@ -110,7 +110,7 @@ export interface ImportSub2ApiModelPayload {
   bindingId: string;
   maskEditing?: boolean;
   group: Sub2ApiModelGroup;
-  apiProtocol: LanguageApiProtocol | 'openai-images' | 'openai-chat' | 'agnes-video' | 'grok-video';
+  apiProtocol: LanguageApiProtocol | 'openai-images' | 'openai-chat' | 'openai-video' | 'grok-video' | 'agnes-video';
   textToImage?: boolean;
   imageToImage?: boolean;
   strength?: boolean;
