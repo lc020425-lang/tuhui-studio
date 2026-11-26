@@ -19,6 +19,7 @@ import {
 
 interface ActiveCallState {
   id: string;
+  endpoint: string;
   provider: string;
   providerLabel?: string;
   model: string;
@@ -33,12 +34,14 @@ interface ActiveCallState {
 
 export interface CompletedCallSeed {
   id: string;
+  endpoint?: string;
   provider: string;
   providerLabel?: string;
   model: string;
   userLabel?: string;
   promptPreview?: string;
   imageUrl?: string | null;
+  outputUrl?: string | null;
   status: 'completed' | 'failed';
   durationMs: number;
   attempt?: number;
@@ -124,6 +127,10 @@ function buildRecordFromCompleted(seed: CompletedCallSeed): MonitorCallRecordVie
   if ((timings.download ?? 0) >= 8_000) slowReasons.push('结果图片拉取或转码落盘耗时较高');
   if (attempt > 1) slowReasons.push(`经过 ${attempt} 次重试`);
 
+  const endpoint = seed.endpoint || '/api/generate';
+  const isVideo = endpoint === '/api/videos';
+  const outputFile = seed.outputUrl ?? seed.imageUrl ?? null;
+
   const timelineEvents: MonitorTimelineEventView[] = [
     {
       event: 'request',
@@ -134,7 +141,7 @@ function buildRecordFromCompleted(seed: CompletedCallSeed): MonitorCallRecordVie
     },
     {
       event: 'generate',
-      label: '调用上游生图接口',
+      label: isVideo ? '调用上游视频生成接口' : '调用上游生图接口',
       time: formatTimeShort(startedAt),
       timing_text:
         typeof timings.generate === 'number'
@@ -150,7 +157,7 @@ function buildRecordFromCompleted(seed: CompletedCallSeed): MonitorCallRecordVie
       label: seed.upscaled ? '结果处理、Lanczos3 超分与落盘' : '结果处理与本地归档落盘',
       time: formatTimeShort(finishedAt),
       timing_text: typeof timings.download === 'number' ? `耗时 ${formatMonitorMs(timings.download)}` : '-',
-      detail_text: seed.imageUrl ? `输出文件：${seed.imageUrl}` : '已完成存储落盘',
+      detail_text: outputFile ? `输出文件：${outputFile}` : '已完成存储落盘',
     });
   }
 
@@ -162,12 +169,14 @@ function buildRecordFromCompleted(seed: CompletedCallSeed): MonitorCallRecordVie
     detail_text:
       seed.status === 'failed'
         ? seed.publicError || seed.rawError || '执行失败'
-        : '生图结果已就绪并通知工作台',
+        : isVideo
+          ? '视频结果已就绪并通知工作台'
+          : '生图结果已就绪并通知工作台',
   });
 
   return {
     call_id: seed.id,
-    endpoint: '/api/generate',
+    endpoint,
     provider: seed.provider,
     provider_label: providerLabel,
     model: seed.model,
@@ -226,6 +235,7 @@ export class RealtimeMonitorService {
   recordStart(input: {
     startedAtMs?: number;
     id: string;
+    endpoint?: string;
     provider: string;
     providerLabel?: string;
     model: string;
@@ -237,6 +247,7 @@ export class RealtimeMonitorService {
     const attempt = input.attempt ?? 1;
     this.activeCalls.set(input.id, {
       id: input.id,
+      endpoint: input.endpoint || '/api/generate',
       provider: input.provider,
       providerLabel: input.providerLabel,
       model: input.model,
@@ -275,6 +286,7 @@ export class RealtimeMonitorService {
     this.activeCalls.delete(input.id);
     const record = buildRecordFromCompleted({
       ...input,
+      endpoint: input.endpoint ?? active?.endpoint,
       providerLabel: input.providerLabel ?? active?.providerLabel,
       userLabel: input.userLabel ?? active?.userLabel,
       promptPreview: input.promptPreview ?? active?.promptPreview,
@@ -324,7 +336,7 @@ export class RealtimeMonitorService {
     const userLabel = item.userLabel || '在线用户';
     return {
       call_id: item.id,
-      endpoint: '/api/generate',
+      endpoint: item.endpoint || '/api/generate',
       provider: item.provider,
       provider_label: providerLabel,
       model: item.model,

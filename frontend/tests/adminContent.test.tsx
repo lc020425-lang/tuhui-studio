@@ -72,5 +72,8 @@ describe('prompt and generation-log tab behavior', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: '删除视频日志 same-id' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: '删除视频日志 same-id' }));
     await waitFor(() => expect(api.removeVideo).toHaveBeenCalledWith('same-id'));
+    api.logs.mockResolvedValueOnce({ items: [video], total: 1, page: 1, totalPages: 1 });
+    fireEvent.click(screen.getByRole('button', { name: '视频' }));
+    await waitFor(() => expect(api.logs).toHaveBeenLastCalledWith({ page: 1, limit: 20, kind: 'video' }));
   });
 });

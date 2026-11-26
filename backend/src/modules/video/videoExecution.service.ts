@@ -73,6 +73,7 @@ async function refreshRemoteVideo(video: GeneratedVideo): Promise<GeneratedVideo
       !['completed', 'failed'].includes(remote.status)
       && Date.now() - current.createdAt.getTime() > VIDEO_MAX_ACTIVE_AGE_MS
     ) {
+      logger.warn(`Video generation expired [${current.provider}] id=${current.id} model=${current.model} ageMs=${Date.now() - current.createdAt.getTime()}`);
       const expired = await failVideoGeneration(
         current.id,
         '视频生成超过 24 小时未完成，已自动超时结束',
@@ -85,6 +86,7 @@ async function refreshRemoteVideo(video: GeneratedVideo): Promise<GeneratedVideo
   } catch (error) {
     // 404 表示上游任务明确不存在或已过期，可以终止并释放轮询。
     if (error instanceof VideoProviderError && error.statusCode === 404) {
+      logger.warn(`Video generation upstream 404 [${video.provider}] id=${video.id} model=${video.model} remoteTaskId=${video.remoteTaskId || video.remoteVideoId || 'none'}`);
       const failed = await failVideoGeneration(
         video.id,
         '上游视频任务不存在或已过期',
@@ -260,12 +262,18 @@ async function dispatchQueuedVideo(queuedVideo: GeneratedVideo, routes: Awaited<
       if (!await acceptVideoSubmission(id, userId, owner, remote)) {
         return await prisma.generatedVideo.findUniqueOrThrow({ where: { id, userId } });
       }
+      logger.info(
+        `Video generation accepted [${route.provider}] id=${id} model=${options.model} mode=${mode} protocol=${configuredProvider.apiProtocol} remoteTaskId=${remote.taskId || remote.videoId || 'none'} status=${remote.status}`,
+      );
       video = { ...video, acceptanceState: 'accepted', remoteTaskId: remote.taskId, remoteVideoId: remote.videoId };
       break;
     } catch (error) {
       const definitiveRejection = !upstreamAccepted && (isPreWorkNetworkError(error)
         || (error instanceof VideoProviderError && error.statusCode !== undefined && error.statusCode >= 400 && error.statusCode < 500 && error.statusCode !== 408));
       if (!definitiveRejection) {
+        logger.warn(
+          `Video generation acceptance unknown [${route.provider}] id=${id} model=${options.model} mode=${mode}: ${error instanceof Error ? error.message : String(error)}`,
+        );
         const unknown = await markVideoAcceptanceUnknown(id, userId, owner);
         return unknown || video;
       }
@@ -293,6 +301,7 @@ async function dispatchQueuedVideo(queuedVideo: GeneratedVideo, routes: Awaited<
           continue;
         }
       }
+      logger.warn(`Video generation rejected [${route.provider}] id=${id} model=${options.model} mode=${mode} reason=${message}`);
       await failVideoGeneration(id, message, {}, { userId, definitive: true });
       throw new VideoSubmissionError(videoProviderClientStatus(error), message, error instanceof VideoProviderError ? error.retryAfter : undefined);
     }

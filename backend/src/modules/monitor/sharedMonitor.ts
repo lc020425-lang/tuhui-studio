@@ -1,10 +1,11 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../../utils/prisma';
 import { imageUrlForAccess } from '../../services/imageAccess';
+import { videoUrlForAccess } from '../../services/videoAccess';
 import { getAiConcurrencyStatus } from '../../services/aiConcurrency';
 import { RealtimeMonitorService, type CompletedCallSeed } from './monitor.service';
 
-const fields = {
+const imageFields = {
   id: true,
   status: true,
   createdAt: true,
@@ -21,8 +22,25 @@ const fields = {
   accessToken: true,
   user: { select: { username: true, displayName: true } },
 } as const;
-type MonitorRow = Prisma.GeneratedImageGetPayload<{ select: typeof fields }>;
-function seed(row: MonitorRow, labelMap: Map<string, string>): CompletedCallSeed {
+
+const videoFields = {
+  id: true,
+  userId: true,
+  status: true,
+  createdAt: true,
+  completedAt: true,
+  provider: true,
+  model: true,
+  prompt: true,
+  error: true,
+  videoUrl: true,
+  user: { select: { username: true, displayName: true } },
+} as const;
+
+type ImageMonitorRow = Prisma.GeneratedImageGetPayload<{ select: typeof imageFields }>;
+type VideoMonitorRow = Prisma.GeneratedVideoGetPayload<{ select: typeof videoFields }>;
+
+function seedImage(row: ImageMonitorRow, labelMap: Map<string, string>): CompletedCallSeed {
   let diag: Record<string, unknown> = {};
   try {
     const parsed: unknown = JSON.parse(row.diagnostics || '{}');
@@ -38,12 +56,14 @@ function seed(row: MonitorRow, labelMap: Map<string, string>): CompletedCallSeed
       : {};
   return {
     id: row.id,
+    endpoint: '/api/generate',
     provider: row.provider,
     providerLabel: labelMap.get(row.provider) || undefined,
     model: row.model,
     userLabel: row.user?.displayName || row.user?.username || '用户',
     promptPreview: row.prompt?.slice(0, 120) || '',
     imageUrl: row.status === 'completed' ? imageUrlForAccess(row) : null,
+    outputUrl: row.status === 'completed' ? imageUrlForAccess(row) : null,
     status: row.status === 'completed' ? ('completed' as const) : ('failed' as const),
     durationMs: row.duration || 0,
     attempt: row.attempts || (typeof diag.attempt === 'number' ? diag.attempt : 1),
@@ -65,34 +85,101 @@ function seed(row: MonitorRow, labelMap: Map<string, string>): CompletedCallSeed
   };
 }
 
+function seedVideo(row: VideoMonitorRow, labelMap: Map<string, string>): CompletedCallSeed {
+  const finishedAt = row.completedAt || row.createdAt;
+  const durationMs = row.completedAt
+    ? Math.max(0, row.completedAt.getTime() - row.createdAt.getTime())
+    : 0;
+  const outputUrl = row.status === 'completed' && row.videoUrl ? videoUrlForAccess(row) : null;
+  return {
+    id: row.id,
+    endpoint: '/api/videos',
+    provider: row.provider,
+    providerLabel: labelMap.get(row.provider) || undefined,
+    model: row.model,
+    userLabel: row.user?.displayName || row.user?.username || '用户',
+    promptPreview: row.prompt?.slice(0, 120) || '',
+    imageUrl: null,
+    outputUrl,
+    status: row.status === 'completed' ? ('completed' as const) : ('failed' as const),
+    durationMs,
+    attempt: 1,
+    timings: durationMs > 0 ? { generate: durationMs } : {},
+    failureCode: row.status === 'failed' ? 'video_generation_failed' : null,
+    failureScope: null,
+    statusCode: null,
+    retryable: false,
+    upscaled: false,
+    publicError: row.error || null,
+    rawError: row.error || null,
+    startedAt: row.createdAt.toISOString(),
+    finishedAt: finishedAt.toISOString(),
+  };
+}
+
 export async function sharedMonitor(id?: string) {
   const monitor = new RealtimeMonitorService();
   monitor.setConcurrencyLimit(getAiConcurrencyStatus().limit);
-  const rows = id
-    ? [await prisma.generatedImage.findUnique({ where: { id }, select: fields })].filter(
-        (r): r is MonitorRow => r !== null,
-      )
-    : (
-        await Promise.all([
-          prisma.generatedImage.findMany({
-            where: { status: 'running' },
+  const hideEmptyPrompt = process.env.ADMIN_HIDE_EMPTY_PROMPT_IMAGES === 'true';
+  const hasVideoModel = typeof prisma.generatedVideo?.findMany === 'function'
+    && typeof prisma.generatedVideo?.findUnique === 'function';
+
+  let imageRows: ImageMonitorRow[];
+  let videoRows: VideoMonitorRow[];
+
+  if (id) {
+    const [img, vid] = await Promise.all([
+      hideEmptyPrompt && typeof prisma.generatedImage.findFirst === 'function'
+        ? prisma.generatedImage.findFirst({ where: { id, prompt: { not: '' } }, select: imageFields })
+        : prisma.generatedImage.findUnique({ where: { id }, select: imageFields }),
+      hasVideoModel
+        ? prisma.generatedVideo.findUnique({ where: { id }, select: videoFields })
+        : Promise.resolve(null),
+    ]);
+    imageRows = img ? [img] : [];
+    videoRows = vid ? [vid] : [];
+  } else {
+    const promptWhere = hideEmptyPrompt ? { prompt: { not: '' } } : {};
+    const [runningImages, terminalImages, runningVideos, terminalVideos] = await Promise.all([
+      prisma.generatedImage.findMany({
+        where: { status: 'running', ...promptWhere },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        select: imageFields,
+      }),
+      prisma.generatedImage.findMany({
+        where: { status: { in: ['completed', 'failed'] }, ...promptWhere },
+        orderBy: [{ completedAt: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
+        take: 50,
+        select: imageFields,
+      }),
+      hasVideoModel
+        ? prisma.generatedVideo.findMany({
+            where: { status: { in: ['queued', 'in_progress'] } },
             orderBy: { createdAt: 'desc' },
-            take: 100,
-            select: fields,
-          }),
-          prisma.generatedImage.findMany({
+            take: 50,
+            select: videoFields,
+          })
+        : Promise.resolve([]),
+      hasVideoModel
+        ? prisma.generatedVideo.findMany({
             where: { status: { in: ['completed', 'failed'] } },
             orderBy: [{ completedAt: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
             take: 50,
-            select: fields,
-          }),
-        ])
-      ).flat();
+            select: videoFields,
+          })
+        : Promise.resolve([]),
+    ]);
+    imageRows = [...runningImages, ...terminalImages];
+    videoRows = [...runningVideos, ...terminalVideos];
+  }
+
   const configs = await prisma.apiConfig.findMany({ select: { provider: true, displayName: true } });
   const labels = new Map(configs.map((c) => [c.provider, c.displayName || '']));
   const finished: CompletedCallSeed[] = [];
-  for (const row of rows) {
-    const item = seed(row, labels);
+
+  for (const row of imageRows) {
+    const item = seedImage(row, labels);
     if (row.status === 'running') {
       monitor.recordStart({ ...item, startedAtMs: row.createdAt.getTime() });
       try {
@@ -101,8 +188,22 @@ export async function sharedMonitor(id?: string) {
       } catch {
         /* older rows */
       }
-    } else if (row.status === 'completed' || row.status === 'failed') finished.push(item);
+    } else if (row.status === 'completed' || row.status === 'failed') {
+      finished.push(item);
+    }
   }
-  monitor.seedFromHistory(finished);
+
+  for (const row of videoRows) {
+    const item = seedVideo(row, labels);
+    if (row.status === 'queued' || row.status === 'in_progress') {
+      monitor.recordStart({ ...item, startedAtMs: row.createdAt.getTime() });
+      monitor.recordPhase(row.id, row.status === 'queued' ? 'queued' : 'generate');
+    } else if (row.status === 'completed' || row.status === 'failed') {
+      finished.push(item);
+    }
+  }
+
+  finished.sort((a, b) => Date.parse(b.finishedAt || '') - Date.parse(a.finishedAt || ''));
+  monitor.seedFromHistory(finished.slice(0, 60));
   return monitor;
 }

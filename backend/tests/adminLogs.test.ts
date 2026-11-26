@@ -139,4 +139,38 @@ describe('bounded combined image and video log pages', () => {
     expect(mocks.page.mock.calls[0].slice(1)).toEqual([100, 9999900]);
     expect(mocks.images).not.toHaveBeenCalled(); expect(mocks.videos).not.toHaveBeenCalled();
   });
+  it('queries GeneratedVideo directly when kind=video so videos are not buried behind newer images', async () => {
+    mocks.videoCount.mockResolvedValue(4);
+    mocks.videos.mockResolvedValue([
+      {
+        id: 'vid-latest',
+        provider,
+        model: 'grok-imagine-video-1.5',
+        prompt: '展示服装',
+        status: 'completed',
+        createdAt: new Date('2026-11-26T09:25:16Z'),
+        completedAt: new Date('2026-11-26T09:25:42Z'),
+        videoUrl: '/videos/vid-latest.mp4',
+        error: null,
+        userId: 'user-1',
+        user: { id: 'user-1', username: 'designer', displayName: '设计同事' },
+      },
+    ]);
+    const response = await logs({ page: 1, limit: 20, kind: 'video', status: 'completed', q: '服装' });
+    expect(mocks.page).not.toHaveBeenCalled();
+    expect(mocks.images).not.toHaveBeenCalled();
+    expect(mocks.videos).toHaveBeenCalledWith(expect.objectContaining({
+      skip: 0,
+      take: 20,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    }));
+    expect(response).toMatchObject({ total: 4, page: 1, totalPages: 1 });
+    expect(response.items).toHaveLength(1);
+    expect(response.items[0]).toMatchObject({
+      id: 'vid-latest',
+      kind: 'video',
+      model: 'grok-imagine-video-1.5',
+      duration: 26000,
+    });
+  });
 });

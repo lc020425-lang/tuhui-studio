@@ -196,16 +196,50 @@ export function LogsTab({
   const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'failed' | 'pending'>('all');
   const [kindFilter, setKindFilter] = useState<'all' | 'image' | 'video'>('all');
   const [keyword, setKeyword] = useState('');
+  const [debouncedKeyword, setDebouncedKeyword] = useState('');
   const requestedPage = useRef(1);
 
-  const load = (page = data.page) => {
+  useEffect(() => {
+    const trimmed = keyword.trim();
+    const timer = window.setTimeout(() => setDebouncedKeyword(trimmed), trimmed ? 250 : 0);
+    return () => window.clearTimeout(timer);
+  }, [keyword]);
+
+  const buildQueryParams = (
+    page: number,
+    overrides?: {
+      kind?: 'all' | 'image' | 'video';
+      status?: 'all' | 'completed' | 'failed' | 'pending';
+      q?: string;
+    },
+  ) => {
+    const kind = overrides?.kind ?? kindFilter;
+    const status = overrides?.status ?? statusFilter;
+    const q = (overrides?.q ?? debouncedKeyword).trim();
+    return {
+      page,
+      limit: 20,
+      ...(kind !== 'all' ? { kind } : {}),
+      ...(status !== 'all' ? { status } : {}),
+      ...(q ? { q } : {}),
+    };
+  };
+
+  const load = (
+    page = data.page,
+    overrides?: {
+      kind?: 'all' | 'image' | 'video';
+      status?: 'all' | 'completed' | 'failed' | 'pending';
+      q?: string;
+    },
+  ) => {
     requestedPage.current = page;
-    return request.run(() => getLogs({ page, limit: 20 }), setData);
+    return request.run(() => getLogs(buildQueryParams(page, overrides)), setData);
   };
 
   useEffect(() => {
-    if (active && view === 'logs') void load();
-  }, [active, view]);
+    if (active && view === 'logs') void load(1, { kind: kindFilter, status: statusFilter, q: debouncedKeyword });
+  }, [active, view, kindFilter, statusFilter, debouncedKeyword]);
 
   const remove = async (log: Log) => {
     setFailedLog(log);

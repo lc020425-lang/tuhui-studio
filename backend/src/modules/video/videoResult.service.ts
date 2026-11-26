@@ -95,6 +95,8 @@ export async function persistRemoteVideoResult(
   // A provider can report a terminal failure in an otherwise successful HTTP
   // response. It must use the same atomic transition/refund as request errors.
   if (remote.status === 'failed') {
+    const durationMs = Math.max(0, Date.now() - video.createdAt.getTime());
+    logger.warn(`Video generation failed [${video.provider}] id=${video.id} model=${video.model} duration=${durationMs}ms remoteError=${remote.error || 'none'}`);
     const failed = await failVideoGeneration(video.id, '视频供应商报告生成失败，请检查任务参数或联系管理员', {
       remoteTaskId: remote.taskId || video.remoteTaskId,
       remoteVideoId: remote.videoId || video.remoteVideoId,
@@ -129,6 +131,10 @@ export async function persistRemoteVideoResult(
   const persistedRemote = persisted.video;
 
   if (persistedRemote.status !== 'completed' || remote.status !== 'completed') return persistedRemote;
+  if (persisted.changed) {
+    const durationMs = Math.max(0, (persistedRemote.completedAt?.getTime() ?? Date.now()) - persistedRemote.createdAt.getTime());
+    logger.info(`Video generation completed [${persistedRemote.provider}] id=${persistedRemote.id} model=${persistedRemote.model} duration=${durationMs}ms`);
+  }
   if ((!persisted.changed && video.status !== 'completed') || persistedRemote.videoUrl.startsWith('/videos/')) return persistedRemote;
 
   if (lease) {
@@ -142,13 +148,15 @@ export async function persistRemoteVideoResult(
   if (!stored.storageDir || !stored.storageRoot) return persistedRemote;
 
   try {
-    return await withSerializedDatabaseWrite('Persist local video result', () => prisma.generatedVideo.update({
+    const saved = await withSerializedDatabaseWrite('Persist local video result', () => prisma.generatedVideo.update({
       where: { id: video.id, userId: video.userId, status: 'completed', user: { isActive: true }, ...(lease ? videoLeaseWhere(lease) : {}) },
       data: {
         videoUrl: stored.videoUrl,
         storageDir: stored.storageDir,
       },
     }));
+    logger.info(`Video generation stored [${video.provider}] id=${video.id} path=${stored.videoUrl}`);
+    return saved;
   } catch (error) {
     // 提交成功但回执丢失时不能删除已被记录引用的媒体；读库失败也先保留待对账。
     const current = await prisma.generatedVideo.findFirst({ where: { id: video.id, userId: video.userId } }).catch(() => undefined);

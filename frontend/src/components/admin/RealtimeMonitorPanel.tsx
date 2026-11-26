@@ -344,7 +344,7 @@ export function RealtimeMonitorPanel({ open = true }: { open?: boolean }) {
                     活跃请求
                   </h3>
                   <p className="mt-0.5 text-xs" style={{ color: 'var(--theme-text-subtle)' }}>
-                    正在运行的图片请求，按进入时间排序。
+                    正在运行的生图与视频请求，按进入时间排序。
                   </p>
                 </div>
                 {snapshot.active_stage_items && snapshot.active_stage_items.length > 0 && (
@@ -384,7 +384,12 @@ export function RealtimeMonitorPanel({ open = true }: { open?: boolean }) {
                         className="cursor-pointer transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.03]"
                       >
                         <td>
-                          <p className="font-mono text-xs font-medium">{shortCallId(row.call_id)}</p>
+                          <p className="flex items-center gap-1.5 font-mono text-xs font-medium">
+                            <span>{shortCallId(row.call_id)}</span>
+                            <span className="rounded bg-black/5 px-1.5 py-0.5 font-sans text-[10px] font-medium dark:bg-white/10">
+                              {row.endpoint === '/api/videos' ? '视频' : '图片'}
+                            </span>
+                          </p>
                           <p className="mt-0.5 text-[11px] opacity-60">{row.started_at}</p>
                         </td>
                         <td className="font-medium">{row.model}</td>
@@ -429,7 +434,7 @@ export function RealtimeMonitorPanel({ open = true }: { open?: boolean }) {
                     最近完成
                   </h3>
                   <p className="mt-0.5 text-xs" style={{ color: 'var(--theme-text-subtle)' }}>
-                    最近完成的图片相关调用，点击任意行可展开阶段时间线与诊断详情抽屉。
+                    最近完成的生图与视频调用，点击任意行可展开阶段时间线与诊断详情抽屉。
                   </p>
                 </div>
               </div>
@@ -460,7 +465,12 @@ export function RealtimeMonitorPanel({ open = true }: { open?: boolean }) {
                         className="cursor-pointer transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.03]"
                       >
                         <td>
-                          <p className="font-mono text-xs font-medium">{shortCallId(row.call_id)}</p>
+                          <p className="flex items-center gap-1.5 font-mono text-xs font-medium">
+                            <span>{shortCallId(row.call_id)}</span>
+                            <span className="rounded bg-black/5 px-1.5 py-0.5 font-sans text-[10px] font-medium dark:bg-white/10">
+                              {row.endpoint === '/api/videos' ? '视频' : '图片'}
+                            </span>
+                          </p>
                           <p className="mt-0.5 text-[11px] opacity-60">{row.ended_at}</p>
                         </td>
                         <td>

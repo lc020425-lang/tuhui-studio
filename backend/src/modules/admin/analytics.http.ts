@@ -32,7 +32,9 @@ export function registerAnalyticsRoutes(adminRouter: Router): void {
         prisma.generatedImage.count({ where: { status: 'completed', lifecycle: 'kept', keptAt: { gte: range.start, lt: range.endExclusive } } }),
         prisma.apiConfig.findMany({ select: { provider: true, isActive: true, displayName: true } }),
         prisma.generatedImage.findMany({
-          where: { createdAt }, take: 10, orderBy: { createdAt: 'desc' },
+          where: process.env.ADMIN_HIDE_EMPTY_PROMPT_IMAGES === 'true' ? { createdAt, prompt: { not: '' } } : { createdAt },
+          take: 10,
+          orderBy: { createdAt: 'desc' },
           select: { id: true, prompt: true, provider: true, status: true, createdAt: true, thumbnailUrl: true, imageUrl: true, isPublic: true, accessToken: true },
         }),
         getKeepRateStats(),

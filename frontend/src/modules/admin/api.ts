@@ -257,7 +257,13 @@ export const deleteManagedUser = (id: string, transferToUserId?: string) => {
     : api.delete<Result>(path)).then(r => r.data);
 };
 
-export const getLogs = (params?: { page?: number; limit?: number }) =>
+export const getLogs = (params?: {
+  page?: number;
+  limit?: number;
+  kind?: 'all' | 'image' | 'video';
+  status?: 'all' | 'completed' | 'failed' | 'pending';
+  q?: string;
+}) =>
   api.get('/admin/logs', { params }).then(r => r.data);
 
 export interface ModelRankUser {
