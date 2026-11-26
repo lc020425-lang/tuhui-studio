@@ -26,6 +26,7 @@ const token = (role: 'user' | 'admin') => jwt.sign(role === 'user'
 const largePaths = [
   '/api/generate',
   '/api/videos/images',
+  '/api/videos/source-video',
   '/api/prompt/img2img',
   '/api/prompt/product-understanding',
   '/api/prompt/product-suite',
@@ -60,6 +61,7 @@ describe('application composition with real module routers', () => {
       { path: '/api/prompt/product-suite', session: 'user', jsonLimit: '40mb' },
       { path: '/api/prompt/product-understanding', session: 'user', jsonLimit: '16mb' },
       { path: '/api/videos/images', session: 'user', jsonLimit: '8mb' },
+      { path: '/api/videos/source-video', session: 'user', jsonLimit: '40mb' },
     ]);
   });
 
