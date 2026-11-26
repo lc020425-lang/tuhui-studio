@@ -623,13 +623,17 @@ export function ModelLibraryBrowser({
           </div>
         ) : activeMeta.total === 0 ? (
           <div className="md-empty-stage">
-            <Layers size={28} />
-            <h3>当前筛选条件下暂无素材</h3>
-            <p>你可以调整筛选关键词，或直接上传团队/个人自有商业素材入库复用。</p>
-            <button type="button" className="btn-primary btn-sm" onClick={() => onOpenUpload(defaultUploadKind)}>
-              <Upload size={14} />
-              <span>上传自有{ASSET_KIND_LABELS[defaultUploadKind]}</span>
-            </button>
+            <div className="md-empty-card">
+              <span className="md-empty-card-icon">
+                <Layers size={22} aria-hidden="true" />
+              </span>
+              <h3>当前筛选条件下暂无素材</h3>
+              <p>你可以调整筛选关键词，或直接上传团队/个人自有商业素材入库复用。</p>
+              <button type="button" className="btn-primary btn-sm" onClick={() => onOpenUpload(defaultUploadKind)}>
+                <Upload size={14} />
+                <span>上传自有{ASSET_KIND_LABELS[defaultUploadKind]}</span>
+              </button>
+            </div>
           </div>
         ) : (
           <>

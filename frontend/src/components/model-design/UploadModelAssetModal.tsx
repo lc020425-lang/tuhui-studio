@@ -1,5 +1,19 @@
-import { useRef, useState } from 'react';
-import { ImagePlus, LoaderCircle, Upload } from 'lucide-react';
+import { useId, useMemo, useRef, useState } from 'react';
+import {
+  ImagePlus,
+  Layers,
+  LoaderCircle,
+  Lock,
+  Package,
+  PersonStanding,
+  ShieldAlert,
+  ShieldCheck,
+  Shirt,
+  Upload,
+  UserRound,
+  Users,
+  X,
+} from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Dialog } from '../common/Dialog';
 import { useApplicationProfile } from '../../contexts/ApplicationProfile';
@@ -21,6 +35,51 @@ const CATEGORY_SUGGESTIONS: Record<ModelAssetKind, string[]> = {
   product: ['美妆护肤', '服饰鞋包', '3C数码', '家居生活', '食品饮品', '配饰道具'],
 };
 
+const KIND_META: Record<
+  ModelAssetKind,
+  {
+    icon: typeof UserRound;
+    namePlaceholder: string;
+    subLabel: string;
+    subPlaceholder: string;
+    tagPlaceholder: string;
+    mediaHint: string;
+  }
+> = {
+  portrait: {
+    icon: UserRound,
+    namePlaceholder: '例如：韩系清爽女模 / 欧美极简面孔',
+    subLabel: '发长 / 风格',
+    subPlaceholder: '如：长发 / 商务',
+    tagPlaceholder: '例如：自然光, 棚拍, 温柔气质, 亚洲面孔',
+    mediaHint: '建议上传清晰正面或半身人像',
+  },
+  costume: {
+    icon: Shirt,
+    namePlaceholder: '例如：春季米白风衣 / 针织开衫套装',
+    subLabel: '现实 / 二次元',
+    subPlaceholder: '如：现实',
+    tagPlaceholder: '例如：极简, 通勤, 针织, 浅色系',
+    mediaHint: '建议上传平铺、挂拍或清晰穿搭图',
+  },
+  pose: {
+    icon: PersonStanding,
+    namePlaceholder: '例如：单手插兜站姿 / 手持产品半身',
+    subLabel: '拍摄视角',
+    subPlaceholder: '如：正面 / 斜前',
+    tagPlaceholder: '例如：全身, 电商展示, 自然松弛, 侧身',
+    mediaHint: '建议上传轮廓清晰的动作参考图',
+  },
+  product: {
+    icon: Package,
+    namePlaceholder: '例如：磨砂玻璃精华瓶 / 哑光陶瓷水杯',
+    subLabel: '补充分组',
+    subPlaceholder: '如：白底主图（可选）',
+    tagPlaceholder: '例如：白底主图, 玻璃质感, 极简包装',
+    mediaHint: '建议上传白底图或清晰抠图商品',
+  },
+};
+
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     if (!['image/png', 'image/jpeg', 'image/jpg', 'image/webp'].includes(file.type)) {
@@ -39,6 +98,14 @@ function readFileAsDataUrl(file: File): Promise<string> {
     reader.onerror = () => reject(new Error('读取图片失败'));
     reader.readAsDataURL(file);
   });
+}
+
+function parseTags(raw: string): string[] {
+  return raw
+    .split(/[,，、\s]+/)
+    .map(s => s.trim())
+    .filter(Boolean)
+    .slice(0, 16);
 }
 
 export function UploadModelAssetModal(props: {
@@ -73,6 +140,7 @@ function UploadModelAssetForm({
   onClose: () => void;
   onSaved: (asset: ModelAssetItem) => void;
 }) {
+  const formId = useId();
   const profile = useApplicationProfile();
   const isPersonal = profile?.edition === 'personal';
   const [kind, setKind] = useState<ModelAssetKind>(editingAsset ? editingAsset.kind : initialKind);
@@ -92,16 +160,23 @@ function UploadModelAssetForm({
   );
   const [isNsfw, setIsNsfw] = useState(editingAsset ? editingAsset.isNsfw : false);
   const [imageDataUrl, setImageDataUrl] = useState('');
+  const [imageFileName, setImageFileName] = useState('');
   const [depthDataUrl, setDepthDataUrl] = useState('');
+  const [isDraggingPrimary, setIsDraggingPrimary] = useState(false);
   const [saving, setSaving] = useState(false);
   const primaryInputRef = useRef<HTMLInputElement>(null);
   const depthInputRef = useRef<HTMLInputElement>(null);
+
+  const kindMeta = KIND_META[kind];
+  const parsedTags = useMemo(() => parseTags(tagsText), [tagsText]);
+  const canUploadPrimary = !editingAsset && !fromGeneration;
 
   const handlePickPrimary = async (file: File | undefined) => {
     if (!file) return;
     try {
       const dataUrl = await readFileAsDataUrl(file);
       setImageDataUrl(dataUrl);
+      setImageFileName(file.name);
       if (!name.trim()) {
         setName(file.name.replace(/\.[^.]+$/, '').slice(0, 48));
       }
@@ -119,6 +194,14 @@ function UploadModelAssetForm({
     }
   };
 
+  const handleDropPrimary = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setIsDraggingPrimary(false);
+    if (!canUploadPrimary) return;
+    const file = event.dataTransfer.files?.[0];
+    if (file) void handlePickPrimary(file);
+  };
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (saving) return;
@@ -126,11 +209,7 @@ function UploadModelAssetForm({
       toast.error('请填写素材名称');
       return;
     }
-    const tags = tagsText
-      .split(/[,，、\s]+/)
-      .map(s => s.trim())
-      .filter(Boolean)
-      .slice(0, 16);
+    const tags = parseTags(tagsText);
 
     setSaving(true);
     try {
@@ -183,66 +262,132 @@ function UploadModelAssetForm({
       onClose={onClose}
       title={editingAsset ? '编辑自有素材' : fromGeneration ? '将成图收录到自有素材库' : '上传团队/个人自有素材'}
       size="md"
+      footer={
+        <div className="md-upload-footer">
+          <span className="md-upload-footer-note">
+            <ShieldCheck size={14} aria-hidden="true" />
+            <span>持久化保存于本地自有库，商业归属清晰可控</span>
+          </span>
+          <div className="md-upload-footer-actions">
+            <button type="button" className="btn-ghost" onClick={onClose} disabled={saving}>
+              取消
+            </button>
+            <button type="submit" form={formId} className="btn-primary" disabled={saving}>
+              {saving ? <LoaderCircle size={15} className="animate-spin" /> : null}
+              <span>{editingAsset ? '保存修改' : '确认收录'}</span>
+            </button>
+          </div>
+        </div>
+      }
     >
-      <p className="mb-3 mt-0 text-xs text-[var(--fg-subtle)]">
-        持久化保存在本地存储中，可随时复用于模特设计配方，商业归属清晰可控。
-      </p>
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form id={formId} onSubmit={handleSubmit} className="md-upload-body">
         {!editingAsset && (
-          <div className="grid grid-cols-4 gap-2" role="group" aria-label="素材类型">
-            {(Object.keys(ASSET_KIND_LABELS) as ModelAssetKind[]).map(option => (
-              <button
-                key={option}
-                type="button"
-                onClick={() => {
-                  setKind(option);
-                  setCategory(CATEGORY_SUGGESTIONS[option][0] || '');
-                }}
-                className={`md-pass-option${kind === option ? ' is-active' : ''}`}
-              >
-                {ASSET_KIND_LABELS[option]}
-              </button>
-            ))}
+          <div className="md-upload-kind-bar" role="group" aria-label="素材类型">
+            {(Object.keys(ASSET_KIND_LABELS) as ModelAssetKind[]).map(option => {
+              const Icon = KIND_META[option].icon;
+              const active = kind === option;
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setKind(option);
+                    setCategory(CATEGORY_SUGGESTIONS[option][0] || '');
+                  }}
+                  className={`md-upload-kind-btn${active ? ' is-active' : ''}`}
+                >
+                  <Icon size={14} aria-hidden="true" />
+                  <span>{ASSET_KIND_LABELS[option]}</span>
+                </button>
+              );
+            })}
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-[150px_minmax(0,1fr)]">
-          <div className="flex flex-col gap-2">
-            <div className="md-slot-media rounded-xl border border-[var(--line)]">
+        <div className="md-upload-grid">
+          {/* Left column: visual upload & preview stage */}
+          <div className="md-upload-media-col">
+            <div
+              className={`md-upload-dropzone${previewSrc ? ' is-filled' : ''}${isDraggingPrimary ? ' is-dragging' : ''}`}
+              onDragOver={e => {
+                if (!canUploadPrimary) return;
+                e.preventDefault();
+                setIsDraggingPrimary(true);
+              }}
+              onDragLeave={e => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setIsDraggingPrimary(false);
+                }
+              }}
+              onDrop={handleDropPrimary}
+            >
               {previewSrc ? (
-                <img src={previewSrc} alt="素材预览" />
+                <>
+                  <img src={previewSrc} alt="素材预览" className="md-upload-preview-img" />
+                  {canUploadPrimary && (
+                    <>
+                      <button
+                        type="button"
+                        className="md-upload-clear-btn"
+                        aria-label="移除已选主图"
+                        title="移除主图"
+                        onClick={() => {
+                          setImageDataUrl('');
+                          setImageFileName('');
+                          if (primaryInputRef.current) primaryInputRef.current.value = '';
+                        }}
+                      >
+                        <X size={13} />
+                      </button>
+                      <div className="md-upload-preview-bar">
+                        <button
+                          type="button"
+                          className="md-upload-replace-btn"
+                          onClick={() => primaryInputRef.current?.click()}
+                        >
+                          <Upload size={12} aria-hidden="true" />
+                          <span>更换主图</span>
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </>
               ) : (
                 <button
                   type="button"
                   onClick={() => primaryInputRef.current?.click()}
-                  className="md-slot-empty cursor-pointer border-0 bg-transparent"
+                  className="md-upload-empty-trigger"
                 >
-                  <ImagePlus size={22} />
-                  <span className="text-xs">点击上传主图</span>
+                  <span className="md-upload-empty-icon">
+                    <ImagePlus size={20} aria-hidden="true" />
+                  </span>
+                  <strong>{isDraggingPrimary ? '松开即可上传' : '点击或拖拽上传主图'}</strong>
+                  <small>PNG · JPG · WebP · ≤ 15MB</small>
                 </button>
               )}
             </div>
-            {!editingAsset && !fromGeneration && (
-              <>
-                <input
-                  ref={primaryInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  className="hidden"
-                  onChange={e => void handlePickPrimary(e.target.files?.[0])}
-                />
-                <button
-                  type="button"
-                  className="btn-ghost btn-sm w-full"
-                  onClick={() => primaryInputRef.current?.click()}
-                >
-                  <Upload size={13} />
-                  <span>{imageDataUrl ? '更换主图' : '选择主图'}</span>
-                </button>
-              </>
+
+            {canUploadPrimary && (
+              <input
+                ref={primaryInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={e => void handlePickPrimary(e.target.files?.[0])}
+              />
             )}
+
+            {imageFileName ? (
+              <p className="md-upload-media-caption is-file" title={imageFileName}>
+                {imageFileName}
+              </p>
+            ) : (
+              <p className="md-upload-media-caption">{kindMeta.mediaHint}</p>
+            )}
+
             {!editingAsset && kind === 'pose' && (
-              <>
+              <div className="md-upload-depth-wrap">
                 <input
                   ref={depthInputRef}
                   type="file"
@@ -250,128 +395,184 @@ function UploadModelAssetForm({
                   className="hidden"
                   onChange={e => void handlePickDepth(e.target.files?.[0])}
                 />
-                <button
-                  type="button"
-                  className="btn-quiet btn-sm w-full"
-                  onClick={() => depthInputRef.current?.click()}
-                >
-                  <span>{depthDataUrl ? '已选配对深度图' : '+ 可选配对深度图'}</span>
-                </button>
-              </>
+                {depthDataUrl ? (
+                  <div className="md-upload-depth-card is-filled">
+                    <img src={depthDataUrl} alt="配对深度图预览" className="md-upload-depth-thumb" />
+                    <div className="md-upload-depth-meta">
+                      <strong>配对深度图</strong>
+                      <button
+                        type="button"
+                        className="md-upload-depth-link"
+                        onClick={() => depthInputRef.current?.click()}
+                      >
+                        更换
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn-sm"
+                      aria-label="移除配对深度图"
+                      onClick={() => {
+                        setDepthDataUrl('');
+                        if (depthInputRef.current) depthInputRef.current.value = '';
+                      }}
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="md-upload-depth-card"
+                    onClick={() => depthInputRef.current?.click()}
+                  >
+                    <Layers size={14} aria-hidden="true" />
+                    <span>配对深度图</span>
+                    <small>可选</small>
+                  </button>
+                )}
+              </div>
             )}
           </div>
 
-          <div className="space-y-3">
-            <label className="block">
-              <span className="md-param-label mb-1 block">素材名称 *</span>
+          {/* Right column: structured metadata form */}
+          <div className="md-upload-fields">
+            <label className="md-upload-field">
+              <span className="md-upload-label">
+                <span>
+                  素材名称 <em className="md-upload-required" aria-hidden="true">*</em>
+                </span>
+                {name.length > 56 && <small className="tabular">{name.length}/80</small>}
+              </span>
               <input
-                className="input-field w-full"
+                className="input-field md-upload-input"
                 value={name}
                 onChange={e => setName(e.target.value)}
-                placeholder="例如：韩系清爽女模 / 春季米白风衣 / 手持水杯站姿"
+                placeholder={kindMeta.namePlaceholder}
                 maxLength={80}
                 required
               />
             </label>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <label className="block">
-                <span className="md-param-label mb-1 block">分类</span>
-                <input
-                  className="input-field w-full"
-                  list="md-asset-category-list"
-                  value={category}
-                  onChange={e => setCategory(e.target.value)}
-                  placeholder="如：春季穿搭 / 站姿"
-                  maxLength={48}
-                />
-                <datalist id="md-asset-category-list">
-                  {CATEGORY_SUGGESTIONS[kind].map(item => (
-                    <option key={item} value={item} />
-                  ))}
-                </datalist>
-              </label>
+            <div className="md-upload-field">
+              <div className="md-upload-row-2">
+                <label className="md-upload-field">
+                  <span className="md-upload-label">分类</span>
+                  <input
+                    className="input-field md-upload-input"
+                    value={category}
+                    onChange={e => setCategory(e.target.value)}
+                    placeholder="选择下方或自定义"
+                    maxLength={48}
+                  />
+                </label>
 
-              <label className="block">
-                <span className="md-param-label mb-1 block">
-                  {kind === 'portrait' ? '发长/风格' : kind === 'costume' ? '现实/二次元' : '补充分组'}
-                </span>
-                <input
-                  className="input-field w-full"
-                  value={subCategory}
-                  onChange={e => setSubCategory(e.target.value)}
-                  placeholder={kind === 'portrait' ? '如：长发' : kind === 'costume' ? '现实' : '可选'}
-                  maxLength={48}
-                />
-              </label>
+                <label className="md-upload-field">
+                  <span className="md-upload-label">{kindMeta.subLabel}</span>
+                  <input
+                    className="input-field md-upload-input"
+                    value={subCategory}
+                    onChange={e => setSubCategory(e.target.value)}
+                    placeholder={kindMeta.subPlaceholder}
+                    maxLength={48}
+                  />
+                </label>
+              </div>
+
+              <div className="md-upload-quick-chips" role="group" aria-label="快捷分类">
+                {CATEGORY_SUGGESTIONS[kind].map(item => (
+                  <button
+                    key={item}
+                    type="button"
+                    className={`md-upload-quick-chip${category.trim() === item ? ' is-active' : ''}`}
+                    onClick={() => setCategory(item)}
+                  >
+                    {item}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <label className="block">
-              <span className="md-param-label mb-1 block">检索标签（逗号分隔）</span>
-              <input
-                className="input-field w-full"
-                value={tagsText}
-                onChange={e => setTagsText(e.target.value)}
-                placeholder="例如：白底主图, 商务, 针织, 浅色系"
-              />
-            </label>
+            <div className="md-upload-field">
+              <label className="md-upload-field">
+                <span className="md-upload-label">
+                  <span>检索标签</span>
+                  <small>逗号或空格分隔</small>
+                </span>
+                <input
+                  className="input-field md-upload-input"
+                  value={tagsText}
+                  onChange={e => setTagsText(e.target.value)}
+                  placeholder={kindMeta.tagPlaceholder}
+                />
+              </label>
+              {parsedTags.length > 0 && (
+                <div className="md-upload-tag-preview" aria-label="已识别标签">
+                  {parsedTags.slice(0, 8).map(tag => (
+                    <span key={tag} className="md-upload-tag-pill">#{tag}</span>
+                  ))}
+                  {parsedTags.length > 8 && (
+                    <span className="md-upload-tag-more">+{parsedTags.length - 8}</span>
+                  )}
+                </div>
+              )}
+            </div>
 
-            <label className="block">
-              <span className="md-param-label mb-1 block">自动拼装提示词片段（可选）</span>
+            <label className="md-upload-field">
+              <span className="md-upload-label">
+                <span>自动拼装提示词片段</span>
+                <small>可选</small>
+              </span>
               <textarea
-                className="input-field w-full"
+                className="input-field md-upload-textarea"
                 rows={2}
                 value={promptHint}
                 onChange={e => setPromptHint(e.target.value)}
-                placeholder="加入合成台时自动带入的造型/材质/动作描述（支持中英文）"
+                placeholder="加入合成台时自动带入的造型 / 材质 / 动作描述（支持中英文）"
                 maxLength={800}
               />
             </label>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="md-upload-meta-bar">
               {!isPersonal && (
-                <div className="inline-flex items-center gap-3 text-xs text-[var(--fg-muted)]">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5">
-                    <input
-                      type="radio"
-                      name="asset-scope"
-                      checked={scope === 'team'}
-                      onChange={() => setScope('team')}
-                    />
+                <div className="md-upload-scope" role="group" aria-label="可见范围">
+                  <button
+                    type="button"
+                    aria-pressed={scope === 'team'}
+                    className={`md-upload-scope-btn${scope === 'team' ? ' is-active' : ''}`}
+                    onClick={() => setScope('team')}
+                  >
+                    <Users size={13} aria-hidden="true" />
                     <span>团队共享</span>
-                  </label>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5">
-                    <input
-                      type="radio"
-                      name="asset-scope"
-                      checked={scope === 'private'}
-                      onChange={() => setScope('private')}
-                    />
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={scope === 'private'}
+                    className={`md-upload-scope-btn${scope === 'private' ? ' is-active' : ''}`}
+                    onClick={() => setScope('private')}
+                  >
+                    <Lock size={13} aria-hidden="true" />
                     <span>仅自己可见</span>
-                  </label>
+                  </button>
                 </div>
               )}
 
-              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-[var(--fg-muted)]">
-                <input
-                  type="checkbox"
-                  checked={isNsfw}
-                  onChange={e => setIsNsfw(e.target.checked)}
-                />
-                <span>标记为敏感素材（SFW 默认隐藏）</span>
-              </label>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isNsfw}
+                onClick={() => setIsNsfw(prev => !prev)}
+                className={`md-upload-nsfw-toggle${isNsfw ? ' is-active' : ''}`}
+                title="开启后在 SFW 安全模式下默认隐藏"
+              >
+                <ShieldAlert size={13} aria-hidden="true" />
+                <span>敏感素材</span>
+                <span className="md-upload-switch" aria-hidden="true">
+                  <span className="md-upload-switch-knob" />
+                </span>
+              </button>
             </div>
           </div>
-        </div>
-
-        <div className="flex items-center justify-end gap-2 border-t border-[var(--line)] pt-3">
-          <button type="button" className="btn-ghost" onClick={onClose} disabled={saving}>
-            取消
-          </button>
-          <button type="submit" className="btn-primary" disabled={saving}>
-            {saving ? <LoaderCircle size={15} className="animate-spin" /> : null}
-            <span>{editingAsset ? '保存修改' : '确认收录'}</span>
-          </button>
         </div>
       </form>
     </Dialog>
