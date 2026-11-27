@@ -1,14 +1,28 @@
 import { query } from 'express-validator';
 import { Prisma } from '@prisma/client';
 import { isPersonalEdition } from '../../config/applicationEdition';
+import { prisma } from '../../utils/prisma';
 import { imageUrlForAccess, thumbnailUrlForAccess } from '../../services/imageAccess';
 import { IMAGE_LIFECYCLE } from '../../services/imageLifecycle';
+import { readableProviderName } from '../../services/providerLabels';
 import {
   galleryFilters,
   galleryFilterValidation,
   validGalleryCursor,
   type GalleryFilters,
 } from '../../services/galleryQuery';
+
+export interface GalleryModelOption {
+  model: string;
+  count: number;
+}
+
+export interface GalleryProviderOption {
+  provider: string;
+  providerLabel: string;
+  count: number;
+  models: GalleryModelOption[];
+}
 
 export const MAX_IMAGES_PER_GROUP = 50;
 export const MAX_GROUP_NAME_LENGTH = 80;
@@ -141,4 +155,56 @@ export function videoWhereFor(
     createdAt: { gte: galleryWindowStart() },
     ...(filters.length ? { AND: filters } : {}),
   };
+}
+
+export function withoutProviderModelFilter<T extends Record<string, unknown>>(queryValue: T): T {
+  const { provider: _provider, model: _model, ...rest } = queryValue;
+  return rest as T;
+}
+
+export async function buildGalleryProviderOptions(
+  rows: Array<{ provider: string; model: string; _count: { _all: number } }>,
+): Promise<GalleryProviderOption[]> {
+  const grouped = new Map<string, { count: number; models: Map<string, number> }>();
+  for (const row of rows) {
+    const provider = typeof row.provider === 'string' ? row.provider.trim() : '';
+    const model = typeof row.model === 'string' ? row.model.trim() : '';
+    const count = row._count?._all || 0;
+    if (!provider || count <= 0) continue;
+    let bucket = grouped.get(provider);
+    if (!bucket) {
+      bucket = { count: 0, models: new Map() };
+      grouped.set(provider, bucket);
+    }
+    bucket.count += count;
+    if (model) {
+      bucket.models.set(model, (bucket.models.get(model) || 0) + count);
+    }
+  }
+
+  const providerIds = [...grouped.keys()];
+  if (!providerIds.length) return [];
+
+  const configs = typeof prisma.apiConfig?.findMany === 'function'
+    ? await prisma.apiConfig.findMany({
+        where: { provider: { in: providerIds } },
+        select: { provider: true, displayName: true },
+      })
+    : [];
+  const labelMap = new Map(configs.map(config => [config.provider, config.displayName]));
+
+  return providerIds
+    .map(provider => {
+      const bucket = grouped.get(provider)!;
+      const models: GalleryModelOption[] = [...bucket.models.entries()]
+        .map(([model, count]) => ({ model, count }))
+        .sort((a, b) => b.count - a.count || a.model.localeCompare(b.model));
+      return {
+        provider,
+        providerLabel: readableProviderName(provider, labelMap.get(provider)),
+        count: bucket.count,
+        models,
+      };
+    })
+    .sort((a, b) => b.count - a.count || a.providerLabel.localeCompare(b.providerLabel, 'zh-CN', { sensitivity: 'base' }));
 }

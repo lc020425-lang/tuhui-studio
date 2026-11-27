@@ -35,4 +35,10 @@ describe('gallery calendar-date filters', () => {
   it('rejects a start at or after the exclusive end-date boundary', () => {
     expect(() => galleryFilters({ createdFrom: '2026-10-30', createdTo: '2026-10-29' })).toThrow('结束日期不得早于开始日期');
   });
+  it('passes through provider and model filters cleanly', () => {
+    expect(galleryFilters({ provider: 'custom-video', model: 'grok-imagine-video-1.5' })).toEqual({
+      provider: 'custom-video',
+      model: 'grok-imagine-video-1.5',
+    });
+  });
 });

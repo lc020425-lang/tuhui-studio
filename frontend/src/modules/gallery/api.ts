@@ -28,6 +28,7 @@ export interface GalleryImage {
   imageUrl: string;
   thumbnailUrl: string;
   provider: string;
+  model?: string;
   createdAt: string;
   lifecycle: string;
   kept: boolean;
@@ -82,6 +83,7 @@ export interface GalleryQuery {
   mine?: boolean;
   cursor?: string;
   tag?: string;
+  provider?: string;
   model?: string;
   prompt?: string;
   createdFrom?: string;

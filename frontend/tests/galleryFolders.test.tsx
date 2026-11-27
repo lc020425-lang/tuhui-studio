@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const api = vi.hoisted(() => ({ folders: vi.fn(), images: vi.fn(), videos: vi.fn(), groups: vi.fn(), favorite: vi.fn(), create: vi.fn(), update: vi.fn(), dissolve: vi.fn(), download: vi.fn() }));
+const api = vi.hoisted(() => ({ folders: vi.fn(), filters: vi.fn(), images: vi.fn(), videos: vi.fn(), groups: vi.fn(), favorite: vi.fn(), create: vi.fn(), update: vi.fn(), dissolve: vi.fn(), download: vi.fn() }));
 vi.mock('../src/services/galleryDownloads', () => ({ downloadGalleryMedia: api.download }));
+vi.mock('../src/modules/gallery/filters', () => ({ getGalleryFilterOptions: api.filters }));
 vi.mock('../src/api', () => ({ getGalleryFolders: api.folders, getGallery: api.images, getGalleryVideos: api.videos, getGalleryGroups: api.groups, toggleFavorite: api.favorite, createGalleryGroup: api.create, updateGalleryGroup: api.update, dissolveGalleryGroup: api.dissolve }));
 vi.mock('react-hot-toast', () => ({ default: { error: vi.fn(), success: vi.fn() } }));
 import { GalleryPage } from '../src/pages/GalleryPage';
@@ -12,6 +13,7 @@ const picture = (id: string, prompt: string) => ({ id, prompt, style: 'default',
 beforeEach(() => {
   vi.resetAllMocks();
   api.folders.mockResolvedValue({ folders: [alice, bob], total: 30 });
+  api.filters.mockResolvedValue({ providers: [] });
   api.images.mockResolvedValue({ items: [picture('a1', 'alice 的杯子')], total: 1, nextCursor: null });
   api.groups.mockResolvedValue([]);
   api.videos.mockResolvedValue({ items: [], total: 0, nextCursor: null });

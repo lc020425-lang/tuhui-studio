@@ -3,7 +3,7 @@ import { HttpError } from '../utils/httpError';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export interface GalleryFilters {
-  search?: unknown; prompt?: unknown; tag?: unknown; model?: unknown;
+  search?: unknown; prompt?: unknown; tag?: unknown; provider?: unknown; model?: unknown;
   createdFrom?: unknown; createdTo?: unknown; lifecycle?: unknown;
   from?: unknown; to?: unknown;
 }
@@ -31,6 +31,7 @@ function dateValue(value: unknown): Date | undefined {
 export const galleryFilterValidation = [
   query('tag').optional().isString().trim().isLength({ max: 100 }),
   query('prompt').optional().isString().trim().isLength({ max: 200 }),
+  query('provider').optional().isString().trim().isLength({ min: 1, max: 128 }),
   query('model').optional().isString().trim().isLength({ min: 1, max: 128 }),
   query('lifecycle').optional().isIn(['active', 'kept', 'discarded']),
   ...['createdFrom', 'createdTo', 'from', 'to'].map(key => query(key).optional().custom(value => { dateValue(value); return true; })),
@@ -48,6 +49,7 @@ export function galleryFilters(value: GalleryFilters) {
   const prompt = value.prompt ?? value.search;
   return {
     ...(typeof prompt === 'string' && prompt ? { prompt: { contains: prompt } } : {}),
+    ...(typeof value.provider === 'string' && value.provider ? { provider: value.provider } : {}),
     ...(typeof value.model === 'string' && value.model ? { model: value.model } : {}),
     ...(typeof value.lifecycle === 'string' && value.lifecycle ? { lifecycle: value.lifecycle } : {}),
     ...(from || upper ? { createdAt: { ...(from ? { gte: from } : {}), ...(upper ? (exclusiveEnd ? { lt: upper } : { lte: upper }) : {}) } } : {}),

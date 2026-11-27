@@ -1,23 +1,27 @@
 import type { Response, Router } from 'express';
-import { param } from 'express-validator';
+import { param, query } from 'express-validator';
 import { Prisma } from '@prisma/client';
 import rateLimit from 'express-rate-limit';
 import { isPersonalEdition } from '../../config/applicationEdition';
 import { prisma } from '../../utils/prisma';
+import { HttpError } from '../../utils/httpError';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { handleValidationErrors } from '../../middleware/validation';
 import type { UserAuthRequest } from '../../middleware/auth';
 import { imageUrlForAccess } from '../../services/imageAccess';
 import { videoUrlForAccess } from '../../services/videoAccess';
 import { IMAGE_LIFECYCLE } from '../../services/imageLifecycle';
-import { encodeGalleryCursor, galleryCursorWhere } from '../../services/galleryQuery';
+import { encodeGalleryCursor, galleryCursorWhere, galleryFilters } from '../../services/galleryQuery';
 import {
+  buildGalleryProviderOptions,
+  favoriteWhere,
   galleryQueryValidation,
   galleryWindowStart,
   imageWhereFor,
   selectForOwner,
   videoWhereFor,
   withFavoriteState,
+  withoutProviderModelFilter,
 } from './gallery.shared';
 
 const favoriteRateLimit = rateLimit({
@@ -45,6 +49,63 @@ function studyFromPayload(value: string | null | undefined): StudyRecord {
   } catch {
     return {};
   }
+}
+
+export function registerGalleryFilterRoutes(router: Router): void {
+  // Returns distinct channels and their corresponding models for the current gallery scope,
+  // ignoring active provider/model filters so users can switch channels without resetting first.
+  router.get(
+    '/filters',
+    ...galleryQueryValidation,
+    query('assetsOnly').optional().isBoolean().withMessage('assetsOnly must be a boolean').toBoolean(),
+    handleValidationErrors,
+    asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+      const userId = req.userId!;
+      const rawAssetsOnly: unknown = req.query.assetsOnly;
+      const assetsOnly = rawAssetsOnly === true || rawAssetsOnly === 'true' || rawAssetsOnly === '1';
+      if (assetsOnly) {
+        if (!req.userPermissions?.canUseWorkspace) {
+          throw new HttpError(403, 'You do not have permission to access workspace assets');
+        }
+        const scopeQuery = withoutProviderModelFilter(req.query as Record<string, unknown>);
+        const where: Prisma.GeneratedImageWhereInput = {
+          userId,
+          status: 'completed',
+          lifecycle: IMAGE_LIFECYCLE.kept,
+          AND: [galleryFilters(scopeQuery)],
+          ...favoriteWhere(userId, req.query.favorite),
+          ...(typeof req.query.tag === 'string' && req.query.tag ? { tags: { contains: req.query.tag } } : {}),
+        };
+        const grouped = await prisma.generatedImage.groupBy({
+          by: ['provider', 'model'],
+          where,
+          _count: { _all: true },
+        });
+        res.json({ providers: await buildGalleryProviderOptions(grouped) });
+        return;
+      }
+
+      if (!req.userPermissions?.canUseGallery) {
+        throw new HttpError(403, 'You do not have permission to access gallery');
+      }
+      const scopeQuery = withoutProviderModelFilter(req.query as Record<string, unknown>);
+      if (req.query.mediaType === 'video') {
+        const grouped = await prisma.generatedVideo.groupBy({
+          by: ['provider', 'model'],
+          where: videoWhereFor(userId, scopeQuery),
+          _count: { _all: true },
+        });
+        res.json({ providers: await buildGalleryProviderOptions(grouped) });
+        return;
+      }
+      const grouped = await prisma.generatedImage.groupBy({
+        by: ['provider', 'model'],
+        where: imageWhereFor(userId, scopeQuery),
+        _count: { _all: true },
+      });
+      res.json({ providers: await buildGalleryProviderOptions(grouped) });
+    }),
+  );
 }
 
 export function registerGalleryCollectionRoutes(router: Router): void {

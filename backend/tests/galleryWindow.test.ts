@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   db: {
     user: { findUnique: vi.fn(), findMany: vi.fn() },
     admin: { findUnique: vi.fn() },
+    apiConfig: { findMany: vi.fn() },
     generatedImage: {
       findMany: vi.fn(), groupBy: vi.fn(), count: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(),
       delete: vi.fn(), deleteMany: vi.fn(),
@@ -166,9 +167,21 @@ beforeEach(() => {
   groups = [];
   mocks.db.user.findUnique.mockImplementation(async ({ where }) => users.find(user => user.id === where.id) || null);
   mocks.db.user.findMany.mockImplementation(async args => selected(users, args));
-  mocks.db.generatedImage.groupBy.mockImplementation(async ({ where }) => {
+  mocks.db.apiConfig.findMany.mockResolvedValue([]);
+  mocks.db.generatedImage.groupBy.mockImplementation(async ({ by, where }) => {
+    const filtered = images.filter(row => matches(row, where));
+    if (Array.isArray(by) && by.includes('provider') && by.includes('model')) {
+      const counts = new Map<string, { provider: string; model: string; count: number }>();
+      for (const item of filtered) {
+        const key = `${item.provider || ''}::${item.model || ''}`;
+        const existing = counts.get(key) || { provider: item.provider || '', model: item.model || '', count: 0 };
+        existing.count += 1;
+        counts.set(key, existing);
+      }
+      return [...counts.values()].map(entry => ({ provider: entry.provider, model: entry.model, _count: { _all: entry.count } }));
+    }
     const counts = new Map<string | null, number>();
-    for (const item of images.filter(row => matches(row, where))) counts.set(item.userId, (counts.get(item.userId) || 0) + 1);
+    for (const item of filtered) counts.set(item.userId, (counts.get(item.userId) || 0) + 1);
     return [...counts].map(([userId, count]) => ({ userId, _count: { _all: count } }));
   });
   mocks.db.generatedImage.findMany.mockImplementation(async args => selected(images, args));
@@ -179,9 +192,20 @@ beforeEach(() => {
     matching.forEach(row => Object.assign(row, data));
     return { count: matching.length };
   });
-  mocks.db.generatedVideo.groupBy.mockImplementation(async ({ where }) => {
+  mocks.db.generatedVideo.groupBy.mockImplementation(async ({ by, where }) => {
+    const filtered = videos.filter(row => matches(row, where));
+    if (Array.isArray(by) && by.includes('provider') && by.includes('model')) {
+      const counts = new Map<string, { provider: string; model: string; count: number }>();
+      for (const item of filtered) {
+        const key = `${item.provider || ''}::${item.model || ''}`;
+        const existing = counts.get(key) || { provider: item.provider || '', model: item.model || '', count: 0 };
+        existing.count += 1;
+        counts.set(key, existing);
+      }
+      return [...counts.values()].map(entry => ({ provider: entry.provider, model: entry.model, _count: { _all: entry.count } }));
+    }
     const counts = new Map<string, number>();
-    for (const item of videos.filter(row => matches(row, where))) counts.set(item.userId, (counts.get(item.userId) || 0) + 1);
+    for (const item of filtered) counts.set(item.userId, (counts.get(item.userId) || 0) + 1);
     return [...counts].map(([userId, count]) => ({ userId, _count: { _all: count } }));
   });
   mocks.db.generatedVideo.findMany.mockImplementation(async args => selected(videos, args));
@@ -796,5 +820,86 @@ describe('personal gallery ownership', () => {
       expect((await dispatch('GET', `/${id}`)).status).toBe(404);
       expect((await dispatch('PATCH', `/${id}/favorite`)).status).toBe(404);
     }
+  });
+});
+
+describe('gallery provider and model filters', () => {
+  it('returns channel labels with corresponding models for public images, videos, and retained assets, and filters lists accurately', async () => {
+    mocks.db.apiConfig.findMany.mockResolvedValue([
+      { provider: 'custom-a', displayName: '视觉通道A' },
+      { provider: 'custom-v', displayName: '视频通道V' },
+    ]);
+    images = [
+      image(10, { isPublic: true, provider: 'custom-a', model: 'gpt-image-1.5', lifecycle: 'active', keptAt: null }),
+      image(11, { isPublic: true, provider: 'custom-a', model: 'gpt-image-1', lifecycle: 'active', keptAt: null }),
+      image(12, { isPublic: true, provider: 'gemini', model: 'gemini-2.5-flash-image', lifecycle: 'active', keptAt: null }),
+      image(13, { isPublic: false, provider: 'custom-a', model: 'kept-only-model', lifecycle: 'kept', createdAt: oldDate }),
+    ];
+    videos = [
+      video(10, { provider: 'custom-v', model: 'grok-imagine-video-1.5' }),
+      video(11, { provider: 'custom-v', model: 'seedance-2.5-720p-pro' }),
+    ];
+
+    // Public image filters ignore active provider/model params so all visible channels stay selectable.
+    const imageFilters = await dispatch('GET', '/filters?provider=custom-a&model=gpt-image-1.5');
+    expect(imageFilters.status).toBe(200);
+    expect(imageFilters.body.providers).toEqual([
+      {
+        provider: 'custom-a',
+        providerLabel: '视觉通道A',
+        count: 2,
+        models: [
+          { model: 'gpt-image-1', count: 1 },
+          { model: 'gpt-image-1.5', count: 1 },
+        ],
+      },
+      {
+        provider: 'gemini',
+        providerLabel: 'Google Gemini',
+        count: 1,
+        models: [{ model: 'gemini-2.5-flash-image', count: 1 }],
+      },
+    ]);
+
+    // Filtering images & folders by provider + model narrows results strictly.
+    const filteredImages = await dispatch('GET', '/?provider=custom-a&model=gpt-image-1.5');
+    expect(filteredImages.status).toBe(200);
+    expect(filteredImages.body.items.map((item: Row) => item.id)).toEqual([imageId(10)]);
+
+    const filteredFolders = await dispatch('GET', '/folders?provider=gemini');
+    expect(filteredFolders.body.total).toBe(1);
+
+    // Video filters & video listing support provider + model.
+    const videoFilters = await dispatch('GET', '/filters?mediaType=video');
+    expect(videoFilters.status).toBe(200);
+    expect(videoFilters.body.providers).toEqual([
+      {
+        provider: 'custom-v',
+        providerLabel: '视频通道V',
+        count: 2,
+        models: [
+          { model: 'grok-imagine-video-1.5', count: 1 },
+          { model: 'seedance-2.5-720p-pro', count: 1 },
+        ],
+      },
+    ]);
+    const filteredVideos = await dispatch('GET', '/videos?provider=custom-v&model=grok-imagine-video-1.5');
+    expect(filteredVideos.body.items.map((item: Row) => item.id)).toEqual([videoId(10)]);
+
+    // Retained assets filters include old kept images and require workspace permission.
+    users[0].canUseGallery = false;
+    const assetFilters = await dispatch('GET', '/filters?assetsOnly=true');
+    expect(assetFilters.status).toBe(200);
+    expect(assetFilters.body.providers).toEqual([
+      {
+        provider: 'custom-a',
+        providerLabel: '视觉通道A',
+        count: 1,
+        models: [{ model: 'kept-only-model', count: 1 }],
+      },
+    ]);
+    expect((await dispatch('GET', '/filters')).status).toBe(403);
+    users[0].canUseWorkspace = false;
+    expect((await dispatch('GET', '/filters?assetsOnly=true')).status).toBe(403);
   });
 });

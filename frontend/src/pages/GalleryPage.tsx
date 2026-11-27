@@ -30,6 +30,7 @@ import { useApplicationProfile } from '../contexts/ApplicationProfile';
 import { DIALOG_DURATION_SECONDS, EASE_OUT_STRONG, ENTER_DURATION_SECONDS } from '../utils/motion';
 import { downloadGalleryMedia, type GalleryDownload } from '../services/galleryDownloads';
 import { AssetActions } from '../components/workspace/AssetActions';
+import { getGalleryFilterOptions, type GalleryModelOption, type GalleryProviderOption } from '../modules/gallery/filters';
 
 function localDateKey(value: Date | string): string {
   const date = typeof value === 'string' ? new Date(value) : value;
@@ -91,7 +92,10 @@ export function GalleryPage() {
   const [favOnly, setFavOnly] = useState(false);
   const [assetsOnly, setAssetsOnly] = useState(false);
   const [tag, setTag] = useState('');
+  const [provider, setProvider] = useState('');
   const [model, setModel] = useState('');
+  const [providerOptions, setProviderOptions] = useState<GalleryProviderOption[]>([]);
+  const filterOptionsRequestVersion = useRef(0);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [lifecycle, setLifecycle] = useState<'active' | 'discarded' | ''>('');
@@ -134,18 +138,49 @@ export function GalleryPage() {
     catch { toast.error('复制失败，请手动选择提示词'); }
   }, [study]);
 
-  const advancedFilterCount = [tag.trim(), model.trim(), dateFrom, dateTo, !isVideo && lifecycle].filter(Boolean).length;
-  const filterCount = [searchInput.trim() || search, mineOnly, favOnly, tag.trim(), model.trim(), dateFrom, dateTo, !isVideo && lifecycle].filter(Boolean).length;
+  const advancedFilterCount = [provider, model.trim(), tag.trim(), dateFrom, dateTo, !isVideo && lifecycle].filter(Boolean).length;
+  const filterCount = [searchInput.trim() || search, mineOnly, favOnly, provider, model.trim(), tag.trim(), dateFrom, dateTo, !isVideo && lifecycle].filter(Boolean).length;
   const resetFilters = () => {
     setSearchInput('');
     setSearch('');
     setMineOnly(false);
     setFavOnly(false);
     setTag('');
+    setProvider('');
     setModel('');
     setDateFrom('');
     setDateTo('');
     setLifecycle('');
+  };
+
+  const providerLabelMap = useMemo(
+    () => new Map(providerOptions.map(item => [item.provider, item.providerLabel])),
+    [providerOptions],
+  );
+
+  const availableModels = useMemo<GalleryModelOption[]>(() => {
+    if (provider) {
+      return providerOptions.find(item => item.provider === provider)?.models ?? [];
+    }
+    const merged = new Map<string, number>();
+    for (const item of providerOptions) {
+      for (const entry of item.models) {
+        merged.set(entry.model, (merged.get(entry.model) || 0) + entry.count);
+      }
+    }
+    return [...merged.entries()]
+      .map(([name, count]) => ({ model: name, count }))
+      .sort((a, b) => b.count - a.count || a.model.localeCompare(b.model));
+  }, [provider, providerOptions]);
+
+  const handleProviderChange = (nextProvider: string) => {
+    setProvider(nextProvider);
+    if (nextProvider && model) {
+      const nextModels = providerOptions.find(item => item.provider === nextProvider)?.models ?? [];
+      if (!nextModels.some(entry => entry.model === model)) {
+        setModel('');
+      }
+    }
   };
 
   const viewVersion = useRef(0);
@@ -163,12 +198,45 @@ export function GalleryPage() {
     mine: mineOnly || undefined,
     ownerId: assetsOnly ? undefined : activeOwnerId,
     tag: tag.trim() || undefined,
+    provider: provider || undefined,
     model: model.trim() || undefined,
     prompt: search || undefined,
     createdFrom: dateFrom || undefined,
     createdTo: dateTo || undefined,
     lifecycle: !isVideo && lifecycle || undefined,
-  }), [search, favOnly, mineOnly, activeOwnerId, isVideo, tag, model, dateFrom, dateTo, assetsOnly, lifecycle]);
+  }), [search, favOnly, mineOnly, activeOwnerId, isVideo, tag, provider, model, dateFrom, dateTo, assetsOnly, lifecycle]);
+
+  const filterOptionsQuery = useMemo(() => ({
+    mediaType,
+    assetsOnly: assetsOnly || undefined,
+    search: search || undefined,
+    favorite: !isVideo && favOnly || undefined,
+    mine: mineOnly || undefined,
+    ownerId: assetsOnly ? undefined : activeOwnerId,
+    tag: tag.trim() || undefined,
+    prompt: search || undefined,
+    createdFrom: dateFrom || undefined,
+    createdTo: dateTo || undefined,
+    lifecycle: !isVideo && lifecycle || undefined,
+  }), [mediaType, assetsOnly, search, favOnly, mineOnly, activeOwnerId, isVideo, tag, dateFrom, dateTo, lifecycle]);
+
+  useEffect(() => {
+    const requestId = ++filterOptionsRequestVersion.current;
+    void getGalleryFilterOptions(filterOptionsQuery)
+      .then(data => {
+        if (requestId === filterOptionsRequestVersion.current) {
+          setProviderOptions(Array.isArray(data?.providers) ? data.providers : []);
+        }
+      })
+      .catch(() => {
+        if (requestId === filterOptionsRequestVersion.current) {
+          setProviderOptions([]);
+        }
+      });
+    return () => {
+      filterOptionsRequestVersion.current += 1;
+    };
+  }, [filterOptionsQuery]);
 
   const loadFolders = useCallback(async () => {
     const requestId = ++folderRequestVersion.current;
@@ -537,8 +605,8 @@ export function GalleryPage() {
       <div className="gallery-controls">
         <div className="gallery-filters">
           <div className="segmented segmented-sm" role="group" aria-label="作品类型">
-            <button type="button" aria-pressed={!isVideo} onClick={() => { setMediaType('image'); setAssetsOnly(false); setActiveFolder(null); }}><Images size={15} />图片</button>
-            <button type="button" aria-pressed={isVideo} onClick={() => { setMediaType('video'); setAssetsOnly(false); setFavOnly(false); setActiveFolder(null); }}><Film size={15} />视频</button>
+            <button type="button" aria-pressed={!isVideo} onClick={() => { setMediaType('image'); setAssetsOnly(false); setActiveFolder(null); setProvider(''); setModel(''); }}><Images size={15} />图片</button>
+            <button type="button" aria-pressed={isVideo} onClick={() => { setMediaType('video'); setAssetsOnly(false); setFavOnly(false); setActiveFolder(null); setProvider(''); setModel(''); }}><Film size={15} />视频</button>
           </div>
           <div className="gallery-search">
             <Search size={16} aria-hidden="true" />
@@ -563,8 +631,45 @@ export function GalleryPage() {
           {filterCount > 0 && <div className="gallery-applied-filters"><span role="status" aria-live="polite">已应用 {filterCount} 项筛选</span><button type="button" className="gallery-reset" onClick={resetFilters}><RotateCcw size={13} aria-hidden="true" />清除筛选</button></div>}
         </div>
         <div className="gallery-advanced" id={filtersId} hidden={!filtersOpen} aria-label="资产组合筛选">
+          <label className="field">
+            <span className="field-label">渠道</span>
+            <select
+              className="input-field"
+              aria-label="渠道筛选"
+              value={provider}
+              onChange={event => handleProviderChange(event.target.value)}
+            >
+              <option value="">全部渠道</option>
+              {provider && !providerOptions.some(item => item.provider === provider) && (
+                <option value={provider}>{provider}</option>
+              )}
+              {providerOptions.map(item => (
+                <option key={item.provider} value={item.provider}>
+                  {item.providerLabel} ({item.count})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field-label">对应模型</span>
+            <select
+              className="input-field"
+              aria-label="模型筛选"
+              value={model}
+              onChange={event => setModel(event.target.value)}
+            >
+              <option value="">{provider ? '该渠道全部模型' : '全部模型'}</option>
+              {model && !availableModels.some(item => item.model === model) && (
+                <option value={model}>{model}</option>
+              )}
+              {availableModels.map(item => (
+                <option key={item.model} value={item.model}>
+                  {item.model} ({item.count})
+                </option>
+              ))}
+            </select>
+          </label>
           <label className="field"><span className="field-label">标签</span><input className="input-field" aria-label="标签筛选" value={tag} onChange={event => setTag(event.target.value)} maxLength={100} placeholder="输入标签" /></label>
-          <label className="field"><span className="field-label">模型</span><input className="input-field" aria-label="模型筛选" value={model} onChange={event => setModel(event.target.value)} maxLength={128} placeholder="模型 ID" /></label>
           <label className="field"><span className="field-label">开始日期</span><input type="date" className="input-field" aria-label="开始日期" value={dateFrom} max={dateTo || undefined} onChange={event => setDateFrom(event.target.value)} /></label>
           <label className="field"><span className="field-label">结束日期</span><input type="date" className="input-field" aria-label="结束日期" value={dateTo} min={dateFrom || undefined} onChange={event => setDateTo(event.target.value)} /></label>
           {!isVideo && <label className="field"><span className="field-label">资产状态</span><select className="input-field" aria-label="资产状态" value={lifecycle} onChange={event => setLifecycle(event.target.value as typeof lifecycle)}><option value="">全部可见状态</option><option value="active">有效</option><option value="discarded">已丢弃</option></select></label>}
@@ -738,7 +843,7 @@ export function GalleryPage() {
           <motion.div className="dialog-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setVideoPreview(null)}>
             <div ref={videoDialogRef} role="dialog" aria-modal="true" aria-label="视频预览" tabIndex={-1} className="dialog w-full max-w-5xl" onClick={event => event.stopPropagation()}>
               <div className="dialog-header"><h3 className="dialog-title">视频预览</h3><button type="button" className="icon-btn" aria-label="关闭视频预览" onClick={() => setVideoPreview(null)}><X size={18} /></button></div>
-              <div className="dialog-body p-5"><video className="gallery-video-player" src={videoPreview.videoUrl} controls autoPlay playsInline /><p className="mt-4 text-sm">{videoPreview.prompt}</p><p className="mt-2 text-xs text-[var(--fg-muted)]">{videoPreview.ownerName} · {videoPreview.width} × {videoPreview.height} · {new Date(videoPreview.createdAt).toLocaleString()}</p></div>
+              <div className="dialog-body p-5"><video className="gallery-video-player" src={videoPreview.videoUrl} controls autoPlay playsInline /><p className="mt-4 text-sm">{videoPreview.prompt}</p><p className="mt-2 text-xs text-[var(--fg-muted)]">{videoPreview.ownerName} · {providerLabelMap.get(videoPreview.provider) || videoPreview.provider}{videoPreview.model ? ` / ${videoPreview.model}` : ''} · {videoPreview.width} × {videoPreview.height} · {new Date(videoPreview.createdAt).toLocaleString()}</p></div>
               <div className="dialog-footer"><button type="button" className="btn-primary" disabled={downloading} onClick={() => void handleDownload([{ id: videoPreview.id, url: videoPreview.videoUrl, kind: 'video' }])}><Download size={15} />{downloading ? '下载中…' : '下载视频'}</button></div>
             </div>
           </motion.div>
@@ -775,6 +880,9 @@ export function GalleryPage() {
             <dl className="account-facts">
               <div><dt>保留状态</dt><dd>{lightbox.kept ? '本人已保存' : lightbox.lifecycle === 'discarded' ? '已丢弃' : lightbox.lifecycle === 'active' ? '有效' : '状态待确认'}</dd></div>
               <div><dt>作者</dt><dd>{lightbox.ownerName || '未知用户'}{lightbox.isMine ? '（我）' : ''}</dd></div>
+              {(lightbox.provider || lightbox.model) && (
+                <div><dt>渠道 / 模型</dt><dd>{providerLabelMap.get(lightbox.provider) || lightbox.provider}{lightbox.model ? ` · ${lightbox.model}` : ''}</dd></div>
+              )}
               <div><dt>尺寸</dt><dd className="tabular">{lightbox.width} × {lightbox.height}</dd></div>
               <div><dt>创建时间</dt><dd>{new Date(lightbox.createdAt).toLocaleString()}</dd></div>
               {lightbox.kept && <div><dt>作者已保存</dt><dd>{lightbox.keptAt ? new Date(lightbox.keptAt).toLocaleString() : '是'}</dd></div>}
