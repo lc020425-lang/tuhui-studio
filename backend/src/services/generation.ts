@@ -243,6 +243,18 @@ export async function generateImage(
   if (request.maskMode && (!request.sourceImage || !request.mask)) throw new HttpError(400, '蒙版改图需要原图和蒙版');
   if (request.maskMode === 'guided' && request.limitFileSize) throw new HttpError(400, '蒙版改图需要无损保留原图，请在生成后使用图片压缩');
   if (request.resolution !== undefined && !IMAGE_SCALES.includes(request.resolution)) throw new HttpError(400, 'resolution must be 1k, 2k or 4k');
+  if (request.background !== undefined && !['auto', 'opaque', 'transparent'].includes(request.background)) {
+    throw new HttpError(400, 'background must be auto, opaque or transparent');
+  }
+  if (request.background === 'transparent' && request.outputFormat === 'jpeg') {
+    throw new HttpError(400, '透明背景仅支持 PNG 或 WebP 输出格式，不支持 JPEG');
+  }
+  if (request.inputFidelity !== undefined && !['low', 'high'].includes(request.inputFidelity)) {
+    throw new HttpError(400, 'inputFidelity must be low or high');
+  }
+  if (request.moderation !== undefined && !['auto', 'low'].includes(request.moderation)) {
+    throw new HttpError(400, 'moderation must be auto or low');
+  }
   const ratioMode = aspectRatio !== undefined || customAspectRatio !== undefined || request.resolution !== undefined
     || (request.width === undefined && request.height === undefined);
   const mode = {
@@ -277,8 +289,10 @@ export async function generateImage(
     validateImageProviderMode(route, { ...mode, hasStrength: next.strength !== undefined });
     tuning.value = next;
   };
-  const resolved: ResolvedImageProvider = await resolveImageProvider(request.provider, request.model, ratioMode ? undefined : mode, userId, execution);
-  if (ratioMode) {
+  const resolved: ResolvedImageProvider = await resolveImageProvider(request.provider, request.model, ratioMode && !request.chatTurnId ? undefined : mode, userId, execution);
+  if (request.chatTurnId) {
+    // Gemini native multi-turn / Studio turns validate all 14 native ratios and 1K/2K/4K directly.
+  } else if (ratioMode) {
     if (!tuning.value) await tuneForRatio(resolved);
     effective = { ...effective, ...tuning.value };
   } else {

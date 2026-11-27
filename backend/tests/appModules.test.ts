@@ -33,6 +33,8 @@ const largePaths = [
   '/api/admin/product-suite-presets',
   '/api/admin/skills',
   '/api/model-design/assets',
+  '/api/gemini-studio/references',
+  '/api/gemini-studio/sessions',
 ];
 
 beforeEach(() => {
@@ -50,11 +52,13 @@ describe('application composition with real module routers', () => {
       '/api/auth', '/api/user-auth', '/api/generate', '/api/videos', '/api/tasks', '/api/gallery',
       '/api/admin', '/api/config', '/api/network', '/api/prompt', '/api/prompt-library', '/api/platforms',
       '/api/suite-packs', '/api/feedback', '/api/agent', '/api/companion', '/api/skills', '/api/admin/skills',
-      '/api/model-design',
+      '/api/model-design', '/api/gemini-studio',
     ]);
     expect(backendModules.modules.flatMap(module => module.bodyPolicies).sort((a, b) => a.path.localeCompare(b.path))).toEqual([
       { path: '/api/admin/product-suite-presets', session: 'admin', jsonLimit: '32mb' },
       { path: '/api/admin/skills', session: 'admin', jsonLimit: '4mb' },
+      { path: '/api/gemini-studio/references', session: 'user', jsonLimit: '16mb' },
+      { path: '/api/gemini-studio/sessions', session: 'user', jsonLimit: '32mb' },
       { path: '/api/generate', session: 'user', jsonLimit: '24mb' },
       { path: '/api/model-design/assets', session: 'user', jsonLimit: '24mb' },
       { path: '/api/prompt/img2img', session: 'user', jsonLimit: '16mb' },

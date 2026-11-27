@@ -48,6 +48,10 @@ const provider25: PublicProvider = {
   provider: 'sub2api', models: ['gpt-image-2.5'],
   imageOptions: { 'gpt-image-2.5': { resolutions: [], qualities: [...OPENAI_TOKENS] } },
 };
+const provider26: PublicProvider = {
+  provider: 'sub2api', models: ['gpt-image-2.6', 'gpt-image-2.6-flare'],
+  imageOptions: { 'gpt-image-2.6': { resolutions: [], qualities: [] }, 'gpt-image-2.6-flare': { resolutions: [], qualities: [] } },
+};
 const provider2: PublicProvider = {
   provider: 'sub2api', models: ['gpt-image-2'],
   imageOptions: { 'gpt-image-2': { resolutions: [], qualities: [...OPENAI_TOKENS] } },
@@ -62,10 +66,13 @@ const maskProvider: PublicProvider = {
   aspectRatios: { 'gpt-image-2.5': ['1:1', '4:5'] },
 };
 const permissions = { canUseWorkspace: true, canUseProductTools: true, canUseProductSuite: true, canUseGallery: true, canUseSharedPresets: true };
-const legacyPreferences = { outputBackground: 'transparent', outputSeedRandom: false, outputSeed: 20261029 };
-const removedKeys = ['outputBackground', 'outputSeed', 'outputSeedRandom'];
+const legacyPreferences = { outputBackground: 'transparent' as const, outputSeedRandom: false, outputSeed: 20261029 };
+const removedSeedKeys = ['outputSeed', 'outputSeedRandom'];
 const quality = () => screen.getByRole('combobox', { name: '画质', exact: true });
 const format = () => screen.getByRole('combobox', { name: '输出格式' });
+const background = () => screen.getByRole('combobox', { name: '背景' });
+const fidelity = () => screen.getByRole('combobox', { name: '参考保真' });
+const moderation = () => screen.getByRole('combobox', { name: '审核档位' });
 const values = (element: HTMLElement) => within(element).getAllByRole('option').map(option => (option as HTMLOptionElement).value);
 const submitted: Array<Record<string, unknown>> = [];
 
@@ -78,6 +85,7 @@ beforeEach(() => {
     prompt: '一只坐在窗边的猫', provider: 'sub2api', model: 'gpt-image-2.5',
     outputResolution: undefined, outputQuality: undefined,
     outputFormat: undefined, outputCompression: undefined,
+    outputBackground: undefined, outputInputFidelity: undefined, outputModeration: undefined,
   });
   net.handler = config => {
     const url = String(config.url || '');
@@ -110,14 +118,19 @@ const submitMask = async () => {
 const expectSimplifiedControls = () => {
   expect(format()).toBeVisible();
   expect(screen.queryByRole('button', { name: '高级参数' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('combobox', { name: '背景' })).not.toBeInTheDocument();
   expect(screen.queryByRole('checkbox', { name: '随机种子' })).not.toBeInTheDocument();
   expect(screen.queryByLabelText('种子')).not.toBeInTheDocument();
 };
 
-describe('精简出图参数', () => {
-  it('仅 2.5 提供 xhigh/max，其余模型保留原有枚举', () => {
+describe('出图参数与 GPT-Image 原生能力', () => {
+  it('2.5 与 2.6 提供 xhigh/max，2 保持四档，其余模型保留原有枚举', () => {
     const view = render(<ImageOutputControls provider={provider25} />);
+    expect(values(quality())).toEqual(['', ...OPENAI_TOKENS]);
+    act(() => { useGenerateStore.getState().setParams({ model: 'gpt-image-2.6' }); });
+    view.rerender(<ImageOutputControls provider={provider26} />);
+    expect(values(quality())).toEqual(['', ...OPENAI_TOKENS]);
+    act(() => { useGenerateStore.getState().setParams({ model: 'gpt-image-2.6-flare' }); });
+    view.rerender(<ImageOutputControls provider={provider26} />);
     expect(values(quality())).toEqual(['', ...OPENAI_TOKENS]);
     act(() => { useGenerateStore.getState().setParams({ model: 'gpt-image-2' }); });
     view.rerender(<ImageOutputControls provider={provider2} />);
@@ -126,17 +139,21 @@ describe('精简出图参数', () => {
     act(() => { useGenerateStore.getState().setParams({ provider: 'openai', model: 'dall-e-3' }); });
     view.rerender(<ImageOutputControls provider={legacy} />);
     expect(values(quality())).toEqual(['', 'low', 'standard']);
+    expect(screen.queryByRole('combobox', { name: '背景' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: '参考保真' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: '审核档位' })).not.toBeInTheDocument();
   });
 
   it('管理员画质列表为空时使用模型能力全集', () => {
     render(<ImageOutputControls provider={unrestricted25} />);
     expect(values(quality())).toEqual(['', ...OPENAI_TOKENS]);
     expect(api.imageOutputChoices(unrestricted25, 'gpt-image-2.5', { outputQuality: 'max' })).toEqual({ quality: 'max' });
+    expect(api.imageOutputChoices(provider26, 'gpt-image-2.6', { outputQuality: 'xhigh' })).toEqual({ quality: 'xhigh' });
     const legacyEmpty: PublicProvider = { provider: 'openai', models: ['dall-e-3'], imageOptions: { 'dall-e-3': { resolutions: [], qualities: [] } } };
     expect(api.imageQualityOptions(legacyEmpty, 'dall-e-3')).toEqual([]);
   });
 
-  it('切换到 2 后清除仅 2.5 支持的画质', () => {
+  it('切换到 2 后清除仅 2.5/2.6 支持的画质', () => {
     const view = render(<ImageOutputControls provider={provider25} />);
     fireEvent.change(quality(), { target: { value: 'xhigh' } });
     act(() => { useGenerateStore.getState().setParams({ model: 'gpt-image-2' }); });
@@ -144,11 +161,28 @@ describe('精简出图参数', () => {
     expect(useGenerateStore.getState().params.outputQuality).toBeUndefined();
   });
 
-  it.each([false, true])('格式默认可见，无背景/种子/高级折叠控件（标签模式=%s）', labels => {
+  it.each([false, true])('GPT-Image 直接显示格式、背景、参考保真与审核档位，无种子和折叠菜单（标签模式=%s）', labels => {
     render(<ImageOutputControls labels={labels} provider={provider25} />);
     expectSimplifiedControls();
     expect(values(format())).toEqual(['', 'png', 'jpeg', 'webp']);
     expect(format()).toHaveValue('');
+    expect(values(background())).toEqual(['', 'transparent', 'opaque', 'auto']);
+    expect(values(fidelity())).toEqual(['', 'high', 'low']);
+    expect(values(moderation())).toEqual(['', 'low', 'auto']);
+  });
+
+  it('透明底与 JPEG 自动互斥，确保不会发出非法组合', () => {
+    render(<ImageOutputControls provider={provider25} />);
+    fireEvent.change(format(), { target: { value: 'jpeg' } });
+    fireEvent.change(screen.getByLabelText('压缩率'), { target: { value: '80' } });
+    fireEvent.change(background(), { target: { value: 'transparent' } });
+    expect(useGenerateStore.getState().params).toMatchObject({
+      outputBackground: 'transparent',
+      outputFormat: 'png',
+      outputCompression: undefined,
+    });
+    fireEvent.change(format(), { target: { value: 'jpeg' } });
+    expect(useGenerateStore.getState().params.outputBackground).toBeUndefined();
   });
 
   it('压缩率仅 JPEG/WebP 显示，切回 PNG 时清空', () => {
@@ -184,28 +218,48 @@ describe('精简出图参数', () => {
   it('未填写的字段完全没有键', async () => {
     expect(api.imageAdvancedChoices({})).toEqual({});
     await api.generate({ prompt: 'p', provider: 'sub2api', model: 'gpt-image-2.5', aspectRatio: '1:1', ...api.imageOutputChoices(provider25, 'gpt-image-2.5', {}) });
-    for (const key of ['background', 'outputFormat', 'outputCompression', 'seed']) expect(submitted[0]).not.toHaveProperty(key);
+    for (const key of ['background', 'inputFidelity', 'moderation', 'outputFormat', 'outputCompression', 'seed']) expect(submitted[0]).not.toHaveProperty(key);
   });
 
-  it('历史透明背景与固定种子不会进入请求，也不会强制 JPEG 改成 PNG', async () => {
-    const saved = { ...legacyPreferences, outputFormat: 'jpeg' as const, outputCompression: 80 };
+  it('GPT-Image 透传背景、参考保真与审核档位，非 GPT 模型自动忽略', async () => {
+    const saved = {
+      ...legacyPreferences,
+      outputInputFidelity: 'high' as const,
+      outputModeration: 'low' as const,
+      outputFormat: 'jpeg' as const,
+      outputCompression: 80,
+    };
+    // 无 model（如蒙版页）或非 GPT 模型不附带 GPT 专属参数。
     expect(api.imageAdvancedChoices(saved)).toEqual({ outputFormat: 'jpeg', outputCompression: 80 });
-    const choices = api.imageOutputChoices(provider25, 'gpt-image-2.5', saved);
-    expect(choices).toEqual({ outputFormat: 'jpeg', outputCompression: 80 });
-    await api.generate({ prompt: 'p', provider: 'sub2api', model: 'gpt-image-2.5', aspectRatio: '1:1', ...choices });
-    expect(submitted[0]).toMatchObject({ outputFormat: 'jpeg', outputCompression: 80 });
-    expect(submitted[0]).not.toHaveProperty('background');
+    expect(api.imageOutputChoices(undefined, 'gemini-3-pro-image', saved)).toEqual({ outputFormat: 'jpeg', outputCompression: 80 });
+
+    // GPT-Image 自动把 transparent + jpeg 纠正为 png，并透传高保真与宽松审核。
+    const choices = api.imageOutputChoices(provider26, 'gpt-image-2.6', saved);
+    expect(choices).toEqual({
+      outputFormat: 'png',
+      background: 'transparent',
+      inputFidelity: 'high',
+      moderation: 'low',
+    });
+    await api.generate({ prompt: 'p', provider: 'sub2api', model: 'gpt-image-2.6', aspectRatio: '1:1', ...choices });
+    expect(submitted[0]).toMatchObject({
+      outputFormat: 'png',
+      background: 'transparent',
+      inputFidelity: 'high',
+      moderation: 'low',
+    });
     expect(submitted[0]).not.toHaveProperty('seed');
   });
 
-  it('即使兼容调用携带旧 background 字段，API 标准化也会丢弃它', async () => {
-    const request = { prompt: 'p', provider: 'sub2api', model: 'gpt-image-2.5', aspectRatio: '1:1' as const, background: 'transparent', outputFormat: 'jpeg' as const };
-    await api.generate(request);
-    expect(submitted[0]).toMatchObject({ outputFormat: 'jpeg' });
-    expect(submitted[0]).not.toHaveProperty('background');
+  it('API 标准化校验透明底不能搭配 JPEG', () => {
+    expect(() => api.generate({
+      prompt: 'p', provider: 'sub2api', model: 'gpt-image-2.6', aspectRatio: '1:1',
+      background: 'transparent', outputFormat: 'jpeg',
+    })).toThrow(/透明背景仅支持 PNG 或 WebP/);
+    expect(submitted).toHaveLength(0);
   });
 
-  it('恢复所有历史任务时只移除已废弃偏好，保留任务、媒体与其它参数', () => {
+  it('恢复所有历史任务时移除已废弃固定种子，保留合法 GPT 背景与其余参数', () => {
     const state = useGenerateStore.getState();
     const task = state.tasks[0];
     const savedTask = {
@@ -217,29 +271,38 @@ describe('精简出图参数', () => {
     const restored = useGenerateStore.persist.getOptions().merge!({ tasks: [savedTask, other], activeTaskId: savedTask.id }, state);
     expect(restored.tasks).toHaveLength(2);
     for (const recovered of restored.tasks) {
-      expect(recovered.params).toMatchObject({ prompt: '保留提示词', outputFormat: 'webp', outputCompression: 75 });
+      expect(recovered.params).toMatchObject({ prompt: '保留提示词', outputFormat: 'webp', outputCompression: 75, outputBackground: 'transparent' });
       expect(recovered.results).toEqual(savedTask.results);
-      for (const key of removedKeys) expect(recovered.params).not.toHaveProperty(key);
+      for (const key of removedSeedKeys) expect(recovered.params).not.toHaveProperty(key);
     }
     const persisted = useGenerateStore.persist.getOptions().partialize!({ ...state, tasks: [savedTask] });
-    for (const key of removedKeys) expect(persisted.tasks[0].params).not.toHaveProperty(key);
+    for (const key of removedSeedKeys) expect(persisted.tasks[0].params).not.toHaveProperty(key);
     expect(persisted.tasks[0].results).toEqual(savedTask.results);
   });
 
-  it('更新参数时清理内存旧偏好，并把格式与压缩率保留到当前任务', () => {
+  it('更新参数时清理旧固定种子偏好，并把格式、压缩率与 GPT 参数保留到当前任务', () => {
     const state = useGenerateStore.getState();
     useGenerateStore.setState({ params: { ...state.params, ...legacyPreferences } });
     render(<ImageOutputControls provider={provider25} />);
     fireEvent.change(format(), { target: { value: 'webp' } });
     fireEvent.change(screen.getByLabelText('压缩率'), { target: { value: '90' } });
+    fireEvent.change(fidelity(), { target: { value: 'high' } });
+    fireEvent.change(moderation(), { target: { value: 'low' } });
     const updated = useGenerateStore.getState();
-    for (const key of removedKeys) expect(updated.params).not.toHaveProperty(key);
-    expect(updated.tasks.find(task => task.id === updated.activeTaskId)?.params).toMatchObject({ outputFormat: 'webp', outputCompression: 90 });
+    for (const key of removedSeedKeys) expect(updated.params).not.toHaveProperty(key);
+    expect(updated.tasks.find(task => task.id === updated.activeTaskId)?.params).toMatchObject({
+      outputFormat: 'webp',
+      outputCompression: 90,
+      outputBackground: 'transparent',
+      outputInputFidelity: 'high',
+      outputModeration: 'low',
+    });
   });
 
   it('蒙版页默认直接显示格式，提交不带未填写的参数', async () => {
     mountMaskPage();
     expectSimplifiedControls();
+    expect(screen.queryByRole('combobox', { name: '背景' })).not.toBeInTheDocument();
     const payload = await submitMask();
     for (const key of ['background', 'outputFormat', 'outputCompression', 'seed']) expect(payload).not.toHaveProperty(key);
     expect(payload).toMatchObject({
@@ -248,7 +311,7 @@ describe('精简出图参数', () => {
     });
   });
 
-  it('蒙版提交保留格式、压缩率和幂等键，忽略历史背景与固定种子', async () => {
+  it('蒙版提交保留格式、压缩率和幂等键，不附带背景与固定种子', async () => {
     mountMaskPage();
     await screen.findByRole('option', { name: /gpt-image-2\.5/ });
     act(() => {

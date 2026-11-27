@@ -60,17 +60,28 @@ export async function stageReferenceBuffer(userId: string, rawBytes: Buffer) {
 }
 
 export async function stageReference(userId: string, data: unknown) {
-  if (typeof data !== 'string' || data.length > Math.ceil(MAX_BYTES / 3) * 4 + 32)
-    throw new HttpError(400, '参考图不能超过 5 MiB');
+  return stageReferenceWithLimit(userId, data, MAX_BYTES, '参考图不能超过 5 MiB');
+}
+
+const STUDIO_MAX_BYTES = 10 * 1024 * 1024;
+
+export async function stageStudioReference(userId: string, data: unknown) {
+  return stageReferenceWithLimit(userId, data, STUDIO_MAX_BYTES, '参考图不能超过 10 MiB');
+}
+
+async function stageReferenceWithLimit(userId: string, data: unknown, maxBytes: number, limitMessage: string) {
+  if (typeof data !== 'string' || data.length > Math.ceil(maxBytes / 3) * 4 + 64)
+    throw new HttpError(400, limitMessage);
   const comma = data.indexOf(',');
-  const type = /^data:image\/(png|jpeg|webp);base64$/i.exec(data.slice(0, comma));
+  const type = /^data:image\/(png|jpeg|jpg|webp);base64$/i.exec(data.slice(0, comma));
   if (!type || comma < 0) throw new HttpError(400, '参考图格式不支持');
   const bytes = Buffer.from(data.slice(comma + 1), 'base64');
-  if (!bytes.length || bytes.length > MAX_BYTES) throw new HttpError(400, '参考图大小无效');
-  const metadata = await sharp(bytes, { limitInputPixels: 25_000_000 })
+  if (!bytes.length || bytes.length > maxBytes) throw new HttpError(400, '参考图大小无效');
+  const metadata = await sharp(bytes, { limitInputPixels: 40_000_000 })
     .metadata()
     .catch(() => null);
-  if (!metadata?.width || metadata.format !== type[1].toLowerCase())
+  const declared = type[1].toLowerCase() === 'jpg' ? 'jpeg' : type[1].toLowerCase();
+  if (!metadata?.width || metadata.format !== declared)
     throw new HttpError(400, '无法读取参考图');
   return persistReferenceBytes(userId, bytes, 'image/' + metadata.format);
 }
@@ -90,6 +101,21 @@ export async function attachReferences(
     data: unique.map((referenceId) => ({ generationId, referenceId })),
   });
 }
+export async function loadStagedReferenceBuffers(userId: string, ids: string[]) {
+  if (!ids.length) return [];
+  const unique = [...new Set(ids)];
+  const rows = await prisma.workspaceReference.findMany({
+    where: { userId, id: { in: unique }, expiresAt: { gt: new Date() } },
+    select: { id: true, mime: true, bytes: true },
+  });
+  const byId = new Map(rows.map(row => [row.id, row]));
+  return ids.map(id => {
+    const row = byId.get(id);
+    if (!row) throw new HttpError(404, '参考图已过期或不可用，请重新上传');
+    return { id: row.id, mime: row.mime, bytes: Buffer.from(row.bytes) };
+  });
+}
+
 export async function loadTaskReferences(generationId: string, userId: string | null, ids: string[]) {
   if (!userId) throw new HttpError(404, '参考图已不可用');
   const rows = await prisma.workspaceReference.findMany({

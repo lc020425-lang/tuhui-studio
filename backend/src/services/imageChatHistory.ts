@@ -2,6 +2,7 @@ import { prisma } from '../utils/prisma';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
+import sharp from 'sharp';
 import { withDatabaseRetry } from '../utils/databaseRetry';
 import { getUploadDirectory, localStoragePath, resolveImageStorageDirectory } from './imageStorage';
 import type { GeminiContent, GeminiContentPart } from './aiProviders/types';
@@ -21,11 +22,28 @@ export const IMAGE_CHAT_HISTORY_MAX_TURNS = 6;
 /** Decoded bytes of inline images per request (history + current references). */
 export const IMAGE_CHAT_HISTORY_MAX_INLINE_BYTES = 14 * 1024 * 1024;
 
+export type GeminiReferenceRole = 'reference' | 'subject' | 'character' | 'style' | 'scene' | 'layout';
+
+const VALID_REFERENCE_ROLES = new Set<GeminiReferenceRole>([
+  'reference', 'subject', 'character', 'style', 'scene', 'layout',
+]);
+
+const REFERENCE_ROLE_LABELS: Record<GeminiReferenceRole, string> = {
+  reference: '参考图',
+  subject: '商品/主体参考',
+  character: '人物/角色一致性参考',
+  style: '风格/光影/色调参考',
+  scene: '场景/背景参考',
+  layout: '构图/版式参考',
+};
+
 /** ImageChatTurn.referenceImages entry. The file is private; its URL needs accessToken. */
 export interface StoredImageChatReference {
   url: string;
   mimeType: string;
   accessToken: string;
+  role?: GeminiReferenceRole;
+  label?: string;
 }
 
 /** ImageChatTurn.modelParts entry: a response part verbatim, with inlineData moved to storage. */
@@ -57,14 +75,29 @@ export const DEFAULT_IMAGE_CHAT_HISTORY_BUDGET: ImageChatHistoryBudget = {
   maxInlineBytes: IMAGE_CHAT_HISTORY_MAX_INLINE_BYTES,
 };
 
+/** Higher budget for dedicated Gemini Studio sessions with 2K/4K outputs and up to 14 references. */
+export const GEMINI_STUDIO_HISTORY_BUDGET: ImageChatHistoryBudget = {
+  maxTurns: 8,
+  maxInlineBytes: 28 * 1024 * 1024,
+};
+
 export function parseStoredReferences(value: string | null | undefined): StoredImageChatReference[] {
   const parsed = parseJsonArray(value);
   return parsed.flatMap(item => {
     if (!item || typeof item !== 'object') return [];
-    const { url, mimeType, accessToken } = item as Record<string, unknown>;
-    return typeof url === 'string' && typeof mimeType === 'string'
-      ? [{ url, mimeType, accessToken: typeof accessToken === 'string' ? accessToken : '' }]
-      : [];
+    const { url, mimeType, accessToken, role, label } = item as Record<string, unknown>;
+    if (typeof url !== 'string' || typeof mimeType !== 'string') return [];
+    const normalizedRole = typeof role === 'string' && VALID_REFERENCE_ROLES.has(role as GeminiReferenceRole)
+      ? (role as GeminiReferenceRole)
+      : undefined;
+    const normalizedLabel = typeof label === 'string' && label.trim() ? label.trim().slice(0, 60) : undefined;
+    return [{
+      url,
+      mimeType,
+      accessToken: typeof accessToken === 'string' ? accessToken : '',
+      ...(normalizedRole ? { role: normalizedRole } : {}),
+      ...(normalizedLabel ? { label: normalizedLabel } : {}),
+    }];
   });
 }
 
@@ -143,15 +176,19 @@ export function toGeminiContents(
 }
 
 function userContent(turn: ImageChatCurrentTurn, readBase64: (url: string) => string): GeminiContent {
-  return {
-    role: 'user',
-    parts: [
-      { text: turn.userText },
-      ...turn.referenceImages.map(reference => ({
-        inlineData: { mimeType: reference.mimeType, data: readBase64(reference.url) },
-      })),
-    ],
-  };
+  const parts: GeminiContentPart[] = [{ text: turn.userText }];
+  turn.referenceImages.forEach((reference, index) => {
+    const roleTag = reference.role && reference.role !== 'reference' ? REFERENCE_ROLE_LABELS[reference.role] : '';
+    const customLabel = reference.label?.trim() || '';
+    if (roleTag || customLabel) {
+      const descriptor = [roleTag, customLabel].filter(Boolean).join('：');
+      parts.push({ text: `[参考图 ${index + 1} · ${descriptor}]` });
+    }
+    parts.push({
+      inlineData: { mimeType: reference.mimeType, data: readBase64(reference.url) },
+    });
+  });
+  return { role: 'user', parts };
 }
 
 function replayPart(part: StoredGeminiPart, readBase64: (url: string) => string): GeminiContentPart {
@@ -186,6 +223,16 @@ export function modelTextFromParts(parts: GeminiContentPart[]): string {
     .filter(part => part.thought !== true && typeof part.text === 'string')
     .map(part => part.text as string)
     .join('')
+    .trim();
+}
+
+/** Chain-of-thought reasoning summary returned by Gemini thinking image models. */
+export function thoughtTextFromParts(parts: GeminiContentPart[]): string {
+  return parts
+    .filter(part => part.thought === true && typeof part.text === 'string')
+    .map(part => (part.text as string).trim())
+    .filter(Boolean)
+    .join('\n\n')
     .trim();
 }
 
@@ -272,6 +319,19 @@ export async function readStoredImageBase64(url: string): Promise<string> {
 /** Decoded size, without loading images outside the selected history window. */
 export async function storedImageBytes(url: string): Promise<number> {
   return (await fs.stat(await storedImagePath(url))).size;
+}
+
+/** Exact pixel dimensions of a stored image (reads header only, never re-encodes). */
+export async function storedImageDimensions(url: string): Promise<{ width: number; height: number } | null> {
+  try {
+    const metadata = await sharp(await storedImagePath(url), { limitInputPixels: 100_000_000 }).metadata();
+    const swaps = typeof metadata.orientation === 'number' && metadata.orientation >= 5 && metadata.orientation <= 8;
+    const width = swaps ? metadata.height : metadata.width;
+    const height = swaps ? metadata.width : metadata.height;
+    return width && height ? { width, height } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Private references and extra model images use separate files; originals stay byte-identical. */

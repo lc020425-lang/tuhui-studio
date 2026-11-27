@@ -2,6 +2,10 @@ import { useEffect, useState } from 'react';
 import { useGenerateStore } from '../../store';
 import {
   imageQualityOptions,
+  isOpenAIImageModel,
+  type ImageBackground,
+  type ImageInputFidelity,
+  type ImageModeration,
   type ImageOutputFormat,
   type ImageOutputResolution,
   type ImageQualityToken,
@@ -18,10 +22,24 @@ const FORMAT_OPTIONS: Array<{ value: ImageOutputFormat; label: string }> = [
   { value: 'jpeg', label: 'JPEG' },
   { value: 'webp', label: 'WebP' },
 ];
+const BACKGROUND_OPTIONS: Array<{ value: ImageBackground; label: string }> = [
+  { value: 'transparent', label: '透明底（免抠）' },
+  { value: 'opaque', label: '纯色不透明' },
+  { value: 'auto', label: '自动背景' },
+];
+const INPUT_FIDELITY_OPTIONS: Array<{ value: ImageInputFidelity; label: string }> = [
+  { value: 'high', label: '高保真（锁细节）' },
+  { value: 'low', label: '标准（更自由）' },
+];
+const MODERATION_OPTIONS: Array<{ value: ImageModeration; label: string }> = [
+  { value: 'low', label: '宽松（减少误拒）' },
+  { value: 'auto', label: '标准审核' },
+];
 
 /** 工作台与蒙版页共用格式控件，直接显示，不再折叠。 */
 export function ImageFormatControls({ block = false }: { block?: boolean }) {
   const outputFormat = useGenerateStore(state => state.params.outputFormat);
+  const outputBackground = useGenerateStore(state => state.params.outputBackground);
   const compression = useGenerateStore(state => state.params.outputCompression);
   const activeTaskId = useGenerateStore(state => state.activeTaskId);
   const setParams = useGenerateStore(state => state.setParams);
@@ -32,7 +50,11 @@ export function ImageFormatControls({ block = false }: { block?: boolean }) {
   const changeFormat = (value: string) => {
     const next = (value || undefined) as ImageOutputFormat | undefined;
     setInvalidDraft(null);
-    setParams({ outputFormat: next, ...(next === 'jpeg' || next === 'webp' ? {} : { outputCompression: undefined }) });
+    setParams({
+      outputFormat: next,
+      ...(next === 'jpeg' || next === 'webp' ? {} : { outputCompression: undefined }),
+      ...(next === 'jpeg' && outputBackground === 'transparent' ? { outputBackground: undefined } : {}),
+    });
   };
   const changeCompression = (raw: string) => {
     const value = /^\d+$/.test(raw) ? Number(raw) : undefined;
@@ -57,20 +79,34 @@ export function ImageFormatControls({ block = false }: { block?: boolean }) {
   </>;
 }
 
-/** 画质按模型能力提供，管理员配置只能进一步收窄。 */
+/** 画质按模型能力提供，管理员配置只能进一步收窄；GPT-Image 额外开放透明底、参考保真与审核档位。 */
 export function ImageOutputControls({ labels = false, provider }: { labels?: boolean; provider?: PublicProvider }) {
   const model = useGenerateStore(state => state.params.model);
   const resolution = useGenerateStore(state => state.params.outputResolution);
   const quality = useGenerateStore(state => state.params.outputQuality);
+  const outputFormat = useGenerateStore(state => state.params.outputFormat);
+  const background = useGenerateStore(state => state.params.outputBackground);
+  const inputFidelity = useGenerateStore(state => state.params.outputInputFidelity);
+  const moderation = useGenerateStore(state => state.params.outputModeration);
   const setParams = useGenerateStore(state => state.setParams);
   const options = provider?.imageOptions?.[model];
   const qualityTokens = imageQualityOptions(provider, model);
+  const gptImage = isOpenAIImageModel(model);
   const validResolution = resolution && options?.resolutions.includes(resolution) ? resolution : undefined;
   const validQuality = quality && qualityTokens.includes(quality) ? quality : undefined;
   useEffect(() => {
     if (!provider?.models.includes(model)) return;
     if (resolution !== validResolution || quality !== validQuality) setParams({ outputResolution: validResolution, outputQuality: validQuality });
   }, [provider, model, resolution, quality, validResolution, validQuality, setParams]);
+
+  const changeBackground = (value: string) => {
+    const next = (value || undefined) as ImageBackground | undefined;
+    if (next === 'transparent' && outputFormat === 'jpeg') {
+      setParams({ outputBackground: next, outputFormat: 'png', outputCompression: undefined });
+      return;
+    }
+    setParams({ outputBackground: next });
+  };
 
   const resolutionSelect = (
     <ParamSelect block={labels} ariaLabel="清晰度" value={validResolution || ''} disabled={!options?.resolutions.length}
@@ -86,11 +122,43 @@ export function ImageOutputControls({ labels = false, provider }: { labels?: boo
       {qualityTokens.map(value => <option key={value} value={value}>{QUALITY_LABELS[value]}</option>)}
     </ParamSelect>
   );
+  const backgroundSelect = gptImage ? (
+    <ParamSelect block={labels} ariaLabel="背景" value={background || ''} onChange={changeBackground}>
+      <option value="">{labels ? '模型默认' : '背景：默认'}</option>
+      {BACKGROUND_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </ParamSelect>
+  ) : null;
+  const fidelitySelect = gptImage ? (
+    <ParamSelect block={labels} ariaLabel="参考保真" value={inputFidelity || ''}
+      onChange={value => setParams({ outputInputFidelity: (value || undefined) as ImageInputFidelity | undefined })}>
+      <option value="">{labels ? '模型默认（图生图生效）' : '保真：默认'}</option>
+      {INPUT_FIDELITY_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </ParamSelect>
+  ) : null;
+  const moderationSelect = gptImage ? (
+    <ParamSelect block={labels} ariaLabel="审核档位" value={moderation || ''}
+      onChange={value => setParams({ outputModeration: (value || undefined) as ImageModeration | undefined })}>
+      <option value="">{labels ? '模型默认' : '审核：默认'}</option>
+      {MODERATION_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </ParamSelect>
+  ) : null;
 
-  if (!labels) return <>{resolutionSelect}{qualitySelect}<ImageFormatControls /></>;
+  if (!labels) {
+    return <>
+      {resolutionSelect}
+      {qualitySelect}
+      <ImageFormatControls />
+      {backgroundSelect}
+      {fidelitySelect}
+      {moderationSelect}
+    </>;
+  }
   return <>
     <label className="field"><span className="field-label">清晰度</span>{resolutionSelect}</label>
     <label className="field"><span className="field-label">画质</span>{qualitySelect}</label>
     <ImageFormatControls block />
+    {backgroundSelect && <label className="field"><span className="field-label">背景</span>{backgroundSelect}</label>}
+    {fidelitySelect && <label className="field"><span className="field-label">参考保真</span>{fidelitySelect}</label>}
+    {moderationSelect && <label className="field"><span className="field-label">审核档位</span>{moderationSelect}</label>}
   </>;
 }

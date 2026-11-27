@@ -273,23 +273,34 @@ describe('Custom OpenAI images Grok base64 request', () => {
     expect(body.prompt).toBe('a cat');
   });
 
-  it.each(['gpt-image-2', 'gpt-image-2.5', 'chatgpt-image-latest'])('%s 生图和改图保留 seed，忽略旧 background 和 strength', async model => {
+  it.each(['gpt-image-2', 'gpt-image-2.5', 'gpt-image-2.6', 'chatgpt-image-latest'])('%s 生图和改图保留 seed、background、moderation，改图转发 input_fidelity，忽略 strength', async model => {
     const provider = new CustomOpenAICompatibleProvider(grokCapabilities, 'openai-images');
     for (const editing of [false, true]) {
       mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=', mime_type: 'image/png' }] }));
-      const legacyOptions = {
-        model, prompt: 'a cat', seed: 42, strength: 0.5, background: 'transparent',
+      const options = {
+        model,
+        prompt: 'a cat',
+        seed: 42,
+        strength: 0.5,
+        background: 'transparent' as const,
+        inputFidelity: 'high' as const,
+        moderation: 'low' as const,
         ...(editing ? { sourceImage } : {}),
       };
-      await provider.generate(legacyOptions, credentials);
+      await provider.generate(options, credentials);
       const requestBody = vi.mocked(fetch).mock.calls[0]?.[1]?.body;
       const body = editing
         ? Object.fromEntries((requestBody as FormData).entries())
         : JSON.parse(String(requestBody));
       expect(body.seed).toBe(editing ? '42' : 42);
+      expect(body.background).toBe('transparent');
+      expect(body.moderation).toBe('low');
+      if (editing) {
+        expect(body.input_fidelity).toBe('high');
+      } else {
+        expect(body).not.toHaveProperty('input_fidelity');
+      }
       expect(body).not.toHaveProperty('strength');
-      expect(body).not.toHaveProperty('background');
-      expect(legacyOptions.background).toBe('transparent');
       expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
     }
   });

@@ -5,7 +5,7 @@ import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
 import { isTransientDatabaseError, withDatabaseRetry } from '../utils/databaseRetry';
 
-export type GenerationAction = 'workspace' | 'agent' | 'mask' | 'video' | 'product-suite' | 'model-design';
+export type GenerationAction = 'workspace' | 'agent' | 'mask' | 'video' | 'product-suite' | 'model-design' | 'gemini-studio';
 
 // Serialize short quota transactions inside the current Node process to eliminate
 // same-process PostgreSQL Serializable (P2034) contention during burst submissions,

@@ -10,7 +10,7 @@ function normalizedGeneratePayload(data: GeneratePayload): GeneratePayload {
   const provider = data.provider.trim().toLowerCase();
   const model = data.model.trim();
   if (!prompt) throw new Error('Prompt is required');
-  if (prompt.length > 4_000) throw new Error('Prompt must contain at most 4000 characters');
+  if (prompt.length > 32_000) throw new Error('Prompt must contain at most 32000 characters');
   if (negPrompt.length > 2_000) throw new Error('Negative prompt must contain at most 2000 characters');
   if (!provider) throw new Error('Image provider is required');
   if (!model) throw new Error('Image model is required');
@@ -37,6 +37,18 @@ function normalizedGeneratePayload(data: GeneratePayload): GeneratePayload {
   if (data.outputFormat !== undefined && !['png', 'jpeg', 'webp'].includes(data.outputFormat)) throw new Error('输出格式只能是 png、jpeg 或 webp');
   if (data.outputCompression !== undefined && (!Number.isInteger(data.outputCompression) || data.outputCompression < 0 || data.outputCompression > 100)) {
     throw new Error('压缩率必须是 0 到 100 之间的整数');
+  }
+  if (data.background !== undefined && !['auto', 'opaque', 'transparent'].includes(data.background)) {
+    throw new Error('背景模式只能是 auto、opaque 或 transparent');
+  }
+  if (data.background === 'transparent' && data.outputFormat === 'jpeg') {
+    throw new Error('透明背景仅支持 PNG 或 WebP 输出格式，不支持 JPEG');
+  }
+  if (data.inputFidelity !== undefined && !['low', 'high'].includes(data.inputFidelity)) {
+    throw new Error('参考保真度只能是 low 或 high');
+  }
+  if (data.moderation !== undefined && !['auto', 'low'].includes(data.moderation)) {
+    throw new Error('审核档位只能是 auto 或 low');
   }
   if (data.seed !== undefined && (!Number.isInteger(data.seed) || data.seed < 0 || data.seed > 2_147_483_647)) {
     throw new Error('种子必须是 0 到 2147483647 之间的整数');
@@ -91,6 +103,9 @@ function normalizedGeneratePayload(data: GeneratePayload): GeneratePayload {
     ...(Number.isInteger(data.seed) ? { seed: data.seed } : {}),
     ...(data.outputFormat ? { outputFormat: data.outputFormat } : {}),
     ...(Number.isInteger(data.outputCompression) ? { outputCompression: data.outputCompression } : {}),
+    ...(data.background ? { background: data.background } : {}),
+    ...(data.inputFidelity ? { inputFidelity: data.inputFidelity } : {}),
+    ...(data.moderation ? { moderation: data.moderation } : {}),
     ...(data.resolution ? { resolution: data.resolution } : {}),
     ...(ratioMode && data.quality !== undefined ? { quality: data.quality } : {}),
     ...(data.limitFileSize === true ? { limitFileSize: true } : {}),

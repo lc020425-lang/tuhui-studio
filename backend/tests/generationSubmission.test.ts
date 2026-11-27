@@ -280,22 +280,47 @@ describe('generation submission', () => {
     expect(mocks.generate.mock.calls[0][0]).not.toHaveProperty('limitFileSize');
   });
 
-  it.each(['transparent', 'obsolete-background'])('路由忽略旧 background=%s，保留输出选项并仅在受理时生成 seed', async background => {
+  it('路由校验并持久化 background / inputFidelity / moderation，并拦截透明底+JPEG', async () => {
+    const badCombo = await dispatchGenerate({
+      ...request, background: 'transparent', outputFormat: 'jpeg',
+    });
+    expect(badCombo.status).toBe(400);
+    expect(mocks.create).not.toHaveBeenCalled();
+
+    const badValue = await dispatchGenerate({
+      ...request, background: 'obsolete-background',
+    });
+    expect(badValue.status).toBe(400);
+    expect(mocks.create).not.toHaveBeenCalled();
+
     const response = await dispatchGenerate({
-      ...request, background, outputFormat: 'jpeg', outputCompression: 0, responseFormat: 'b64_json',
+      ...request,
+      background: 'transparent',
+      inputFidelity: 'high',
+      moderation: 'low',
+      outputFormat: 'webp',
+      outputCompression: 85,
+      responseFormat: 'b64_json',
     });
     expect(response.status).toBe(200);
     const payload = JSON.parse(mocks.create.mock.calls[0][0].data.jobPayload);
-    expect(payload).not.toHaveProperty('background');
-    expect(payload).toMatchObject({ outputFormat: 'jpeg', outputCompression: 0, responseFormat: 'b64_json', seed: 4242 });
+    expect(payload).toMatchObject({
+      background: 'transparent',
+      inputFidelity: 'high',
+      moderation: 'low',
+      outputFormat: 'webp',
+      outputCompression: 85,
+      responseFormat: 'b64_json',
+      seed: 4242,
+    });
     expect(mocks.resolveGenerationSeed).toHaveBeenCalledExactlyOnceWith(undefined);
   });
 
-  it('路由继续兼容显式 seed，移除背景参数不会改变它', async () => {
+  it('路由继续兼容显式 seed，与 GPT 原生参数并行生效', async () => {
     mocks.resolveGenerationSeed.mockImplementation((seed: number) => seed);
     const response = await dispatchGenerate({ ...request, background: 'transparent', seed: 12_345 });
     expect(response.status).toBe(200);
-    expect(JSON.parse(mocks.create.mock.calls[0][0].data.jobPayload)).toMatchObject({ seed: 12_345 });
+    expect(JSON.parse(mocks.create.mock.calls[0][0].data.jobPayload)).toMatchObject({ background: 'transparent', seed: 12_345 });
     expect(mocks.resolveGenerationSeed).toHaveBeenCalledExactlyOnceWith(12_345);
   });
 

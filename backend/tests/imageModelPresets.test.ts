@@ -362,6 +362,12 @@ describe('画质由模型能力决定，管理员只能收窄', () => {
     expect(imageOutputOptions('gpt-image-2.5', {})).toEqual({
       resolutions: [], qualities: ['auto', 'low', 'medium', 'high', 'xhigh', 'max'],
     });
+    expect(imageOutputOptions('gpt-image-2.6', {})).toEqual({
+      resolutions: [], qualities: ['auto', 'low', 'medium', 'high', 'xhigh', 'max'],
+    });
+    expect(imageOutputOptions('gpt-image-2.6-flare', {})).toEqual({
+      resolutions: [], qualities: ['auto', 'low', 'medium', 'high', 'xhigh', 'max'],
+    });
     expect(imageOutputOptions('gpt-image-2', {})).toEqual({
       resolutions: [], qualities: ['auto', 'low', 'medium', 'high'],
     });

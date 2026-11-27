@@ -87,7 +87,7 @@ generateRouter.post(
   body('prompt')
     .isString().withMessage('prompt must be a string')
     .trim()
-    .isLength({ min: 1, max: 4000 }).withMessage('prompt must contain 1 to 4000 characters'),
+    .isLength({ min: 1, max: 32000 }).withMessage('prompt must contain 1 to 32000 characters'),
   body('negPrompt')
     .optional()
     .isString().withMessage('negPrompt must be a string')
@@ -122,6 +122,18 @@ generateRouter.post(
     .withMessage('outputFormat must be png, jpeg or webp'),
   body('outputCompression').optional().isInt({ min: 0, max: 100 })
     .withMessage('outputCompression must be an integer from 0 to 100').toInt(),
+  body('background').optional().isIn(['auto', 'opaque', 'transparent'])
+    .withMessage('background must be auto, opaque or transparent'),
+  body('inputFidelity').optional().isIn(['low', 'high'])
+    .withMessage('inputFidelity must be low or high'),
+  body('moderation').optional().isIn(['auto', 'low'])
+    .withMessage('moderation must be auto or low'),
+  body().custom((_value, { req }) => {
+    if (req.body.background === 'transparent' && req.body.outputFormat === 'jpeg') {
+      throw new Error('透明背景仅支持 PNG 或 WebP 输出格式，不支持 JPEG');
+    }
+    return true;
+  }),
   body('responseFormat').optional().isIn(['b64_json', 'url'])
     .withMessage('responseFormat must be b64_json or url'),
   body('sourceImage')
@@ -141,7 +153,7 @@ generateRouter.post(
       }
       return true;
     }),
-  body('referenceIds').optional().isArray({min:1,max:10}),
+  body('referenceIds').optional().isArray({ min: 1, max: 16 }),
   body('referenceIds.*').isUUID(),
   body().custom((_value,{req}) => !req.body.referenceIds || !(req.body.sourceImages || req.body.sourceImage || req.body.mask)).withMessage('referenceIds cannot be combined with inline images'),
   body('sourceImages')
@@ -219,6 +231,9 @@ generateRouter.post(
       quality:     req.body.quality,
       outputFormat: req.body.outputFormat,
       outputCompression: req.body.outputCompression,
+      ...(req.body.background ? { background: req.body.background } : {}),
+      ...(req.body.inputFidelity ? { inputFidelity: req.body.inputFidelity } : {}),
+      ...(req.body.moderation ? { moderation: req.body.moderation } : {}),
       responseFormat: req.body.responseFormat,
       resolution:  req.body.resolution,
       limitFileSize: req.body.limitFileSize,

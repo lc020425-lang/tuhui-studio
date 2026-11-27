@@ -110,11 +110,11 @@ export function PromptLibraryDialog({ open, onClose, onSelect, onSelectItem }: P
 
   const applyPrompt = (item: PromptLibraryItem) => {
     const prompt = item.prompt;
-    const normalized = prompt.length > 4_000 ? prompt.slice(0, 4_000) : prompt;
+    const normalized = prompt.length > 32_000 ? prompt.slice(0, 32_000) : prompt;
     onSelect(normalized);
     onSelectItem?.({ ...item, prompt: normalized });
     onClose();
-    if (normalized.length !== prompt.length) toast('提示词超过 4000 字符，已按工作台限制截取');
+    if (normalized.length !== prompt.length) toast('提示词超过 32000 字符，已按工作台限制截取');
     else if (item.imageMode === 'edit') toast.success('已填入提示词（该模板建议配合上传参考图使用）');
     else toast.success('已填入提示词');
   };

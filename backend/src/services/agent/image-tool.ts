@@ -42,6 +42,7 @@ export async function resolveAgentImageModel(requested?: AgentImageModelChoice, 
 
 export interface SubmitAgentImageInput {
   sourceImage?: string;
+  sourceImages?: string[];
   messageId: string;
   generationId?: string | null;
   position: number;
@@ -93,10 +94,12 @@ export async function submitAgentImage(input: SubmitAgentImageInput): Promise<Su
   const imageCount = await prisma.agentChatImage.count({ where: { messageId: input.messageId } });
   await mutateAgentMessage(input.messageId, current => current.imageCount === imageCount ? null : { imageCount });
   try {
+    const primarySource = input.sourceImage || input.sourceImages?.[0];
     const generation = await generateImage({
       prompt: input.prompt,
       negPrompt: '',
-      ...(input.sourceImage ? { sourceImage: input.sourceImage } : {}),
+      ...(primarySource ? { sourceImage: primarySource } : {}),
+      ...(input.sourceImages?.length ? { sourceImages: input.sourceImages } : {}),
       provider: input.provider,
       model: input.model,
       style: 'default',

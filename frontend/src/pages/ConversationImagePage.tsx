@@ -31,7 +31,7 @@ import { useTaskLocation } from '../hooks/useTaskLocation';
 import { downloadWorkspaceSelection } from '../hooks/useWorkspaceBatchActions';
 
 const MAX_IMG2IMG_IMAGE_BYTES = 5 * 1024 * 1024;
-const MAX_REFERENCE_IMAGES = 10;
+const MAX_REFERENCE_IMAGES = 16;
 const ACCEPTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
 type Provider = PublicProvider;
 

@@ -6,7 +6,7 @@ export const IMAGE_ASPECT_RATIOS = ['1:1', '4:5', '3:4', '2:3', '9:16', '4:3', '
 export type ImageAspectRatio = typeof IMAGE_ASPECT_RATIOS[number];
 /**
  * `auto` / `xhigh` / `max` are the OpenAI Images native tokens (xhigh and max are
- * gpt-image-2.5 only); `standard` / `hd` stay as legacy aliases mapped per model.
+ * supported on gpt-image-2.5 and 2.6+); `standard` / `hd` stay as legacy aliases mapped per model.
  */
 export type ImageQuality = 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'standard' | 'hd';
 export const IMAGE_SCALES = ['1k', '2k', '4k'] as const;
@@ -39,7 +39,7 @@ const GPT_IMAGE_QUALITIES: ImageQuality[] = ['auto', 'low', 'medium', 'high'];
 
 export function modelQualityCapability(model: string): ImageQuality[] | null {
   const normalized = model.trim().toLowerCase();
-  if (/^gpt-image-2\.5(?:-|$)/.test(normalized)) return [...GPT_IMAGE_25_QUALITIES];
+  if (/^gpt-image-2\.[5-9](?:-|$)/.test(normalized)) return [...GPT_IMAGE_25_QUALITIES];
   if (/^gpt-image(?:-|$)/.test(normalized) || normalized === 'chatgpt-image-latest') return [...GPT_IMAGE_QUALITIES];
   return null;
 }

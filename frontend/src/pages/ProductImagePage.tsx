@@ -31,7 +31,7 @@ import { useTaskLocation } from '../hooks/useTaskLocation';
 import { downloadWorkspaceSelection } from '../hooks/useWorkspaceBatchActions';
 
 const MAX_IMG2IMG_IMAGE_BYTES = 5 * 1024 * 1024;
-const MAX_REFERENCE_IMAGES = 10;
+const MAX_REFERENCE_IMAGES = 16;
 const ACCEPTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
 type Provider = PublicProvider;
 
@@ -77,14 +77,14 @@ function readImageFile(file: File): Promise<string> {
 }
 
 
-/** Same rule as the server's applySkillsToPrompt: the skill's compact constraint goes last, within 4000 chars. */
+/** Same rule as the server's applySkillsToPrompt: the skill's compact constraint goes last, within 32000 chars. */
 function applySkillToPrompt(prompt: string, skill: Pick<AgentSkillSummary, 'promptSuffix'>): string {
   const suffix = skill.promptSuffix.trim();
   if (!suffix) return prompt;
   const tail = `
 
 ${suffix}`;
-  return `${prompt.slice(0, Math.max(0, 4000 - tail.length)).trimEnd()}${tail}`;
+  return `${prompt.slice(0, Math.max(0, 32000 - tail.length)).trimEnd()}${tail}`;
 }
 
 export function ProductImagePage() {
@@ -317,7 +317,7 @@ export function ProductImagePage() {
       negPrompt: override?.negativePrompt ?? params.negPrompt,
     };
     const productPrompt = taskParams.prompt.trim();
-    if (productPrompt.length > 4000) { toast.error('商品信息与画面要求超过 4000 字，请精简后再生成'); return; }
+    if (productPrompt.length > 32000) { toast.error('商品信息与画面要求超过 32000 字，请精简后再生成'); return; }
     const taskMode = overrideImage ? 'img2img' : mode;
     const skill = workspaceSkills.find(item => item.id === skillId);
     if (skill?.requiresReference && taskMode !== 'img2img') { toast.error(`Skill「${skill.name}」需要先上传参考图`); return; }
@@ -463,7 +463,7 @@ export function ProductImagePage() {
               <label htmlFor="product-prompt">商品卖点与画面要求</label>
               <button type="button" className="text-link" onClick={() => setPromptLibraryOpen(true)}><BookOpen size={13.5} />提示词库</button>
             </div>
-            <textarea id="product-prompt" aria-label="绘图提示词" ref={promptTextareaRef} rows={3} maxLength={3600} className="input-field product-prompt"
+            <textarea id="product-prompt" aria-label="绘图提示词" ref={promptTextareaRef} rows={3} maxLength={32000} className="input-field product-prompt"
               placeholder="例如：米白色磨砂保温杯，保留杯身 Logo，柔和棚拍顶光，极简石膏台面构图，不加文字…"
               value={params.prompt} onChange={event => { setParams({ prompt: event.target.value }); requestAnimationFrame(resizePromptField); }} onInput={resizePromptField}
               onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.preventDefault(); if (!isGenerating) void handleGenerate(); } }} />

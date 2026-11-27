@@ -1,3 +1,25 @@
+export type GeminiThinkingLevel = 'minimal' | 'low' | 'medium' | 'high';
+export type ImageBackground = 'auto' | 'opaque' | 'transparent';
+export type ImageInputFidelity = 'low' | 'high';
+export type ImageModeration = 'auto' | 'low';
+
+export interface GeminiGroundingSource {
+  title: string;
+  uri: string;
+}
+
+export interface GeminiGroundingMetadata {
+  webSearchQueries: string[];
+  sources: GeminiGroundingSource[];
+}
+
+export interface GeminiUsageMetadata {
+  promptTokenCount?: number;
+  candidatesTokenCount?: number;
+  thoughtsTokenCount?: number;
+  totalTokenCount?: number;
+}
+
 export interface GenerateOptions {
   resolution?: '1k' | '2k' | '4k';
   qualityOverride?: boolean;
@@ -13,6 +35,12 @@ export interface GenerateOptions {
   outputFormat?: 'png' | 'jpeg' | 'webp';
   /** 0–100; only meaningful for jpeg/webp output. */
   outputCompression?: number;
+  /** OpenAI Images background mode: transparent requires png or webp output. */
+  background?: ImageBackground;
+  /** OpenAI Images `/v1/images/edits` reference fidelity: `high` preserves subject/product details. */
+  inputFidelity?: ImageInputFidelity;
+  /** OpenAI Images moderation strictness: `low` reduces false refusals for commercial apparel/products. */
+  moderation?: ImageModeration;
   /** `b64_json` is the only reliable choice because the queue has to store the bytes. */
   responseFormat?: 'b64_json' | 'url';
   steps?: number;
@@ -43,6 +71,14 @@ export interface GenerateOptions {
   imageSize?: '1K' | '2K' | '4K';
   /** Gemini-native providers only: exact aspect ratio, overriding the one derived from width/height. */
   aspectRatio?: string;
+  /** Gemini-native providers only: thinking depth for complex layouts, text rendering, and multi-object scenes. */
+  geminiThinkingLevel?: GeminiThinkingLevel;
+  /** Gemini-native providers only: whether to include thought text parts in the response. */
+  geminiIncludeThoughts?: boolean;
+  /** Gemini-native providers only: enable native Google Search grounding tool during image generation. */
+  geminiGoogleSearch?: boolean;
+  /** Gemini-native providers only: system-level visual/brand/style instructions. */
+  geminiSystemInstruction?: string;
 }
 
 /** One entry of a Gemini generateContent `contents` array. Parts keep every field verbatim. */
@@ -93,6 +129,10 @@ export interface GenerateResult {
    * (inline image data and thoughtSignature included), so the next turn can replay them.
    */
   modelParts?: GeminiContentPart[];
+  /** Gemini-native providers: sanitized Google Search grounding queries & sources when triggered. */
+  grounding?: GeminiGroundingMetadata;
+  /** Gemini-native providers: token usage breakdown including thoughtsTokenCount. */
+  usage?: GeminiUsageMetadata;
 }
 
 export class ProviderGenerationError extends Error {

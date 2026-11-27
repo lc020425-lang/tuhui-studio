@@ -5,6 +5,10 @@ import {
   ModelCapabilities,
   ProviderCredentials,
   GeminiContentPart,
+  GeminiGroundingMetadata,
+  GeminiGroundingSource,
+  GeminiThinkingLevel,
+  GeminiUsageMetadata,
 } from './types';
 import { modelListEndpoint, requestAvailableModels } from './modelDiscovery';
 import {
@@ -75,10 +79,106 @@ function imagenAspectRatio(width = 1024, height = 1024): '1:1' | '4:3' | '3:4' |
   return options.reduce((best, item) => Math.abs(Math.log(target / item[1])) < Math.abs(Math.log(target / best[1])) ? item : best)[0];
 }
 
+export const GEMINI_STANDARD_ASPECT_RATIOS = [
+  '1:1', '4:5', '5:4', '3:4', '4:3', '2:3', '3:2', '9:16', '16:9', '21:9',
+] as const;
+
+export const GEMINI_PANORAMIC_ASPECT_RATIOS = ['1:4', '4:1', '1:8', '8:1'] as const;
+
+export const GEMINI_ALL_ASPECT_RATIOS = [
+  ...GEMINI_STANDARD_ASPECT_RATIOS,
+  ...GEMINI_PANORAMIC_ASPECT_RATIOS,
+] as const;
+
+export type GeminiAspectRatio = typeof GEMINI_ALL_ASPECT_RATIOS[number];
+export type GeminiImageSize = '1K' | '2K' | '4K';
+
+export interface GeminiImageModelProfile {
+  badge: string;
+  maxReferences: number;
+  supportedRatios: readonly GeminiAspectRatio[];
+  supportedSizes: readonly GeminiImageSize[];
+  supportsThinking: boolean;
+  supportsGoogleSearch: boolean;
+  supportsMultiTurn: boolean;
+  deprecated: boolean;
+  recommendedReplacement?: string;
+}
+
+export function geminiModelProfile(model: string): GeminiImageModelProfile {
+  const normalized = normalizeModel(model);
+  const isLite = normalized.includes('lite');
+  const isNanoBanana21 = normalized.includes('nano-banana-2.1') || normalized.includes('nano-banana-2');
+  const isGemini31Flash = normalized.startsWith('gemini-3.1-flash-image');
+  const isGemini3Pro = normalized.startsWith('gemini-3-pro-image') || normalized.includes('nano-banana-pro');
+  const isGemini3 = /^gemini-3[.-]/.test(normalized) || normalized.includes('nano-banana');
+
+  if (isNanoBanana21) {
+    return {
+      badge: 'Nano Banana 2.1',
+      maxReferences: 14,
+      supportedRatios: GEMINI_ALL_ASPECT_RATIOS,
+      supportedSizes: ['1K', '2K', '4K'],
+      supportsThinking: true,
+      supportsGoogleSearch: true,
+      supportsMultiTurn: true,
+      deprecated: false,
+    };
+  }
+  if (isGemini3Pro) {
+    return {
+      badge: 'Nano Banana Pro',
+      maxReferences: 14,
+      supportedRatios: GEMINI_STANDARD_ASPECT_RATIOS,
+      supportedSizes: ['1K', '2K', '4K'],
+      supportsThinking: true,
+      supportsGoogleSearch: true,
+      supportsMultiTurn: true,
+      deprecated: false,
+    };
+  }
+  if (isGemini31Flash && !isLite) {
+    return {
+      badge: 'Gemini 3.1 Flash Image',
+      maxReferences: 14,
+      supportedRatios: GEMINI_ALL_ASPECT_RATIOS,
+      supportedSizes: ['1K', '2K', '4K'],
+      supportsThinking: true,
+      supportsGoogleSearch: true,
+      supportsMultiTurn: true,
+      deprecated: normalized === 'gemini-3.1-flash-image',
+      ...(normalized === 'gemini-3.1-flash-image' ? { recommendedReplacement: 'gemini-nano-banana-2.1' } : {}),
+    };
+  }
+  if (isGemini3 && isLite) {
+    return {
+      badge: 'Nano Banana Lite',
+      maxReferences: 6,
+      supportedRatios: GEMINI_STANDARD_ASPECT_RATIOS,
+      supportedSizes: ['1K'],
+      supportsThinking: false,
+      supportsGoogleSearch: false,
+      supportsMultiTurn: true,
+      deprecated: false,
+    };
+  }
+  return {
+    badge: normalized.startsWith('gemini-2.5') ? 'Gemini 2.5 Flash Image' : 'Gemini Image',
+    maxReferences: 6,
+    supportedRatios: GEMINI_STANDARD_ASPECT_RATIOS,
+    supportedSizes: isGemini3 ? ['1K', '2K', '4K'] : ['1K'],
+    supportsThinking: isGemini3 && !isLite,
+    supportsGoogleSearch: isGemini3 && !isLite,
+    supportsMultiTurn: true,
+    deprecated: normalized.startsWith('gemini-2.0') || normalized.startsWith('gemini-2.5'),
+    ...(normalized.startsWith('gemini-2.') ? { recommendedReplacement: 'gemini-nano-banana-2.1' } : {}),
+  };
+}
+
 function geminiContentAspectRatio(
   width = 1024,
   height = 1024,
-): '1:1' | '4:5' | '5:4' | '3:4' | '4:3' | '2:3' | '3:2' | '9:16' | '16:9' | '21:9' {
+): GeminiAspectRatio {
   const target = width / height;
   const options = [
     ['1:1', 1],
@@ -91,6 +191,10 @@ function geminiContentAspectRatio(
     ['9:16', 9 / 16],
     ['16:9', 16 / 9],
     ['21:9', 21 / 9],
+    ['1:4', 1 / 4],
+    ['4:1', 4],
+    ['1:8', 1 / 8],
+    ['8:1', 8],
   ] as const;
   return options.reduce((best, item) => Math.abs(Math.log(target / item[1])) < Math.abs(Math.log(target / best[1])) ? item : best)[0];
 }
@@ -103,6 +207,132 @@ export function geminiImageConfig(options: GenerateOptions): { aspectRatio: stri
   return {
     aspectRatio: options.aspectRatio || geminiContentAspectRatio(options.width, options.height),
     ...(sized ? { imageSize: options.imageSize || (edge > 2048 ? '4K' : edge > 1024 ? '2K' : '1K') } : {}),
+  };
+}
+
+const VALID_THINKING_LEVELS = new Set<GeminiThinkingLevel>(['minimal', 'low', 'medium', 'high']);
+
+/** Shared Gemini generateContent request payload builder for both built-in and custom Gemini channels. */
+export function buildGeminiGenerateContentBody(
+  options: GenerateOptions,
+  defaultParts: GeminiContentPart[],
+): Record<string, unknown> {
+  const profile = geminiModelProfile(options.model);
+  const thinkingLevel = options.geminiThinkingLevel && VALID_THINKING_LEVELS.has(options.geminiThinkingLevel)
+    ? options.geminiThinkingLevel
+    : undefined;
+  const includeThoughts = typeof options.geminiIncludeThoughts === 'boolean'
+    ? options.geminiIncludeThoughts
+    : undefined;
+  const thinkingConfig = profile.supportsThinking && (thinkingLevel !== undefined || includeThoughts !== undefined)
+    ? {
+      ...(thinkingLevel ? { thinkingLevel: thinkingLevel.toUpperCase() } : {}),
+      ...(includeThoughts !== undefined ? { includeThoughts } : {}),
+    }
+    : undefined;
+  const systemText = typeof options.geminiSystemInstruction === 'string'
+    ? options.geminiSystemInstruction.trim()
+    : '';
+
+  return {
+    ...(systemText ? { systemInstruction: { parts: [{ text: systemText }] } } : {}),
+    contents: options.geminiContents ?? [{ role: 'user', parts: defaultParts }],
+    ...(options.geminiGoogleSearch === true && profile.supportsGoogleSearch
+      ? { tools: [{ googleSearch: {} }] }
+      : {}),
+    generationConfig: {
+      responseModalities: ['TEXT', 'IMAGE'],
+      imageConfig: geminiImageConfig(options),
+      ...(thinkingConfig ? { thinkingConfig } : {}),
+      ...(options.seed !== undefined ? { seed: options.seed } : {}),
+    },
+  };
+}
+
+function safeHttpUri(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Extracts sanitized Google Search grounding & token usage metadata from Gemini generateContent responses. */
+export function extractGeminiMetadata(payload: unknown): {
+  grounding?: GeminiGroundingMetadata;
+  usage?: GeminiUsageMetadata;
+} {
+  if (!payload || typeof payload !== 'object') return {};
+  const record = Array.isArray(payload)
+    ? (payload[payload.length - 1] as Record<string, unknown> | undefined) ?? {}
+    : (payload as Record<string, unknown>);
+  const candidates = Array.isArray(record.candidates) ? record.candidates : [];
+  const firstCandidate = candidates[0] && typeof candidates[0] === 'object'
+    ? (candidates[0] as Record<string, unknown>)
+    : undefined;
+
+  const rawGrounding = (firstCandidate?.groundingMetadata ?? firstCandidate?.grounding_metadata) as Record<string, unknown> | undefined;
+  let grounding: GeminiGroundingMetadata | undefined;
+  if (rawGrounding && typeof rawGrounding === 'object') {
+    const rawQueries = rawGrounding.webSearchQueries ?? rawGrounding.web_search_queries;
+    const webSearchQueries = Array.isArray(rawQueries)
+      ? rawQueries.filter((q): q is string => typeof q === 'string' && Boolean(q.trim())).map(q => q.trim()).slice(0, 12)
+      : [];
+    const rawChunks = rawGrounding.groundingChunks ?? rawGrounding.grounding_chunks;
+    const sources: GeminiGroundingSource[] = [];
+    const seenUris = new Set<string>();
+    if (Array.isArray(rawChunks)) {
+      for (const chunk of rawChunks) {
+        if (!chunk || typeof chunk !== 'object') continue;
+        const web = (chunk as Record<string, unknown>).web;
+        if (!web || typeof web !== 'object') continue;
+        const uri = safeHttpUri((web as Record<string, unknown>).uri);
+        if (!uri || seenUris.has(uri)) continue;
+        seenUris.add(uri);
+        const rawTitle = (web as Record<string, unknown>).title;
+        const title = typeof rawTitle === 'string' && rawTitle.trim() ? rawTitle.trim().slice(0, 160) : uri;
+        sources.push({ title, uri });
+        if (sources.length >= 12) break;
+      }
+    }
+    if (webSearchQueries.length || sources.length) {
+      grounding = { webSearchQueries, sources };
+    }
+  }
+
+  const rawUsage = (record.usageMetadata ?? record.usage_metadata) as Record<string, unknown> | undefined;
+  let usage: GeminiUsageMetadata | undefined;
+  if (rawUsage && typeof rawUsage === 'object') {
+    const num = (camel: string, snake: string): number | undefined => {
+      const value = rawUsage[camel] ?? rawUsage[snake];
+      return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.round(value) : undefined;
+    };
+    const promptTokenCount = num('promptTokenCount', 'prompt_token_count');
+    const candidatesTokenCount = num('candidatesTokenCount', 'candidates_token_count');
+    const thoughtsTokenCount = num('thoughtsTokenCount', 'thoughts_token_count');
+    const totalTokenCount = num('totalTokenCount', 'total_token_count');
+    if (
+      promptTokenCount !== undefined
+      || candidatesTokenCount !== undefined
+      || thoughtsTokenCount !== undefined
+      || totalTokenCount !== undefined
+    ) {
+      usage = {
+        ...(promptTokenCount !== undefined ? { promptTokenCount } : {}),
+        ...(candidatesTokenCount !== undefined ? { candidatesTokenCount } : {}),
+        ...(thoughtsTokenCount !== undefined ? { thoughtsTokenCount } : {}),
+        ...(totalTokenCount !== undefined ? { totalTokenCount } : {}),
+      };
+    }
+  }
+
+  return {
+    ...(grounding ? { grounding } : {}),
+    ...(usage ? { usage } : {}),
   };
 }
 
@@ -212,14 +442,13 @@ async function generateWithContent(
     ...sources.map(source => ({ inlineData: source })),
   ];
 
-  const response = await fetchGemini(endpoint, credentials, {
-    contents: opts.geminiContents ?? [{ role: 'user', parts }],
-    generationConfig: {
-      responseModalities: ['TEXT', 'IMAGE'],
-      imageConfig: geminiImageConfig(opts),
-      ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
-    },
-  }, opts.signal, opts.onPhase);
+  const response = await fetchGemini(
+    endpoint,
+    credentials,
+    buildGeminiGenerateContentBody(opts, parts),
+    opts.signal,
+    opts.onPhase,
+  );
 
   const payload = await response.json().catch(() => ({})) as GeminiContentResponse;
   if (!response.ok) {
@@ -235,12 +464,14 @@ async function generateWithContent(
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(mimeType)) {
     throw new Error(`Gemini returned an unsupported image type: ${mimeType}`);
   }
+  const metadata = extractGeminiMetadata(payload);
 
   return {
     imageUrl: `data:${mimeType};base64,${data}`,
     mimeType,
     duration: Date.now() - startedAt,
     modelParts: responseParts,
+    ...metadata,
   };
 }
 

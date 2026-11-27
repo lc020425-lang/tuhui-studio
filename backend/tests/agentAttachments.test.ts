@@ -49,4 +49,10 @@ describe('durable Agent attachments', () => {
     expect(mocks.generate).toHaveBeenCalledWith(expect.objectContaining({ sourceImage, provider: 'images', model: 'edit-model', agentTurnId: 'message' }), '', 'owner', { action: 'agent' });
     expect(mocks.parent.revision).toBeGreaterThan(1);
   });
+  it('passes native multi-reference sourceImages array without flattening into a collage', async () => {
+    const refA = 'data:image/png;base64,cmVmQQ==';
+    const refB = 'data:image/png;base64,cmVmQg==';
+    await submitAgentImage({ messageId: 'message', position: 2, prompt: 'Combine both products', sourceImage: refA, sourceImages: [refA, refB], provider: 'custom-gpt', model: 'gpt-image-2.6', ipAddress: '', userId: 'owner' });
+    expect(mocks.generate).toHaveBeenCalledWith(expect.objectContaining({ sourceImage: refA, sourceImages: [refA, refB], provider: 'custom-gpt', model: 'gpt-image-2.6', agentTurnId: 'message' }), '', 'owner', { action: 'agent' });
+  });
 });

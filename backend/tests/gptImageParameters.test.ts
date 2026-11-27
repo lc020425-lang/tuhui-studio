@@ -44,26 +44,30 @@ afterEach(() => {
 });
 
 describe('gpt-image 请求参数', () => {
-  it('sends the full gpt-image-2.5 parameter set and drops the ignored strength', async () => {
+  it('sends the full gpt-image-2.5 / 2.6 parameter set and drops the ignored strength', async () => {
     const mock = mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=' }] }));
-    const legacyOptions: GenerateOptions & { background: string } = {
-      model: 'gpt-image-2.5',
+    const options: GenerateOptions = {
+      model: 'gpt-image-2.6',
       prompt: 'a transparent glass bottle',
       quality: 'xhigh',
-      background: 'opaque',
+      background: 'transparent',
+      moderation: 'low',
+      inputFidelity: 'high',
       outputFormat: 'webp',
       outputCompression: 80,
       responseFormat: 'b64_json',
       seed: 42,
       strength: 0.5,
     };
-    await provider.generate(legacyOptions, credentials);
+    await provider.generate(options, credentials);
 
     const body = sentJsonBody(mock);
     expect(String(mock.mock.calls[0]?.[0])).toBe('https://provider.invalid/v1/images/generations');
     expect(body).toMatchObject({
-      model: 'gpt-image-2.5',
+      model: 'gpt-image-2.6',
       quality: 'xhigh',
+      background: 'transparent',
+      moderation: 'low',
       output_format: 'webp',
       output_compression: 80,
       response_format: 'b64_json',
@@ -71,10 +75,33 @@ describe('gpt-image 请求参数', () => {
       n: 1,
       size: '1024x1024',
     });
-    // seed 继续透传；旧配置残留的 background 和接口不支持的 strength 均不出站。
-    expect(legacyOptions.background).toBe('opaque');
-    expect(body).not.toHaveProperty('background');
+    // input_fidelity 仅在 /v1/images/edits 生效；strength 仍不出站。
+    expect(body).not.toHaveProperty('input_fidelity');
     expect(body).not.toHaveProperty('strength');
+  });
+
+  it('forwards input_fidelity, background, and moderation on /v1/images/edits', async () => {
+    const mock = mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=' }] }));
+    const png = await pngDataUri(48, 48);
+    await provider.generate({
+      model: 'gpt-image-2.6-flare',
+      prompt: 'keep product logo intact on transparent background',
+      quality: 'max',
+      background: 'transparent',
+      inputFidelity: 'high',
+      moderation: 'low',
+      outputFormat: 'png',
+      sourceImages: [png, png],
+    }, credentials);
+
+    expect(String(mock.mock.calls[0]?.[0])).toBe('https://provider.invalid/v1/images/edits');
+    const form = mock.mock.calls[0]?.[1]?.body as FormData;
+    expect(form.get('model')).toBe('gpt-image-2.6-flare');
+    expect(form.get('quality')).toBe('max');
+    expect(form.get('background')).toBe('transparent');
+    expect(form.get('input_fidelity')).toBe('high');
+    expect(form.get('moderation')).toBe('low');
+    expect(form.getAll('image')).toHaveLength(2);
   });
 
   it('forwards auto and keeps the legacy standard/hd aliases out of the request body', () => {
@@ -124,31 +151,41 @@ describe('gpt-image 请求参数', () => {
     expect(mock).not.toHaveBeenCalled();
   });
 
-  it('accepts xhigh and max only on gpt-image-2.5', async () => {
+  it('accepts xhigh and max on gpt-image-2.5 and gpt-image-2.6 variants, rejecting gpt-image-2', async () => {
     await expect(validateGptImageOptions({ model: 'gpt-image-2.5', prompt: 'a cat', quality: 'max' })).resolves.toBeUndefined();
+    await expect(validateGptImageOptions({ model: 'gpt-image-2.6', prompt: 'a cat', quality: 'xhigh' })).resolves.toBeUndefined();
+    await expect(validateGptImageOptions({ model: 'gpt-image-2.6-sunburst', prompt: 'a cat', quality: 'max' })).resolves.toBeUndefined();
     await expect(validateGptImageOptions({ model: 'gpt-image-2', prompt: 'a cat', quality: 'max' }))
       .rejects.toThrow(/画质/);
   });
 
-  it.each(['transparent', 'obsolete-background'])('忽略旧 options 中的 background=%s，不阻断 JPEG 输出', async background => {
+  it('rejects transparent background paired with jpeg locally without calling upstream', async () => {
     const mock = mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=' }] }));
-    const legacyOptions: GenerateOptions & { background: string } = {
-      model: 'gpt-image-2.5',
+    await expect(provider.generate({
+      model: 'gpt-image-2.6',
       prompt: 'a cat with transparent background',
-      background,
+      background: 'transparent',
       outputFormat: 'jpeg',
-      outputCompression: 0,
-      responseFormat: 'b64_json',
-      seed: 12_345,
-    };
-    const result = await provider.generate(legacyOptions, credentials);
-    expect(mock).toHaveBeenCalledTimes(1);
-    expect(sentJsonBody(mock)).not.toHaveProperty('background');
-    expect(sentJsonBody(mock)).toMatchObject({
-      output_format: 'jpeg', output_compression: 0, response_format: 'b64_json', seed: 12_345,
-    });
-    expect(result.mimeType).toBe('image/jpeg');
-    expect(legacyOptions.background).toBe(background);
+    }, credentials)).rejects.toThrow(/透明背景仅支持 PNG 或 WebP/);
+    expect(mock).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid background, inputFidelity, or moderation locally', async () => {
+    await expect(validateGptImageOptions({
+      model: 'gpt-image-2.6',
+      prompt: 'a cat',
+      background: 'obsolete-background' as GenerateOptions['background'],
+    })).rejects.toThrow(/background 只能是/);
+    await expect(validateGptImageOptions({
+      model: 'gpt-image-2.6',
+      prompt: 'a cat',
+      inputFidelity: 'ultra' as GenerateOptions['inputFidelity'],
+    })).rejects.toThrow(/inputFidelity 只能是/);
+    await expect(validateGptImageOptions({
+      model: 'gpt-image-2.6',
+      prompt: 'a cat',
+      moderation: 'none' as GenerateOptions['moderation'],
+    })).rejects.toThrow(/moderation 只能是/);
   });
 
   it('rejects an out-of-range output compression', async () => {
@@ -192,11 +229,15 @@ describe('gpt-image 请求参数', () => {
 });
 
 describe('画质校验的三层顺序与报错区分', () => {
-  it('lets only gpt-image-2.5 through with xhigh/max at the preset layer', () => {
+  it('lets gpt-image-2.5 and 2.6 variants through with xhigh/max at the preset layer', () => {
     expect(modelQualityCapability('gpt-image-2.5')).toEqual(['auto', 'low', 'medium', 'high', 'xhigh', 'max']);
+    expect(modelQualityCapability('gpt-image-2.6')).toEqual(['auto', 'low', 'medium', 'high', 'xhigh', 'max']);
+    expect(modelQualityCapability('gpt-image-2.6-flare')).toEqual(['auto', 'low', 'medium', 'high', 'xhigh', 'max']);
     expect(modelQualityCapability('gpt-image-2')).toEqual(['auto', 'low', 'medium', 'high']);
     expect(modelSupportsQuality('gpt-image-2.5', 'xhigh')).toBe(true);
     expect(modelSupportsQuality('gpt-image-2.5', 'max')).toBe(true);
+    expect(modelSupportsQuality('gpt-image-2.6', 'xhigh')).toBe(true);
+    expect(modelSupportsQuality('gpt-image-2.6', 'max')).toBe(true);
     expect(modelSupportsQuality('gpt-image-2', 'xhigh')).toBe(false);
     expect(modelSupportsQuality('gpt-image-2', 'max')).toBe(false);
     // Models without a known capability are not constrained at all.

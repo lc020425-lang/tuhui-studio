@@ -146,13 +146,15 @@ describe('服务器使用平台密钥执行任务', () => {
     expect(persisted).not.toHaveProperty('width');
   });
 
-  it.each([false, true])('旧任务重放丢弃 background，重试沿用首次受理的 seed（改图：%s）', async editing => {
+  it.each([false, true])('任务重放保留 GPT 原生参数并沿用首次受理的 seed（改图：%s）', async editing => {
     const seed = resolveGenerationSeed();
     const payload = {
       ...JSON.parse(task.jobPayload),
       background: 'transparent',
+      inputFidelity: 'high',
+      moderation: 'low',
       seed,
-      outputFormat: 'jpeg',
+      outputFormat: 'webp',
       outputCompression: 0,
       responseFormat: 'b64_json',
       ...(editing ? { sourceImage: 'data:image/png;base64,c291cmNl' } : {}),
@@ -160,10 +162,16 @@ describe('服务器使用平台密钥执行任务', () => {
     const jobPayload = JSON.stringify(payload);
     const storedTask = { ...task, jobPayload };
     const replayed = taskRequestFromRecord(storedTask);
-    expect(replayed).not.toHaveProperty('background');
-    expect(replayed).toMatchObject({ seed, outputFormat: 'jpeg', outputCompression: 0, responseFormat: 'b64_json' });
+    expect(replayed).toMatchObject({
+      background: 'transparent',
+      inputFidelity: 'high',
+      moderation: 'low',
+      seed,
+      outputFormat: 'webp',
+      outputCompression: 0,
+      responseFormat: 'b64_json',
+    });
     expect(storedTask.jobPayload).toBe(jobPayload);
-    expect(JSON.parse(storedTask.jobPayload).background).toBe('transparent');
 
     let attempts = 0;
     mocks.imageFind.mockImplementation(async ({ select }) => select.provider
@@ -193,10 +201,10 @@ describe('服务器使用平台密钥执行任务', () => {
       expect(String(url)).toContain(editing ? '/images/edits' : '/images/generations');
       const body = editing ? Object.fromEntries((init?.body as FormData).entries()) : JSON.parse(String(init?.body));
       expect(body.seed).toBe(editing ? String(seed) : seed);
-      expect(body).not.toHaveProperty('background');
       expect(body).toMatchObject(editing
-        ? { output_format: 'jpeg', output_compression: '0', response_format: 'b64_json' }
-        : { output_format: 'jpeg', output_compression: 0, response_format: 'b64_json' });
+        ? { background: 'transparent', input_fidelity: 'high', moderation: 'low', output_format: 'webp', output_compression: '0', response_format: 'b64_json' }
+        : { background: 'transparent', moderation: 'low', output_format: 'webp', output_compression: 0, response_format: 'b64_json' });
+      if (!editing) expect(body).not.toHaveProperty('input_fidelity');
       expect((init?.headers as Record<string, string>)['Idempotency-Key']).toBe(task.id);
     }
     expect(storedTask.jobPayload).toBe(jobPayload);

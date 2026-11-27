@@ -86,9 +86,18 @@ function normalizeGptImageSize(width?: number, height?: number): '1024x1024' | '
   return '1024x1024';
 }
 
-export function gptImageQuality(quality?: string): 'low' | 'medium' | 'high' {
-  if (quality === 'hd' || quality === 'high') return 'high';
-  return quality === 'low' ? 'low' : 'medium';
+export function gptImageQuality(
+  quality?: string,
+  model?: string,
+): 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' {
+  const normalized = (quality || '').trim().toLowerCase();
+  if (normalized === 'auto') return 'auto';
+  if (normalized === 'hd' || normalized === 'high') return 'high';
+  if (normalized === 'low') return 'low';
+  if ((normalized === 'xhigh' || normalized === 'max') && /^gpt-image-2\.[5-9](?:-|$)/.test((model || '').trim().toLowerCase())) {
+    return normalized;
+  }
+  return 'medium';
 }
 
 function decodeSourceImage(dataUri: string): SourceImage {
@@ -153,11 +162,21 @@ function validatePrompt(prompt: string, kind: OpenAIImageModelKind): void {
   }
 }
 
-function resultFromImage(image: OpenAIImageResponseItem | undefined, startedAt: number): GenerateResult {
+function mimeTypeForFormat(format?: GenerateOptions['outputFormat']): string {
+  if (format === 'jpeg') return 'image/jpeg';
+  if (format === 'webp') return 'image/webp';
+  return 'image/png';
+}
+
+function resultFromImage(
+  image: OpenAIImageResponseItem | undefined,
+  startedAt: number,
+  fallbackMimeType = 'image/png',
+): GenerateResult {
   if (image?.b64_json) {
     return {
-      imageUrl: `data:image/png;base64,${image.b64_json}`,
-      mimeType: 'image/png',
+      imageUrl: `data:${fallbackMimeType};base64,${image.b64_json}`,
+      mimeType: fallbackMimeType,
       duration: Date.now() - startedAt,
     };
   }
@@ -215,34 +234,59 @@ export class OpenAIProvider implements AIProvider {
     const prompt = promptWithStyle(opts);
     validatePrompt(prompt, resolved.kind);
 
-    if (opts.sourceImage) {
+    const referenceList = opts.sourceImages?.length
+      ? opts.sourceImages.slice(0, 16)
+      : opts.sourceImage
+        ? [opts.sourceImage]
+        : [];
+    const outputFormat = opts.outputFormat || 'png';
+    const compressionApplies = outputFormat === 'jpeg' || outputFormat === 'webp';
+    const resultMimeType = mimeTypeForFormat(outputFormat);
+    if (resolved.kind === 'gpt-image' && opts.background === 'transparent' && opts.outputFormat === 'jpeg') {
+      throw new Error('透明背景仅支持 PNG 或 WebP 输出格式，不支持 JPEG');
+    }
+
+    if (referenceList.length > 0) {
       if (resolved.kind === 'dall-e-3') {
         throw new Error('dall-e-3 does not support image editing. Use dall-e-2 or a gpt-image model.');
       }
 
-      const source = decodeSourceImage(opts.sourceImage);
+      const sources = referenceList.map(decodeSourceImage);
+      const primarySource = sources[0];
       const maskSource = opts.mask ? decodeSourceImage(opts.mask) : null;
-      await validateEditSource(source, resolved.kind);
-      if (maskSource) await validateMask(source, maskSource);
-      const image = await toFile(source.buffer, `source.${sourceExtension(source.mimeType)}`, { type: source.mimeType });
+      await Promise.all(sources.map(source => validateEditSource(source, resolved.kind)));
+      if (maskSource) await validateMask(primarySource, maskSource);
+      const imageFiles = await Promise.all(sources.map((source, index) => (
+        toFile(
+          source.buffer,
+          sources.length === 1 ? `source.${sourceExtension(source.mimeType)}` : `source-${index + 1}.${sourceExtension(source.mimeType)}`,
+          { type: source.mimeType },
+        )
+      )));
       const mask = maskSource ? await toFile(maskSource.buffer, 'mask.png', { type: 'image/png' }) : undefined;
 
       opts.onPhase?.('generate');
       if (resolved.kind === 'gpt-image') {
-        const response = await client.images.edit({
+        const editParams: Record<string, unknown> = {
           model: resolved.model,
-          image,
+          image: imageFiles.length === 1 ? imageFiles[0] : imageFiles,
           ...(mask ? { mask } : {}),
           prompt,
           size: normalizeGptImageSize(opts.width, opts.height),
-          quality: gptImageQuality(opts.quality),
-        }, requestOptions);
-        return resultFromImage(response.data?.[0], startedAt);
+          quality: gptImageQuality(opts.quality, resolved.model),
+          output_format: outputFormat,
+          ...(compressionApplies && typeof opts.outputCompression === 'number' ? { output_compression: opts.outputCompression } : {}),
+          ...(opts.background ? { background: opts.background } : {}),
+          ...(opts.inputFidelity ? { input_fidelity: opts.inputFidelity } : {}),
+          ...(opts.moderation ? { moderation: opts.moderation } : {}),
+        };
+        const response = await client.images.edit(editParams as unknown as Parameters<typeof client.images.edit>[0], requestOptions);
+        return resultFromImage(response.data?.[0], startedAt, resultMimeType);
       }
 
       const response = await client.images.edit({
         model: resolved.model,
-        image,
+        image: imageFiles[0],
         ...(mask ? { mask } : {}),
         prompt,
         n: 1,
@@ -254,15 +298,19 @@ export class OpenAIProvider implements AIProvider {
 
     opts.onPhase?.('generate');
     if (resolved.kind === 'gpt-image') {
-      const response = await client.images.generate({
+      const generateParams: Record<string, unknown> = {
         model: resolved.model,
         prompt,
         n: 1,
         size: normalizeGptImageSize(opts.width, opts.height),
-        quality: gptImageQuality(opts.quality),
-        output_format: 'png',
-      }, requestOptions);
-      return resultFromImage(response.data?.[0], startedAt);
+        quality: gptImageQuality(opts.quality, resolved.model),
+        output_format: outputFormat,
+        ...(compressionApplies && typeof opts.outputCompression === 'number' ? { output_compression: opts.outputCompression } : {}),
+        ...(opts.background ? { background: opts.background } : {}),
+        ...(opts.moderation ? { moderation: opts.moderation } : {}),
+      };
+      const response = await client.images.generate(generateParams as unknown as Parameters<typeof client.images.generate>[0], requestOptions);
+      return resultFromImage(response.data?.[0], startedAt, resultMimeType);
     }
 
     if (resolved.kind === 'dall-e-3') {

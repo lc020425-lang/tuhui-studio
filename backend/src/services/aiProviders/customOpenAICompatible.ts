@@ -11,7 +11,7 @@ import {
   outboundFetch,
   sleepWithSignal,
 } from './proxyFetch';
-import { geminiImageConfig } from './gemini';
+import { buildGeminiGenerateContentBody, extractGeminiMetadata } from './gemini';
 import { finalImagePartIndex } from '../imageChatHistory';
 import { environment } from '../../config/environment';
 import { isPreWorkNetworkError } from '../../utils/networkErrors';
@@ -118,22 +118,25 @@ function imageQuality(options: GenerateOptions): string | undefined {
   return quality;
 }
 
-/** gpt-image-2 / gpt-image-2.5 / chatgpt-image-latest share the OpenAI Images generation contract. */
+/** gpt-image-2 / gpt-image-2.5 / gpt-image-2.6 / chatgpt-image-latest share the OpenAI Images generation contract. */
 export function isGptImageModel(model: string | undefined): boolean {
   const normalized = (model || '').trim().toLowerCase();
   return /^gpt-image(?:-|$)/.test(normalized) || normalized === 'chatgpt-image-latest';
 }
 
-/** Only gpt-image-2.5 (and its aliases) accept the extended quality enum. */
-function isGptImage25(model: string | undefined): boolean {
-  return /^gpt-image-2\.5(?:-|$)/.test((model || '').trim().toLowerCase());
+/** gpt-image-2.5 and 2.6+ (including flare/sunburst variants) accept the extended quality enum. */
+function supportsExtendedGptImageQuality(model: string | undefined): boolean {
+  return /^gpt-image-2\.[5-9](?:-|$)/.test((model || '').trim().toLowerCase());
 }
 
 const GPT_IMAGE_QUALITIES = ['auto', 'low', 'medium', 'high'];
-const GPT_IMAGE_25_QUALITIES = [...GPT_IMAGE_QUALITIES, 'xhigh', 'max'];
+const GPT_IMAGE_EXTENDED_QUALITIES = [...GPT_IMAGE_QUALITIES, 'xhigh', 'max'];
 /** Legacy OpenAI names we map locally, so they never reach the upstream as-is. */
 const LEGACY_QUALITY_ALIASES = ['standard', 'hd'];
 const OUTPUT_FORMATS = ['png', 'jpeg', 'webp'];
+const IMAGE_BACKGROUNDS = ['auto', 'opaque', 'transparent'];
+const IMAGE_INPUT_FIDELITIES = ['low', 'high'];
+const IMAGE_MODERATIONS = ['auto', 'low'];
 
 /** Size is either `auto` or `widthxheight`; anything else is rejected upstream with a 400. */
 const IMAGE_SIZE_PATTERN = /^\d{1,5}x\d{1,5}$/;
@@ -159,7 +162,7 @@ export async function validateGptImageOptions(options: GenerateOptions): Promise
 
   const quality = typeof options.quality === 'string' ? options.quality.trim().toLowerCase() : undefined;
   if (quality !== undefined) {
-    const supported = isGptImage25(options.model) ? GPT_IMAGE_25_QUALITIES : GPT_IMAGE_QUALITIES;
+    const supported = supportsExtendedGptImageQuality(options.model) ? GPT_IMAGE_EXTENDED_QUALITIES : GPT_IMAGE_QUALITIES;
     const allowed = [...supported, ...LEGACY_QUALITY_ALIASES];
     if (!allowed.includes(quality)) {
       // Distinguishable from "参数本身非法": the token is valid, this model just cannot send it.
@@ -169,6 +172,18 @@ export async function validateGptImageOptions(options: GenerateOptions): Promise
 
   if (options.outputFormat !== undefined && !OUTPUT_FORMATS.includes(options.outputFormat)) {
     throw new Error('outputFormat 只能是 png、jpeg 或 webp');
+  }
+  if (options.background !== undefined && !IMAGE_BACKGROUNDS.includes(options.background)) {
+    throw new Error('background 只能是 auto、opaque 或 transparent');
+  }
+  if (options.background === 'transparent' && options.outputFormat === 'jpeg') {
+    throw new Error('透明背景仅支持 PNG 或 WebP 输出格式，不支持 JPEG');
+  }
+  if (options.inputFidelity !== undefined && !IMAGE_INPUT_FIDELITIES.includes(options.inputFidelity)) {
+    throw new Error('inputFidelity 只能是 low 或 high');
+  }
+  if (options.moderation !== undefined && !IMAGE_MODERATIONS.includes(options.moderation)) {
+    throw new Error('moderation 只能是 auto 或 low');
   }
   if (options.outputCompression !== undefined
     && (!Number.isInteger(options.outputCompression) || options.outputCompression < 0 || options.outputCompression > 100)) {
@@ -237,9 +252,13 @@ export function openAIImageRequestValues(options: GenerateOptions): Record<strin
 
 function gptImageOutputValues(options: GenerateOptions): Record<string, string | number> {
   const compressionApplies = options.outputFormat === 'jpeg' || options.outputFormat === 'webp';
+  const isEdit = Boolean(options.sourceImage || options.sourceImages?.length);
   return {
     ...(options.outputFormat ? { output_format: options.outputFormat } : {}),
     ...(compressionApplies && options.outputCompression !== undefined ? { output_compression: options.outputCompression } : {}),
+    ...(options.background ? { background: options.background } : {}),
+    ...(isEdit && options.inputFidelity ? { input_fidelity: options.inputFidelity } : {}),
+    ...(options.moderation ? { moderation: options.moderation } : {}),
     ...(options.responseFormat ? { response_format: options.responseFormat } : {}),
   };
 }
@@ -676,10 +695,13 @@ function geminiImageResult(payload: unknown, startedAt: number): GenerateResult 
       const value = (event as { candidates?: Array<{ content?: { parts?: unknown } }> })?.candidates?.[0]?.content?.parts;
       return Array.isArray(value) ? value : [];
     });
-    return geminiImageResult({ candidates: [{ content: { parts } }] }, startedAt);
+    const metadata = extractGeminiMetadata(payload);
+    const result = geminiImageResult({ candidates: [{ content: { parts } }] }, startedAt);
+    return { ...result, ...metadata };
   }
   const candidates = (payload as { candidates?: unknown })?.candidates;
   if (!Array.isArray(candidates)) throw new Error('Custom Gemini provider returned an invalid generateContent response');
+  const metadata = extractGeminiMetadata(payload);
   for (const candidate of candidates) {
     if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) continue;
     const content = (candidate as { content?: unknown }).content;
@@ -688,7 +710,7 @@ function geminiImageResult(payload: unknown, startedAt: number): GenerateResult 
     if (!Array.isArray(parts)) continue;
     const index = finalImagePartIndex(parts as GeminiContentPart[]);
     const result = index >= 0 ? resultFromImageObject(parts[index], startedAt) : null;
-    if (result) return { ...result, modelParts: parts as GeminiContentPart[] };
+    if (result) return { ...result, modelParts: parts as GeminiContentPart[], ...metadata };
   }
   throw new Error('Custom Gemini provider returned no image data');
 }
@@ -885,14 +907,7 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
           'x-goog-api-key': credentials.apiKey,
           Authorization: `Bearer ${credentials.apiKey}`,
         },
-        body: JSON.stringify({
-          contents: options.geminiContents ?? [{ role: 'user', parts }],
-          generationConfig: {
-            responseModalities: ['TEXT', 'IMAGE'],
-            imageConfig: geminiImageConfig(options),
-            ...(options.seed !== undefined ? { seed: options.seed } : {}),
-          },
-        }),
+        body: JSON.stringify(buildGeminiGenerateContentBody(options, parts)),
       },
       credentials.proxyUrl,
       options.onPhase,

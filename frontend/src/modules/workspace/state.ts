@@ -11,6 +11,12 @@ export interface GenerateParams {
   outputFormat?: import('./contracts').ImageOutputFormat;
   /** 0–100，仅用于 JPEG/WebP；未填写时使用模型默认值。 */
   outputCompression?: number;
+  /** GPT-Image 背景模式：auto / opaque / transparent（透明底仅支持 PNG/WebP）。 */
+  outputBackground?: import('./contracts').ImageBackground;
+  /** GPT-Image 图生图参考保真度：low / high（仅 /v1/images/edits 生效）。 */
+  outputInputFidelity?: import('./contracts').ImageInputFidelity;
+  /** GPT-Image 内容审核档位：auto / low。 */
+  outputModeration?: import('./contracts').ImageModeration;
   productName?: string;
   creationMode?: ProductCreationMode;
   prompt: string;
@@ -26,7 +32,7 @@ export interface GenerateParams {
   limitFileSize?: boolean;
   /** img2img mode: base64 data URI of the source image */
   sourceImage?: string;
-  /** Up to 10 reference images; multiple images are composited before generation. */
+  /** Up to 16 reference images; native multi-ref models receive all images directly. */
   sourceImages?: string[];
   /** img2img strength 0.01–1 */
   strength: number;
@@ -126,11 +132,20 @@ const createTaskId = () => {
   return `task-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 };
 
-/** 仅清理已移除的参数偏好，保留任务、媒体与其余设置。 */
+/** 仅清理已移除或非法的参数偏好，保留任务、媒体与其余设置。 */
 function sanitizeGenerateParams(params: GenerateParams): GenerateParams {
   const clean: GenerateParams & Record<string, unknown> = { ...params };
-  for (const key of ['outputBackground', 'outputSeed', 'outputSeedRandom']) {
+  for (const key of ['outputSeed', 'outputSeedRandom']) {
     delete clean[key];
+  }
+  if (clean.outputBackground !== undefined && !['auto', 'opaque', 'transparent'].includes(String(clean.outputBackground))) {
+    delete clean.outputBackground;
+  }
+  if (clean.outputInputFidelity !== undefined && !['low', 'high'].includes(String(clean.outputInputFidelity))) {
+    delete clean.outputInputFidelity;
+  }
+  if (clean.outputModeration !== undefined && !['auto', 'low'].includes(String(clean.outputModeration))) {
+    delete clean.outputModeration;
   }
   return clean;
 }

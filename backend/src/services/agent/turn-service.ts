@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mutateAgentMessage, readAgentTrace, addTraceSource, cancellationSummary, isActiveMessage, type AgentMessageState } from './message-state';
 import { parseAttachmentIds, ownedChatAttachments, hydrateAttachmentMessages } from '../chatAttachments';
-import { composeImageReferenceBoard } from '../imageReferenceBoard';
 import { logAgent } from './observability';
 import { acceptAgentTurn, type AcceptedAgentTurn } from './turn-repository';
 import { assertAgentTurnActive, watchAgentTurn, registerActiveRun, unregisterActiveRun, abortActiveRun } from './runtime';
@@ -276,7 +275,7 @@ export async function runAgentTurn(
     activity({ phase: 'waiting', label: plan.webSearch && plan.webSearch !== 'off' && supportsNativeWebSearch(plan.resolved.apiProtocol, plan.resolved) ? '等待供应商响应，尚未确认执行搜索' : '未联网，等待供应商响应' });
     await assertAgentTurnActive(assistantMessage.id, plan.userId);
     const messages = await hydrateAttachmentMessages(plan.userId, buildAgentMessages(plan.history, plan.text, plan.attachmentIds), plan.resolved.multimodal === true && plan.resolved.apiProtocol !== 'openai-completions');
-    const referenceImages = [...new Set(messages.flatMap(message => typeof message.content === 'string' ? [] : message.content.flatMap(part => part.type === 'image_url' && part.image_url ? [part.image_url.url] : [])))].slice(-4);
+    const referenceImages = [...new Set(messages.flatMap(message => typeof message.content === 'string' ? [] : message.content.flatMap(part => part.type === 'image_url' && part.image_url ? [part.image_url.url] : [])))].slice(-16);
     const sources: Array<{ title: string; url: string }> = [];
     let nativeSearchObserved = false;
     if (plan.webSearch === 'off') messages.push({ role: 'system', content: '本轮联网搜索已关闭，不调用联网工具，也不要输出 WEB_SEARCH 标记。' });
@@ -401,7 +400,11 @@ export async function runAgentTurn(
     }
 
     let imageError: { code: string; message: string } | null = null;
-    const sourceImage = referenceImages.length ? await composeImageReferenceBoard(referenceImages) : undefined;
+    // Pass native reference images so OpenAI Images (/v1/images/edits, up to 16) and Gemini
+    // receive full-resolution individual references; non-native providers fall back to board
+    // composition inside generationRunner.
+    const sourceImage = referenceImages[0];
+    const sourceImages = referenceImages.length > 1 ? referenceImages : undefined;
 
     // 提交阶段就失败的张数。`submitAgentImage` 抛错时占位行已被服务层标 failed，
     // 但没有快照进入 `submitted`，所以必须单独计数，否则「模型说我要出图、
@@ -419,6 +422,7 @@ export async function runAgentTurn(
           position,
           prompt: request.prompt,
           sourceImage,
+          ...(sourceImages ? { sourceImages } : {}),
           provider: plan.imageProvider,
           model: plan.imageModel,
           ipAddress: plan.ipAddress,

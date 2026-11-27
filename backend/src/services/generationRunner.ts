@@ -26,13 +26,14 @@ import {
   parseCustomModelCapabilities,
   resolveProviderApiKey,
 } from './aiProviders';
+import { isGptImageModel } from './aiProviders/customOpenAICompatible';
 import { getImageStorage, getUploadDirectory, StoredImage } from './imageStorage';
 import { recordGenerationSuccess } from './usageStats';
 import { localDayBounds } from './generationQuota';
 import type { GenerationJobData } from '../queue/generationQueue';
 import {
-  finalImagePartIndex, loadImageChatBranch, modelTextFromParts, parseStoredReferences,
-  readStoredImageBase64, saveImageChatImage, selectHistoryWindow, storedImageBytes,
+  finalImagePartIndex, GEMINI_STUDIO_HISTORY_BUDGET, loadImageChatBranch, modelTextFromParts, parseStoredReferences,
+  readStoredImageBase64, saveImageChatImage, selectHistoryWindow, storedImageBytes, storedImageDimensions,
   toGeminiContents, toStoredModelParts, turnInlineImageUrls,
 } from './imageChatHistory';
 import { isLogicalProvider, normalizeLogicalSlug } from './logicalProvider';
@@ -68,6 +69,12 @@ export interface GenerationTaskRequest {
   outputFormat?: 'png' | 'jpeg' | 'webp';
   /** 0–100, only forwarded for jpeg/webp output. */
   outputCompression?: number;
+  /** OpenAI Images background mode: auto / opaque / transparent. */
+  background?: import('./aiProviders/types').ImageBackground;
+  /** OpenAI Images edit fidelity: low / high. */
+  inputFidelity?: import('./aiProviders/types').ImageInputFidelity;
+  /** OpenAI Images moderation strictness: auto / low. */
+  moderation?: import('./aiProviders/types').ImageModeration;
   responseFormat?: 'b64_json' | 'url';
   /** Compress the archived output to strictly less than 5,000,000 bytes. */
   limitFileSize?: boolean;
@@ -84,6 +91,11 @@ export interface GenerationTaskRequest {
   seed?: number;
   /** 连续改图: the ImageChatTurn this task generates; the worker replays its branch as Gemini history. */
   chatTurnId?: string;
+  /** Gemini Studio native parameters persisted per turn. */
+  geminiThinkingLevel?: import('./aiProviders/types').GeminiThinkingLevel;
+  geminiIncludeThoughts?: boolean;
+  geminiGoogleSearch?: boolean;
+  geminiSystemInstruction?: string;
   /**
    * Agent 对话触发的生图。作用与 chatTurnId 类似：把结果标记为 kept，
    * 避免被废图清扫，同时让 worker 知道这条任务归属 Agent 会话。
@@ -311,6 +323,9 @@ export function taskRequestFromRecord(record: StoredGenerationRecord): Generatio
     ...(payload.qualityPassthrough === true ? { qualityPassthrough: true } : {}),
     ...(payload.outputFormat ? { outputFormat: payload.outputFormat } : {}),
     ...(typeof payload.outputCompression === 'number' ? { outputCompression: payload.outputCompression } : {}),
+    ...(payload.background && ['auto', 'opaque', 'transparent'].includes(payload.background) ? { background: payload.background } : {}),
+    ...(payload.inputFidelity && ['low', 'high'].includes(payload.inputFidelity) ? { inputFidelity: payload.inputFidelity } : {}),
+    ...(payload.moderation && ['auto', 'low'].includes(payload.moderation) ? { moderation: payload.moderation } : {}),
     ...(payload.responseFormat ? { responseFormat: payload.responseFormat } : {}),
     referenceIds: payload.referenceIds,
     action: payload.action,
@@ -322,6 +337,12 @@ export function taskRequestFromRecord(record: StoredGenerationRecord): Generatio
     seed: payload.seed,
     ...(payload.limitFileSize === true ? { limitFileSize: true } : {}),
     ...(typeof payload.chatTurnId === 'string' && payload.chatTurnId ? { chatTurnId: payload.chatTurnId } : {}),
+    ...(payload.geminiThinkingLevel && ['minimal', 'low', 'medium', 'high'].includes(payload.geminiThinkingLevel)
+      ? { geminiThinkingLevel: payload.geminiThinkingLevel } : {}),
+    ...(typeof payload.geminiIncludeThoughts === 'boolean' ? { geminiIncludeThoughts: payload.geminiIncludeThoughts } : {}),
+    ...(payload.geminiGoogleSearch === true ? { geminiGoogleSearch: true } : {}),
+    ...(typeof payload.geminiSystemInstruction === 'string' && payload.geminiSystemInstruction.trim()
+      ? { geminiSystemInstruction: payload.geminiSystemInstruction.trim() } : {}),
     ...(typeof payload.agentTurnId === 'string' && payload.agentTurnId ? { agentTurnId: payload.agentTurnId } : {}),
   };
 }
@@ -340,12 +361,19 @@ function storedGenerationOptions(request: GenerationTaskRequest, jobId: string):
     ...(request.qualityPassthrough ? { qualityPassthrough: true } : {}),
     ...(request.outputFormat ? { outputFormat: request.outputFormat } : {}),
     ...(typeof request.outputCompression === 'number' ? { outputCompression: request.outputCompression } : {}),
+    ...(request.background ? { background: request.background } : {}),
+    ...(request.inputFidelity ? { inputFidelity: request.inputFidelity } : {}),
+    ...(request.moderation ? { moderation: request.moderation } : {}),
     ...(request.responseFormat ? { responseFormat: request.responseFormat } : {}),
     sourceImage: request.sourceImage,
     ...(request.sourceImages?.length ? { sourceImages: request.sourceImages } : {}),
     mask: request.mask,
     strength: request.strength,
     seed: request.seed,
+    ...(request.geminiThinkingLevel ? { geminiThinkingLevel: request.geminiThinkingLevel } : {}),
+    ...(typeof request.geminiIncludeThoughts === 'boolean' ? { geminiIncludeThoughts: request.geminiIncludeThoughts } : {}),
+    ...(request.geminiGoogleSearch === true ? { geminiGoogleSearch: true } : {}),
+    ...(request.geminiSystemInstruction ? { geminiSystemInstruction: request.geminiSystemInstruction } : {}),
     jobId,
   };
 }
@@ -543,23 +571,42 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
         where: { id: turn.id, generationId: record.id, status: { in: ['pending', 'running'] } },
         data: { status: 'running', error: '' },
       });
-      const current = { userText: turn.userText, referenceImages: parseStoredReferences(turn.referenceImages) };
+      const currentText = request.negPrompt?.trim()
+        ? `${turn.userText}\nAvoid these elements: ${request.negPrompt.trim()}`
+        : turn.userText;
+      const current = { userText: currentText, referenceImages: parseStoredReferences(turn.referenceImages) };
       const branch = await loadImageChatBranch(turn.sessionId, turn.parentTurnId);
       const urls = [...new Set([...branch.flatMap(turnInlineImageUrls), ...turnInlineImageUrls(current)])];
       const sizes = new Map(await Promise.all(urls.map(async url => [url, await storedImageBytes(url)] as const)));
-      const window = selectHistoryWindow(branch, current, url => sizes.get(url)!);
+      const window = selectHistoryWindow(
+        branch,
+        current,
+        url => sizes.get(url)!,
+        request.action === 'gemini-studio' ? GEMINI_STUDIO_HISTORY_BUDGET : undefined,
+      );
       const selectedUrls = [...new Set([...window.flatMap(turnInlineImageUrls), ...turnInlineImageUrls(current)])];
       const images = new Map(await Promise.all(selectedUrls.map(async url => [url, await readStoredImageBase64(url)] as const)));
       const contents = toGeminiContents(window, current, url => images.get(url)!);
-      if (Buffer.byteLength(JSON.stringify(contents)) > 20 * 1024 * 1024) {
+      const maxSerializedBytes = request.action === 'gemini-studio' ? 48 * 1024 * 1024 : 20 * 1024 * 1024;
+      if (Buffer.byteLength(JSON.stringify(contents)) > maxSerializedBytes) {
         throw new HttpError(413, '这一轮的历史图片过大，请改用 1K/2K 或减少参考图后重试');
       }
-      chatOptions = { geminiContents: contents, imageSize: turn.imageSize as GenerateOptions['imageSize'], aspectRatio: turn.aspectRatio };
+      chatOptions = {
+        geminiContents: contents,
+        imageSize: turn.imageSize as GenerateOptions['imageSize'],
+        aspectRatio: turn.aspectRatio,
+        ...(request.geminiThinkingLevel ? { geminiThinkingLevel: request.geminiThinkingLevel } : {}),
+        ...(typeof request.geminiIncludeThoughts === 'boolean' ? { geminiIncludeThoughts: request.geminiIncludeThoughts } : {}),
+        ...(request.geminiGoogleSearch === true ? { geminiGoogleSearch: true } : {}),
+        ...(request.geminiSystemInstruction ? { geminiSystemInstruction: request.geminiSystemInstruction } : {}),
+      };
     }
     // Let a provider mark generate at fetch start. If it never does, leave 上游请求 only for this turn.
     const baseOptions = { ...storedGenerationOptions(request, record.id), ...chatOptions, model: resolved.model };
     const supportsNativeMultiReference =
-      isCustomProviderName(resolved.providerName) || resolved.providerName === 'gemini';
+      isCustomProviderName(resolved.providerName)
+      || resolved.providerName === 'gemini'
+      || (resolved.providerName === 'openai' && isGptImageModel(resolved.model));
     if (
       baseOptions.sourceImages
       && baseOptions.sourceImages.length > 1
@@ -654,6 +701,7 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
           ...(resolved.proxyUrl ? { proxyUrl: resolved.proxyUrl } : {}),
         });
     let modelParts: string | undefined;
+    let actualDimensions: { width: number; height: number } | null = null;
     if (chatSessionId) {
       const parts = result.modelParts ?? [];
       const finalIndex = finalImagePartIndex(parts);
@@ -664,6 +712,7 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
         extraImages.push(url);
         return url;
       }));
+      actualDimensions = await storedImageDimensions(stored!.imageUrl);
     }
     assertOwned();
     studyReferenceUrl = request.sourceImage
@@ -671,6 +720,17 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
       : null;
     assertOwned();
     const progress = await clock.finish();
+    const geminiStudioMeta = chatSessionId ? {
+      ...(request.geminiThinkingLevel ? { thinkingLevel: request.geminiThinkingLevel } : {}),
+      ...(typeof request.geminiIncludeThoughts === 'boolean' ? { includeThoughts: request.geminiIncludeThoughts } : {}),
+      ...(request.geminiGoogleSearch === true ? { googleSearch: true } : {}),
+      ...(request.geminiSystemInstruction ? { systemInstruction: request.geminiSystemInstruction } : {}),
+      ...(request.negPrompt ? { negativePrompt: request.negPrompt } : {}),
+      ...(request.seed !== undefined ? { seed: request.seed } : {}),
+      ...(result.grounding ? { grounding: result.grounding } : {}),
+      ...(result.usage ? { usage: result.usage } : {}),
+      ...(actualDimensions ? { outputWidth: actualDimensions.width, outputHeight: actualDimensions.height } : {}),
+    } : undefined;
 
     await withDatabaseRetry('Persist completed generation', () => (
       prisma.$transaction(async tx => {
@@ -686,13 +746,18 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
             imageUrl: stored!.imageUrl,
             thumbnailUrl: stored!.thumbnailUrl,
             duration: result.duration,
-            ...(guidedEdit ? { width: guidedEdit.width, height: guidedEdit.height } : {}),
-            diagnostics: JSON.stringify({ ...(result.diagnostics || {}), ...progress }),
+            ...(guidedEdit ? { width: guidedEdit.width, height: guidedEdit.height } : actualDimensions ? { width: actualDimensions.width, height: actualDimensions.height } : {}),
+            diagnostics: JSON.stringify({
+              ...(result.diagnostics || {}),
+              ...progress,
+              ...(actualDimensions ? { output_width: actualDimensions.width, output_height: actualDimensions.height } : {}),
+            }),
             completedAt: new Date(),
             // Drop the original payload, but keep a small learning record. The source image itself is no longer replayable.
             jobPayload: JSON.stringify({
               action: request.action,
               agentTurnId: request.agentTurnId,
+              ...(geminiStudioMeta ? { geminiStudio: geminiStudioMeta } : {}),
               study: {
                 prompt: request.prompt,
                 negPrompt: request.negPrompt || '',

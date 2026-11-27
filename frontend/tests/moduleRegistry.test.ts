@@ -22,10 +22,10 @@ describe('feature registry', () => {
   });
   it('preserves desktop/mobile order, conditional canvas and personal labels', () => {
     expect(featureRegistry.navigation({ permissions: allowed }).map(x => x.to)).toEqual([
-      '/workspace', '/model-design', '/agent', '/mask-edit', '/video', '/gallery', '/image-compress',
+      '/workspace', '/gemini-studio', '/model-design', '/agent', '/mask-edit', '/video', '/gallery', '/image-compress',
     ]);
     expect(featureRegistry.navigation({ permissions: allowed, canvasEnabled: true }).map(x => x.to)).toEqual([
-      '/workspace', '/model-design', '/agent', '/mask-edit', '/video', '/canvas', '/gallery', '/image-compress',
+      '/workspace', '/gemini-studio', '/model-design', '/agent', '/mask-edit', '/video', '/canvas', '/gallery', '/image-compress',
     ]);
     expect(featureRegistry.navigation({ permissions: allowed, canvasEnabled: true }, true).map(x => x.to)).toEqual([
       '/workspace', '/agent', '/mask-edit', '/video', '/gallery',
