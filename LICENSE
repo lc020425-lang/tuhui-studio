@@ -19,11 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-Third-Party Assets Notice:
-This MIT License applies to the original source code of TUHUI Studio.
-Third-party libraries, fonts, and bundled mascot animation assets (notably
-`frontend/public/dafeiyu/pet/`) remain subject to their respective upstream
-licenses and usage restrictions. See `THIRD_PARTY_NOTICES.md` for details.
