@@ -2,7 +2,7 @@ import { LayoutGrid } from 'lucide-react';
 import type { FeatureManifest } from '../../core/modules/registry';
 
 export const manifest: FeatureManifest = {
-  id: 'workspace', path: '/workspace', title: '商品出图',
+  id: 'workspace', path: '/workspace', title: 'GPT 电商工坊',
   access: { session: 'user', permission: 'canUseWorkspace' },
   layout: 'application',
   load: () => import('../../pages/WorkspacePage').then(module => ({ default: module.WorkspacePage })),

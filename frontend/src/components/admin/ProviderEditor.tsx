@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ChevronRight, Eye, EyeOff, Plus, RefreshCw, Save, Trash2, Wifi } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { CustomApiProtocol, ImageAspectRatio, ImageModelPreset, ImageOutputQuality, ImageOutputResolution, isOpenAIImageModel, testCustomProviderConnection, testNewCustomProviderConnection, testProviderConnection, verifyProviderWebSearch } from '../../api';
@@ -99,11 +99,12 @@ export function ProviderEditor({ initial, group, onSave, onDelete, onSaved, onCl
   const busy = saving.loading || removal.loading || nativeSearch.loading;
   const protocolLabel = apiProtocolOptions(group).find(option => option.value === protocol)?.label || protocol;
   const displayName = provider.displayName || provider.provider || '自定义供应商';
-  const resetDiscovery = () => { discovery.invalidate(); setDiscovered(null); setSelection([]); };
+  const { invalidate: invalidateDiscovery } = discovery;
+  const resetDiscovery = useCallback(() => { invalidateDiscovery(); setDiscovered(null); setSelection([]); }, [invalidateDiscovery]);
   useEffect(() => {
     if (dirty.current) return;
     setProvider(providerKeyDraft(initial)); setKnownModels(current => uniqueModels([...current, ...initial.models])); setManualModel(''); resetDiscovery();
-  }, [initial, group]);
+  }, [initial, group, resetDiscovery]);
   const markDirty = () => {
     nativeSearch.invalidate();
     dirty.current = true;

@@ -38,6 +38,7 @@ vi.mock('../src/api', async original => ({
 }));
 
 import { GeminiStudioPage } from '../src/pages/GeminiStudioPage';
+import { handOffAsset } from '../src/services/assetHandoff';
 
 const perms = {
   canUseWorkspace: true,
@@ -134,6 +135,7 @@ describe('GeminiStudioPage', () => {
     await waitFor(() => expect(screen.getByText('Nano Banana 2.1')).toBeInTheDocument());
     expect(screen.getByText('14 图融合')).toBeInTheDocument();
     expect(screen.getByText('原生 4K')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /GPT 电商工坊/ })).toHaveAttribute('href', '/workspace');
 
     // Select 4K, 4:1 panoramic banner ratio, enable Google Search, fill system instruction + negative + seed
     fireEvent.click(screen.getByRole('button', { name: /4K/ }));
@@ -145,7 +147,9 @@ describe('GeminiStudioPage', () => {
 
     const input = screen.getByPlaceholderText(/输入你的画面描述/);
     fireEvent.change(input, { target: { value: '电商首页超宽横幅' } });
-    fireEvent.click(screen.getByRole('button', { name: '发送生成' }));
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+    expect(mocks.submitGeminiStudioTurn).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter' });
 
     await waitFor(() => expect(mocks.submitGeminiStudioTurn).toHaveBeenCalledTimes(1));
     expect(mocks.submitGeminiStudioTurn).toHaveBeenCalledWith('sess-1', expect.objectContaining({
@@ -173,5 +177,19 @@ describe('GeminiStudioPage', () => {
     expect(screen.getByText(/连续精修模式/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /脱离上文新起一图/ }));
     expect(screen.getByText(/独立新图模式/)).toBeInTheDocument();
+  });
+
+  it('receives a cross-engine handoff image from GPT studio and stages it as a product reference', async () => {
+    mocks.stageGeminiStudioReference.mockResolvedValueOnce({ id: 'staged-ref-99' });
+    handOffAsset('u1', 'gemini-studio', {
+      imageDataUrl: 'data:image/png;base64,aGVsbG8=',
+      prompt: '延展成 4:1 超宽品牌首屏横幅',
+    });
+
+    render(<MemoryRouter><GeminiStudioPage /></MemoryRouter>);
+
+    await waitFor(() => expect(mocks.stageGeminiStudioReference).toHaveBeenCalledWith('data:image/png;base64,aGVsbG8='));
+    expect(screen.getByPlaceholderText(/输入你的画面描述/)).toHaveValue('延展成 4:1 超宽品牌首屏横幅');
+    expect(screen.getByLabelText('参考图 1 角色')).toHaveValue('subject');
   });
 });

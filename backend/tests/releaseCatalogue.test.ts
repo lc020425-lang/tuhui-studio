@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const repository = 'lc020425-lang/ai-drawing-platform';
+const repository = 'lc020425-lang/tuhui-studio';
 const migrations = [{ name: '20261001_init', sha256: 'a'.repeat(64) }];
 const current = { format: 1 as const, version: '1.1.0', revision: 'a'.repeat(40), builtAt: '2026-10-26T12:00:00Z',
   schemaFingerprint: createHash('sha256').update(JSON.stringify(migrations)).digest('hex'),

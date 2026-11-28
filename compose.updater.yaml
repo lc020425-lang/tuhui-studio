@@ -15,7 +15,7 @@ services:
       UPDATE_TOKEN_FILE: /run/tuhui-update/token
       UPDATE_MAINTENANCE_FILE: /run/tuhui-update/maintenance.lock
       UPDATE_GITHUB_TOKEN_FILE: /run/tuhui-update/github-token
-      UPDATE_GITHUB_REPOSITORY: ${UPDATE_GITHUB_REPOSITORY:-lc020425-lang/ai-drawing-platform}
+      UPDATE_GITHUB_REPOSITORY: ${UPDATE_GITHUB_REPOSITORY:-lc020425-lang/tuhui-studio}
     volumes:
       - type: bind
         source: ${TUHUI_UPDATE_RUN_DIR:-/var/lib/tuhui-updater/run}

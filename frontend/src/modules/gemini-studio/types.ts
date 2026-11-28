@@ -87,6 +87,7 @@ export interface GeminiStudioTurnView {
   negativePrompt: string;
   seed: number | null;
   error: string;
+  kept?: boolean;
   aspectRatio: GeminiAspectRatio;
   imageSize: GeminiImageSize;
   createdAt: string;

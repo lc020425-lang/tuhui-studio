@@ -94,7 +94,11 @@ export function RealtimeMonitorPanel({ open = true }: { open?: boolean }) {
 
   useEffect(() => {
     if (!open) return;
-    void refresh(false);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void refresh(false);
+    });
+    return () => { cancelled = true; };
   }, [open, refresh]);
 
   useEffect(() => {

@@ -5,17 +5,17 @@ import request from 'supertest';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/middleware/auth', () => ({
-  authMiddleware: (req: any, res: any, next: any) => req.headers['x-test-role'] === 'admin' ? next() : res.sendStatus(401),
-  userAuthMiddleware: (req: any, res: any, next: any) => req.headers['x-test-role'] === 'member' ? next() : res.sendStatus(401),
+  authMiddleware: (req: express.Request, res: express.Response, next: express.NextFunction) => req.headers['x-test-role'] === 'admin' ? next() : res.sendStatus(401),
+  userAuthMiddleware: (req: express.Request, res: express.Response, next: express.NextFunction) => req.headers['x-test-role'] === 'member' ? next() : res.sendStatus(401),
 }));
 import { createCommercePlatformsRouter } from '../src/routes/commercePlatforms';
-import { createPlatformRepository } from '../src/services/platformRepository';
+import { createPlatformRepository, type PlatformDatabase } from '../src/services/platformRepository';
 
 // Explicit opt-in: never import the application's production Prisma client.
 // The caller prepares a disposable migrated database and generated client.
 const directory = process.env.PROJECT_INTEGRATION_DIR;
 describe.skipIf(!directory)('platform HTTP with real isolated SQLite persistence', () => {
-  let db: any;
+  let db: (PlatformDatabase & { $disconnect: () => Promise<void> }) | undefined;
   afterAll(async () => { await db?.$disconnect(); });
 
   it('creates, edits, filters and rejects a stale HTTP save', async () => {
@@ -25,11 +25,11 @@ describe.skipIf(!directory)('platform HTTP with real isolated SQLite persistence
     const database = fixtureEntry(root, 'platform-integration.db');
     fixtureEntry(root, 'client');
     const { PrismaClient } = require(path.join(root, 'client'));
-    db = new PrismaClient({ datasources: { db: { url: `file:${database.replaceAll('\\', '/')}` } } });
+    db = new PrismaClient({ datasources: { db: { url: `file:${database.replaceAll('\\', '/')}` } } }) as PlatformDatabase & { $disconnect: () => Promise<void> };
     const app = express();
     app.use(express.json());
     app.use('/platforms', createCommercePlatformsRouter(createPlatformRepository(db)));
-    app.use((error: any, _req: any, res: any, _next: any) => res.status(error.statusCode || 500).json({ error: error.message }));
+    app.use((error: Error & { statusCode?: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) => res.status(error.statusCode || 500).json({ error: error.message }));
     const name = `HTTP integration ${crypto.randomUUID()}`;
     const created = await request(app).post('/platforms/admin').set('x-test-role', 'admin').send({ name });
     expect(created.status).toBe(201);
@@ -40,9 +40,9 @@ describe.skipIf(!directory)('platform HTTP with real isolated SQLite persistence
     const stale = await request(app).put(`/platforms/admin/${id}`).set('x-test-role', 'admin').send({ name: 'Must not overwrite', rulesVersion });
     expect(stale.status).toBe(409);
     const memberList = await request(app).get('/platforms').set('x-test-role', 'member');
-    expect(memberList.body.items.some((item: any) => item.id === id)).toBe(false);
+    expect((memberList.body.items as Array<{ id: string }>).some(item => item.id === id)).toBe(false);
     const adminList = await request(app).get('/platforms/admin').set('x-test-role', 'admin');
-    expect(adminList.body.items.find((item: any) => item.id === id)).toMatchObject({ name, isActive: false });
+    expect((adminList.body.items as Array<{ id: string }>).find(item => item.id === id)).toMatchObject({ name, isActive: false });
     const forbidden = await request(app).post('/platforms/admin').set('x-test-role', 'member').send({ name: 'Forbidden' });
     expect(forbidden.status).toBe(401);
   });

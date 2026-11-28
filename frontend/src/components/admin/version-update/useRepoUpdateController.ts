@@ -59,8 +59,14 @@ export function useRepoUpdateController(autoLoad = true) {
 
   useEffect(() => {
     if (!autoLoad && !modalOpen && !progressOpen) return;
-    void checkStatus(false, false);
-    void pollTask();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) {
+        void checkStatus(false, false);
+        void pollTask();
+      }
+    });
+    return () => { cancelled = true; };
   }, [autoLoad, modalOpen, progressOpen, checkStatus, pollTask]);
 
   useEffect(() => {

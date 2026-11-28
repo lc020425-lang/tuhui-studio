@@ -1,17 +1,31 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TASK_KINDS } from '../src/modules/tasks/task.dto';
 
-const rows = vi.hoisted(() => ({ images: [] as any[], videos: [] as any[], messages: [] as any[] }));
-function page(items: any[], kind: string, query: any, id?: string) {
+type TaskFixtureRow = {
+  id: string;
+  kind: string;
+  userId: string;
+  status: string;
+  createdAt: Date;
+  [key: string]: unknown;
+};
+type TaskQueryFixture = {
+  status?: string;
+  cursor?: { createdAt: string; kind: string; id: string };
+  limit: number;
+};
+
+const rows = vi.hoisted(() => ({ images: [] as TaskFixtureRow[], videos: [] as TaskFixtureRow[], messages: [] as TaskFixtureRow[] }));
+function page(items: TaskFixtureRow[], kind: string, query: TaskQueryFixture, id?: string) {
   return items.filter(row => row.kind === kind && (!id || row.id === id) && (!query.status || query.status === (row.status === 'pending' ? 'queued' : row.status)))
     .filter(row => !query.cursor || row.createdAt.toISOString() < query.cursor.createdAt
       || row.createdAt.toISOString() === query.cursor.createdAt && (kind > query.cursor.kind || kind === query.cursor.kind && row.id < query.cursor.id))
     .slice(0, query.limit + 1);
 }
 vi.mock('../src/modules/tasks/task.repository', () => ({
-  listImages: async (userId: string, kind: string, query: any, id?: string) => page(rows.images.filter(row => row.userId === userId), kind, query, id),
-  listVideos: async (userId: string, query: any, id?: string) => page(rows.videos.filter(row => row.userId === userId), 'video', query, id),
-  listAgentMessages: async (userId: string, query: any, id?: string) => page(rows.messages.filter(row => row.userId === userId), 'agent_text', query, id),
+  listImages: async (userId: string, kind: string, query: TaskQueryFixture, id?: string) => page(rows.images.filter(row => row.userId === userId), kind, query, id),
+  listVideos: async (userId: string, query: TaskQueryFixture, id?: string) => page(rows.videos.filter(row => row.userId === userId), 'video', query, id),
+  listAgentMessages: async (userId: string, query: TaskQueryFixture, id?: string) => page(rows.messages.filter(row => row.userId === userId), 'agent_text', query, id),
   findAgentSources: async () => [],
 }));
 import { decodeTaskCursor, getTask, listTasks } from '../src/modules/tasks/task.service';
@@ -56,5 +70,21 @@ describe('本人跨领域任务读模型', () => {
     const row = fixture('41111111-1111-4111-8111-111111111111', 'mask');
     row.status = 'running'; row.diagnostics = JSON.stringify({ phase: 'download', phaseStartedAt: at.getTime() }); rows.images = [row]; rows.videos = []; rows.messages = [];
     expect((await getTask('owner', 'mask', row.id, { workspace: true, suite: false, limit: 1 }))).toMatchObject({ status: 'saving', rawStatus: 'running', phase: 'download', sourceRef: { page: '/mask-edit' } });
+  });
+  it('Gemini 创意工坊生图任务精准携带会话与轮次深度回跳引用', async () => {
+    const geminiRow = {
+      ...fixture('51111111-1111-4111-8111-111111111111', 'image'),
+      action: 'gemini-studio',
+      imageChatTurn: { id: 'turn-uuid-1', sessionId: 'gs-session-uuid-1' },
+    };
+    rows.images = [geminiRow];
+    rows.videos = [];
+    rows.messages = [];
+    const task = await getTask('owner', 'image', geminiRow.id, { workspace: true, suite: false, limit: 1 });
+    expect(task.sourceRef).toEqual({
+      page: '/gemini-studio',
+      sessionId: 'gs-session-uuid-1',
+      messageId: 'turn-uuid-1',
+    });
   });
 });

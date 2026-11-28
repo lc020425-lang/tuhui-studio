@@ -23,8 +23,8 @@ export interface UserRegistrationResult {
   message: string;
 }
 
-export const userRegister = (emailPrefix: string, password: string, confirmPassword: string) =>
-  api.post<UserRegistrationResult>('/user-auth/register', { emailPrefix, password, confirmPassword }).then(r => r.data);
+export const userRegister = (emailOrPrefix: string, password: string, confirmPassword: string) =>
+  api.post<UserRegistrationResult>('/user-auth/register', { email: emailOrPrefix, emailPrefix: emailOrPrefix, password, confirmPassword }).then(r => r.data);
 
 
 export const getCurrentUser = () =>

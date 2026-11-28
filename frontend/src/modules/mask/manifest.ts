@@ -6,5 +6,5 @@ export const manifest: FeatureManifest = {
   access: { session: 'user', permission: 'canUseWorkspace' },
   layout: 'application',
   load: () => import('../../pages/MaskEditPage').then(module => ({ default: module.MaskEditPage })),
-  nav: { icon: Brush, group: 'core', order: 30, mobileOrder: 30 },
+  nav: { icon: Brush, group: 'tools', order: 30, mobileOrder: 30 },
 };

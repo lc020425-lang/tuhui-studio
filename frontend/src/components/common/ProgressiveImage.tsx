@@ -10,13 +10,13 @@ export function ProgressiveImage({ src, placeholder, onVisible, ...rest }: Omit<
   /** Called whenever an image (thumbnail or original) finished loading; callers dedupe. */
   onVisible?: () => void;
 }) {
-  const [shown, setShown] = useState(() => placeholder || src);
+  const [loadedSrc, setLoadedSrc] = useState('');
+  const shown = !placeholder || placeholder === src || loadedSrc === src ? src : placeholder;
   useEffect(() => {
-    setShown(placeholder || src);
     if (!placeholder || placeholder === src) return undefined;
     let cancelled = false;
     const original = new Image();
-    original.onload = () => { if (!cancelled) setShown(src); };
+    original.onload = () => { if (!cancelled) setLoadedSrc(src); };
     original.src = src;
     return () => {
       cancelled = true;

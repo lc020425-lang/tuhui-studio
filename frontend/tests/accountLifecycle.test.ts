@@ -126,12 +126,12 @@ describe('session and feature-state composition', () => {
       clearRememberedCredentialsForUser,
     } = await import('../src/core/auth/rememberCredentials');
 
-    saveRememberedCredentials('alice@cqyxcy.com', 'OldSecret#1');
+    saveRememberedCredentials('alice@example.com', 'OldSecret#1');
     expect(localStorage.getItem('ai-draw-remembered-login') || '').not.toContain('OldSecret#1');
-    clearRememberedCredentialsForUser('bob@cqyxcy.com');
-    expect(loadRememberedCredentials()).toEqual({ username: 'alice@cqyxcy.com', password: '' });
+    clearRememberedCredentialsForUser('bob@example.com');
+    expect(loadRememberedCredentials()).toEqual({ username: 'alice@example.com', password: '' });
 
-    clearRememberedCredentialsForUser('ALICE@CQYXCY.COM');
+    clearRememberedCredentialsForUser('ALICE@EXAMPLE.COM');
     expect(loadRememberedCredentials()).toBeNull();
 
     // Legacy v1 payload with obfuscated password is scrubbed to v2 username-only on load
@@ -145,11 +145,11 @@ describe('session and feature-state composition', () => {
     localStorage.setItem('ai-draw-remembered-login', JSON.stringify({
       v: 1,
       n: btoa(String.fromCharCode(...nonce)),
-      u: mask('legacy@cqyxcy.com'),
+      u: mask('legacy@example.com'),
       p: mask('LegacySecret#9'),
     }));
-    expect(loadRememberedCredentials()).toEqual({ username: 'legacy@cqyxcy.com', password: '' });
+    expect(loadRememberedCredentials()).toEqual({ username: 'legacy@example.com', password: '' });
     const migrated = JSON.parse(localStorage.getItem('ai-draw-remembered-login') || '{}');
-    expect(migrated).toEqual({ v: 2, u: 'legacy@cqyxcy.com' });
+    expect(migrated).toEqual({ v: 2, u: 'legacy@example.com' });
   });
 });

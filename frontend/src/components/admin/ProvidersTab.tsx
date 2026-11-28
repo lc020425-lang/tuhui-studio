@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { AlertCircle, CheckCircle2, ChevronDown, Key, Layers, Plus, RefreshCw, Save, Search, Sparkles, X } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -80,10 +80,13 @@ export function ProvidersTab() {
   const defaultSave = useAdminRequest('默认生图模型保存失败');
   const languageDefaultSave = useAdminRequest('默认语言模型保存失败');
 
-  const loadMedia = () => mediaRequest.run(getAdminProviders, setProviders);
-  const loadLanguage = () => languageRequest.run(getAdminLanguageProviders, setCatalog);
-  const loadConfig = () => configRequest.run(getSiteConfig, setConfig);
-  useEffect(() => { void loadMedia(); void loadLanguage(); void loadConfig(); }, []);
+  const { run: runMedia } = mediaRequest;
+  const { run: runLanguage } = languageRequest;
+  const { run: runConfig } = configRequest;
+  const loadMedia = useCallback(() => runMedia(getAdminProviders, setProviders), [runMedia]);
+  const loadLanguage = useCallback(() => runLanguage(getAdminLanguageProviders, setCatalog), [runLanguage]);
+  const loadConfig = useCallback(() => runConfig(getSiteConfig, setConfig), [runConfig]);
+  useEffect(() => { void loadMedia(); void loadLanguage(); void loadConfig(); }, [loadMedia, loadLanguage, loadConfig]);
 
   const entries = useMemo(() => buildEntries(providers, catalog.providers), [providers, catalog.providers]);
   const query = search.trim().toLowerCase();

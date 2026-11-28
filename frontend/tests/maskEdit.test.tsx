@@ -6,8 +6,8 @@ import { useUserStore } from '../src/store';
 import { handOffToMaskEdit, maskEditingProviders, maskEditAspectRatio, readMaskEditHistory, takeMaskEditHandoff, writeMaskEditHistory } from '../src/services/maskEdit';
 import type { CanvasImageMaskEditPayload } from '../src/components/mask/ImageMaskEditor';
 
-const api = vi.hoisted(() => ({ providers: vi.fn(), config: vi.fn(), generate: vi.fn(), status: vi.fn(), keep: vi.fn(), profile: vi.fn(), error: vi.fn(), normalize: vi.fn() }));
-vi.mock('../src/api', async original => ({ ...await original<typeof ActualApi>(), getImageModelProviders: api.providers, getPublicSiteConfig: api.config, generate: api.generate, getGenerateStatus: api.status, keepGeneratedImage: api.keep, getCurrentUser: api.profile }));
+const api = vi.hoisted(() => ({ providers: vi.fn(), videoProviders: vi.fn(), config: vi.fn(), generate: vi.fn(), status: vi.fn(), keep: vi.fn(), profile: vi.fn(), error: vi.fn(), normalize: vi.fn() }));
+vi.mock('../src/api', async original => ({ ...await original<typeof ActualApi>(), getImageModelProviders: api.providers, getVideoModelProviders: api.videoProviders, getPublicSiteConfig: api.config, generate: api.generate, getGenerateStatus: api.status, keepGeneratedImage: api.keep, getCurrentUser: api.profile }));
 vi.mock('react-hot-toast', () => ({ default: { error: api.error, success: vi.fn() } }));
 vi.mock('../src/services/referenceImages', () => ({ isAcceptedReferenceType: () => true, toReferenceDataUrl: api.normalize }));
 vi.mock('../src/components/mask/ImageMaskEditor', () => ({ ImageMaskEditor: ({ dataUrl, busy, generateDisabled, onConfirm, controls }: { dataUrl: string; busy: boolean; generateDisabled: boolean; onConfirm: (edit: CanvasImageMaskEditPayload) => void; controls: React.ReactNode }) => <div>
@@ -24,6 +24,7 @@ beforeEach(() => {
   useUserStore.getState().applyProfile('mask-token', { id: 'owner', username: 'owner', permissions });
   api.normalize.mockImplementation(async (source: string) => source);
   api.providers.mockResolvedValue([provider]);
+  api.videoProviders.mockResolvedValue([]);
   api.config.mockResolvedValue({ default_provider: 'custom-mask-channel', default_model: 'mask-model' });
   api.generate.mockResolvedValue({ id: 'mask-job', imageUrl: '', pending: true });
   api.status.mockResolvedValue({ id: 'mask-job', status: 'completed', imageUrl: '/uploads/mask-result.png' });
@@ -31,7 +32,7 @@ beforeEach(() => {
   handOffToMaskEdit('owner', { dataUrl: 'data:image/png;base64,c291cmNl', title: '原图', canvasId: 'canvas' });
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); useUserStore.getState().logout(); });
-const mount = () => render(<MemoryRouter><MaskEditPage /></MemoryRouter>);
+const mount = () => render(<MemoryRouter initialEntries={['/mask-edit']}><MaskEditPage /></MemoryRouter>);
 
 describe('standalone mask editing', () => {
   it('offers image-to-image models for guided local editing', () => {

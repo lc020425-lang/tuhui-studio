@@ -9,7 +9,6 @@ import { ProviderGenerationError } from '../src/services/aiProviders/types';
 import { buildModelCatalogView } from '../src/modules/catalog/catalog.view';
 import { RealtimeMonitorService } from '../src/modules/monitor/monitor.service';
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const retention = require('../../maintenance/image-retention.cjs') as {
   runRetention: (options: {apply:boolean}, service: {previewMediaCleanup:(scope:string)=>unknown;executeMediaCleanup:(options:{scope:string;trigger:string})=>unknown}) => Promise<unknown>;
 };

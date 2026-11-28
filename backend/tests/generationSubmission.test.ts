@@ -92,7 +92,7 @@ vi.mock('../src/services/aiProviders', () => ({
 }));
 vi.mock('../src/middleware/rateLimits', () => ({ videoImageUploadRateLimit: (_req: unknown,_res:unknown,next:()=>void)=>next(), generateRateLimit: (_req: unknown, _res: unknown, next: () => void) => next() }));
 vi.mock('../src/middleware/auth', () => ({
-  userAuthMiddleware: (req: any, _res: unknown, next: () => void) => { req.userId = 'user-1'; next(); },
+  userAuthMiddleware: (req: { userId?: string }, _res: unknown, next: () => void) => { req.userId = 'user-1'; next(); },
   requireAnyUserPermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 vi.mock('../src/services/imageLifecycle', () => ({ setImagesKept: vi.fn() }));
@@ -124,15 +124,15 @@ const configuredPreset = {
   'demo-image-1': { sizes: { '16:9': { width: 2048, height: 1152 } }, quality: 'high', strength: 0.65, qualities: ['low', 'medium', 'high', 'standard', 'hd'] },
 };
 
-function dispatchGenerate(body: Record<string, unknown>): Promise<{ status: number; body: any }> {
+function dispatchGenerate(body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
-    const req: any = { method: 'POST', url: '/', originalUrl: '/', body, query: {}, params: {}, headers: {}, ip: '127.0.0.1', get: () => undefined };
-    const res: any = {
+    const req = { method: 'POST', url: '/', originalUrl: '/', body, query: {}, params: {}, headers: {}, ip: '127.0.0.1', get: () => undefined };
+    const res = {
       statusCode: 200,
       status(code: number) { this.statusCode = code; return this; },
-      json(value: unknown) { resolve({ status: this.statusCode, body: value }); return this; },
+      json(value: unknown) { resolve({ status: this.statusCode, body: value as Record<string, unknown> }); return this; },
     };
-    (generateRouter as any).handle(req, res, (error: any) => {
+    (generateRouter as unknown as { handle: (r: unknown, s: unknown, next: (err?: Error & { statusCode?: number }) => void) => void }).handle(req, res, (error) => {
       if (error) res.status(error.statusCode || 500).json({ error: error.message });
       else reject(new Error('Generation route was not handled'));
     });

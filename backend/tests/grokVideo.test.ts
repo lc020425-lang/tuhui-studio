@@ -72,17 +72,20 @@ describe('Grok video protocol helpers', () => {
       generate_audio: false,
     });
     expect(createGrokVideoPayload(options())).not.toHaveProperty('num_frames');
-    expect(createGrokVideoPayload(options({ mode: 'image', sourceImageUrl: 'https://cdn.example/a.png' }))).toMatchObject({
-      image_url: 'https://cdn.example/a.png',
+    const imagePayload = createGrokVideoPayload(options({ mode: 'image', sourceImageUrl: 'https://cdn.example/a.png' }));
+    expect(imagePayload).toMatchObject({
       image: { url: 'https://cdn.example/a.png' },
     });
-    expect(createGrokVideoPayload(options({
+    expect(imagePayload).not.toHaveProperty('image_url');
+    const firstLastPayload = createGrokVideoPayload(options({
       mode: 'first_last',
       keyframeUrls: ['https://cdn.example/first.png', 'https://cdn.example/last.png'],
-    }))).toMatchObject({
+    }));
+    expect(firstLastPayload).toMatchObject({
       image: { url: 'https://cdn.example/first.png' },
       last_frame: { url: 'https://cdn.example/last.png' },
     });
+    expect(firstLastPayload).not.toHaveProperty('image_url');
     expect(createGrokVideoPayload(options({
       mode: 'reference',
       width: 1920,
@@ -102,6 +105,19 @@ describe('Grok video protocol helpers', () => {
       model: 'grok-imagine-video',
       prompt: 'make sky sunset',
       video: { url: 'https://cdn.example/clip.mp4' },
+    });
+    const extendPayload = createGrokVideoPayload(options({
+      model: 'grok-imagine-video',
+      mode: 'extend',
+      prompt: 'continue camera push-in',
+      sourceVideoUrl: 'https://cdn.example/clip.mp4',
+      duration: 6,
+    }));
+    expect(extendPayload).toEqual({
+      model: 'grok-imagine-video',
+      prompt: 'continue camera push-in',
+      video: { url: 'https://cdn.example/clip.mp4' },
+      duration: 6,
     });
   });
 

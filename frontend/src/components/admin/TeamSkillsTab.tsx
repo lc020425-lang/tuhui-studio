@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowDown, ArrowUp, Download, FileUp, Github, Link2, Pencil, Plus, RotateCcw, Save, Search, Sparkles, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -44,10 +44,11 @@ export function TeamSkillsTab() {
   const load = useAdminRequest('Skill 列表加载失败');
   const action = useAdminRequest('Skill 操作失败');
 
-  const reload = () => load.run(getAdminSkills, setView);
+  const { run: runLoad } = load;
+  const reload = useCallback(() => runLoad(getAdminSkills, setView), [runLoad]);
   useEffect(() => {
     void reload();
-  }, []);
+  }, [reload]);
 
   const visible = useMemo(() => {
     const keyword = query.trim().toLowerCase();

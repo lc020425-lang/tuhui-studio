@@ -2,12 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPlatformRepository, PlatformDatabase } from '../src/services/platformRepository';
 
 const table = { findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn() };
-const transaction = vi.fn(async (work: (tx: any) => Promise<unknown>) => work({ commercePlatform: table }));
-const repository = createPlatformRepository({ commercePlatform: table, $transaction: transaction } as PlatformDatabase);
+const transaction = vi.fn(async (work: (tx: { commercePlatform: typeof table }) => Promise<unknown>) => work({ commercePlatform: table }));
+const repository = createPlatformRepository({ commercePlatform: table, $transaction: transaction } as unknown as PlatformDatabase);
 const data = { name: 'A', description: '', rules: '{}', sortOrder: 0, isActive: true };
 beforeEach(() => {
   vi.resetAllMocks();
-  transaction.mockImplementation(async (work: (tx: any) => Promise<unknown>) => work({ commercePlatform: table }));
+  transaction.mockImplementation(async (work: (tx: { commercePlatform: typeof table }) => Promise<unknown>) => work({ commercePlatform: table }));
 });
 
 describe('platform transactional persistence adapter', () => {

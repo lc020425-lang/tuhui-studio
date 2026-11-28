@@ -209,7 +209,13 @@ function withResolvedVideoUrl(task: RemoteVideoTask, baseUrl: string): RemoteVid
 export function createOpenAIVideoPayload(options: CreateVideoOptions): Record<string, unknown> {
   if (options.mode === 'edit') {
     throw new VideoProviderError(
-      'OpenAI / 通用视频协议不支持视频编辑（/v1/videos/edits），请改用 Grok / xAI Video 协议的 grok-imagine-video 模型',
+      'OpenAI / 通用视频协议不支持视频编辑，请改用 Gemini Omni 视频或 Grok Video 协议',
+      { statusCode: 400, retryable: false },
+    );
+  }
+  if (options.mode === 'extend') {
+    throw new VideoProviderError(
+      'OpenAI / 通用视频协议暂不支持原生视频续写，请改用 Gemini Omni 视频或使用播放器「尾帧续拍」',
       { statusCode: 400, retryable: false },
     );
   }
@@ -232,6 +238,15 @@ export function createOpenAIVideoPayload(options: CreateVideoOptions): Record<st
     aspect_ratio: aspectRatio,
     resolution,
   };
+  if (typeof options.generateAudio === 'boolean') {
+    payload.generate_audio = options.generateAudio;
+  }
+  if (options.cameraFixed === true) {
+    payload.camera_fixed = true;
+  }
+  if (typeof options.seed === 'number' && Number.isFinite(options.seed)) {
+    payload.seed = Math.trunc(options.seed);
+  }
 
   if (options.mode === 'image' && options.sourceImageUrl) {
     payload.image_url = options.sourceImageUrl;
@@ -245,7 +260,7 @@ export function createOpenAIVideoPayload(options: CreateVideoOptions): Record<st
     payload.image = { url: frames[0] };
     payload.last_frame = { url: frames[1] };
   } else if (options.mode === 'reference') {
-    const refs = (options.keyframeUrls || []).map(u => u.trim()).filter(Boolean).slice(0, 4);
+    const refs = (options.keyframeUrls || []).map(u => u.trim()).filter(Boolean).slice(0, 14);
     if (!refs.length) {
       throw new VideoProviderError('多图参考模式至少需要 1 张参考图片', { statusCode: 400, retryable: false });
     }

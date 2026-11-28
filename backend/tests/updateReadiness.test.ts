@@ -25,10 +25,10 @@ describe('cross-process update drain inventory', () => {
     expect(await getUpdateReadiness()).toMatchObject({ ready: true, blockingJobs: 1, queuedJobs: 0, work: { videos: 1 } });
   });
   it('uses linked generation truth instead of stale Agent display cache status', async () => {
-    const rows = [{ generationId: 'finished-generation', status: 'pending' }];
+    const rows: Array<{ generationId: string | null; status: string }> = [{ generationId: 'finished-generation', status: 'pending' }];
     mocks.agentImage.mockImplementation(({ where }) => rows.filter(row => row.generationId === where.generationId).length);
     expect((await getUpdateReadiness()).blockingJobs).toBe(0);
-    rows.push({ generationId: null as any, status: 'pending' });
+    rows.push({ generationId: null, status: 'pending' });
     expect((await getUpdateReadiness()).blockingJobs).toBe(1);
   });
   it('blocks unknown persisted workflow states and delayed/active image work', async () => {

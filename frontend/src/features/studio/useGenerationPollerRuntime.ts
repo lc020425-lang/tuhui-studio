@@ -54,79 +54,83 @@ export function useGenerationPollerRuntime({
 
   const pollTaskResult = useCallback(
     (taskId: string, resultId: string, startedAt = Date.now(), attempt = 0) => {
-      if (!activeRef.current || !isOwnedContext()) return;
-      const existing = timersRef.current.get(resultId);
-      if (existing) window.clearTimeout(existing);
-
-      const delay = attempt === 0 ? 500 : nextPollDelay({ failures: attempt, visibleMs: 1200, hiddenMs: 3600 });
-      const timer = window.setTimeout(async () => {
-        timersRef.current.delete(resultId);
+      const scheduleNext = (nextAttempt: number) => {
         if (!activeRef.current || !isOwnedContext()) return;
+        const existing = timersRef.current.get(resultId);
+        if (existing) window.clearTimeout(existing);
 
-        if (Date.now() - startedAt > MAX_POLL_DURATION_MS) {
-          onUpdateResult(taskId, resultId, {
-            status: 'failed',
-            error: '等待生图结果超时，请前往画廊或刷新查看',
-          });
-          onFinished?.(taskId, resultId, 'failed');
-          return;
-        }
-
-        try {
-          const status = await getGenerateStatus(resultId);
+        const delay = nextAttempt === 0 ? 500 : nextPollDelay({ failures: nextAttempt, visibleMs: 1200, hiddenMs: 3600 });
+        const timer = window.setTimeout(async () => {
+          timersRef.current.delete(resultId);
           if (!activeRef.current || !isOwnedContext()) return;
 
-          if (status.status === 'completed' && status.imageUrl) {
+          if (Date.now() - startedAt > MAX_POLL_DURATION_MS) {
             onUpdateResult(taskId, resultId, {
-              status: 'completed',
-              imageUrl: status.imageUrl,
-              thumbnailUrl: status.thumbnailUrl,
-              duration: status.duration,
-              phase: null,
-              attempt: status.attempt ?? null,
-              timings: status.timings ?? null,
+              status: 'failed',
+              error: '等待生图结果超时，请前往画廊或刷新查看',
             });
-            onFinished?.(taskId, resultId, 'completed');
+            onFinished?.(taskId, resultId, 'failed');
             return;
           }
 
-          if (status.status === 'failed') {
+          try {
+            const status = await getGenerateStatus(resultId);
+            if (!activeRef.current || !isOwnedContext()) return;
+
+            if (status.status === 'completed' && status.imageUrl) {
+              onUpdateResult(taskId, resultId, {
+                status: 'completed',
+                imageUrl: status.imageUrl,
+                thumbnailUrl: status.thumbnailUrl,
+                duration: status.duration,
+                phase: null,
+                attempt: status.attempt ?? null,
+                timings: status.timings ?? null,
+              });
+              onFinished?.(taskId, resultId, 'completed');
+              return;
+            }
+
+            if (status.status === 'failed') {
+              onUpdateResult(taskId, resultId, {
+                status: 'failed',
+                error: status.publicError || status.error || '生成失败',
+                phase: status.phase ?? null,
+                attempt: status.attempt ?? null,
+                timings: status.timings ?? null,
+              });
+              onFinished?.(taskId, resultId, 'failed');
+              return;
+            }
+
             onUpdateResult(taskId, resultId, {
-              status: 'failed',
-              error: status.publicError || status.error || '生成失败',
+              status: 'pending',
               phase: status.phase ?? null,
               attempt: status.attempt ?? null,
               timings: status.timings ?? null,
+              phaseStartedAt: status.phaseStartedAt ?? null,
+              expectedMs: status.expectedMs,
             });
-            onFinished?.(taskId, resultId, 'failed');
-            return;
+            scheduleNext(nextAttempt + 1);
+          } catch (err: unknown) {
+            if (!activeRef.current || !isOwnedContext()) return;
+            const httpStatus = (err as { response?: { status?: number } })?.response?.status;
+            if (httpStatus === 404 || httpStatus === 410) {
+              onUpdateResult(taskId, resultId, {
+                status: 'failed',
+                error: '生图任务不存在或已过期',
+              });
+              onFinished?.(taskId, resultId, 'failed');
+              return;
+            }
+            scheduleNext(nextAttempt + 1);
           }
+        }, delay);
 
-          onUpdateResult(taskId, resultId, {
-            status: 'pending',
-            phase: status.phase ?? null,
-            attempt: status.attempt ?? null,
-            timings: status.timings ?? null,
-            phaseStartedAt: status.phaseStartedAt ?? null,
-            expectedMs: status.expectedMs,
-          });
-          pollTaskResult(taskId, resultId, startedAt, attempt + 1);
-        } catch (err: unknown) {
-          if (!activeRef.current || !isOwnedContext()) return;
-          const httpStatus = (err as { response?: { status?: number } })?.response?.status;
-          if (httpStatus === 404 || httpStatus === 410) {
-            onUpdateResult(taskId, resultId, {
-              status: 'failed',
-              error: '生图任务不存在或已过期',
-            });
-            onFinished?.(taskId, resultId, 'failed');
-            return;
-          }
-          pollTaskResult(taskId, resultId, startedAt, attempt + 1);
-        }
-      }, delay);
+        timersRef.current.set(resultId, timer);
+      };
 
-      timersRef.current.set(resultId, timer);
+      scheduleNext(attempt);
     },
     [isOwnedContext, onUpdateResult, onFinished],
   );

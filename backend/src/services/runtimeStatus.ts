@@ -7,6 +7,8 @@ import { prisma } from '../utils/prisma';
 export interface RuntimeStatus extends AiConcurrencyStatus {
   /** All users and execution modes; excludes language/vision helper calls. Null means unavailable. */
   images: { active: number; queued: number } | null;
+  /** Active and queued video generation tasks across providers. */
+  videos?: { active: number; queued: number } | null;
   degraded: boolean;
   redis: 'ok' | 'unavailable';
   worker: 'ok' | 'unavailable';
@@ -40,10 +42,21 @@ export async function getRuntimeStatus(): Promise<RuntimeStatus> {
     active: rows.find(row => row.status === 'running')?._count._all ?? 0,
     queued: rows.find(row => row.status === 'pending')?._count._all ?? 0,
   }), () => null);
+  const videos = typeof prisma.generatedVideo?.groupBy === 'function'
+    ? withQueueDeadline(Promise.resolve().then(() => prisma.generatedVideo.groupBy({
+        by: ['status'],
+        where: { status: { in: ['queued', 'in_progress'] } },
+        _count: { _all: true },
+      }))).then(rows => ({
+        active: rows.find(row => row.status === 'in_progress')?._count._all ?? 0,
+        queued: rows.find(row => row.status === 'queued')?._count._all ?? 0,
+      }), () => null)
+    : Promise.resolve(null);
   try {
-    const [queue, workers, imageCounts] = await Promise.all([getGenerationQueueCounts(), getLiveGenerationWorkerCount(), images]);
+    const [queue, workers, imageCounts, videoCounts] = await Promise.all([getGenerationQueueCounts(), getLiveGenerationWorkerCount(), images, videos]);
     return {
       images: imageCounts,
+      videos: videoCounts,
       active: local.active + queue.active,
       limit: local.limit,
       queued: local.queued + queue.waiting,
@@ -55,7 +68,7 @@ export async function getRuntimeStatus(): Promise<RuntimeStatus> {
       cost: { status: 'unknown', amount: null, currency: null },
     };
   } catch {
-    return { ...local, images: await images, degraded: true, redis: 'unavailable', worker: 'unavailable', workers: 0,
+    return { ...local, images: await images, videos: await videos, degraded: true, redis: 'unavailable', worker: 'unavailable', workers: 0,
       failure: 'redis_unavailable', limitScope: 'image-queue-global;other-ai-per-api-process',
       scopes: { image: 'global', language: 'local-process-only', video: 'local-process-only', videoPolling: 'database-shared' }, cost: { status: 'unknown', amount: null, currency: null } };
   }

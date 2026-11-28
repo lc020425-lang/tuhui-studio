@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../utils/prisma';
 import { HttpError } from '../utils/httpError';
+import { logger } from '../utils/logger';
 
 export const IMAGE_ASPECT_RATIOS = ['1:1', '4:5', '3:4', '2:3', '9:16', '4:3', '3:2', '16:9'] as const;
 export type ImageAspectRatio = typeof IMAGE_ASPECT_RATIOS[number];
@@ -236,6 +237,54 @@ function readPresets(value: string | undefined, models?: readonly string[]): Ima
   }
 }
 
+function readPresetsResilient(
+  provider: string,
+  value: string | undefined,
+  models?: readonly string[],
+  logDrift = true,
+): { presets: ImageModelPresets; warning: string | null } {
+  if (value === undefined) return { presets: {}, warning: null };
+  try {
+    return { presets: readPresets(value, models), warning: null };
+  } catch {
+    const salvaged: ImageModelPresets = {};
+    const droppedKeys: string[] = [];
+    try {
+      const parsed: unknown = JSON.parse(value);
+      const raw = objectValue(parsed, 'imagePresets');
+      for (const [model, entry] of Object.entries(raw)) {
+        if (models && !models.includes(model)) {
+          droppedKeys.push(model);
+          continue;
+        }
+        try {
+          const valid = validateImageModelPresets({ [model]: entry }, [model]);
+          salvaged[model] = valid[model];
+        } catch {
+          droppedKeys.push(model);
+        }
+      }
+      const warning = droppedKeys.length > 0
+        ? `渠道 ${provider} 存在失效或与当前模型列表不一致的预设项（${droppedKeys.join(', ')}），已自动隔离跳过；请在管理后台重新保存该渠道以清理持久化配置。`
+        : `渠道 ${provider} 的预设数据异常，已降级为默认画幅与画质。`;
+      if (logDrift) {
+        logger.warn('Isolated invalid or drifted stored image presets for provider', {
+          provider,
+          droppedKeys,
+          salvagedCount: Object.keys(salvaged).length,
+        });
+      }
+      return { presets: salvaged, warning };
+    } catch {
+      const warning = `渠道 ${provider} 的预设 JSON 已损坏，已自动隔离并降级为默认参数，不影响其他渠道加载；请在管理后台重新保存该渠道。`;
+      if (logDrift) {
+        logger.warn('Isolated unreadable stored image presets JSON for provider', { provider });
+      }
+      return { presets: {}, warning };
+    }
+  }
+}
+
 export async function loadImageModelPresets(
   provider: string,
   models?: readonly string[],
@@ -247,15 +296,32 @@ export async function loadImageModelPresets(
   return readPresets(record?.value, models);
 }
 
-export async function loadProviderImagePresets(configs: Array<{ provider: string; models: string[] }>) {
+export async function loadProviderImagePresetsWithWarnings(
+  configs: Array<{ provider: string; models: string[] }>,
+): Promise<{ presets: Map<string, ImageModelPresets>; warnings: Map<string, string> }> {
+  if (configs.length === 0) return { presets: new Map(), warnings: new Map() };
   const records = await prisma.siteConfig.findMany({
     where: { key: { in: configs.map(config => imageModelPresetsKey(config.provider)) } },
     select: { key: true, value: true },
   });
   const values = new Map(records.map(record => [record.key, record.value]));
-  return new Map(configs.map(config => [
-    config.provider, readPresets(values.get(imageModelPresetsKey(config.provider)), config.models),
-  ]));
+  const presets = new Map<string, ImageModelPresets>();
+  const warnings = new Map<string, string>();
+  for (const config of configs) {
+    const result = readPresetsResilient(
+      config.provider,
+      values.get(imageModelPresetsKey(config.provider)),
+      config.models,
+    );
+    presets.set(config.provider, result.presets);
+    if (result.warning) warnings.set(config.provider, result.warning);
+  }
+  return { presets, warnings };
+}
+
+export async function loadProviderImagePresets(configs: Array<{ provider: string; models: string[] }>) {
+  const { presets } = await loadProviderImagePresetsWithWarnings(configs);
+  return presets;
 }
 
 /** Call inside the same transaction as apiConfig. Omission preserves surviving models. */
@@ -265,10 +331,16 @@ export async function saveImageModelPresets(
   models: readonly string[],
   submitted: unknown,
 ): Promise<void> {
-  const presets = submitted === undefined
-    ? Object.fromEntries(Object.entries(await loadImageModelPresets(provider, undefined, client))
-      .filter(([model]) => models.includes(model)))
-    : validateImageModelPresets(submitted, models);
+  let presets: ImageModelPresets;
+  if (submitted === undefined) {
+    const existing = await client.siteConfig.findUnique({
+      where: { key: imageModelPresetsKey(provider) },
+      select: { value: true },
+    });
+    presets = readPresetsResilient(provider, existing?.value, models, false).presets;
+  } else {
+    presets = validateImageModelPresets(submitted, models);
+  }
   if (provider === 'grok') for (const [model, preset] of Object.entries(presets)) {
     if (preset.resolution === '4k' || preset.resolutions?.includes('4k')) throw new HttpError(400, '此模型支持 1K、2K，请勿开放 4K');
     if (preset.qualities?.length && !model.toLowerCase().includes('2.0')) throw new HttpError(400, '此模型未提供独立画质参数，请保持模型默认画质');

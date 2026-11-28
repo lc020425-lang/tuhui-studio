@@ -35,15 +35,19 @@ export function ImageCompareModal({
   const [mode, setMode] = useState<'slider' | 'side-by-side'>('slider');
   const [position, setPosition] = useState(50);
   const [dragging, setDragging] = useState(false);
+  const resetKey = open ? `${beforeUrl}|${afterUrl}` : '';
+  const [prevResetKey, setPrevResetKey] = useState(resetKey);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useDialogFocus<HTMLDivElement>(open, onClose);
 
-  useEffect(() => {
-    if (!open) return;
-    setPosition(50);
-    setMode('slider');
-    setDragging(false);
-  }, [open, beforeUrl, afterUrl]);
+  if (resetKey !== prevResetKey) {
+    setPrevResetKey(resetKey);
+    if (open) {
+      setPosition(50);
+      setMode('slider');
+      setDragging(false);
+    }
+  }
 
   const updateFromClientX = useCallback((clientX: number) => {
     const stage = stageRef.current;

@@ -31,14 +31,32 @@ const STUDIO_CAPABILITIES = [
   { index: '05', label: '资产画廊' },
 ] as const;
 
-const CORPORATE_EMAIL_DOMAIN = '@cqyxcy.com';
-const CORPORATE_EMAIL_PREFIX_PATTERN = /^[a-z0-9](?:[a-z0-9_.-]{0,46}[a-z0-9])?$/;
+const EMAIL_PREFIX_PATTERN = /^[a-z0-9](?:[a-z0-9_.-]{0,46}[a-z0-9])?$/;
+const EMAIL_DOMAIN_PATTERN = /^@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
-function stripCorporateDomain(value: string): string {
+function normalizeRegisterDomain(raw?: string): string {
+  const trimmed = (raw || '').trim().toLowerCase();
+  if (!trimmed) return '';
+  const withAt = trimmed.startsWith('@') ? trimmed : `@${trimmed}`;
+  return EMAIL_DOMAIN_PATTERN.test(withAt) ? withAt : '';
+}
+
+function stripRegisterDomain(value: string, domain: string): string {
+  if (!domain) return value;
   const trimmed = value.trim();
-  return trimmed.toLowerCase().endsWith(CORPORATE_EMAIL_DOMAIN)
-    ? trimmed.slice(0, -CORPORATE_EMAIL_DOMAIN.length)
+  return trimmed.toLowerCase().endsWith(domain)
+    ? trimmed.slice(0, -domain.length)
     : value;
+}
+
+function isValidStandardEmail(value: string): boolean {
+  const normalized = value.trim().toLowerCase();
+  if (normalized.length < 5 || normalized.length > 64) return false;
+  const atIndex = normalized.indexOf('@');
+  if (atIndex <= 0 || atIndex !== normalized.lastIndexOf('@')) return false;
+  const local = normalized.slice(0, atIndex);
+  const domain = normalized.slice(atIndex);
+  return EMAIL_PREFIX_PATTERN.test(local) && !local.includes('..') && EMAIL_DOMAIN_PATTERN.test(domain);
 }
 
 function safeLoginRedirect(
@@ -114,9 +132,10 @@ export function UserLoginPage() {
   const canvasEnabled = site.config.infinite_canvas_enabled === 'true';
   const redirect = safeLoginRedirect(requestedRedirect, Boolean(adminToken), permissions, canvasEnabled);
   const siteName = platformName(site.config.site_name);
+  const registerEmailDomain = normalizeRegisterDomain(site.config.register_email_domain);
   const isPersonal = site.profile?.edition === 'personal';
   const effectiveMode = isPersonal ? 'login' : authMode;
-  const normalizedPreviewPrefix = stripCorporateDomain(regPrefix).trim().toLowerCase();
+  const normalizedPreviewPrefix = stripRegisterDomain(regPrefix, registerEmailDomain).trim().toLowerCase();
   const passwordMismatchLive = regConfirmPassword.length > 0 && regPassword !== regConfirmPassword;
   const year = new Date().getFullYear();
 
@@ -183,14 +202,29 @@ export function UserLoginPage() {
   const submitRegister = async (event: FormEvent) => {
     event.preventDefault();
     if (loading || pendingRedirect || isPersonal) return;
-    const normalizedPrefix = stripCorporateDomain(regPrefix).trim().toLowerCase();
-    if (!normalizedPrefix) {
-      setError('请输入自定义邮箱前缀');
-      return;
-    }
-    if (!CORPORATE_EMAIL_PREFIX_PATTERN.test(normalizedPrefix) || normalizedPrefix.includes('..')) {
-      setError('邮箱前缀仅支持 1-48 位字母、数字、点(.)、下划线(_)和短横线(-)，且需以字母或数字开头和结尾');
-      return;
+    let registerAccountInput = '';
+    if (registerEmailDomain) {
+      const normalizedPrefix = stripRegisterDomain(regPrefix, registerEmailDomain).trim().toLowerCase();
+      if (!normalizedPrefix) {
+        setError('请输入自定义邮箱前缀');
+        return;
+      }
+      if (!EMAIL_PREFIX_PATTERN.test(normalizedPrefix) || normalizedPrefix.includes('..')) {
+        setError('邮箱前缀仅支持 1-48 位字母、数字、点(.)、下划线(_)和短横线(-)，且需以字母或数字开头和结尾');
+        return;
+      }
+      registerAccountInput = normalizedPrefix;
+    } else {
+      const normalizedEmail = regPrefix.trim().toLowerCase();
+      if (!normalizedEmail) {
+        setError('请输入邮箱地址');
+        return;
+      }
+      if (!isValidStandardEmail(normalizedEmail)) {
+        setError('请输入有效的邮箱地址（如 name@example.com，最长 64 位）');
+        return;
+      }
+      registerAccountInput = normalizedEmail;
     }
     if (regPassword.length < 6) {
       setError('密码长度至少为 6 位');
@@ -209,7 +243,7 @@ export function UserLoginPage() {
     setError('');
     setLoading(true);
     try {
-      const result = await userRegister(normalizedPrefix, regPassword, regConfirmPassword);
+      const result = await userRegister(registerAccountInput, regPassword, regConfirmPassword);
       if (!isCurrent()) return;
       setLoading(false);
       setPendingApprovalAccount(result.username);
@@ -443,7 +477,7 @@ export function UserLoginPage() {
                     disabled={loading || pendingRedirect}
                     onChange={event => setUsername(event.target.value)}
                     className="login-input"
-                    placeholder="请输入账户名或 @cqyxcy.com 邮箱"
+                    placeholder={registerEmailDomain ? `请输入账户名或 ${registerEmailDomain} 邮箱` : '请输入用户名或邮箱账号'}
                     autoFocus
                     minLength={1}
                     maxLength={64}
@@ -534,36 +568,61 @@ export function UserLoginPage() {
               <div className="login-field">
                 <div className="login-field-label-row">
                   <label htmlFor="register-email-prefix" className="login-field-label">邮箱账号</label>
-                  {normalizedPreviewPrefix && (
-                    <span className="login-email-preview" title={`${normalizedPreviewPrefix}${CORPORATE_EMAIL_DOMAIN}`}>
-                      {normalizedPreviewPrefix}{CORPORATE_EMAIL_DOMAIN}
+                  {registerEmailDomain && normalizedPreviewPrefix && (
+                    <span className="login-email-preview" title={`${normalizedPreviewPrefix}${registerEmailDomain}`}>
+                      {normalizedPreviewPrefix}{registerEmailDomain}
                     </span>
                   )}
                 </div>
-                <div className="login-email-group">
-                  <Mail size={16} className="login-input-icon" aria-hidden="true" />
-                  <input
-                    id="register-email-prefix"
-                    value={regPrefix}
-                    disabled={loading || pendingRedirect}
-                    onChange={event => {
-                      setRegPrefix(stripCorporateDomain(event.target.value));
-                      if (error) setError('');
-                    }}
-                    className="login-input login-email-prefix-input"
-                    placeholder="自定义前缀，如 zhangsan"
-                    autoFocus
-                    minLength={1}
-                    maxLength={48}
-                    autoComplete="username"
-                    spellCheck={false}
-                    autoCapitalize="none"
-                    required
-                  />
-                  <span className="login-email-suffix" aria-label="固定邮箱后缀 @cqyxcy.com">
-                    {CORPORATE_EMAIL_DOMAIN}
+                {registerEmailDomain ? (
+                  <div className="login-email-group">
+                    <Mail size={16} className="login-input-icon" aria-hidden="true" />
+                    <input
+                      id="register-email-prefix"
+                      value={regPrefix}
+                      disabled={loading || pendingRedirect}
+                      onChange={event => {
+                        setRegPrefix(stripRegisterDomain(event.target.value, registerEmailDomain));
+                        if (error) setError('');
+                      }}
+                      className="login-input login-email-prefix-input"
+                      placeholder="自定义前缀，如 zhangsan"
+                      autoFocus
+                      minLength={1}
+                      maxLength={48}
+                      autoComplete="username"
+                      spellCheck={false}
+                      autoCapitalize="none"
+                      required
+                    />
+                    <span className="login-email-suffix" aria-label={`固定邮箱后缀 ${registerEmailDomain}`}>
+                      {registerEmailDomain}
+                    </span>
+                  </div>
+                ) : (
+                  <span className="login-input-wrap">
+                    <Mail size={16} className="login-input-icon" aria-hidden="true" />
+                    <input
+                      id="register-email-prefix"
+                      type="email"
+                      value={regPrefix}
+                      disabled={loading || pendingRedirect}
+                      onChange={event => {
+                        setRegPrefix(event.target.value);
+                        if (error) setError('');
+                      }}
+                      className="login-input"
+                      placeholder="请输入邮箱地址，如 name@example.com"
+                      autoFocus
+                      minLength={5}
+                      maxLength={64}
+                      autoComplete="email"
+                      spellCheck={false}
+                      autoCapitalize="none"
+                      required
+                    />
                   </span>
-                </div>
+                )}
               </div>
 
               <div className="login-field">
@@ -679,7 +738,9 @@ export function UserLoginPage() {
               </div>
               <p className="login-plane-subhint">
                 {effectiveMode === 'register'
-                  ? `提交「前缀${CORPORATE_EMAIL_DOMAIN}」账号申请后，需管理员同意并分配额度后方可使用。`
+                  ? registerEmailDomain
+                    ? `提交「前缀${registerEmailDomain}」账号申请后，需管理员同意并分配额度后方可使用。`
+                    : '提交邮箱账号申请后，需管理员同意并分配额度后方可使用。'
                   : '新注册账号需经管理员审核同意并分配额度后使用；重置密码请联系管理员。'}
               </p>
             </div>

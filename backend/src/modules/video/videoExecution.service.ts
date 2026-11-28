@@ -56,7 +56,7 @@ export async function advanceStoredVideo(video: GeneratedVideo) {
     prompt: video.prompt,
     negativePrompt: video.negativePrompt,
     sourceImageUrl: video.sourceImageUrl || undefined,
-    sourceVideoUrl: mode === 'edit' ? (video.sourceImageUrl || undefined) : undefined,
+    sourceVideoUrl: (mode === 'edit' || mode === 'extend') ? (video.sourceImageUrl || undefined) : undefined,
     keyframeUrls: parseStoredKeyframeUrls(video.keyframeUrls),
     width: video.width,
     height: video.height,
@@ -173,7 +173,7 @@ export function pollRemoteVideo(video: GeneratedVideo): Promise<GeneratedVideo> 
 export async function recoverInterruptedVideoGenerations(): Promise<number> {
   const now = new Date();
   const result = await prisma.generatedVideo.updateMany({
-    where: { status: 'queued', acceptanceState: 'submitting', remoteTaskId: '', remoteVideoId: '',
+    where: { status: { in: ['queued', 'in_progress'] }, acceptanceState: 'submitting', remoteTaskId: '', remoteVideoId: '',
       OR: [{ submissionLeaseUntil: { lte: now } }, { submissionLeaseUntil: null, updatedAt: { lt: new Date(now.getTime() - 300_000) } }] },
     data: { acceptanceState: 'unknown_acceptance', error: '供应商受理结果暂不确定，请核对原任务' },
   });
@@ -204,7 +204,9 @@ export async function recoverInterruptedVideoGenerations(): Promise<number> {
 export async function submitVideo(userId: string, input: VideoSubmissionInput): Promise<GeneratedVideo> {
   const mode = input.mode;
   const requestKey = typeof input.requestKey === 'string' ? input.requestKey : null;
-  const effectiveSourceUrl = mode === 'edit' ? (input.sourceVideoUrl || input.sourceImageUrl || '') : (input.sourceImageUrl || '');
+  const effectiveSourceUrl = (mode === 'edit' || mode === 'extend')
+    ? (input.sourceVideoUrl || input.sourceImageUrl || '')
+    : (input.sourceImageUrl || '');
   const requestHash = requestFingerprint({
     provider: input.provider, model: input.model, mode,
     prompt: input.prompt, negativePrompt: input.negativePrompt || '',
@@ -212,6 +214,7 @@ export async function submitVideo(userId: string, input: VideoSubmissionInput): 
     width: input.width, height: input.height, numFrames: input.numFrames,
     frameRate: input.frameRate, duration: input.duration,
     aspectRatio: input.aspectRatio, resolution: input.resolution, generateAudio: input.generateAudio,
+    cameraFixed: input.cameraFixed, previousInteractionId: input.previousInteractionId, stripAudio: input.stripAudio,
     numInferenceSteps: input.numInferenceSteps, seed: input.seed,
   });
   const reuse = () => findVideoSubmission(userId, requestKey, requestHash);
@@ -228,7 +231,7 @@ export async function submitVideo(userId: string, input: VideoSubmissionInput): 
     negativePrompt: input.negativePrompt || '',
     mode,
     sourceImageUrl: effectiveSourceUrl || undefined,
-    sourceVideoUrl: mode === 'edit' ? (effectiveSourceUrl || undefined) : undefined,
+    sourceVideoUrl: (mode === 'edit' || mode === 'extend') ? (effectiveSourceUrl || undefined) : undefined,
     keyframeUrls: input.keyframeUrls,
     width: input.width,
     height: input.height,
@@ -238,6 +241,9 @@ export async function submitVideo(userId: string, input: VideoSubmissionInput): 
     aspectRatio: input.aspectRatio,
     resolution: input.resolution,
     generateAudio: input.generateAudio,
+    cameraFixed: input.cameraFixed,
+    previousInteractionId: input.previousInteractionId,
+    stripAudio: input.stripAudio,
     numInferenceSteps: input.numInferenceSteps,
     seed: input.seed,
   };
@@ -268,10 +274,32 @@ export async function submitVideo(userId: string, input: VideoSubmissionInput): 
     if (original) return original;
     throw error;
   }
+
+  // Gemini Omni Interactions API executes synchronously for 1–10 minutes (especially 4K / extend).
+  // Return 202 immediately and run the interaction in the background under a 16-minute submission lease.
+  if (first.configured.apiProtocol === 'gemini-video') {
+    void dispatchQueuedVideo(queuedVideo, routes, first, options, input.model, {
+      leaseMs: 16 * 60_000,
+      markInProgress: true,
+    }).catch(error => {
+      logger.warn(
+        `Background Gemini Omni video dispatch ended [${route.provider}] id=${id} model=${options.model}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+    return { ...queuedVideo, status: 'in_progress', progress: 10 };
+  }
+
   return dispatchQueuedVideo(queuedVideo, routes, first, options, input.model);
 }
 
-async function dispatchQueuedVideo(queuedVideo: GeneratedVideo, routes: Awaited<ReturnType<typeof videoRoutes>>, first: NonNullable<Awaited<ReturnType<typeof firstLoadableVideoRoute>>>, options: CreateVideoOptions, requestedModel: string) {
+async function dispatchQueuedVideo(
+  queuedVideo: GeneratedVideo,
+  routes: Awaited<ReturnType<typeof videoRoutes>>,
+  first: NonNullable<Awaited<ReturnType<typeof firstLoadableVideoRoute>>>,
+  options: CreateVideoOptions,
+  requestedModel: string,
+  claimOptions?: { leaseMs?: number; markInProgress?: boolean },
+) {
   const { id, userId } = queuedVideo;
   const mode = options.mode;
   let { route, configured: configuredProvider, index: routeIndex } = first;
@@ -284,7 +312,7 @@ async function dispatchQueuedVideo(queuedVideo: GeneratedVideo, routes: Awaited<
     try {
       const dispatched = await withAiConcurrencyLimit(async () => {
         if (!claimed) {
-          if (!await claimVideoSubmission(id, userId, owner)) return null;
+          if (!await claimVideoSubmission(id, userId, owner, claimOptions)) return null;
           claimed = true;
         }
         return videoProviderForProtocol(configuredProvider.apiProtocol, options.model).create(options, configuredProvider.credentials);

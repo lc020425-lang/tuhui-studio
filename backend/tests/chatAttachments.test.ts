@@ -10,8 +10,8 @@ import request from 'supertest';
 const db = vi.hoisted(() => ({ findMany: vi.fn(), aggregate: vi.fn(), create: vi.fn(), transaction: vi.fn() }));
 vi.mock('../src/utils/prisma', () => ({ prisma: { chatAttachment: { findMany: db.findMany }, $transaction: db.transaction } }));
 vi.mock('../src/services/imageStorage', () => ({ getUploadDirectory: () => path.join(os.tmpdir(), 'public-chat-test-uploads') }));
-vi.mock('../src/middleware/auth', () => ({ userAuthMiddleware: (req: any, res: any, next: any) => { if (!req.headers.authorization) return res.status(401).json({ error: '请登录' }); req.userId = req.headers.authorization; next(); }, requireUserPermission: () => (_req: any, _res: any, next: any) => next() }));
-vi.mock('../src/middleware/rateLimits', () => ({ agentChatRateLimit: (_req: any, _res: any, next: any) => next() }));
+vi.mock('../src/middleware/auth', () => ({ userAuthMiddleware: (req: express.Request & { userId?: string }, res: express.Response, next: express.NextFunction) => { if (!req.headers.authorization) return res.status(401).json({ error: '请登录' }); req.userId = req.headers.authorization; next(); }, requireUserPermission: () => (_req: express.Request, _res: express.Response, next: express.NextFunction) => next() }));
+vi.mock('../src/middleware/rateLimits', () => ({ agentChatRateLimit: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next() }));
 import { parseChatAttachment } from '../src/services/chatAttachmentParser';
 import { attachmentPath, hydrateAttachmentMessages, ownedChatAttachments, parseAttachmentIds, saveChatAttachment } from '../src/services/chatAttachments';
 import { chatAttachmentsRouter } from '../src/routes/chatAttachments';
@@ -98,12 +98,12 @@ describe('attachment authorization and model context', () => {
   it.each(['openai-messages', 'google-gemini', 'anthropic-messages'] as const)('forwards actual image bytes through %s streaming', async apiProtocol => {
     const messages = await hydrateAttachmentMessages('alice', [{ role: 'user', content: '看图', attachmentIds: [photo.id] }], true);
     const result = buildStreamRequest({ resolved: { apiProtocol, model: 'test', selection: 'test', provider: 'test', apiKey: 'unused', baseUrl: 'https://unused.test' }, messages, onDelta() {} });
-    const payload = JSON.stringify(result.body); const pixels = (messages[0].content as any[]).find(part => part.type === 'image_url').image_url.url.split(',')[1];
+    const payload = JSON.stringify(result.body); const pixels = (messages[0].content as Array<{ type: string; image_url?: { url: string } }>).find(part => part.type === 'image_url')!.image_url!.url.split(',')[1];
     expect(payload).toContain(pixels); expect(payload).toContain('看图');
   });
 });
 describe('private download routes', () => {
-  const app = express(); app.use('/api/chat-attachments', chatAttachmentsRouter); app.use((error: any, _req: any, res: any, _next: any) => res.status(error.statusCode || error.status || 500).json({ error: error.message }));
+  const app = express(); app.use('/api/chat-attachments', chatAttachmentsRouter); app.use((error: Error & { statusCode?: number; status?: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) => res.status(error.statusCode || error.status || 500).json({ error: error.message }));
   it('rejects unauthenticated upload before parsing its bytes', async () => { expect((await request(app).post('/api/chat-attachments').set('Content-Type', 'application/octet-stream').send(Buffer.from('hello'))).status).toBe(401); });
   it('cannot download another account attachment or bypass authentication', async () => {
     expect((await request(app).get('/api/chat-attachments/' + document.id + '/content')).status).toBe(401);

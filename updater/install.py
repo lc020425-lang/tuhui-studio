@@ -126,7 +126,7 @@ def main():
     parser.add_argument("--compose-file", action="append", required=True, help="Absolute file path; repeat in the normal Compose order, including the optional updater override")
     parser.add_argument("--env-file")
     parser.add_argument("--private-file", action="append", default=[], help="Existing runtime configuration file to include in private upgrade backups")
-    parser.add_argument("--repository", default="lc020425-lang/ai-drawing-platform")
+    parser.add_argument("--repository", default="lc020425-lang/tuhui-studio")
     parser.add_argument("--socket-group", type=int, default=1000)
     parser.add_argument("--docker-binary", choices=("/usr/bin/docker", "/usr/local/bin/docker"), default="/usr/bin/docker")
     parser.add_argument("--start", action="store_true", help="Enable/start only the independent controller, never the application")

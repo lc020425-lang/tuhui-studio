@@ -1,12 +1,36 @@
 import { nanoid } from 'nanoid';
-import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Download, FileImage, LoaderCircle, Minimize2, Plus, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronDown, Download, FileImage, LoaderCircle, Minimize2, Plus, ShieldCheck, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { saveAs } from 'file-saver';
+import toast from 'react-hot-toast';
 import { readCompressionPreferences, writeCompressionPreferences } from '../utils/imageCompressionPreferences';
 import { compressImage, formatBytes, imageMime, COMPRESSION_MAX_EDGES } from '../utils/imageCompression';
 import type { CompressedImage, CompressionOptions } from '../utils/imageCompression';
 import { useUserStore } from '../store';
 import { PageToolbar } from '../components/layout/PageToolbar';
+import { takeAssetDraft } from '../services/assetHandoff';
+import { subscribeTrayInject } from '../services/assetTray';
+import { toReferenceDataUrl } from '../services/referenceImages';
+
+const ECOMMERCE_COMPRESS_PRESETS: Array<{
+  id: string;
+  label: string;
+  tag: string;
+  patch: Partial<CompressionOptions>;
+}> = [
+  { id: 'tb-main', label: '淘宝/天猫主图', tag: '800px · JPG 85%', patch: { format: 'image/jpeg', maxEdge: 800, quality: 85 } },
+  { id: 'jd-hd', label: '京东/拼多多高清', tag: '1200px · JPG 88%', patch: { format: 'image/jpeg', maxEdge: 1200, quality: 88 } },
+  { id: 'web-fast', label: '独立站极速 WebP', tag: '1600px · WebP 82%', patch: { format: 'image/webp', maxEdge: 1600, quality: 82 } },
+  { id: '4k-archive', label: '4K 原尺寸瘦身', tag: '原尺寸 · WebP 90%', patch: { format: 'image/webp', maxEdge: 0, quality: 90 } },
+];
+
+async function dataUrlOrRemoteToFile(source: string, index: number): Promise<File> {
+  const dataUrl = source.startsWith('data:image/') ? source : await toReferenceDataUrl(source);
+  const res = await fetch(dataUrl);
+  const blob = await res.blob();
+  const ext = blob.type === 'image/webp' ? 'webp' : blob.type === 'image/jpeg' ? 'jpg' : 'png';
+  return new File([blob], `studio-asset-${index + 1}.${ext}`, { type: blob.type || 'image/png' });
+}
 
 const MAX_FILES = 30;
 const MAX_FILE_SIZE = 30 * 1024 ** 2;
@@ -68,7 +92,7 @@ function ImageCompressWorkspace({ userId }: { userId: string | null }) {
     setOptions(current => ({ ...current, ...patch }));
     clearResults();
   };
-  const addFiles = (files: FileList | File[] | null) => {
+  const addFiles = useCallback((files: FileList | File[] | null) => {
     if (!files || busy) return;
     const next: ImageItem[] = [];
     const problems = new Set<string>();
@@ -81,7 +105,33 @@ function ImageCompressWorkspace({ userId }: { userId: string | null }) {
     }
     setItems(current => [...current, ...next]);
     setError([...problems].join('；'));
-  };
+  }, [busy, items.length]);
+
+  useEffect(() => {
+    if (!userId) return;
+    const draft = takeAssetDraft(userId, 'compress');
+    if (!draft) return;
+    const sources = (draft.imageDataUrls?.length ? draft.imageDataUrls : [draft.imageDataUrl]).filter(Boolean);
+    if (!sources.length) return;
+    void Promise.all(sources.map((src, idx) => dataUrlOrRemoteToFile(src, idx)))
+      .then(files => {
+        addFiles(files);
+        toast.success(`已接收 ${files.length} 张工坊作品，可选择电商规格一键瘦身`);
+      })
+      .catch(() => toast.error('读取跨工坊图片失败，请手动上传'));
+  }, [addFiles, userId]);
+
+  useEffect(
+    () =>
+      subscribeTrayInject(injected => {
+        const imgs = injected.filter(entry => entry.kind === 'image');
+        if (!imgs.length) return;
+        void Promise.all(imgs.map((entry, idx) => dataUrlOrRemoteToFile(entry.url, idx)))
+          .then(files => addFiles(files))
+          .catch(() => toast.error('托盘图片读取失败'));
+      }),
+    [addFiles],
+  );
   const removeItem = (item: ImageItem) => {
     releaseUrl(item.preview);
     if (item.result) releaseUrl(item.result.url);
@@ -198,6 +248,32 @@ function ImageCompressWorkspace({ userId }: { userId: string | null }) {
         <aside className="compress-settings panel" aria-label="压缩设置">
           <div className="panel-header"><h2 className="panel-title">压缩设置</h2></div>
           <fieldset disabled={busy} className="panel-body grid gap-5 disabled:opacity-60">
+            <div className="field">
+              <span className="field-label">
+                <span className="inline-flex items-center gap-1"><Sparkles size={12.5} />电商上架一键规格</span>
+                <small>点击预设</small>
+              </span>
+              <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="电商压缩预设">
+                {ECOMMERCE_COMPRESS_PRESETS.map(preset => {
+                  const active =
+                    options.format === preset.patch.format
+                    && options.maxEdge === preset.patch.maxEdge
+                    && options.quality === preset.patch.quality;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => updateOptions(preset.patch)}
+                      className={'gpt-scene-pill text-left' + (active ? ' is-active' : '')}
+                    >
+                      <strong className="block text-xs">{preset.label}</strong>
+                      <small className="block text-[10.5px] opacity-75">{preset.tag}</small>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             <div className="field">
               <label htmlFor="compress-quality" className="field-label">
                 <span>图片质量</span>

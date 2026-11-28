@@ -8,12 +8,14 @@
 @import 'tailwindcss/components';
 @import './components.css';
 @import './shell.css';
+@import './studio-unified.css';
 @import './workspace.css';
 @import './pages.css';
 @import './admin.css';
 @import './application-edition.css';
 @import './starry-night.css';
 @import './component-refinements.css';
+@import './optical-studio.css';
 @import 'tailwindcss/utilities';
 @import './popup-surfaces.css';
 

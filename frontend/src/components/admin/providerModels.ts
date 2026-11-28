@@ -144,10 +144,11 @@ export const apiProtocolOptions = (group: ProviderGroup): Array<{ value: CustomA
 ] : [
   { value: 'openai-video', label: 'OpenAI / 通用视频（Seedance / Wan / Sora / Veo）' },
   { value: 'grok-video', label: 'Grok / xAI Video（Grok 视频 + 编辑）' },
+  { value: 'gemini-video', label: 'Gemini Omni 原生视频（4K / 40s 续写 / 编辑）' },
   { value: 'agnes-video', label: 'Agnes / 开源视频（帧数 / 关键帧）' },
 ];
 export const defaultApiProtocol = (group: ProviderGroup): CustomApiProtocol => apiProtocolOptions(group)[0].value;
-export type VideoApiProtocol = 'openai-video' | 'grok-video' | 'agnes-video';
+export type VideoApiProtocol = 'openai-video' | 'grok-video' | 'gemini-video' | 'agnes-video';
 export interface VideoProtocolMeta {
   id: VideoApiProtocol;
   shortLabel: string;
@@ -162,16 +163,24 @@ export const VIDEO_PROTOCOL_META: Record<VideoApiProtocol, VideoProtocolMeta> = 
     shortLabel: 'OpenAI 通用视频',
     endpoint: 'POST /v1/videos/generations · /v1/videos',
     modelsHint: 'Seedance 2.0/2.5、Wan 3.0、Sora、Veo、Kling、Hailuo、Vidu',
-    modes: ['文生视频', '图生视频', '首尾帧', '多图参考'],
-    note: '标准聚合/OpenAI 异步视频接口；不含 Grok 专属视频编辑与音效参数。',
+    modes: ['文生视频', '图生视频', '首尾帧', '多图参考', '原生音效', '锁定机位'],
+    note: '标准聚合/OpenAI 异步视频接口；支持 Seedance/Wan 原生音效、锁定机位与随机种子。',
   },
   'grok-video': {
     id: 'grok-video',
     shortLabel: 'Grok / xAI Video',
     endpoint: 'POST /v1/videos/generations · /v1/videos/edits',
     modelsHint: 'grok-imagine-video-1.5、grok-imagine-video-1.5-lite、grok-imagine-video',
-    modes: ['文生视频', '图生视频', '首尾帧', '多图参考', '视频编辑', '原生音效'],
-    note: 'xAI 原生视频接口；1.5 支持 1080p 与 9 比例，grok-imagine-video 支持视频编辑（≤8.7s）。',
+    modes: ['文生视频', '图生视频', '首尾帧', '多图参考', '视频编辑', '视频续写', '原生音效'],
+    note: 'xAI 原生视频接口；1.5 支持 1080p 与 9 比例及最多 14 图参考，grok-imagine-video 支持视频编辑（≤8.7s）。',
+  },
+  'gemini-video': {
+    id: 'gemini-video',
+    shortLabel: 'Gemini Omni 视频',
+    endpoint: 'POST /v1beta/interactions · /upload/v1beta/files',
+    modelsHint: 'gemini-omni-1.2-flash、gemini-omni-1.1-flash、gemini-omni-flash-preview',
+    modes: ['文生视频', '图生视频', '首尾帧', '多图参考', '视频编辑', '视频续写', '原生 4K'],
+    note: 'Google 官方 Interactions + Files 原生视频协议；支持最高 4K、首尾帧、多轮无损编辑与 40 秒长视频续写。',
   },
   'agnes-video': {
     id: 'agnes-video',
@@ -185,12 +194,15 @@ export const VIDEO_PROTOCOL_META: Record<VideoApiProtocol, VideoProtocolMeta> = 
 export const videoProtocolMeta = (protocol: string | undefined): VideoProtocolMeta =>
   protocol === 'grok-video'
     ? VIDEO_PROTOCOL_META['grok-video']
-    : protocol === 'agnes-video'
-      ? VIDEO_PROTOCOL_META['agnes-video']
-      : VIDEO_PROTOCOL_META['openai-video'];
+    : protocol === 'gemini-video'
+      ? VIDEO_PROTOCOL_META['gemini-video']
+      : protocol === 'agnes-video'
+        ? VIDEO_PROTOCOL_META['agnes-video']
+        : VIDEO_PROTOCOL_META['openai-video'];
 export const suggestedVideoApiProtocol = (model: string): VideoApiProtocol => {
   const name = model.trim().toLowerCase();
   if (/grok[-_.]?imagine[-_.]?video/i.test(name)) return 'grok-video';
+  if (/gemini[-_.]?omni|genie[-_.]?\d/i.test(name)) return 'gemini-video';
   if (/(seedance|wan[-_.]?3|sora|veo|kling|hailuo|vidu|runway|luma|jimeng|pixverse|minimax.*video)/i.test(name)) {
     return 'openai-video';
   }
@@ -203,12 +215,25 @@ export function videoModelProtocolCheck(model: string, protocol: string | undefi
 } {
   const name = model.trim().toLowerCase();
   const current: VideoApiProtocol =
-    protocol === 'grok-video' ? 'grok-video' : protocol === 'agnes-video' ? 'agnes-video' : 'openai-video';
+    protocol === 'grok-video'
+      ? 'grok-video'
+      : protocol === 'gemini-video'
+        ? 'gemini-video'
+        : protocol === 'agnes-video'
+          ? 'agnes-video'
+          : 'openai-video';
   if (/grok[-_.]?imagine[-_.]?video/i.test(name)) {
     return {
       matched: current === 'grok-video',
       recommended: 'grok-video',
       recommendedLabel: VIDEO_PROTOCOL_META['grok-video'].shortLabel,
+    };
+  }
+  if (/gemini[-_.]?omni|genie[-_.]?\d/i.test(name)) {
+    return {
+      matched: current === 'gemini-video',
+      recommended: 'gemini-video',
+      recommendedLabel: VIDEO_PROTOCOL_META['gemini-video'].shortLabel,
     };
   }
   if (/(seedance|wan[-_.]?3|sora|veo|kling|hailuo|vidu|runway|luma|jimeng|pixverse|minimax.*video)/i.test(name)) {
@@ -227,21 +252,22 @@ export function videoModelProtocolCheck(model: string, protocol: string | undefi
     };
   }
   return {
-    matched: current !== 'grok-video',
+    matched: current !== 'grok-video' && current !== 'gemini-video',
     recommended: 'openai-video',
     recommendedLabel: VIDEO_PROTOCOL_META['openai-video'].shortLabel,
   };
 }
 export function videoModelSpecSummary(model: string, protocol: string | undefined): string {
   const name = model.trim().toLowerCase();
+  if (/gemini[-_.]?omni|genie[-_.]?\d/.test(name)) return '最高 4K · 3–10s · 多轮编辑 & 40s 续写';
   if (/^grok[-_.]?imagine[-_.]?video$/.test(name)) return '最高 720p · 1–15s · 支持视频编辑';
   if (/grok[-_.]?imagine[-_.]?video[-_.]?1\.5/.test(name)) return '最高 1080p · 1–15s · 9 比例 · 原生音效';
-  if (/seedance-2\.5-480p/.test(name)) return '480p 专用 · 1–15s';
-  if (/seedance-2\.5-720p/.test(name)) return '最高 720p · 1–15s';
-  if (/seedance-2\.0/.test(name)) return '最高 720p · 1–12s';
-  if (/wan-3\.0.*30s/.test(name)) return '最高 720p · 1–30s';
-  if (/wan-3\.0.*1080/.test(name)) return '最高 1080p · 1–15s';
-  if (/wan-3\.0/.test(name)) return '最高 1080p · 1–15s';
+  if (/seedance-2\.5-480p/.test(name)) return '480p 专用 · 1–15s · 原生音效';
+  if (/seedance-2\.5-720p/.test(name)) return '最高 720p · 1–15s · 最多 14 图';
+  if (/seedance-2\.0/.test(name)) return '最高 720p · 1–12s · 最多 9 图';
+  if (/wan-3\.0.*30s/.test(name)) return '最高 720p · 1–30s · 原生音效';
+  if (/wan-3\.0.*1080/.test(name)) return '最高 1080p · 1–15s · 原生音效';
+  if (/wan-3\.0/.test(name)) return '最高 1080p · 1–15s · 原生音效';
   if (protocol === 'agnes-video') return '帧数 · 帧率 · 关键帧';
   return '文生 / 图生 / 首尾帧 / 多图参考';
 }
@@ -259,7 +285,7 @@ export function modelNameMatchesGroup(model: string, group: ProviderGroup) {
   const name = model.trim().toLowerCase();
   if (!name) return false;
   if (group === 'language') return true;
-  if (group === 'video') return /(video|veo|sora|kling|runway|wan[-_.]?\d|hailuo|minimax.*video|seedance|vidu|luma|grok[-_.]?imagine[-_.]?video)/i.test(name);
+  if (group === 'video') return /(video|veo|sora|kling|runway|wan[-_.]?\d|hailuo|minimax.*video|seedance|vidu|luma|grok[-_.]?imagine[-_.]?video|gemini[-_.]?omni|genie[-_.]?\d)/i.test(name);
   return /(^|[-_.])(image|images|imagen|img|flux|sdxl|stable[-_.]?diffusion|seedream|dall[-_.]?e|nano[-_.]?banana|gpt[-_.]?image|qwen[-_.]?image|kolors|recraft|ideogram|hidream|playground)([-_.]|$)/i.test(name)
     || /image[-_.]?(generation|preview|edit|editing)/i.test(name);
 }

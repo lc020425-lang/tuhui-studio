@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -11,6 +12,8 @@ import {
 import {
   AlertTriangle,
   ArrowUp,
+  Bookmark,
+  BookmarkCheck,
   Brain,
   Check,
   ChevronDown,
@@ -18,12 +21,14 @@ import {
   Columns2,
   Download,
   ExternalLink,
+  Film,
   Gem,
   GitBranch,
   Globe,
   ImagePlus,
   Layers,
   LoaderCircle,
+  Package,
   PanelLeft,
   PanelRight,
   Plus,
@@ -35,14 +40,19 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
+import { Link, UNSAFE_LocationContext, UNSAFE_NavigationContext, useInRouterContext } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { PageToolbar } from '../components/layout/PageToolbar';
 import { ImageLightbox } from '../components/common/ImageLightbox';
 import { ImageCompareModal } from '../components/common/ImageCompareModal';
 import { AssetActions } from '../components/workspace/AssetActions';
-import { getCurrentUser } from '../api';
+import { getCurrentUser, keepGeneratedImage } from '../api';
 import { useUserStore } from '../store';
 import { subscribeProviderCatalogUpdates } from '../providerCatalogEvents';
+import { handOffAsset, takeAssetDraft } from '../services/assetHandoff';
+import { subscribeTrayInject } from '../services/assetTray';
+import { OpticalBackdropSwitch, useOpticalBackdrop } from '../components/common/OpticalBackdropSwitch';
+import { toReferenceDataUrl } from '../services/referenceImages';
 import {
   createGeminiStudioSession,
   deleteGeminiStudioSession,
@@ -126,6 +136,17 @@ function thinkingLevelLabel(level: GeminiThinkingLevel | null): string {
   return THINKING_LEVEL_OPTIONS.find(item => item.value === level)?.label ?? '';
 }
 
+function GptStudioShortcut() {
+  const inRouter = useInRouterContext();
+  if (!inRouter) return null;
+  return (
+    <Link to="/workspace" className="studio-switch-link" title="透明底免抠、高保真锁商品、16 图融合与 1–8 张批量并发">
+      <Package size={14} aria-hidden="true" />
+      <span>GPT 电商工坊</span>
+    </Link>
+  );
+}
+
 function formatShortTime(iso: string): string {
   try {
     const date = new Date(iso);
@@ -173,6 +194,13 @@ export function GeminiStudioPage() {
   const [submitting, setSubmitting] = useState(false);
   const [dragging, setDragging] = useState(false);
 
+  const inRouter = useInRouterContext();
+  const navigation = useContext(UNSAFE_NavigationContext);
+  const location = useContext(UNSAFE_LocationContext)?.location;
+  const [handoffTurnId, setHandoffTurnId] = useState<string | null>(null);
+  const [keepingTurnId, setKeepingTurnId] = useState<string | null>(null);
+  const [backdrop, setBackdrop] = useOpticalBackdrop();
+
   // UI overlays & side panels
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
@@ -199,6 +227,63 @@ export function GeminiStudioPage() {
     }
     return models[0];
   }, [models, selectedModelKey]);
+
+  const activeModelName = activeSession?.model || selectedModel?.model;
+
+  const handoffFirstLastToVideo = useCallback(
+    async (beforeTurn: GeminiStudioTurnView, afterTurn: GeminiStudioTurnView) => {
+      const owner = useUserStore.getState().userId;
+      if (!owner || !inRouter || handoffTurnId || !beforeTurn.imageUrl || !afterTurn.imageUrl) return;
+      setHandoffTurnId(afterTurn.id);
+      try {
+        const [firstDataUrl, lastDataUrl] = await Promise.all([
+          toReferenceDataUrl(beforeTurn.imageUrl),
+          toReferenceDataUrl(afterTurn.imageUrl),
+        ]);
+        handOffAsset(owner, 'video', {
+          imageDataUrl: firstDataUrl,
+          imageDataUrls: [firstDataUrl, lastDataUrl],
+          videoMode: 'first_last',
+          prompt: afterTurn.userText,
+          model: activeModelName,
+          width: afterTurn.outputWidth ?? undefined,
+          height: afterTurn.outputHeight ?? undefined,
+        });
+        navigation?.navigator.push('/video', {
+          assetSource: {
+            prompt: afterTurn.userText,
+            width: afterTurn.outputWidth ?? undefined,
+            height: afterTurn.outputHeight ?? undefined,
+          },
+        });
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : '准备首尾帧失败，请稍后重试');
+      } finally {
+        setHandoffTurnId(null);
+      }
+    },
+    [activeModelName, handoffTurnId, inRouter, navigation],
+  );
+
+  const toggleKeepTurn = useCallback(
+    async (turn: GeminiStudioTurnView) => {
+      if (!turn.generationId || keepingTurnId === turn.id) return;
+      const nextKept = !turn.kept;
+      setKeepingTurnId(turn.id);
+      try {
+        const saved = await keepGeneratedImage(turn.generationId, nextKept);
+        setTurns(current =>
+          current.map(entry => (entry.id === turn.id ? { ...entry, kept: saved.kept } : entry)),
+        );
+        toast.success(saved.kept ? '已永久保留至作品画廊（不受 7 天清理影响）' : '已取消永久保留');
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : '更新保留状态失败');
+      } finally {
+        setKeepingTurnId(null);
+      }
+    },
+    [keepingTurnId],
+  );
 
   const effectiveRatio = useMemo<GeminiAspectRatio>(() => {
     if (!selectedModel) return aspectRatio;
@@ -302,18 +387,141 @@ export function GeminiStudioPage() {
     }
   }, [loadSessionDetail]);
 
+  const deepLinkSessionId = useMemo(() => {
+    const querySession = new URLSearchParams(location?.search || '').get('session')?.trim();
+    const stateRef = (location?.state as { sourceTask?: { sourceRef?: { sessionId?: string } } } | null)?.sourceTask?.sourceRef;
+    return querySession || stateRef?.sessionId || null;
+  }, [location?.search, location?.state]);
+
+  const deepLinkTurnId = useMemo(() => {
+    const stateRef = (location?.state as { sourceTask?: { sourceRef?: { messageId?: string } } } | null)?.sourceTask?.sourceRef;
+    return stateRef?.messageId || null;
+  }, [location?.state]);
+
   useEffect(() => {
     let active = true;
+    const owner = useUserStore.getState().userId;
+    const incoming = owner ? takeAssetDraft(owner, 'gemini-studio') : null;
     void (async () => {
       if (!active) return;
-      await Promise.all([loadModels(false), loadSessions(true, false)]);
+      if (incoming) {
+        await Promise.all([loadModels(false), loadSessions(false, false)]);
+      } else if (deepLinkSessionId) {
+        await Promise.all([
+          loadModels(false),
+          loadSessions(false, false),
+          loadSessionDetail(deepLinkSessionId),
+        ]);
+        return;
+      } else {
+        await Promise.all([loadModels(false), loadSessions(true, false)]);
+        return;
+      }
+      if (!active) return;
+      const incomingUrls = (incoming.imageDataUrls?.length ? incoming.imageDataUrls : [incoming.imageDataUrl])
+        .filter(Boolean)
+        .slice(0, 14);
+      if (!incomingUrls.length) return;
+      setActiveSessionId(null);
+      setActiveSession(null);
+      setTurns([]);
+      setParentTurnId(null);
+      setDetachedRoot(false);
+      if (incoming.prompt?.trim()) setPrompt(incoming.prompt.trim());
+      const firstRole = incoming.preferredGeminiRole || 'subject';
+      const firstLabel =
+        firstRole === 'character'
+          ? '锁定模特人像'
+          : firstRole === 'style'
+            ? '风格参考'
+            : firstRole === 'scene'
+              ? '场景参考'
+              : '主产品参考';
+      const stagedItems: LocalStudioReference[] = incomingUrls.map((url, index) => ({
+        localId: createClientId(),
+        name: incomingUrls.length > 1 ? `跨工坊接力图 #${index + 1}` : '跨工坊接力参考图',
+        previewUrl: url,
+        dataUrl: url,
+        uploading: true,
+        role: index === 0 ? firstRole : 'scene',
+        label: index === 0 ? firstLabel : `接力参考 #${index + 1}`,
+      }));
+      setReferences(stagedItems);
+      toast.success(
+        stagedItems.length > 1
+          ? `已接收 ${stagedItems.length} 张参考图，可设置角色后做 Gemini 原生多图融合`
+          : firstRole === 'character'
+            ? '已接收模特人像并自动设为「角色一致」，可在 Gemini 工坊继续多场景换装/4K 延展'
+            : '已接收参考图，可在 Gemini 创意工坊继续 4K 延展或多轮精修',
+      );
+      await Promise.allSettled(
+        stagedItems.map(async item => {
+          try {
+            const staged = await stageGeminiStudioReference(item.dataUrl);
+            if (!active) return;
+            setReferences(current =>
+              current.map(entry => (entry.localId === item.localId ? { ...entry, referenceId: staged.id, uploading: false } : entry)),
+            );
+          } catch {
+            if (!active) return;
+            setReferences(current => current.filter(entry => entry.localId !== item.localId));
+            toast.error(`${item.name}暂存失败，请手动重新上传`);
+          }
+        }),
+      );
     })();
     return () => { active = false; };
-  }, [loadModels, loadSessions]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadModels, loadSessions, loadSessionDetail]);
+
+  useEffect(() => {
+    if (!deepLinkSessionId || deepLinkSessionId === activeSessionId) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void loadSessionDetail(deepLinkSessionId);
+    });
+    return () => { cancelled = true; };
+  }, [activeSessionId, deepLinkSessionId, loadSessionDetail]);
+
+  useEffect(() => {
+    if (!deepLinkTurnId || sessionLoading) return;
+    document.getElementById(`gs-turn-${deepLinkTurnId}`)?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+  }, [deepLinkTurnId, sessionLoading, turns.length]);
 
   useEffect(() => subscribeProviderCatalogUpdates(() => {
     void loadModels();
   }), [loadModels]);
+
+  useEffect(
+    () =>
+      subscribeTrayInject(injected => {
+        const imgs = injected.filter(item => item.kind === 'image');
+        if (!imgs.length) return;
+        const maxRefs = selectedModel?.maxReferences ?? 14;
+        void (async () => {
+          const dataUrls = await Promise.all(imgs.slice(0, maxRefs).map(item => toReferenceDataUrl(item.url)));
+          const added: LocalStudioReference[] = dataUrls.map((url, idx) => ({
+            localId: createClientId(),
+            name: `托盘素材 #${idx + 1}`,
+            previewUrl: url,
+            dataUrl: url,
+            uploading: true,
+            role: idx === 0 ? 'subject' : 'scene',
+            label: (imgs[idx].prompt || '').slice(0, 14) || `托盘图 #${idx + 1}`,
+          }));
+          setReferences(current => [...current, ...added].slice(0, maxRefs));
+          await Promise.allSettled(
+            added.map(async entry => {
+              const staged = await stageGeminiStudioReference(entry.dataUrl);
+              setReferences(current =>
+                current.map(item => (item.localId === entry.localId ? { ...item, referenceId: staged.id, uploading: false } : item)),
+              );
+            }),
+          );
+        })();
+      }),
+    [selectedModel?.maxReferences],
+  );
 
   // Poll pending / running turns cleanly
   const activePollingIds = useMemo(
@@ -593,9 +801,16 @@ export function GeminiStudioPage() {
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+    if (
+      event.key === 'Enter'
+      && !event.shiftKey
+      && !event.nativeEvent.isComposing
+      && event.nativeEvent.keyCode !== 229
+    ) {
       event.preventDefault();
-      void submitTurn();
+      if (!submitting && prompt.trim() && selectedModel && token) {
+        void submitTurn();
+      }
     }
   };
 
@@ -639,10 +854,10 @@ export function GeminiStudioPage() {
       onDrop={handleDrop}
     >
       <PageToolbar>
-        <div className="gs-toolbar">
+        <div className="studio-topbar">
           <button
             type="button"
-            className={`gs-icon-toggle${leftOpen ? ' is-active' : ''}`}
+            className={`studio-topbar-icon-btn${leftOpen ? ' is-active' : ''}`}
             aria-label="切换会话列表"
             title="会话历史与分支"
             onClick={() => setLeftOpen(value => !value)}
@@ -650,46 +865,18 @@ export function GeminiStudioPage() {
             <PanelLeft size={15} />
           </button>
 
-          <div className="gs-model-picker">
-            <Gem size={14} className="gs-model-gem" aria-hidden="true" />
-            <select
-              aria-label="Gemini 生图模型"
-              className="gs-model-select"
-              disabled={modelsLoading || !models.length}
-              value={selectedModel ? `${selectedModel.provider}|${selectedModel.model}` : ''}
-              onChange={event => void handleModelSelect(event.target.value)}
-            >
-              {models.length === 0 ? (
-                <option value="">{modelsLoading ? '加载 Gemini 模型…' : '暂无可用 Gemini 原生模型'}</option>
-              ) : (
-                models.map(item => (
-                  <option key={`${item.provider}|${item.model}`} value={`${item.provider}|${item.model}`}>
-                    {item.model} · {item.providerLabel}{item.deprecated ? ' (已废弃)' : ''}
-                  </option>
-                ))
-              )}
-            </select>
-          </div>
-
-          {selectedModel && (
-            <div className="gs-cap-pills" aria-label="当前模型原生能力">
-              <span className="gs-cap-pill is-primary">{selectedModel.badge}</span>
-              <span className="gs-cap-pill">{selectedModel.maxReferences} 图融合</span>
-              {selectedModel.supportedSizes.includes('4K') && <span className="gs-cap-pill">原生 4K</span>}
-              {selectedModel.supportsThinking && <span className="gs-cap-pill">深度思考</span>}
-              {selectedModel.supportsGoogleSearch && <span className="gs-cap-pill">联网检索</span>}
-              <span className="gs-cap-pill">多轮连续改图</span>
-            </div>
-          )}
-
-          <div className="gs-toolbar-actions">
-            <button type="button" className="gs-new-btn" onClick={handleNewSession}>
-              <Plus size={14} />
+          <div className="studio-topbar-actions">
+            <span className="hidden lg:inline-flex">
+              <OpticalBackdropSwitch value={backdrop} onChange={setBackdrop} compact />
+            </span>
+            <GptStudioShortcut />
+            <button type="button" className="studio-primary-btn" onClick={handleNewSession}>
+              <Plus size={14} aria-hidden="true" />
               <span>新建会话</span>
             </button>
             <button
               type="button"
-              className={`gs-icon-toggle${rightOpen ? ' is-active' : ''}`}
+              className={`studio-topbar-icon-btn${rightOpen ? ' is-active' : ''}`}
               aria-label="切换参数面板"
               title="Gemini 原生参数面板"
               onClick={() => setRightOpen(value => !value)}
@@ -704,7 +891,7 @@ export function GeminiStudioPage() {
         <div className="gs-banner-warn" role="status">
           <AlertTriangle size={14} aria-hidden="true" />
           <span>
-            当前所选模型 <code>{selectedModel.model}</code> 已标记为旧版/废弃模型，建议切换至{' '}
+            当前所选模型 <code>{selectedModel.model}</code> 属于旧版模型，建议切换至{' '}
             <strong>{selectedModel.recommendedReplacement || 'gemini-nano-banana-2.1'}</strong> 获得完整 14 图融合、4K 与超宽画幅能力。
           </span>
         </div>
@@ -723,9 +910,9 @@ export function GeminiStudioPage() {
         {/* Left Sidebar: Sessions & Branch Timeline */}
         {leftOpen && (
           <aside className="gs-sidebar" aria-label="创作会话列表">
-            <div className="gs-sidebar-head">
-              <span className="gs-section-title">创作会话</span>
-              <span className="gs-count-badge">{sessions.length}</span>
+            <div className="studio-panel-head">
+              <span className="studio-panel-title">创作会话</span>
+              <span className="studio-count-badge">{sessions.length}</span>
             </div>
 
             <div className="gs-session-list">
@@ -774,9 +961,9 @@ export function GeminiStudioPage() {
 
             {turns.length > 0 && (
               <div className="gs-branch-box">
-                <div className="gs-sidebar-head">
-                  <span className="gs-section-title"><GitBranch size={13} /> 当前会话节点</span>
-                  <span className="gs-count-badge">{turns.length}</span>
+                <div className="studio-panel-head">
+                  <span className="studio-panel-title"><GitBranch size={13} aria-hidden="true" /> 当前会话节点</span>
+                  <span className="studio-count-badge">{turns.length}</span>
                 </div>
                 <div className="gs-branch-list">
                   {turns.map(turn => {
@@ -795,6 +982,14 @@ export function GeminiStudioPage() {
                         }}
                       >
                         <span className="gs-branch-idx">#{turn.position}</span>
+                        {turn.imageUrl && (
+                          <img
+                            src={turn.imageUrl}
+                            alt=""
+                            loading="lazy"
+                            className="h-6 w-6 shrink-0 rounded border border-[var(--line)] object-cover"
+                          />
+                        )}
                         <span className="gs-branch-copy">
                           <span className="gs-branch-text">{turn.userText}</span>
                           <span className="gs-branch-sub">
@@ -812,7 +1007,7 @@ export function GeminiStudioPage() {
         )}
 
         {/* Center Stage: Conversation Thread + Multimodal Composer */}
-        <main className="gs-stage">
+        <main className="gs-stage" data-backdrop={backdrop}>
           <div className="gs-thread">
             {sessionLoading ? (
               <div className="gs-stage-empty">
@@ -826,35 +1021,44 @@ export function GeminiStudioPage() {
                 <p>请先在管理员后台启用协议为 <code>gemini</code> 的通道并配置如 <code>gemini-nano-banana-2.1</code> 或 <code>gemini-3-pro-image</code>。</p>
               </div>
             ) : turns.length === 0 ? (
-              <div className="gs-welcome">
-                <div className="gs-welcome-head">
-                  <div className="gs-welcome-badge">
-                    <Gem size={14} />
-                    <span>Gemini Native Image Studio</span>
+              <div className="studio-hero">
+                <div className="studio-overview">
+                  <div className="studio-overview-head">
+                    <span className="studio-overview-icon" aria-hidden="true"><Gem size={15} /></span>
+                    <h1>Gemini 创意工坊</h1>
+                    {selectedModel && <span className="studio-engine-tag">{selectedModel.badge}</span>}
                   </div>
-                  <h1>释放 Gemini 原生生图完整能力</h1>
-                  <p>
-                    直连原生 <code>generateContent</code> 协议：支持 <strong>thoughtSignature 多轮连续精修与分支对比</strong>、
-                    <strong>最多 14 张带角色标注参考图融合</strong>、<strong>原生 4K 无损落盘</strong>、
-                    <strong>4:1 / 1:4 / 8:1 / 1:8 超宽超长画幅</strong>、<strong>可调思考深度</strong>与 <strong>Google 联网检索生图</strong>。
-                  </p>
+                  <div className="studio-feature-list" aria-label="当前模型原生能力">
+                    <span className="studio-feature-item">{selectedModel?.maxReferences ?? 14} 图融合</span>
+                    {(!selectedModel || selectedModel.supportedSizes.includes('4K')) && <span className="studio-feature-item">原生 4K</span>}
+                    <span className="studio-feature-item">4:1 / 1:4 超宽长图</span>
+                    {(!selectedModel || selectedModel.supportsThinking) && <span className="studio-feature-item">深度思考</span>}
+                    {(!selectedModel || selectedModel.supportsGoogleSearch) && <span className="studio-feature-item">联网检索</span>}
+                    <span className="studio-feature-item">多轮连续改图</span>
+                  </div>
                 </div>
 
-                <div className="gs-template-grid">
-                  {GEMINI_STUDIO_TEMPLATES.map(template => (
-                    <button
-                      key={template.id}
-                      type="button"
-                      className="gs-template-card"
-                      onClick={() => applyTemplate(template)}
-                    >
-                      <div className="gs-template-top">
-                        <strong>{template.title}</strong>
-                        <span className="gs-template-tag">{template.tag}</span>
-                      </div>
-                      <p>{template.description}</p>
-                    </button>
-                  ))}
+                <div className="studio-shortcuts">
+                  <div className="studio-shortcuts-head">
+                    <span>快捷场景</span>
+                    <small>点击一键填入参数与模板</small>
+                  </div>
+                  <div className="studio-hero-grid">
+                    {GEMINI_STUDIO_TEMPLATES.map(template => (
+                      <button
+                        key={template.id}
+                        type="button"
+                        className="studio-hero-card"
+                        onClick={() => applyTemplate(template)}
+                      >
+                        <div className="studio-hero-card-top">
+                          <strong>{template.title}</strong>
+                          <span className="studio-hero-tag">{template.tag}</span>
+                        </div>
+                        <p>{template.description}</p>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             ) : (
@@ -865,7 +1069,7 @@ export function GeminiStudioPage() {
                   const thoughtExpanded = expandedThoughts[turn.id] ?? false;
 
                   return (
-                    <article key={turn.id} className="gs-turn-card">
+                    <article key={turn.id} id={`gs-turn-${turn.id}`} className="gs-turn-card">
                       {/* User turn */}
                       <div className="gs-turn-user">
                         <div className="gs-turn-head">
@@ -1051,14 +1255,28 @@ export function GeminiStudioPage() {
                               </button>
 
                               {parentTurn?.imageUrl && (
-                                <button
-                                  type="button"
-                                  className="gs-action-btn"
-                                  onClick={() => openCompareForTurn(turn)}
-                                >
-                                  <Columns2 size={13} />
-                                  <span>前后对比</span>
-                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    className="gs-action-btn"
+                                    onClick={() => openCompareForTurn(turn)}
+                                  >
+                                    <Columns2 size={13} />
+                                    <span>前后对比</span>
+                                  </button>
+                                  {inRouter && (
+                                    <button
+                                      type="button"
+                                      className="gs-action-btn"
+                                      disabled={handoffTurnId === turn.id}
+                                      onClick={() => void handoffFirstLastToVideo(parentTurn, turn)}
+                                      title="将上一轮与本轮精修结果作为首尾帧送入视频工坊，一键生成平滑商业过渡视频"
+                                    >
+                                      {handoffTurnId === turn.id ? <LoaderCircle size={13} className="animate-spin" /> : <Film size={13} />}
+                                      <span>首尾帧生视频</span>
+                                    </button>
+                                  )}
+                                </>
                               )}
 
                               <button
@@ -1078,6 +1296,25 @@ export function GeminiStudioPage() {
                                 <Download size={13} />
                                 <span>下载原图</span>
                               </button>
+
+                              {turn.generationId && (
+                                <button
+                                  type="button"
+                                  className={`gs-action-btn${turn.kept ? ' is-locked' : ''}`}
+                                  disabled={keepingTurnId === turn.id}
+                                  onClick={() => void toggleKeepTurn(turn)}
+                                  title={turn.kept ? '已永久保留在作品画廊，点击取消保留' : '永久保留至作品画廊（避免 7 天自动清理）'}
+                                >
+                                  {keepingTurnId === turn.id ? (
+                                    <LoaderCircle size={13} className="animate-spin" />
+                                  ) : turn.kept ? (
+                                    <BookmarkCheck size={13} />
+                                  ) : (
+                                    <Bookmark size={13} />
+                                  )}
+                                  <span>{turn.kept ? '已存画廊' : '保存作品'}</span>
+                                </button>
+                              )}
 
                               <AssetActions
                                 imageUrl={turn.imageUrl}
@@ -1223,8 +1460,8 @@ export function GeminiStudioPage() {
                 className="gs-prompt-input"
                 rows={2}
                 placeholder={effectiveParentTurn
-                  ? `描述如何修改第 #${effectiveParentTurn.position} 轮的画面（如：把背景换成清晨窗边木桌、右侧增加柔和阳光投影、把主标题改成「新品首发」）…`
-                  : '输入你的画面描述或电商视觉需求（支持粘贴截图 / 拖拽最多 14 张参考图，Ctrl+Enter 发送）…'}
+                  ? `描述如何修改第 #${effectiveParentTurn.position} 轮的画面（Enter 发送，Shift+Enter 换行）…`
+                  : '输入你的画面描述或电商视觉需求（支持粘贴截图 / 拖拽最多 14 张参考图，Enter 发送，Shift+Enter 换行）…'}
                 value={prompt}
                 onChange={event => setPrompt(event.target.value)}
                 onPaste={handlePaste}
@@ -1247,12 +1484,42 @@ export function GeminiStudioPage() {
         {/* Right Panel: Native Gemini Controls */}
         {rightOpen && (
           <aside className="gs-inspector" aria-label="Gemini 原生参数面板">
-            <div className="gs-inspector-head">
-              <SlidersHorizontal size={14} />
-              <span>Gemini 原生参数</span>
+            <div className="studio-panel-head">
+              <span className="studio-panel-title">
+                <SlidersHorizontal size={14} aria-hidden="true" />
+                <span>Gemini 原生参数</span>
+              </span>
+              <span className="studio-count-badge is-accent">{effectiveRatio} · {effectiveSize}</span>
             </div>
 
             <div className="gs-inspector-scroll">
+              {/* Model Selector */}
+              <section className="gs-param-group">
+                <div className="gs-param-label">
+                  <span><Gem size={13} /> 图片模型</span>
+                  {selectedModel && <span className="gs-param-hint">{selectedModel.providerLabel}</span>}
+                </div>
+                <span className="select-wrap is-block">
+                  <select
+                    aria-label="Gemini 生图模型"
+                    disabled={modelsLoading || !models.length}
+                    value={selectedModel ? `${selectedModel.provider}|${selectedModel.model}` : ''}
+                    onChange={event => void handleModelSelect(event.target.value)}
+                  >
+                    {models.length === 0 ? (
+                      <option value="">{modelsLoading ? '加载 Gemini 模型…' : '暂无可用 Gemini 原生模型'}</option>
+                    ) : (
+                      models.map(item => (
+                        <option key={`${item.provider}|${item.model}`} value={`${item.provider}|${item.model}`}>
+                          {item.model}{item.deprecated ? ' (旧版)' : ''}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                  <ChevronDown size={14} aria-hidden="true" />
+                </span>
+              </section>
+
               {/* Native Resolution */}
               <section className="gs-param-group">
                 <div className="gs-param-label">

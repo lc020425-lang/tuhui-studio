@@ -12,11 +12,11 @@ vi.mock('../src/utils/prisma', () => {
   const tx = {
     $queryRaw: vi.fn(async () => { fixture.order.push('lock'); return []; }),
     agentChatImage: {
-      findFirst: vi.fn(async ({ where }: any) => {
+      findFirst: vi.fn(async ({ where }: { where: { messageId?: string; generationId?: string } }) => {
         if (!fixture.image || fixture.image.messageId !== where.messageId || fixture.image.generationId !== where.generationId) return null;
         return { ...fixture.image, generation: { ...fixture.generation }, message: { role: fixture.message.role, session: { userId: fixture.message.userId } } };
       }),
-      updateMany: vi.fn(async ({ where, data }: any) => {
+      updateMany: vi.fn(async ({ where, data }: { where: { id?: string; status?: string }; data: { status: string } }) => {
         if (!fixture.image || fixture.image.id !== where.id || fixture.image.status !== where.status) return { count: 0 };
         fixture.image.status = data.status;
         fixture.order.push('image');
@@ -25,7 +25,7 @@ vi.mock('../src/utils/prisma', () => {
     },
     agentChatMessage: {
       findUnique: vi.fn(async () => ({ ...fixture.message })),
-      update: vi.fn(async ({ where }: any) => {
+      update: vi.fn(async ({ where }: { where: { revision?: number; leaseExpiresAt?: Date | null } }) => {
         if (fixture.failSync) throw new Error('fixture metadata persistence failure');
         if (fixture.heartbeatRace) {
           fixture.heartbeatRace = false;
@@ -43,7 +43,7 @@ vi.mock('../src/utils/prisma', () => {
     },
   };
   return { prisma: {
-    $transaction: (action: any) => {
+    $transaction: <T>(action: (client: typeof tx) => Promise<T>) => {
       fixture.calls += 1;
       const result = fixture.tail.then(async () => {
         const image = fixture.image ? { ...fixture.image } : null;

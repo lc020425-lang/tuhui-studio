@@ -1,19 +1,27 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Camera,
+  Check,
   CheckCircle2,
   Clock3,
   Copy,
   Download,
   ExternalLink,
+  FastForward,
   Film,
+  Gem,
   LoaderCircle,
+  Pin,
+  Plus,
   RotateCcw,
   Scissors,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import type { VideoGeneration } from '../../api';
+import { useAssetTray } from '../../services/assetTray';
 import {
   VIDEO_MODE_LABELS,
   VIDEO_STATUS_LABELS,
@@ -39,17 +47,92 @@ export interface VideoMediaMetadata {
 
 type HistoryFilter = 'all' | 'active' | 'completed' | 'failed';
 
+function captureVisibleVideoFrame(videoEl: HTMLVideoElement): string | null {
+  const width = videoEl.videoWidth;
+  const height = videoEl.videoHeight;
+  if (!width || !height) return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(videoEl, 0, 0, width, height);
+  return canvas.toDataURL('image/jpeg', 0.93);
+}
+
+async function captureLastFrameFromUrl(src: string, fallbackEl: HTMLVideoElement | null): Promise<string | null> {
+  try {
+    return await new Promise<string | null>((resolve, reject) => {
+      const probe = document.createElement('video');
+      probe.crossOrigin = 'anonymous';
+      probe.muted = true;
+      probe.playsInline = true;
+      probe.preload = 'auto';
+      const cleanup = () => {
+        probe.removeAttribute('src');
+        probe.load();
+      };
+      const timer = window.setTimeout(() => {
+        cleanup();
+        reject(new Error('timeout'));
+      }, 8_000);
+      probe.onloadedmetadata = () => {
+        const targetTime = Number.isFinite(probe.duration) && probe.duration > 0.12
+          ? Math.max(0, probe.duration - 0.08)
+          : 0;
+        try {
+          probe.currentTime = targetTime;
+        } catch {
+          window.clearTimeout(timer);
+          cleanup();
+          resolve(fallbackEl ? captureVisibleVideoFrame(fallbackEl) : null);
+        }
+      };
+      probe.onseeked = () => {
+        window.clearTimeout(timer);
+        try {
+          const dataUrl = captureVisibleVideoFrame(probe);
+          cleanup();
+          resolve(dataUrl);
+        } catch (err) {
+          cleanup();
+          reject(err);
+        }
+      };
+      probe.onerror = () => {
+        window.clearTimeout(timer);
+        cleanup();
+        reject(new Error('video load failed'));
+      };
+      probe.src = src;
+    });
+  } catch {
+    if (fallbackEl) {
+      try {
+        return captureVisibleVideoFrame(fallbackEl);
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
 export function VideoStageAndHistory({
   loading,
   videos,
   selectedVideo,
   mediaInfo,
   canEditVideo,
+  canExtendVideo,
   deletingId,
   onSelectVideo,
   onLoadedMetadata,
   onReuseVideo,
   onEditVideo,
+  onExtendVideo,
+  onContinueFromLastFrame,
+  onSendFrameToStudio,
   onDeleteVideo,
 }: {
   loading: boolean;
@@ -57,16 +140,29 @@ export function VideoStageAndHistory({
   selectedVideo: VideoGeneration | null;
   mediaInfo: VideoMediaMetadata | null;
   canEditVideo: boolean;
+  canExtendVideo: boolean;
   deletingId: string;
   onSelectVideo: (id: string) => void;
   onLoadedMetadata: (info: VideoMediaMetadata) => void;
   onReuseVideo: (video: VideoGeneration) => void;
   onEditVideo: (video: VideoGeneration) => void;
+  onExtendVideo: (video: VideoGeneration) => void;
+  onContinueFromLastFrame: (video: VideoGeneration, frameDataUrl: string) => Promise<void>;
+  onSendFrameToStudio: (video: VideoGeneration, frameDataUrl: string, target: 'workspace' | 'gemini-studio') => void;
   onDeleteVideo: (video: VideoGeneration) => void;
 }) {
   const [filter, setFilter] = useState<HistoryFilter>('all');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [confirmDeleteId, setConfirmDeleteId] = useState('');
+  const [prevSelectedVideoId, setPrevSelectedVideoId] = useState(selectedVideo?.id || '');
+  if ((selectedVideo?.id || '') !== prevSelectedVideoId) {
+    setPrevSelectedVideoId(selectedVideo?.id || '');
+    setConfirmDeleteId('');
+  }
+  const [capturingAction, setCapturingAction] = useState<'' | 'last-frame' | 'workspace' | 'gemini-studio'>('');
+  const playerRef = useRef<HTMLVideoElement | null>(null);
+  const { pin, unpin, isPinned } = useAssetTray();
+  const selectedPinned = Boolean(selectedVideo?.videoUrl && isPinned(selectedVideo.videoUrl));
 
   const isSelectedActive = Boolean(
     selectedVideo && ['queued', 'in_progress'].includes(selectedVideo.status),
@@ -74,14 +170,13 @@ export function VideoStageAndHistory({
 
   useEffect(() => {
     if (!isSelectedActive) return;
-    setNowMs(Date.now());
+    const kick = setTimeout(() => setNowMs(Date.now()), 0);
     const id = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(id);
+    return () => {
+      clearTimeout(kick);
+      clearInterval(id);
+    };
   }, [isSelectedActive, selectedVideo?.id]);
-
-  useEffect(() => {
-    setConfirmDeleteId('');
-  }, [selectedVideo?.id]);
 
   const counts = useMemo(() => {
     let active = 0;
@@ -123,6 +218,38 @@ export function VideoStageAndHistory({
     }
   };
 
+  const handleLastFrameContinue = async (video: VideoGeneration) => {
+    if (!video.videoUrl || capturingAction) return;
+    setCapturingAction('last-frame');
+    try {
+      const frame = await captureLastFrameFromUrl(video.videoUrl, playerRef.current);
+      if (!frame) {
+        toast.error('无法从当前视频提取尾帧，请等待视频加载完成再试');
+        return;
+      }
+      await onContinueFromLastFrame(video, frame);
+    } finally {
+      setCapturingAction('');
+    }
+  };
+
+  const handleFrameHandoff = (video: VideoGeneration, target: 'workspace' | 'gemini-studio') => {
+    if (!playerRef.current || capturingAction) return;
+    setCapturingAction(target);
+    try {
+      const frame = captureVisibleVideoFrame(playerRef.current);
+      if (!frame) {
+        toast.error('请等待视频画面加载完成后再截帧');
+        return;
+      }
+      onSendFrameToStudio(video, frame, target);
+    } catch {
+      toast.error('当前视频源不支持直接画布截帧');
+    } finally {
+      setCapturingAction('');
+    }
+  };
+
   return (
     <section className="video-preview" aria-label="视频结果">
       <div className="video-showcase-card">
@@ -134,13 +261,15 @@ export function VideoStageAndHistory({
               </span>
               <p className="empty-state-title">{loading ? '正在加载视频任务…' : 'AI 视频创作台已就绪'}</p>
               <p className="empty-state-text">
-                支持文生视频、图生视频、首尾帧过渡、多图参考与视频二次编辑。在左侧选择模式并输入镜头描述即可开始。
+                支持 Gemini Omni 原生 4K / 40s 续写、Grok 1.5、Seedance 2.5 与 Wan 3.0。选择模式或点快捷场景即可开拍。
               </p>
             </div>
           ) : selectedVideo.status === 'completed' && selectedVideo.videoUrl ? (
             <video
+              ref={playerRef}
               key={selectedVideo.videoUrl}
               src={selectedVideo.videoUrl}
+              crossOrigin="anonymous"
               controls
               playsInline
               className="video-player"
@@ -193,7 +322,7 @@ export function VideoStageAndHistory({
                   <p className="tabular text-xs opacity-75">{selectedVideo.progress}%</p>
                 </>
               ) : (
-                <p className="text-xs opacity-75">正在等待上游渲染完成（通常需 30–120 秒，页面将自动刷新）。</p>
+                <p className="text-xs opacity-75">正在等待上游渲染完成（4K 或续写任务需 1–5 分钟，页面将自动刷新）。</p>
               )}
               {selectedVideo.pollWarning && (
                 <p role="status" className="text-xs">
@@ -270,16 +399,91 @@ export function VideoStageAndHistory({
                 <RotateCcw size={13} />
                 <span>复用参数</span>
               </button>
-              {selectedVideo.status === 'completed' && selectedVideo.videoUrl && canEditVideo && (
-                <button
-                  type="button"
-                  onClick={() => onEditVideo(selectedVideo)}
-                  className="btn-outline btn-sm"
-                  title="将此视频送入视频编辑模式继续修改"
-                >
-                  <Scissors size={13} />
-                  <span>二次编辑</span>
-                </button>
+              {selectedVideo.status === 'completed' && selectedVideo.videoUrl && (
+                <>
+                  <button
+                    type="button"
+                    disabled={Boolean(capturingAction)}
+                    onClick={() => void handleLastFrameContinue(selectedVideo)}
+                    className="btn-outline btn-sm"
+                    title="自动截取视频最后一帧作为下一镜首帧（全模型通用续拍）"
+                  >
+                    {capturingAction === 'last-frame' ? (
+                      <LoaderCircle size={13} className="animate-spin" />
+                    ) : (
+                      <Camera size={13} />
+                    )}
+                    <span>尾帧续拍</span>
+                  </button>
+                  {canExtendVideo && (
+                    <button
+                      type="button"
+                      onClick={() => onExtendVideo(selectedVideo)}
+                      className="btn-outline btn-sm"
+                      title="送入视频续写模式无缝延长镜头（Gemini Omni 最高 40s）"
+                    >
+                      <FastForward size={13} />
+                      <span>视频续写</span>
+                    </button>
+                  )}
+                  {canEditVideo && (
+                    <button
+                      type="button"
+                      onClick={() => onEditVideo(selectedVideo)}
+                      className="btn-outline btn-sm"
+                      title="将此视频送入视频编辑模式继续修改"
+                    >
+                      <Scissors size={13} />
+                      <span>二次编辑</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={Boolean(capturingAction)}
+                    onClick={() => handleFrameHandoff(selectedVideo, 'workspace')}
+                    className="btn-ghost btn-sm"
+                    title="截取当前播放画面送入 GPT 电商工坊精修"
+                  >
+                    <Sparkles size={13} />
+                    <span>截帧→GPT</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(capturingAction)}
+                    onClick={() => handleFrameHandoff(selectedVideo, 'gemini-studio')}
+                    className="btn-ghost btn-sm"
+                    title="截取当前播放画面送入 Gemini 创意工坊 4K 重绘"
+                  >
+                    <Gem size={13} />
+                    <span>截帧→Gemini</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!selectedVideo.videoUrl) return;
+                      if (selectedPinned) {
+                        unpin(selectedVideo.videoUrl);
+                        toast('已移出跨工坊托盘');
+                      } else {
+                        pin({
+                          kind: 'video',
+                          url: selectedVideo.videoUrl,
+                          prompt: selectedVideo.prompt,
+                          sourceStudio: '视频工坊',
+                          width: selectedVideo.width,
+                          height: selectedVideo.height,
+                        });
+                        toast.success('成片已收入右侧跨工坊中转托盘');
+                      }
+                    }}
+                    className={'btn-ghost btn-sm' + (selectedPinned ? ' text-[var(--accent-text)]' : '')}
+                    aria-pressed={selectedPinned}
+                    title="暂存至右侧跨工坊中转托盘，可一键放入灵感白板或续写"
+                  >
+                    {selectedPinned ? <Check size={13} /> : <Pin size={13} />}
+                    <span>{selectedPinned ? '已入托盘' : '入托盘'}</span>
+                  </button>
+                </>
               )}
               {selectedVideo.prompt && (
                 <button
@@ -340,6 +544,69 @@ export function VideoStageAndHistory({
           </div>
         )}
       </div>
+
+      {videos.length > 0 && (
+        <div className="video-filmstrip-wrap" aria-label="胶片分镜轨道">
+          <div className="video-filmstrip-head">
+            <div className="flex items-center gap-2">
+              <Film size={14} className="text-[var(--accent-text)]" />
+              <strong className="text-xs font-semibold text-[var(--fg)]">多镜头胶片轨道</strong>
+              <span className="text-[11px] text-[var(--fg-subtle)] tabular">
+                共 {videos.length} 镜 · 累计约{' '}
+                {videos.reduce((sum, item) => sum + durationSecondsFromVideo(item), 0)}s
+              </span>
+            </div>
+            <span className="text-[11px] text-[var(--fg-subtle)] hidden sm:inline">
+              点选任一镜头切换审片，右侧虚线槽可无缝续拍下一镜
+            </span>
+          </div>
+          <div className="video-filmstrip-track">
+            {videos.slice(0, 14).map((shot, idx) => {
+              const active = shot.id === selectedVideo?.id;
+              return (
+                <button
+                  key={shot.id}
+                  type="button"
+                  onClick={() => onSelectVideo(shot.id)}
+                  className={'video-filmstrip-shot' + (active ? ' is-active' : '')}
+                  aria-label={`切换至第 ${idx + 1} 镜`}
+                  title={shot.prompt || '图生视频'}
+                >
+                  <div className="video-filmstrip-thumb">
+                    {shot.status === 'completed' && shot.videoUrl ? (
+                      <video src={shot.videoUrl} muted playsInline preload="metadata" />
+                    ) : (
+                      statusIcon(shot)
+                    )}
+                    <span className="video-filmstrip-idx">#{idx + 1}</span>
+                    <span className="video-filmstrip-dur">{durationSecondsFromVideo(shot)}s</span>
+                  </div>
+                  <div className="video-filmstrip-meta">
+                    <span className="video-filmstrip-title">{shot.prompt || '（图生视频）'}</span>
+                    <span className="video-filmstrip-sub">
+                      {VIDEO_MODE_LABELS[shot.mode] || shot.mode} · {VIDEO_STATUS_LABELS[shot.status]}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+            {selectedVideo?.status === 'completed' && selectedVideo.videoUrl && (
+              <button
+                type="button"
+                className="video-filmstrip-next"
+                onClick={() => {
+                  if (canExtendVideo) onExtendVideo(selectedVideo);
+                  else void handleLastFrameContinue(selectedVideo);
+                }}
+                title={canExtendVideo ? '基于当前成片无缝续写下一镜' : '自动抽取当前成片尾帧续拍下一镜'}
+              >
+                <Plus size={16} />
+                <span>{canExtendVideo ? '续写下一镜' : '尾帧续拍'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="video-history">
         <div className="video-history-header">

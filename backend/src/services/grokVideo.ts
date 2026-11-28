@@ -243,12 +243,37 @@ export function createGrokVideoEditPayload(options: CreateVideoOptions): Record<
   };
 }
 
+export function createGrokVideoExtendPayload(options: CreateVideoOptions): Record<string, unknown> {
+  if (!isGrokVideoEditModel(options.model)) {
+    throw new VideoProviderError('Grok 视频续写模式仅支持 grok-imagine-video 模型', { statusCode: 400, retryable: false });
+  }
+  const videoUrl = (options.sourceVideoUrl || options.sourceImageUrl || '').trim();
+  if (!videoUrl) {
+    throw new VideoProviderError('视频续写模式需要提供源视频 URL', { statusCode: 400, retryable: false });
+  }
+  const prompt = options.negativePrompt
+    ? `${options.prompt}\nAvoid these elements: ${options.negativePrompt}`
+    : options.prompt;
+  const rawDuration = typeof options.duration === 'number' && Number.isFinite(options.duration)
+    ? Math.round(options.duration)
+    : 5;
+  return {
+    model: options.model,
+    prompt,
+    video: { url: videoUrl },
+    duration: Math.max(2, Math.min(10, rawDuration)),
+  };
+}
+
 export function createGrokVideoPayload(options: CreateVideoOptions): Record<string, unknown> {
   if (options.mode === 'keyframes') {
     throw new VideoProviderError('The Grok video protocol does not support keyframe generation', { statusCode: 400, retryable: false });
   }
   if (options.mode === 'edit') {
     return createGrokVideoEditPayload(options);
+  }
+  if (options.mode === 'extend') {
+    return createGrokVideoExtendPayload(options);
   }
   const prompt = options.negativePrompt
     ? `${options.prompt}\nAvoid these elements: ${options.negativePrompt}`
@@ -270,14 +295,12 @@ export function createGrokVideoPayload(options: CreateVideoOptions): Record<stri
     payload.generate_audio = options.generateAudio;
   }
   if (options.mode === 'image' && options.sourceImageUrl) {
-    payload.image_url = options.sourceImageUrl;
     payload.image = { url: options.sourceImageUrl };
   } else if (options.mode === 'first_last') {
     const urls = (options.keyframeUrls || []).map(u => u.trim()).filter(Boolean);
     if (urls.length < 2) {
       throw new VideoProviderError('首尾帧模式需要提供首帧和尾帧两张图片', { statusCode: 400, retryable: false });
     }
-    payload.image_url = urls[0];
     payload.image = { url: urls[0] };
     payload.last_frame = { url: urls[1] };
   } else if (options.mode === 'reference') {
@@ -285,7 +308,8 @@ export function createGrokVideoPayload(options: CreateVideoOptions): Record<stri
     if (urls.length === 0) {
       throw new VideoProviderError('多图参考模式至少需要一张参考图片', { statusCode: 400, retryable: false });
     }
-    payload.reference_images = urls.slice(0, 4).map(url => ({ url }));
+    const maxRefs = /1\.5/.test(options.model || '') ? 14 : 4;
+    payload.reference_images = urls.slice(0, maxRefs).map(url => ({ url }));
   }
   return payload;
 }
@@ -355,7 +379,11 @@ export function parseGrokVideoTask(payload: unknown): RemoteVideoTask {
 
 export class GrokVideoProvider {
   async create(options: CreateVideoOptions, credentials: ProviderCredentials): Promise<RemoteVideoTask> {
-    const path = options.mode === 'edit' ? 'videos/edits' : 'videos/generations';
+    const path = options.mode === 'edit'
+      ? 'videos/edits'
+      : options.mode === 'extend'
+        ? 'videos/extensions'
+        : 'videos/generations';
     const bodyPayload = createGrokVideoPayload(options);
     const payload = await requestJson(endpoint(credentials.baseUrl, path), {
       method: 'POST',

@@ -37,7 +37,7 @@ describe('shared shell regression', () => {
     expect(await screen.findByText('团队版')).toHaveAttribute('title', '产品设计组');
     expect(screen.queryByText('产品设计组')).not.toBeInTheDocument();
     expect(screen.getAllByText('图绘工作室').length).toBeGreaterThan(0);
-    expect(await screen.findByRole('link', { name: 'v1.1.0' })).toHaveAttribute('href', 'https://github.com/lc020425-lang/ai-drawing-platform/releases');
+    expect(await screen.findByRole('link', { name: 'v1.1.0' })).toHaveAttribute('href', 'https://github.com/lc020425-lang/tuhui-studio/releases');
   });
 
   it('shows the release version when anonymous health requests are rejected', async () => {
@@ -120,7 +120,7 @@ describe('shared shell regression', () => {
   it('keeps the product workspace reachable from legacy routes', async () => {
     function Location() { return <output data-testid="route">{useLocation().pathname}</output>; }
     render(<MemoryRouter initialEntries={['/create']}><AppLayout /><Location /></MemoryRouter>);
-    fireEvent.click(screen.getAllByRole('link', { name: '商品出图' })[0]);
+    fireEvent.click(screen.getAllByRole('link', { name: 'GPT 电商工坊' })[0]);
     await waitFor(() => expect(screen.getByTestId('route')).toHaveTextContent('/workspace'));
   });
 
@@ -130,14 +130,17 @@ describe('shared shell regression', () => {
     render(<MemoryRouter><AppLayout /></MemoryRouter>);
     const nav = screen.getByRole('navigation', { name: '创作工具' });
     const names = within(nav).getAllByRole('link').map(link => link.textContent);
-    const modules = ['商品出图', 'Gemini 创作室', '模特设计', 'AI 助手', '蒙版改图', 'AI 视频', '浏览画廊', '图片压缩'];
+    const modules = ['GPT 电商工坊', 'Gemini 创意工坊', '模特设计', 'AI 助手', '蒙版改图', 'AI 视频', '浏览画廊', '图片压缩'];
     expect(names).toEqual(modules);
+    expect(within(nav).getByText('核心生图')).toBeInTheDocument();
+    expect(within(nav).getByText('专业工具')).toBeInTheDocument();
+    expect(within(nav).getByText('资产后期')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '帮助', exact: true })).toBeNull();
     expect(within(nav).getByRole('button', { name: '提示词', exact: true })).toBeInTheDocument();
     expect(within(nav).queryByRole('button', { name: '大肥鱼' })).toBeNull();
     expect(document.querySelector('.sidebar-footer [data-companion-toggle]')).not.toBeNull();
     const mobileNames = within(screen.getByRole('navigation', { name: '移动端主导航' })).getAllByRole('link').map(link => link.textContent);
-    expect(mobileNames).toEqual(['商品出图', 'AI 助手', '蒙版改图', 'AI 视频', '浏览画廊']);
+    expect(mobileNames).toEqual(['GPT 电商工坊', 'AI 助手', '蒙版改图', 'AI 视频', '浏览画廊']);
     expect(screen.queryByRole('link', { name: '主图＋子图' })).toBeNull();
     expect(screen.queryByText('管理后台')).toBeNull();
     expect(screen.queryByRole('link', { name: '管理控制台' })).toBeNull();

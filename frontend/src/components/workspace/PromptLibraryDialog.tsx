@@ -79,7 +79,11 @@ export function PromptLibraryDialog({ open, onClose, onSelect, onSelectItem }: P
 
   useEffect(() => {
     if (!open) return;
-    void load(1);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void load(1);
+    });
+    return () => { cancelled = true; };
   }, [load, open]);
 
   useEffect(() => {

@@ -11,7 +11,7 @@ import { TASK_STATUS_LABELS } from './TaskStatus';
 import { TaskItem, TASK_KIND_LABELS } from './TaskItem';
 import { useTaskStore } from './taskStore';
 
-const PAGES = new Set(['/workspace', '/video', '/agent', '/mask-edit', '/model-design']);
+const PAGES = new Set(['/workspace', '/gemini-studio', '/video', '/agent', '/mask-edit', '/model-design']);
 export function TaskDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   const state = useTaskStore();
   const account = useUserStore(user => user.userId);

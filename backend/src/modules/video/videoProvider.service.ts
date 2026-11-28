@@ -12,6 +12,7 @@ import type { ModelCapabilities } from '../../services/aiProviders/types';
 import { AgnesVideoProvider, type VideoMode } from '../../services/agnesVideo';
 import { GrokVideoProvider, isGrokVideoEditModel, isGrokVideoModel } from '../../services/grokVideo';
 import { OpenAIVideoProvider } from '../../services/openaiVideo';
+import { GeminiOmniVideoProvider } from '../../services/geminiOmniVideo';
 import { isLogicalProvider } from '../../services/logicalProvider';
 
 export interface VideoRoute {
@@ -38,15 +39,29 @@ export function modelSupportsVideoMode(
     return apiProtocol === 'agnes-video' && capabilities.keyframes === true;
   }
   if (mode === 'first_last') {
-    if (apiProtocol === 'grok-video' || apiProtocol === 'openai-video') {
+    if (apiProtocol === 'grok-video' || apiProtocol === 'openai-video' || apiProtocol === 'gemini-video') {
       return capabilities.imageToVideo === true || capabilities.keyframes === true;
     }
     return capabilities.keyframes === true;
   }
   if (mode === 'reference') {
-    return (apiProtocol === 'grok-video' || apiProtocol === 'openai-video') && capabilities.imageToVideo === true;
+    return (apiProtocol === 'grok-video' || apiProtocol === 'openai-video' || apiProtocol === 'gemini-video')
+      && capabilities.imageToVideo === true;
   }
   if (mode === 'edit') {
+    if (apiProtocol === 'gemini-video') {
+      return capabilities.textToVideo === true || capabilities.imageToVideo === true;
+    }
+    return (
+      apiProtocol === 'grok-video'
+      && isGrokVideoEditModel(model)
+      && (capabilities.textToVideo === true || capabilities.imageToVideo === true)
+    );
+  }
+  if (mode === 'extend') {
+    if (apiProtocol === 'gemini-video') {
+      return capabilities.textToVideo === true || capabilities.imageToVideo === true;
+    }
     return (
       apiProtocol === 'grok-video'
       && isGrokVideoEditModel(model)
@@ -66,7 +81,7 @@ export async function videoRoutes(provider: string, model: string, mode: VideoMo
     if (mode === 'keyframes') return flags.keyframes === true;
     if (mode === 'first_last') return flags.keyframes === true || flags.imageToVideo === true;
     if (mode === 'reference') return flags.imageToVideo === true;
-    if (mode === 'edit') return flags.textToVideo === true || flags.imageToVideo === true;
+    if (mode === 'edit' || mode === 'extend') return flags.textToVideo === true || flags.imageToVideo === true;
     return false;
   });
   if (!candidates.length) throw new HttpError(400, `视频模型 ${model} 当前没有支持该模式的可用渠道`);
@@ -130,8 +145,9 @@ export async function loadVideoProvider(provider: string, model: string, mode: V
 export function videoProviderForProtocol(
   apiProtocol: CustomVideoApiProtocol,
   model: string,
-): GrokVideoProvider | OpenAIVideoProvider | AgnesVideoProvider {
+): GrokVideoProvider | OpenAIVideoProvider | GeminiOmniVideoProvider | AgnesVideoProvider {
   if (apiProtocol === 'grok-video') return new GrokVideoProvider();
   if (apiProtocol === 'openai-video') return new OpenAIVideoProvider();
+  if (apiProtocol === 'gemini-video') return new GeminiOmniVideoProvider();
   return isGrokVideoModel(model) ? new GrokVideoProvider() : new AgnesVideoProvider();
 }

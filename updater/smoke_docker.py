@@ -217,7 +217,7 @@ class Fixture:
         self.started = True
         print("Starting isolated PostgreSQL, Redis, API and Worker", flush=True)
         self.compose(["up", "-d", "--no-build", "--wait", "--wait-timeout", "240"])
-        config = {"format": 1, "projectDirectory": str(self.root), "projectName": self.project, "composeFiles": [str(self.root / "compose.json")], "envFile": str(environment_file), "privateFiles": [], "repository": "lc020425-lang/ai-drawing-platform", "stateDirectory": str(self.root / "state"), "runDirectory": str(self.root / "run"), "registryDirectory": str(self.root / "registry"), "socketGroup": 1000, "dockerBinary": self.docker_binary, "drainTimeoutSeconds": 45}
+        config = {"format": 1, "projectDirectory": str(self.root), "projectName": self.project, "composeFiles": [str(self.root / "compose.json")], "envFile": str(environment_file), "privateFiles": [], "repository": "lc020425-lang/tuhui-studio", "stateDirectory": str(self.root / "state"), "runDirectory": str(self.root / "run"), "registryDirectory": str(self.root / "registry"), "socketGroup": 1000, "dockerBinary": self.docker_binary, "drainTimeoutSeconds": 45}
         atomic_json(self.root / "config.json", config)
         self.config = configuration(self.root / "config.json")
         self.journal = Journal(config["stateDirectory"], config["runDirectory"])

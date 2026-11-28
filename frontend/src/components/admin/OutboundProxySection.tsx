@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Eye, EyeOff, Globe, RefreshCw, Save, Wifi } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { OutboundProxyConfig, clearOutboundProxy, getOutboundProxy, testOutboundProxy, updateOutboundProxy } from '../../api';
@@ -11,8 +11,9 @@ export function OutboundProxySection() {
   const request = useAdminRequest('全局出站代理加载失败');
   const mutation = useAdminRequest('代理操作失败');
   const [retry, setRetry] = useState<(() => void) | undefined>();
-  const load = () => request.run(getOutboundProxy, result => { setProxy(result); setPassword(''); });
-  useEffect(() => { void load(); }, []);
+  const { run: runLoad } = request;
+  const load = useCallback(() => runLoad(getOutboundProxy, result => { setProxy(result); setPassword(''); }), [runLoad]);
+  useEffect(() => { void load(); }, [load]);
   const connection = () => ({ url: proxy.url, username: proxy.username, password: password || undefined });
   const save = () => {
     setRetry(() => save);

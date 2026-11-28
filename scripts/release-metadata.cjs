@@ -4,7 +4,7 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const DEFAULT_REPOSITORY = 'lc020425-lang/ai-drawing-platform';
+const DEFAULT_REPOSITORY = 'lc020425-lang/tuhui-studio';
 const STABLE_VERSION = /^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/;
 const REVISION = /^[0-9a-f]{40}$/;
 const digest = value => createHash('sha256').update(value).digest('hex');

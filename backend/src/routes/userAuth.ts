@@ -18,13 +18,13 @@ import { isLoopbackAddress } from '../utils/ipAddress';
 import { synchronizeAdminUser } from '../services/accountCredentials';
 import { editionAllowsUsername, isPersonalEdition } from '../config/applicationEdition';
 import {
-  CORPORATE_EMAIL_DOMAIN,
-  isValidCorporateEmailPrefix,
-  isValidCorporateEmailUsername,
-  normalizeCorporateEmailPrefix,
+  configuredRegisterEmailDomain,
+  isValidEmailUsername,
+  normalizeEmailUsername,
+  resolveRegistrationEmail,
 } from '../utils/corporateEmail';
 
-export { CORPORATE_EMAIL_DOMAIN };
+export { configuredRegisterEmailDomain };
 export const userAuthRouter = Router();
 
 const usernameValidation = body('username')
@@ -93,9 +93,7 @@ userAuthRouter.post(
       res.status(401).json({ error: 'Invalid username or password' });
       return;
     }
-    const lookupUsername = username.toLowerCase().endsWith(CORPORATE_EMAIL_DOMAIN)
-      ? username.toLowerCase()
-      : username;
+    const lookupUsername = normalizeEmailUsername(username);
     const [admin, existingUser] = await Promise.all([
       prisma.admin.findUnique({ where: { username } }),
       prisma.user.findUnique({ where: { username: lookupUsername } }),
@@ -147,8 +145,8 @@ userAuthRouter.post(
     // Administrator names predate the ordinary-user policy and may be set via
     // ADMIN_USERNAME (including short or Chinese names). Only a matching Admin
     // credential may use that compatibility path; ordinary accounts stay strict.
-    if (!ordinaryUsernamePattern.test(lookupUsername) && !isValidCorporateEmailUsername(lookupUsername)) {
-      throw new HttpError(400, '用户名格式不正确（支持 3-32 位普通用户名，或前缀@cqyxcy.com 邮箱账号）');
+    if (!ordinaryUsernamePattern.test(lookupUsername) && !isValidEmailUsername(lookupUsername)) {
+      throw new HttpError(400, '用户名格式不正确（支持 3-32 位普通用户名或标准邮箱账号）');
     }
     const user = existingUser;
     const userPasswordMatches = await bcrypt.compare(password, user?.password || DUMMY_PASSWORD_HASH);
@@ -179,12 +177,20 @@ userAuthRouter.post(
 userAuthRouter.post(
   '/register',
   registerRateLimit,
+  body('email')
+    .optional()
+    .isString().withMessage('请输入邮箱账号')
+    .bail()
+    .custom(value => !/[\u0000-\u001f\u007f]/u.test(value)).withMessage('邮箱账号不能包含控制字符')
+    .trim()
+    .isLength({ min: 1, max: 64 }).withMessage('请输入有效的邮箱账号（最长 64 位）'),
   body('emailPrefix')
+    .optional()
     .isString().withMessage('请输入邮箱前缀')
     .bail()
     .custom(value => !/[\u0000-\u001f\u007f]/u.test(value)).withMessage('邮箱前缀不能包含控制字符')
     .trim()
-    .isLength({ min: 1, max: 64 }).withMessage('请输入 1 到 48 位的邮箱前缀'),
+    .isLength({ min: 1, max: 64 }).withMessage('请输入 1 到 64 位的邮箱账号或前缀'),
   body('password')
     .isString().withMessage('请输入登录密码')
     .bail()
@@ -200,41 +206,43 @@ userAuthRouter.post(
     if (isPersonalEdition()) {
       throw new HttpError(403, '个人版不开放账号注册，请在部署配置中切换为团队版后使用');
     }
-    const { emailPrefix, password, confirmPassword } = req.body as {
-      emailPrefix: string;
+    const { email, emailPrefix, password, confirmPassword } = req.body as {
+      email?: string;
+      emailPrefix?: string;
       password: string;
       confirmPassword: string;
     };
+    const rawEmailInput = (email ?? emailPrefix ?? '').trim();
+    if (!rawEmailInput) {
+      throw new HttpError(400, configuredRegisterEmailDomain() ? '请输入邮箱前缀' : '请输入邮箱地址');
+    }
     if (password !== confirmPassword) {
       throw new HttpError(400, '两次输入的密码不一致');
     }
-    const normalizedPrefix = normalizeCorporateEmailPrefix(emailPrefix);
-    if (!isValidCorporateEmailPrefix(normalizedPrefix)) {
-      throw new HttpError(
-        400,
-        '邮箱前缀仅支持 1-48 位字母、数字、点(.)、下划线(_)和短横线(-)，且需以字母或数字开头和结尾',
-      );
+    const resolved = resolveRegistrationEmail(rawEmailInput);
+    if ('error' in resolved) {
+      throw new HttpError(400, resolved.error);
     }
-    const username = `${normalizedPrefix}${CORPORATE_EMAIL_DOMAIN}`;
+    const { username, displayName } = resolved;
     const [existingUser, reservedAdmin] = await Promise.all([
       prisma.user.findUnique({ where: { username }, select: { id: true, approvalStatus: true, isActive: true, dailyGenerationQuota: true } }),
       prisma.admin.findUnique({ where: { username }, select: { id: true } }),
     ]);
     if (reservedAdmin) {
-      throw new HttpError(409, '该邮箱账号已被注册，请更换前缀或直接登录');
+      throw new HttpError(409, '该邮箱账号已被注册，请更换邮箱或直接登录');
     }
     if (existingUser) {
       if (existingUser.approvalStatus === 'pending') {
         throw new HttpError(409, '该邮箱账号已提交过注册申请，请等待管理员审核同意');
       }
       if (existingUser.approvalStatus !== 'rejected' || existingUser.isActive || existingUser.dailyGenerationQuota > 0) {
-        throw new HttpError(409, '该邮箱账号已被注册，请更换前缀或直接登录');
+        throw new HttpError(409, '该邮箱账号已被注册，请更换邮箱或直接登录');
       }
       const passwordHash = await bcrypt.hash(password, 12);
       const resubmitted = await prisma.user.updateMany({
         where: { id: existingUser.id, approvalStatus: 'rejected', isActive: false },
         data: {
-          displayName: normalizedPrefix.slice(0, 40),
+          displayName,
           email: username,
           password: passwordHash,
           approvalStatus: 'pending',
@@ -259,7 +267,7 @@ userAuthRouter.post(
       data: {
         username,
         email: username,
-        displayName: normalizedPrefix.slice(0, 40),
+        displayName,
         password: passwordHash,
         imageExecution: 'server',
         approvalStatus: 'pending',

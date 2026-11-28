@@ -8,5 +8,5 @@ export const manifest: FeatureManifest = {
   access: { session: 'user', permission: 'canUseWorkspace' },
   layout: 'application',
   load: () => import('../../pages/ModelDesignPage').then(module => ({ default: module.ModelDesignPage })),
-  nav: { icon: Sparkles, group: 'core', order: 15 },
+  nav: { icon: Sparkles, group: 'tools', order: 15 },
 };

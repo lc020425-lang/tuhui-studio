@@ -43,7 +43,7 @@ vi.mock('../src/middleware/rateLimits', () => ({
   userRegisterRateLimit: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 
-import { CORPORATE_EMAIL_DOMAIN, userAuthRouter } from '../src/routes/userAuth';
+import { configuredRegisterEmailDomain, userAuthRouter } from '../src/routes/userAuth';
 import { registerAccountRoutes } from '../src/modules/admin/accounts.http';
 import { authMiddleware } from '../src/middleware/auth';
 import { errorHandler } from '../src/middleware/errorHandler';
@@ -217,8 +217,39 @@ afterEach(() => {
 });
 
 describe('POST /api/user-auth/register, admin approval, and quota-gated usage', () => {
-  it('requires admin approval and quota > 0 before a self-registered @cqyxcy.com account can sign in or generate', async () => {
-    expect(CORPORATE_EMAIL_DOMAIN).toBe('@cqyxcy.com');
+  it('supports unrestricted standard email self-registration by default in open-source mode', async () => {
+    expect(configuredRegisterEmailDomain()).toBe('');
+    const registerRes = await dispatch(userAuthRouter, 'POST', '/register', {
+      email: '  Alice.Studio_01@Example.com  ',
+      password: 'Studio#Pass2026',
+      confirmPassword: 'Studio#Pass2026',
+    });
+
+    expect(registerRes.status).toBe(201);
+    expect(registerRes.body).toMatchObject({
+      pendingApproval: true,
+      username: 'alice.studio_01@example.com',
+    });
+    expect(users[0]).toMatchObject({
+      username: 'alice.studio_01@example.com',
+      email: 'alice.studio_01@example.com',
+      displayName: 'alice.studio_01',
+      approvalStatus: 'pending',
+      isActive: false,
+      dailyGenerationQuota: 0,
+    });
+
+    const invalidEmail = await dispatch(userAuthRouter, 'POST', '/register', {
+      email: 'not-an-email',
+      password: 'Studio#Pass2026',
+      confirmPassword: 'Studio#Pass2026',
+    });
+    expect(invalidEmail.status).toBe(400);
+  });
+
+  it('requires admin approval and quota > 0 when restricted to a configured corporate domain', async () => {
+    vi.stubEnv('REGISTER_EMAIL_DOMAIN', '@corp.example');
+    expect(configuredRegisterEmailDomain()).toBe('@corp.example');
     const registerRes = await dispatch(userAuthRouter, 'POST', '/register', {
       emailPrefix: '  Zhang.San_01  ',
       password: 'Studio#Pass2026',
@@ -228,13 +259,13 @@ describe('POST /api/user-auth/register, admin approval, and quota-gated usage', 
     expect(registerRes.status).toBe(201);
     expect(registerRes.body).toMatchObject({
       pendingApproval: true,
-      username: 'zhang.san_01@cqyxcy.com',
+      username: 'zhang.san_01@corp.example',
     });
     expect(registerRes.body.token).toBeUndefined();
     expect(users).toHaveLength(1);
     expect(users[0]).toMatchObject({
-      username: 'zhang.san_01@cqyxcy.com',
-      email: 'zhang.san_01@cqyxcy.com',
+      username: 'zhang.san_01@corp.example',
+      email: 'zhang.san_01@corp.example',
       displayName: 'zhang.san_01',
       approvalStatus: 'pending',
       isActive: false,
@@ -243,14 +274,14 @@ describe('POST /api/user-auth/register, admin approval, and quota-gated usage', 
 
     // Wrong password returns generic 401 (does not leak pending status)
     const wrongPassBeforeApproval = await dispatch(userAuthRouter, 'POST', '/login', {
-      username: 'zhang.san_01@cqyxcy.com',
+      username: 'zhang.san_01@corp.example',
       password: 'WrongPassword',
     });
     expect(wrongPassBeforeApproval.status).toBe(401);
 
     // Correct password before admin approval returns 403 awaiting approval
     const loginBeforeApproval = await dispatch(userAuthRouter, 'POST', '/login', {
-      username: 'zhang.san_01@cqyxcy.com',
+      username: 'zhang.san_01@corp.example',
       password: 'Studio#Pass2026',
     });
     expect(loginBeforeApproval.status).toBe(403);
@@ -278,7 +309,7 @@ describe('POST /api/user-auth/register, admin approval, and quota-gated usage', 
     expect(approveRes.status).toBe(200);
     expect(approveRes.body).toMatchObject({
       id: users[0].id,
-      username: 'zhang.san_01@cqyxcy.com',
+      username: 'zhang.san_01@corp.example',
       approvalStatus: 'approved',
       isActive: true,
       dailyGenerationQuota: 60,
@@ -298,12 +329,12 @@ describe('POST /api/user-auth/register, admin approval, and quota-gated usage', 
 
     // User can now log in (exact & case-insensitive email)
     const approvedLogin = await dispatch(userAuthRouter, 'POST', '/login', {
-      username: 'Zhang.San_01@CQYXCY.COM',
+      username: 'Zhang.San_01@CORP.EXAMPLE',
       password: 'Studio#Pass2026',
     });
     expect(approvedLogin.status).toBe(200);
     expect(approvedLogin.body).toMatchObject({
-      username: 'zhang.san_01@cqyxcy.com',
+      username: 'zhang.san_01@corp.example',
       isAdmin: false,
     });
     expect(typeof approvedLogin.body.token).toBe('string');
@@ -317,7 +348,7 @@ describe('POST /api/user-auth/register, admin approval, and quota-gated usage', 
       adminJwt(),
     );
     const zeroQuotaLogin = await dispatch(userAuthRouter, 'POST', '/login', {
-      username: 'zhang.san_01@cqyxcy.com',
+      username: 'zhang.san_01@corp.example',
       password: 'Studio#Pass2026',
     });
     expect(zeroQuotaLogin.status).toBe(403);
@@ -335,6 +366,7 @@ describe('POST /api/user-auth/register, admin approval, and quota-gated usage', 
   });
 
   it('supports admin rejection and allows a rejected email prefix to re-submit a fresh application', async () => {
+    vi.stubEnv('REGISTER_EMAIL_DOMAIN', '@corp.example');
     await dispatch(userAuthRouter, 'POST', '/register', {
       emailPrefix: 'lisi',
       password: 'FirstPass#1',
@@ -357,7 +389,7 @@ describe('POST /api/user-auth/register, admin approval, and quota-gated usage', 
     });
 
     const rejectedLogin = await dispatch(userAuthRouter, 'POST', '/login', {
-      username: 'lisi@cqyxcy.com',
+      username: 'lisi@corp.example',
       password: 'FirstPass#1',
     });
     expect(rejectedLogin.status).toBe(403);
@@ -365,19 +397,20 @@ describe('POST /api/user-auth/register, admin approval, and quota-gated usage', 
 
     // Re-applying resets to pending with updated password
     const reapplyRes = await dispatch(userAuthRouter, 'POST', '/register', {
-      emailPrefix: 'lisi@cqyxcy.com',
+      emailPrefix: 'lisi@corp.example',
       password: 'SecondPass#2',
       confirmPassword: 'SecondPass#2',
     });
     expect(reapplyRes.status).toBe(201);
     expect(reapplyRes.body).toMatchObject({
       pendingApproval: true,
-      username: 'lisi@cqyxcy.com',
+      username: 'lisi@corp.example',
     });
     expect(users[0].approvalStatus).toBe('pending');
   });
 
   it('rejects mismatched passwords, short passwords, and >72-byte passwords', async () => {
+    vi.stubEnv('REGISTER_EMAIL_DOMAIN', '@corp.example');
     const mismatch = await dispatch(userAuthRouter, 'POST', '/register', {
       emailPrefix: 'wangwu',
       password: 'Password123',
@@ -405,7 +438,7 @@ describe('POST /api/user-auth/register, admin approval, and quota-gated usage', 
   it.each([
     '',
     '   ',
-    '@cqyxcy.com',
+    '@corp.example',
     'alice@gmail.com',
     '.leading',
     'trailing.',
@@ -416,7 +449,8 @@ describe('POST /api/user-auth/register, admin approval, and quota-gated usage', 
     '中文前缀',
     'bad/slash',
     'x'.repeat(49),
-  ])('rejects invalid email prefix %j', async invalidPrefix => {
+  ])('rejects invalid email prefix %j under domain restriction', async invalidPrefix => {
+    vi.stubEnv('REGISTER_EMAIL_DOMAIN', '@corp.example');
     const res = await dispatch(userAuthRouter, 'POST', '/register', {
       emailPrefix: invalidPrefix,
       password: 'ValidPass123',
@@ -426,7 +460,8 @@ describe('POST /api/user-auth/register, admin approval, and quota-gated usage', 
     expect(users).toHaveLength(0);
   });
 
-  it('returns 409 when the @cqyxcy.com account is already pending, approved, or used by an administrator', async () => {
+  it('returns 409 when the registered email account is already pending, approved, or used by an administrator', async () => {
+    vi.stubEnv('REGISTER_EMAIL_DOMAIN', '@corp.example');
     await dispatch(userAuthRouter, 'POST', '/register', {
       emailPrefix: 'taken',
       password: 'ValidPass123',
@@ -441,7 +476,7 @@ describe('POST /api/user-auth/register, admin approval, and quota-gated usage', 
 
     admins.push({
       id: randomUUID(),
-      username: 'ops@cqyxcy.com',
+      username: 'ops@corp.example',
       password: 'hashed-admin-password',
       tokenVersion: 1,
     });
@@ -456,7 +491,7 @@ describe('POST /api/user-auth/register, admin approval, and quota-gated usage', 
   it('blocks self-registration in personal edition', async () => {
     vi.stubEnv('APP_EDITION', 'personal');
     const res = await dispatch(userAuthRouter, 'POST', '/register', {
-      emailPrefix: 'member01',
+      email: 'member01@example.com',
       password: 'ValidPass123',
       confirmPassword: 'ValidPass123',
     });
@@ -464,13 +499,13 @@ describe('POST /api/user-auth/register, admin approval, and quota-gated usage', 
     expect(users).toHaveLength(0);
   });
 
-  it('allows administrators to manually create @cqyxcy.com corporate accounts with normalized metadata', async () => {
+  it('allows administrators to manually create email accounts with normalized metadata', async () => {
     const res = await dispatch(
       adminTestRouter,
       'POST',
       '/users',
       {
-        username: 'ZhaoLiu@CQYXCY.COM',
+        username: 'ZhaoLiu@Example.com',
         password: 'AdminCreated#2026',
         dailyGenerationQuota: 30,
         isActive: true,
@@ -479,14 +514,14 @@ describe('POST /api/user-auth/register, admin approval, and quota-gated usage', 
     );
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({
-      username: 'zhaoliu@cqyxcy.com',
+      username: 'zhaoliu@example.com',
       approvalStatus: 'approved',
       isActive: true,
       dailyGenerationQuota: 30,
     });
     expect(users[0]).toMatchObject({
-      username: 'zhaoliu@cqyxcy.com',
-      email: 'zhaoliu@cqyxcy.com',
+      username: 'zhaoliu@example.com',
+      email: 'zhaoliu@example.com',
       displayName: 'zhaoliu',
     });
   });

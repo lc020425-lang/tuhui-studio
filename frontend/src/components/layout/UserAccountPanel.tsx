@@ -66,9 +66,9 @@ export function UserAccountPanel({ compact = false }: { compact?: boolean }) {
     }
   }, [applyProfile, token]);
 
-  useEffect(() => {
-    sessionVersion.current += 1;
-    profileRequestVersion.current += 1;
+  const [prevToken, setPrevToken] = useState(token);
+  if (token !== prevToken) {
+    setPrevToken(token);
     setProfile(null);
     setProfileLoading(false);
     setProfileError('');
@@ -84,6 +84,11 @@ export function UserAccountPanel({ compact = false }: { compact?: boolean }) {
     setConfirmPassword('');
     setSavingPassword(false);
     setPasswordError('');
+  }
+
+  useEffect(() => {
+    sessionVersion.current += 1;
+    profileRequestVersion.current += 1;
     // Both responsive panels mount. Reads happen only on visible menu/profile actions, never a hidden timer.
     return () => {
       sessionVersion.current += 1;

@@ -150,7 +150,7 @@ export function AccountManageSection({
               minLength={3}
               maxLength={64}
               autoComplete="off"
-              placeholder="用户名或 前缀@cqyxcy.com"
+              placeholder="用户名或邮箱地址（如 alice@example.com）"
               required
             />
           </label>

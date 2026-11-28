@@ -21,8 +21,15 @@ describe('feature registry', () => {
     expect(featureRegistry.defaultPath(allowed)).toBe('/workspace');
   });
   it('preserves desktop/mobile order, conditional canvas and personal labels', () => {
-    expect(featureRegistry.navigation({ permissions: allowed }).map(x => x.to)).toEqual([
-      '/workspace', '/gemini-studio', '/model-design', '/agent', '/mask-edit', '/video', '/gallery', '/image-compress',
+    expect(featureRegistry.navigation({ permissions: allowed }).map(x => [x.to, x.group])).toEqual([
+      ['/workspace', 'core'],
+      ['/gemini-studio', 'core'],
+      ['/model-design', 'tools'],
+      ['/agent', 'tools'],
+      ['/mask-edit', 'tools'],
+      ['/video', 'tools'],
+      ['/gallery', 'utility'],
+      ['/image-compress', 'utility'],
     ]);
     expect(featureRegistry.navigation({ permissions: allowed, canvasEnabled: true }).map(x => x.to)).toEqual([
       '/workspace', '/gemini-studio', '/model-design', '/agent', '/mask-edit', '/video', '/canvas', '/gallery', '/image-compress',

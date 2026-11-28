@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { ExternalLink, Globe2, Link2, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -23,14 +23,18 @@ export function PromptLibraryTab() {
   const savingProxy = useAdminRequest('保存拉取代理失败');
   const refreshing = useAdminRequest('刷新提示词库失败');
 
-  const load = () =>
-    request.run(getAdminPromptLibrarySources, result => {
-      setSources(result.sources);
-      if (result.fetchProxy) setProxy(result.fetchProxy);
-    });
+  const { run: runLoad } = request;
+  const load = useCallback(
+    () =>
+      runLoad(getAdminPromptLibrarySources, result => {
+        setSources(result.sources);
+        if (result.fetchProxy) setProxy(result.fetchProxy);
+      }),
+    [runLoad],
+  );
   useEffect(() => {
     void load();
-  }, []);
+  }, [load]);
 
   const save = () =>
     saving.run(

@@ -29,7 +29,7 @@ vi.mock('express-rate-limit', () => ({
 import { galleryRouter, galleryWindowStart } from '../src/routes/gallery';
 import { isValidVideoAccessToken } from '../src/services/videoAccess';
 
-type Row = Record<string, any>;
+type Row = Record<string, unknown>;
 const ownerId = '10000000-0000-4000-8000-000000000001';
 const otherId = '10000000-0000-4000-8000-000000000002';
 const imageId = (number: number) => `20000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
@@ -118,20 +118,20 @@ function selected(rows: Row[], args: Row): Array<Row | null> {
 }
 
 // Follow accountRegression's socket-free HTTP dispatch convention, with real JWT/auth/validators.
-function dispatch(method: string, url: string, caller: string | null = ownerId, body: Row = {}): Promise<{ status: number; body: any }> {
+function dispatch(method: string, url: string, caller: string | null = ownerId, body: Row = {}): Promise<{ status: number; body: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
     const token = caller ? jwt.sign({ userId: caller, tokenVersion: 0, tokenType: 'user' }, mocks.secret) : undefined;
-    const req: any = {
+    const req = {
       method, url, originalUrl: url, body, params: {},
       query: Object.fromEntries(new URL(url, 'http://gallery.test').searchParams),
       headers: token ? { authorization: `Bearer ${token}` } : {}, ip: '127.0.0.1',
     };
-    const res: any = {
+    const res = {
       statusCode: 200,
       status(code: number) { this.statusCode = code; return this; },
-      json(value: unknown) { resolve({ status: this.statusCode, body: JSON.parse(JSON.stringify(value)) }); return this; },
+      json(value: unknown) { resolve({ status: this.statusCode, body: JSON.parse(JSON.stringify(value)) as Record<string, unknown> }); return this; },
     };
-    (galleryRouter as any).handle(req, res, (error: any) => {
+    (galleryRouter as unknown as { handle: (r: unknown, s: unknown, next: (err?: Error & { statusCode?: number }) => void) => void }).handle(req, res, (error) => {
       if (error) res.status(error.statusCode || 500).json({ error: error.message });
       else reject(new Error(`No route handled ${method} ${url}`));
     });

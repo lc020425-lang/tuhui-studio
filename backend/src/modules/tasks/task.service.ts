@@ -68,9 +68,17 @@ async function readKind(userId: string, kind: TaskKind, query: TaskQuery, id?: s
     view.attempt = row.attempts;
     const source = row.agentChatImages[0];
     const payloadSource = sources.find(source => source.id === row.agentMessageId);
+    const geminiTurn = (row as { imageChatTurn?: { id: string; sessionId: string } | null }).imageChatTurn;
     view.sourceRef = source ? { page: '/agent', sessionId: source.message.sessionId, messageId: source.messageId }
       : payloadSource ? { page: '/agent', sessionId: payloadSource.sessionId, messageId: payloadSource.id }
-        : { page: kind === 'agent_image' ? '/agent' : kind === 'mask' ? '/mask-edit' : row.action === 'model-design' ? '/model-design' : '/workspace' };
+        : geminiTurn ? { page: '/gemini-studio', sessionId: geminiTurn.sessionId, messageId: geminiTurn.id }
+          : {
+              page: kind === 'agent_image' ? '/agent'
+                : kind === 'mask' ? '/mask-edit'
+                : row.action === 'model-design' ? '/model-design'
+                : row.action === 'gemini-studio' ? '/gemini-studio'
+                : '/workspace',
+            };
     view.safeParams = { prompt: safePrompt(row.prompt), model: row.model, mode: row.mode, width: row.width, height: row.height };
     return { createdAt: row.createdAt.toISOString(), view };
   });

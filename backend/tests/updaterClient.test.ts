@@ -14,16 +14,31 @@ const machineToken = 'local-machine-test-fixture-'.repeat(3);
 const nextMachineToken = 'rotated-local-test-fixture-'.repeat(3);
 const operation = { kind: 'upgrade', version: '1.2.0', expectedCurrentVersion: '1.1.0' };
 const status = { protocol: 1, available: true, recoveryRequired: false, rollback: { available: false, reason: 'NO_PREVIOUS_RELEASE' } };
-type Reply = (request: any, respond: (response: any) => void, payload?: Buffer) => void;
+type MockUpdaterResponse = EventEmitter & { statusCode: number };
+type MockUpdaterRequest = EventEmitter & {
+  options: {
+    socketPath?: string;
+    host?: string;
+    hostname?: string;
+    path: string;
+    method: string;
+    headers: Record<string, string | number>;
+  };
+  timeoutMs?: number;
+  expire: () => void;
+  destroy: ReturnType<typeof vi.fn>;
+  setTimeout: ReturnType<typeof vi.fn>;
+  end: ReturnType<typeof vi.fn>;
+};
+type Reply = (request: MockUpdaterRequest, respond: (response: MockUpdaterResponse) => void, payload?: Buffer) => void;
 let directory: string;
 let tokenFile: string;
 let respondWith: Reply;
-let requests: any[];
+let requests: MockUpdaterRequest[];
 
 function jsonReply(value: unknown, statusCode = 200): Reply {
   return (_request, respond) => {
-    const response: any = new EventEmitter();
-    response.statusCode = statusCode;
+    const response = Object.assign(new EventEmitter(), { statusCode }) as MockUpdaterResponse;
     respond(response);
     response.emit('data', Buffer.from(JSON.stringify(value)));
     response.emit('end');
@@ -40,8 +55,8 @@ beforeEach(() => {
   vi.stubEnv('UPDATE_GITHUB_TOKEN', '');
   requests = [];
   respondWith = jsonReply(status);
-  mocks.request.mockReset().mockImplementation((options: unknown, respond: (response: any) => void) => {
-    const request: any = new EventEmitter();
+  mocks.request.mockReset().mockImplementation((options: MockUpdaterRequest['options'], respond: (response: MockUpdaterResponse) => void) => {
+    const request = new EventEmitter() as MockUpdaterRequest;
     request.options = options;
     request.destroy = vi.fn((error: Error) => { request.emit('error', error); return request; });
     request.setTimeout = vi.fn((milliseconds: number, callback: () => void) => {
@@ -125,8 +140,8 @@ describe('independent updater transport', () => {
   });
 
   it('rejects oversized streamed responses cumulatively without exposing their contents', async () => {
-    respondWith = (request, respond) => {
-      const response: any = new EventEmitter(); response.statusCode = 200; respond(response);
+    respondWith = (_request, respond) => {
+      const response = Object.assign(new EventEmitter(), { statusCode: 200 }) as MockUpdaterResponse; respond(response);
       response.emit('data', Buffer.alloc(128 * 1024, 97));
       response.emit('data', Buffer.alloc(128 * 1024 + 1, 98));
       response.emit('end');
@@ -139,7 +154,7 @@ describe('independent updater transport', () => {
 
   it('does not accept a partial response after the connection interrupts', async () => {
     respondWith = (_request, respond) => {
-      const response: any = new EventEmitter(); response.statusCode = 202; respond(response);
+      const response = Object.assign(new EventEmitter(), { statusCode: 202 }) as MockUpdaterResponse; respond(response);
       response.emit('data', Buffer.from('{"accepted":'));
       response.emit('error', new Error(`daemon detail ${machineToken}`));
       response.emit('end');
@@ -179,7 +194,7 @@ describe('independent updater transport', () => {
 
   it('uses a disabled status with a safe reason when the daemon sends invalid JSON', async () => {
     respondWith = (_request, respond) => {
-      const response: any = new EventEmitter(); response.statusCode = 200; respond(response);
+      const response = Object.assign(new EventEmitter(), { statusCode: 200 }) as MockUpdaterResponse; respond(response);
       response.emit('data', Buffer.from(`invalid response ${machineToken}`)); response.emit('end');
     };
     const result = await getUpdaterStatus();

@@ -15,11 +15,11 @@
 
 ## 当前中转地址
 
-GPT-2K、GPT-4K 的接口地址切换到 `https://api.cqyxcy.cn/v1`，由用户浏览器直接请求自己的 Sub2API 中转。Sub2API 的上游账号、图片分组和用户 Key 由管理员在中转后台配置；绘图平台保留模型、尺寸和质量预设。
+GPT-2K、GPT-4K 的接口地址可切换到自定义的 HTTPS 中转地址（如 `https://api.example.com/v1`），由用户浏览器直接请求自己的 Sub2API 中转。Sub2API 的上游账号、图片分组和用户 Key 由管理员在中转后台配置；绘图平台保留模型、尺寸和质量预设。
 
 在「管理模块 → 账户消耗 → 生图 Key」填写 Sub2API 签发的用户专用 Key。旧接口的用户 Key 已绑定原接口域名，切换地址后会显示「需要更换 Key」，不会被发往新的中转；原凭据仍加密保留，可手动替换或移除。共享生图 Key 留空时，未配置用户 Key 的账号不能提交生图请求。
 
-Sub2API 跨域允许来源为 `https://draw.cqyxcy.cn`，通过 `/root/sub2api-cors.override.yaml` 设置 `CORS_ALLOWED_ORIGINS`。普通重启容器会保留此环境变量；1Panel 重建或升级时需继续保留该覆盖配置，或在 Sub2API 配置中保留同一允许来源。
+Sub2API 跨域允许来源需配置为平台访问域名（如 `https://draw.example.com`），通过容器覆盖配置设置 `CORS_ALLOWED_ORIGINS`。普通重启容器会保留此环境变量；重建或升级时需继续保留该覆盖配置，或在 Sub2API 配置中保留同一允许来源。
 
 浏览器到中转的请求来自用户电脑；中转到最终模型上游的请求来自中转服务器。图片计算由云端完成，用户电脑不需要本地模型或显卡配置。
 
@@ -33,7 +33,7 @@ Sub2API 跨域允许来源为 `https://draw.cqyxcy.cn`，通过 `/root/sub2api-c
 
 ## 上游必须开放的 CORS 配置
 
-- 允许来源：`https://draw.cqyxcy.cn`，或允许所有来源。
+- 允许来源：平台部署域名（如 `https://draw.example.com`），或允许所有来源。
 - 允许请求方法：`POST`、`OPTIONS`。
 - 允许请求头：`Authorization`、`Content-Type`。
 - 预检请求不应要求 API Key，成功和错误响应都应带允许来源的响应头。

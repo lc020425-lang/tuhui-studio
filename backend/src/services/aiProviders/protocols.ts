@@ -1,6 +1,6 @@
 /** Authoritative protocol names; no credentials, model capabilities or business state. */
 export const customImageApiProtocols = Object.freeze(['openai-images', 'openai-chat', 'gemini'] as const);
-export const customVideoApiProtocols = Object.freeze(['openai-video', 'grok-video', 'agnes-video'] as const);
+export const customVideoApiProtocols = Object.freeze(['openai-video', 'grok-video', 'gemini-video', 'agnes-video'] as const);
 export const customLanguageApiProtocols = Object.freeze([
   'openai-completions',
   'openai-messages',

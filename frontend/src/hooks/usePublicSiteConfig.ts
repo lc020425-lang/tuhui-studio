@@ -35,9 +35,26 @@ export function usePublicSiteConfig() {
 
   useEffect(() => {
     mounted.current = true;
-    void reload();
+    const request = ++generation.current;
+    void getPublicSiteConfig()
+      .then(next => {
+        if (!mounted.current || request !== generation.current) return;
+        if (!next || typeof next !== 'object' || Array.isArray(next)) throw new Error('站点配置响应无效');
+        const nextProfile = readApplicationProfile(next);
+        setConfig(next);
+        setProfile(nextProfile);
+        setError('');
+      })
+      .catch(() => {
+        if (mounted.current && request === generation.current) {
+          setError('运行模式暂时无法读取');
+        }
+      })
+      .finally(() => {
+        if (mounted.current && request === generation.current) setLoading(false);
+      });
     return () => { mounted.current = false; generation.current += 1; };
-  }, [reload]);
+  }, []);
 
   return { config, profile, loading, error, reload };
 }

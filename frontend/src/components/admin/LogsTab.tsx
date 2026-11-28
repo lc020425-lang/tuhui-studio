@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Activity, CheckCircle, Clock3, ChevronLeft, ChevronRight, Eye, Image, RefreshCw, Search, Trash2, XCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -205,25 +205,21 @@ export function LogsTab({
     return () => window.clearTimeout(timer);
   }, [keyword]);
 
-  const buildQueryParams = (
+  const { run: runLogsRequest } = request;
+  const fetchLogsPage = useCallback((
     page: number,
-    overrides?: {
-      kind?: 'all' | 'image' | 'video';
-      status?: 'all' | 'completed' | 'failed' | 'pending';
-      q?: string;
-    },
+    query: { kind: 'all' | 'image' | 'video'; status: 'all' | 'completed' | 'failed' | 'pending'; q: string },
   ) => {
-    const kind = overrides?.kind ?? kindFilter;
-    const status = overrides?.status ?? statusFilter;
-    const q = (overrides?.q ?? debouncedKeyword).trim();
-    return {
+    requestedPage.current = page;
+    const trimmed = query.q.trim();
+    return runLogsRequest(() => getLogs({
       page,
       limit: 20,
-      ...(kind !== 'all' ? { kind } : {}),
-      ...(status !== 'all' ? { status } : {}),
-      ...(q ? { q } : {}),
-    };
-  };
+      ...(query.kind !== 'all' ? { kind: query.kind } : {}),
+      ...(query.status !== 'all' ? { status: query.status } : {}),
+      ...(trimmed ? { q: trimmed } : {}),
+    }), setData);
+  }, [runLogsRequest]);
 
   const load = (
     page = data.page,
@@ -232,14 +228,15 @@ export function LogsTab({
       status?: 'all' | 'completed' | 'failed' | 'pending';
       q?: string;
     },
-  ) => {
-    requestedPage.current = page;
-    return request.run(() => getLogs(buildQueryParams(page, overrides)), setData);
-  };
+  ) => fetchLogsPage(page, {
+    kind: overrides?.kind ?? kindFilter,
+    status: overrides?.status ?? statusFilter,
+    q: overrides?.q ?? debouncedKeyword,
+  });
 
   useEffect(() => {
-    if (active && view === 'logs') void load(1, { kind: kindFilter, status: statusFilter, q: debouncedKeyword });
-  }, [active, view, kindFilter, statusFilter, debouncedKeyword]);
+    if (active && view === 'logs') void fetchLogsPage(1, { kind: kindFilter, status: statusFilter, q: debouncedKeyword });
+  }, [active, view, kindFilter, statusFilter, debouncedKeyword, fetchLogsPage]);
 
   const remove = async (log: Log) => {
     setFailedLog(log);

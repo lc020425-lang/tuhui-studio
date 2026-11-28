@@ -116,20 +116,31 @@ export function ConversationImagePage() {
   const userId = useUserStore(state => state.userId);
   const {
     tasks, activeTaskId, params, mode, isGenerating, results,
-    setParams, setMode, updateTaskResult, deleteTask, createTask,
+    setParams, setMode, updateTaskResult, deleteTask,
   } = useGenerateStore();
 
   const [providers, setProviders] = useState<Provider[]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsError, setModelsError] = useState('');
-  const [progress, setProgress] = useState(0);
-  const [welcomeVisible, setWelcomeVisible] = useState(false);
+  const [welcomeDismissedKey, setWelcomeDismissedKey] = useState('');
   const [keepingIds, setKeepingIds] = useState<Set<string>>(new Set());
   const [selectedResultIds, setSelectedResultIds] = useState<Set<string>>(new Set());
   const [compareResultIds, setCompareResultIds] = useState<Set<string>>(new Set());
   const [previewResult, setPreviewResult] = useState<GenerateResult | null>(null);
   const [promptLibraryOpen, setPromptLibraryOpen] = useState(false);
   const [draggingFile, setDraggingFile] = useState(false);
+  const username = useUserStore(state => state.username);
+  const welcomeStorageKey = userId ? `ai-draw-hello-seen:${username || userId}` : '';
+  const welcomeVisible = useMemo(() => {
+    if (!welcomeStorageKey || welcomeDismissedKey === welcomeStorageKey) return false;
+    try { return sessionStorage.getItem(welcomeStorageKey) !== '1'; } catch { return false; }
+  }, [welcomeDismissedKey, welcomeStorageKey]);
+  const dismissWelcome = useCallback(() => {
+    if (welcomeStorageKey) {
+      try { sessionStorage.setItem(welcomeStorageKey, '1'); } catch { /* ignore */ }
+      setWelcomeDismissedKey(welcomeStorageKey);
+    }
+  }, [welcomeStorageKey]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const promptTextareaRef = useRef<HTMLTextAreaElement>(null);
   const composerFooterRef = useRef<HTMLElement>(null);
@@ -161,21 +172,15 @@ export function ConversationImagePage() {
   const activeTask = tasks.find(t => t.id === activeTaskId) || tasks[0];
 
   useEffect(() => {
-    if (!userId || sessionStorage.getItem(`ai-draw-hello-seen:${useUserStore.getState().username || userId}`) === '1') return;
-    setWelcomeVisible(true);
-    sessionStorage.setItem(`ai-draw-hello-seen:${useUserStore.getState().username || userId}`, '1');
-  }, [userId]);
-
-  useEffect(() => {
     let disposed = false;
     Promise.all([getImageModelProviders(), getPublicSiteConfig().catch(() => ({} as Record<string, string>))])
       .then(([data, siteConfig]) => {
         if (disposed) return;
         setProviders(data);
-        if (params.provider) return;
+        if (useGenerateStore.getState().params.provider) return;
         const configured = data.find(p => p.provider === siteConfig.default_provider && p.models.includes(siteConfig.default_model));
         const fb = configured || data[0];
-        if (fb) setParams({ provider: fb.provider, model: configured ? siteConfig.default_model : fb.models[0] || '' });
+        if (fb) useGenerateStore.getState().setParams({ provider: fb.provider, model: configured ? siteConfig.default_model : fb.models[0] || '' });
       })
       .catch(() => { if (!disposed) setModelsError('模型加载失败，请刷新重试'); })
       .finally(() => { if (!disposed) setModelsLoading(false); });
@@ -229,7 +234,7 @@ export function ConversationImagePage() {
 
   const applyImageFile = useCallback(async (file: File) => {
     try { return await readImageFile(file); }
-    catch (e: any) { toast.error(e?.message || '图片读取失败'); return null; }
+    catch (error: unknown) { toast.error(error instanceof Error ? error.message : '图片读取失败'); return null; }
   }, []);
 
   const addImageFiles = useCallback(async (files: File[]) => {
@@ -265,8 +270,6 @@ export function ConversationImagePage() {
       toast.error('剪贴板中没有图片');
     } catch { toast.error('无法读取剪贴板'); }
   }, [addImageFiles]);
-
-  const handleComposerPaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => { handlePaste(e as any); }, [handlePaste]);
 
   const handleDragOver = (e: React.DragEvent) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; };
   const handleDragEnter = (e: React.DragEvent) => { e.preventDefault(); dragCounterRef.current += 1; if (Array.from(e.dataTransfer.types || []).includes('Files')) setDraggingFile(true); };
@@ -499,7 +502,7 @@ export function ConversationImagePage() {
           <div className="results-grid">
             {results.map((result, index) => (
               <ResultCard
-                key={result.id}
+                key={`${result.idempotencyKey || result.id}:${index}`}
                 result={result}
                 index={index}
                 selected={selectedResultIds.has(result.id)}
@@ -581,7 +584,7 @@ export function ConversationImagePage() {
       {draggingFile && <div className="studio-drop-overlay" aria-hidden="true"><ImagePlus size={22} />松开以添加参考图</div>}
 
       <AnimatePresence>
-        {welcomeVisible && <AppleHelloOverlay userName={useUserStore.getState().username || 'Creator'} onComplete={() => setWelcomeVisible(false)} />}
+        {welcomeVisible && <AppleHelloOverlay userName={username || 'Creator'} onComplete={dismissWelcome} />}
       </AnimatePresence>
       <AnimatePresence>
         {promptLibraryOpen && <PromptLibraryDialog open={promptLibraryOpen} onClose={() => setPromptLibraryOpen(false)} onSelect={p => setParams({ prompt: p })} />}

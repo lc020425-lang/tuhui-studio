@@ -10,10 +10,29 @@ function workflow(file: string) {
   return readFileSync(path.join(root, '.github/workflows', file), 'utf8');
 }
 
+type WorkflowStep = {
+  name?: string;
+  run?: string;
+  uses?: string;
+  if?: string;
+  env?: Record<string, string>;
+  with?: Record<string, unknown>;
+  'continue-on-error'?: boolean;
+};
+
+type WorkflowJob = {
+  steps: WorkflowStep[];
+  needs?: string[];
+  uses?: string;
+  env?: Record<string, string>;
+  permissions?: Record<string, string>;
+  services?: Record<string, { image: string; ports?: string[] }>;
+};
+
 function workflowJobs(file: string) {
   const document = parseDocument(workflow(file));
   expect(document.errors).toEqual([]);
-  return document.toJS().jobs as Record<string, any>;
+  return (document.toJS() as { jobs: Record<string, WorkflowJob> }).jobs;
 }
 
 describe('CI workflow contract', () => {
@@ -25,18 +44,18 @@ describe('CI workflow contract', () => {
 
   it.each(['quality.yml'])('runs the backend release checks in %s', file => {
     const backend = workflowJobs(file).backend;
-    const runs = backend.steps.map((step: any) => step.run).filter(Boolean);
+    const runs = backend.steps.map(step => step.run).filter(Boolean);
     expect(runs).toContain('npm ci');
     expect(runs).toContain('npx prisma generate');
     expect(runs).toContain('npx prisma migrate deploy');
     expect(runs).toContain('npm run build');
     expect(runs).toContain('npm test');
-    expect(backend.services.postgres.image).toBe('postgres:16-alpine');
+    expect(backend.services?.postgres.image).toBe('postgres:16-alpine');
   });
 
   it.each(['quality.yml'])('runs the frontend release checks in %s', file => {
     const frontend = workflowJobs(file).frontend;
-    const runs = frontend.steps.map((step: any) => step.run).filter(Boolean);
+    const runs = frontend.steps.map(step => step.run).filter(Boolean);
     expect(runs).toContain('npm ci');
     expect(runs).toContain('npm run build');
     expect(runs).toContain('npm test');
@@ -47,24 +66,24 @@ describe('CI workflow contract', () => {
     for (const side of ['backend', 'frontend']) {
       expect(jobs[side].steps.some((step: { run?: string }) => step.run === 'npm run lint')).toBe(true);
     }
-    expect(jobs.backend.services.redis.image).toBe('redis:7-alpine');
-    expect(jobs.backend.services.postgres.ports).toEqual(['5432/tcp']);
-    expect(jobs.backend.services.redis.ports).toEqual(['6379/tcp']);
-    expect(jobs.backend.env.AGENT_VERIFY_ISOLATED).toBe('true');
-    expect(jobs.backend.env.DATABASE_URL).toBeUndefined();
-    expect(jobs.backend.env.REDIS_URL).toBeUndefined();
-    const endpoints = jobs.backend.steps.find((step: { name?: string }) => step.name === 'Configure isolated service endpoints');
-    expect(endpoints.env.VERIFY_DATABASE_URL).toContain("job.services.postgres.ports['5432']");
-    expect(endpoints.env.VERIFY_DATABASE_URL).toContain('/tuhui_agent_verify_full');
-    expect(endpoints.env.VERIFY_REDIS_URL).toContain("job.services.redis.ports['6379']");
+    expect(jobs.backend.services?.redis.image).toBe('redis:7-alpine');
+    expect(jobs.backend.services?.postgres.ports).toEqual(['5432/tcp']);
+    expect(jobs.backend.services?.redis.ports).toEqual(['6379/tcp']);
+    expect(jobs.backend.env?.AGENT_VERIFY_ISOLATED).toBe('true');
+    expect(jobs.backend.env?.DATABASE_URL).toBeUndefined();
+    expect(jobs.backend.env?.REDIS_URL).toBeUndefined();
+    const endpoints = jobs.backend.steps.find(step => step.name === 'Configure isolated service endpoints')!;
+    expect(endpoints.env?.VERIFY_DATABASE_URL).toContain("job.services.postgres.ports['5432']");
+    expect(endpoints.env?.VERIFY_DATABASE_URL).toContain('/tuhui_agent_verify_full');
+    expect(endpoints.env?.VERIFY_REDIS_URL).toContain("job.services.redis.ports['6379']");
     expect(endpoints.run).toContain('GITHUB_ENV');
-    expect(jobs.backend.steps.indexOf(endpoints)).toBeLessThan(jobs.backend.steps.findIndex((step: { run?: string }) => step.run === 'npx prisma migrate deploy'));
-    const runs = jobs.backend.steps.map((step: { run?: string }) => step.run).filter(Boolean);
+    expect(jobs.backend.steps.indexOf(endpoints)).toBeLessThan(jobs.backend.steps.findIndex(step => step.run === 'npx prisma migrate deploy'));
+    const runs = jobs.backend.steps.map(step => step.run).filter(Boolean);
     expect(runs).toContain('node tests/integration/verify-migrations.cjs fresh');
     expect(runs).toContain('node tests/integration/verify-migrations.cjs upgrade');
     expect(runs).toContain('node tests/integration/run-isolated.cjs');
     expect(runs).toContain('npm run test:foundation');
-    expect(jobs['updater-smoke'].steps.some((step: { run?: string }) => String(step.run).includes('updater/smoke_docker.py'))).toBe(true);
+    expect(jobs['updater-smoke'].steps.some(step => String(step.run).includes('updater/smoke_docker.py'))).toBe(true);
     for (const job of [jobs.backend, jobs.frontend]) {
       for (const step of job.steps) expect(step['continue-on-error']).not.toBe(true);
     }
@@ -72,27 +91,27 @@ describe('CI workflow contract', () => {
 
   it.each(['quality.yml'])('keeps secret scanning and private-repository static analysis enabled in %s', file => {
     const steps = workflowJobs(file).security.steps;
-    const scan = steps.find((step: any) => step.name === 'Scan committed secrets');
+    const scan = steps.find(step => step.name === 'Scan committed secrets')!;
     expect(scan.uses).toMatch(/^gitleaks\/gitleaks-action@[0-9a-f]{40}$/);
-    expect(scan.env.GITLEAKS_CONFIG).toBe('.gitleaks.toml');
+    expect(scan.env?.GITLEAKS_CONFIG).toBe('.gitleaks.toml');
     expect(scan['continue-on-error']).not.toBe(true);
-    const staticScan = steps.find((step: any) => step.name === 'Scan source security');
+    const staticScan = steps.find(step => step.name === 'Scan source security')!;
     expect(staticScan.run).toBe('python security/run_semgrep.py');
     expect(staticScan.if).toContain('!cancelled()');
     expect(staticScan['continue-on-error']).not.toBe(true);
-    expect(steps.some((step: any) => String(step.uses || '').startsWith('github/codeql-action/'))).toBe(false);
-    expect(steps.some((step: any) => step.run === 'python security/run_semgrep.py --self-test')).toBe(true);
-    expect(steps.some((step: any) => step.run === "python -m unittest discover -s security -p 'test_*.py'")).toBe(true);
-    const updater = steps.find((step: any) => step.name === 'Test independent updater boundaries');
+    expect(steps.some(step => String(step.uses || '').startsWith('github/codeql-action/'))).toBe(false);
+    expect(steps.some(step => step.run === 'python security/run_semgrep.py --self-test')).toBe(true);
+    expect(steps.some(step => step.run === "python -m unittest discover -s security -p 'test_*.py'")).toBe(true);
+    const updater = steps.find(step => step.name === 'Test independent updater boundaries')!;
     expect(updater.run).toBe("python -m unittest discover -s updater -p 'test_*.py'");
     expect(updater.if).toBe("${{ !cancelled() && steps.security-python.outcome == 'success' }}");
     expect(updater['continue-on-error']).not.toBe(true);
-    const report = steps.find((step: any) => step.name === 'Save static security reports');
+    const report = steps.find(step => step.name === 'Save static security reports')!;
     expect(report.if).toBe('${{ always() }}');
     expect(report.uses).toMatch(/^actions\/upload-artifact@[0-9a-f]{40}$/);
-    expect(report.with.path).toBe('security-reports/');
-    expect(report.with['retention-days']).toBe(7);
-    expect(report.with['if-no-files-found']).toBe('error');
+    expect(report.with?.path).toBe('security-reports/');
+    expect(report.with?.['retention-days']).toBe(7);
+    expect(report.with?.['if-no-files-found']).toBe('error');
 
     const config = readFileSync(path.join(root, '.gitleaks.toml'), 'utf8');
     expect(config).toContain('useDefault = true');
@@ -105,23 +124,27 @@ describe('CI workflow contract', () => {
   });
 
   it.each(['quality.yml'])('grants scanner metadata reads without PR comment writes in %s', file => {
-    const document = parseDocument(workflow(file)).toJS();
+    const document = parseDocument(workflow(file)).toJS() as {
+      permissions: Record<string, string>;
+      on: Record<string, unknown>;
+      jobs: Record<string, WorkflowJob>;
+    };
     const job = document.jobs.security;
-    const scan = job.steps.find((step: any) => step.name === 'Scan committed secrets');
+    const scan = job.steps.find(step => step.name === 'Scan committed secrets')!;
     // Job permissions replace workflow permissions. Gitleaks reads PR commits
     // before scanning, even when comments are disabled.
     expect(document.permissions).toEqual({ contents: 'read' });
-    expect(job.permissions.contents).toBe('read');
-    expect(job.permissions.actions).toBeUndefined();
-    expect(job.permissions['security-events']).toBeUndefined();
+    expect(job.permissions?.contents).toBe('read');
+    expect(job.permissions?.actions).toBeUndefined();
+    expect(job.permissions?.['security-events']).toBeUndefined();
     if (Object.hasOwn(document.on, 'pull_request')) {
-      expect(job.permissions['pull-requests']).toBe('read');
+      expect(job.permissions?.['pull-requests']).toBe('read');
     } else {
-      expect(job.permissions['pull-requests']).toBeUndefined();
+      expect(job.permissions?.['pull-requests']).toBeUndefined();
     }
     // Comments are optional; do not require PR/issue write access to scan.
-    expect(scan.env.GITLEAKS_ENABLE_COMMENTS).toBe('false');
-    expect(job.permissions.issues).toBeUndefined();
+    expect(scan.env?.GITLEAKS_ENABLE_COMMENTS).toBe('false');
+    expect(job.permissions?.issues).toBeUndefined();
   });
 
   it('pins the CE engine and rule archive, retaining strict scan failure gates', () => {
@@ -160,15 +183,21 @@ describe('CI workflow contract', () => {
   it('keeps automated dependency PRs within supported major versions', () => {
     const document = parseDocument(readFileSync(path.join(root, '.github/dependabot.yml'), 'utf8'));
     expect(document.errors).toEqual([]);
-    const updates = document.toJS().updates;
-    const backend = updates.find((item: any) => item['package-ecosystem'] === 'npm' && item.directory === '/backend');
-    const frontend = updates.find((item: any) => item['package-ecosystem'] === 'npm' && item.directory === '/frontend');
-    const actions = updates.find((item: any) => item['package-ecosystem'] === 'github-actions');
-    const docker = updates.filter((item: any) => item['package-ecosystem'] === 'docker');
+    type DependabotUpdate = {
+      'package-ecosystem': string;
+      directory?: string;
+      groups?: Record<string, { 'update-types': string[] }>;
+      ignore: Array<{ 'dependency-name': string; 'update-types': string[] }>;
+    };
+    const updates = (document.toJS() as { updates: DependabotUpdate[] }).updates;
+    const backend = updates.find(item => item['package-ecosystem'] === 'npm' && item.directory === '/backend')!;
+    const frontend = updates.find(item => item['package-ecosystem'] === 'npm' && item.directory === '/frontend')!;
+    const actions = updates.find(item => item['package-ecosystem'] === 'github-actions')!;
+    const docker = updates.filter(item => item['package-ecosystem'] === 'docker');
 
-    expect(backend.groups['backend-dependencies']['update-types']).toEqual(['minor', 'patch']);
-    expect(frontend.groups['frontend-dependencies']['update-types']).toEqual(['minor', 'patch']);
-    expect(actions.ignore.map((item: any) => item['dependency-name'])).toEqual(['*']);
+    expect(backend.groups?.['backend-dependencies']['update-types']).toEqual(['minor', 'patch']);
+    expect(frontend.groups?.['frontend-dependencies']['update-types']).toEqual(['minor', 'patch']);
+    expect(actions.ignore.map(item => item['dependency-name'])).toEqual(['*']);
     expect(docker).toHaveLength(1);
     expect(docker[0].ignore[0]['dependency-name']).toBe('node');
     for (const item of [backend, frontend, actions, ...docker]) {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   CircleAlert,
   ExternalLink,
@@ -42,14 +42,17 @@ export function VersionUpdateModal({
   const [proxyInput, setProxyInput] = useState('');
   const [pendingAction, setPendingAction] = useState<{ kind: 'upgrade' | 'rollback'; version: string } | null>(null);
   const [confirmVersionInput, setConfirmVersionInput] = useState('');
+  const configSyncKey = repoStatus?.config
+    ? `${repoStatus.config.repository}|${repoStatus.config.branch}|${repoStatus.config.proxyPrefix || ''}`
+    : '';
+  const [prevConfigSyncKey, setPrevConfigSyncKey] = useState('');
 
-  useEffect(() => {
-    if (repoStatus?.config) {
-      setRepoInput(repoStatus.config.repository);
-      setBranchInput(repoStatus.config.branch);
-      setProxyInput(repoStatus.config.proxyPrefix || '');
-    }
-  }, [repoStatus?.config]);
+  if (configSyncKey && configSyncKey !== prevConfigSyncKey && repoStatus?.config) {
+    setPrevConfigSyncKey(configSyncKey);
+    setRepoInput(repoStatus.config.repository);
+    setBranchInput(repoStatus.config.branch);
+    setProxyInput(repoStatus.config.proxyPrefix || '');
+  }
 
   const closeModal = () => {
     setPendingAction(null);
@@ -158,7 +161,7 @@ export function VersionUpdateModal({
                       type="text"
                       value={repoInput}
                       onChange={e => setRepoInput(e.target.value)}
-                      placeholder="lc020425-lang/ai-drawing-platform"
+                      placeholder="lc020425-lang/tuhui-studio"
                       className="input-field h-8 rounded-full px-3 text-xs"
                     />
                   </label>
@@ -479,7 +482,7 @@ export function VersionUpdateModal({
 
                 <div className="flex items-center gap-2">
                   <a
-                    href={repoStatus?.release_url || 'https://github.com/lc020425-lang/ai-drawing-platform/releases'}
+                    href={repoStatus?.release_url || 'https://github.com/lc020425-lang/tuhui-studio/releases'}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="btn-ghost inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs"

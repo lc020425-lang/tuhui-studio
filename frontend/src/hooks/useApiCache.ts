@@ -38,7 +38,7 @@ export function useApiCache<T>(key: string, fetcher: () => Promise<T>, options: 
   }, [key, ttl, staleWhileRevalidate, useStaleOnError]);
   useEffect(() => {
     const owner = lane.current; owner.mounted = true;
-    void load();
+    void Promise.resolve().then(() => load());
     return () => { owner.mounted = false; owner.epoch += 1; };
   }, [load]);
   const refetch = useCallback(() => load(true), [load]);

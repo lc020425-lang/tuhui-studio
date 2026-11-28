@@ -83,14 +83,14 @@ export function OperationProgressDrawer({
   onClose,
 }: OperationProgressDrawerProps) {
   const [minimized, setMinimized] = useState(false);
+  const [prevOpen, setPrevOpen] = useState(open);
   const listRef = useRef<HTMLOListElement | null>(null);
   const dockId = useId();
 
-  useEffect(() => {
-    if (!open) {
-      setMinimized(false);
-    }
-  }, [open]);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (!open) setMinimized(false);
+  }
 
   const computedPercent = useMemo(() => {
     if (typeof percent === 'number' && Number.isFinite(percent)) {

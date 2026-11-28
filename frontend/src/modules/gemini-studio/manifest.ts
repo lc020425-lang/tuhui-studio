@@ -4,7 +4,7 @@ import type { FeatureManifest } from '../../core/modules/registry';
 export const manifest: FeatureManifest = {
   id: 'gemini-studio',
   path: '/gemini-studio',
-  title: 'Gemini 创作室',
+  title: 'Gemini 创意工坊',
   access: { session: 'user', permission: 'canUseWorkspace' },
   layout: 'application',
   load: () => import('../../pages/GeminiStudioPage').then(module => ({ default: module.GeminiStudioPage })),

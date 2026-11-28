@@ -77,8 +77,11 @@ describe('release deployment files', () => {
 
 describe('optional chatgpt2api network', () => {
   it('keeps the base deployment independent from external networks', () => {
-    const base = parse(readFileSync(path.join(root, 'compose.yaml'), 'utf8'));
-    expect(Object.values(base.networks || {}).some((network: any) => network.external)).toBe(false);
+    const base = parse(readFileSync(path.join(root, 'compose.yaml'), 'utf8')) as {
+      networks?: Record<string, { external?: boolean }>;
+      services: Record<string, { networks?: string[] }>;
+    };
+    expect(Object.values(base.networks || {}).some(network => network.external)).toBe(false);
     for (const service of ['app', 'worker']) expect(base.services[service].networks).not.toContain('chatgpt2api');
   });
   it('limits the optional override to network attachments', () => {

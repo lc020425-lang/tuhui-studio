@@ -97,6 +97,7 @@ export interface GeminiStudioTurnView {
   negativePrompt: string;
   seed: number | null;
   error: string;
+  kept?: boolean;
   aspectRatio: string;
   imageSize: string;
   createdAt: string;
@@ -232,6 +233,7 @@ async function requireStudioModel(provider: string, model: string): Promise<Gemi
 
 const GENERATION_VIEW_SELECT = {
   status: true,
+  lifecycle: true,
   error: true,
   imageUrl: true,
   thumbnailUrl: true,
@@ -291,12 +293,14 @@ interface StudioTurnRecord {
   modelParts: string;
   modelText: string;
   error: string;
+  kept?: boolean;
   aspectRatio: string;
   imageSize: string;
   createdAt: Date;
   completedAt: Date | null;
   generation: {
     status: string;
+    lifecycle?: string;
     error: string | null;
     imageUrl: string;
     thumbnailUrl: string;
@@ -436,6 +440,7 @@ export function studioTurnView(turn: StudioTurnRecord): GeminiStudioTurnView {
     negativePrompt: meta.negativePrompt,
     seed: meta.seed,
     error: turn.error || (status === 'failed' ? generation?.error || '生成失败' : ''),
+    kept: generation?.lifecycle === 'kept',
     aspectRatio: turn.aspectRatio,
     imageSize: turn.imageSize,
     createdAt: turn.createdAt.toISOString(),

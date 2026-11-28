@@ -2,7 +2,7 @@ import express from 'express';
 import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ answer: vi.fn(), config: vi.fn() }));
-vi.mock('../src/middleware/auth', () => ({ userAuthMiddleware: (req: any, res: any, next: any) => { if (!req.headers.authorization) return res.status(401).json({ error: 'sign in' }); req.userId = req.headers.authorization; next(); }, requireUserPermission: () => (req: any, res: any, next: any) => req.headers['x-denied'] ? res.status(403).json({ error: 'denied' }) : next() }));
+vi.mock('../src/middleware/auth', () => ({ userAuthMiddleware: (req: express.Request & { userId?: string }, res: express.Response, next: express.NextFunction) => { if (!req.headers.authorization) return res.status(401).json({ error: 'sign in' }); req.userId = req.headers.authorization; next(); }, requireUserPermission: () => (req: express.Request, res: express.Response, next: express.NextFunction) => req.headers['x-denied'] ? res.status(403).json({ error: 'denied' }) : next() }));
 vi.mock('../src/middleware/rateLimits', () => ({ agentChatRateLimit: (_req: unknown, _res: unknown, next: () => void) => next() }));
 vi.mock('../src/utils/logger', () => ({ logger: { warn: vi.fn() } }));
 vi.mock('../src/services/companionChat', async () => ({ ...await vi.importActual('../src/services/companionChat'), answerCompanion: mocks.answer, getCompanionConfig: mocks.config }));
@@ -10,7 +10,7 @@ import { companionRouter } from '../src/routes/companion';
 const app = express();
 app.use(express.json());
 app.use('/api/companion', companionRouter);
-app.use((error: any, _req: any, res: any, _next: any) => res.status(error.statusCode || 500).json({ error: error.message }));
+app.use((error: Error & { statusCode?: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) => res.status(error.statusCode || 500).json({ error: error.message }));
 const body = { messages: [{ role: 'user', content: 'hello' }] };
 beforeEach(() => { vi.resetAllMocks(); mocks.config.mockResolvedValue({ mode: 'ai' }); mocks.answer.mockImplementation(async (_input, _signal, emit) => emit('回复')); });
 describe('companion routes', () => {

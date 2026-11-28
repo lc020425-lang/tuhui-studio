@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // 内存 Prisma 事务夹具验证接口/业务不变量；不代表真实 PostgreSQL 锁、隔离级别或迁移验证。
 const fixture = vi.hoisted(() => {
-  type Row = Record<string, any>;
+  type Row = Record<string, unknown>;
   const sessions = new Map<string, Row>();
   const messages = new Map<string, Row>();
   const attachments = new Map<string, Row>();

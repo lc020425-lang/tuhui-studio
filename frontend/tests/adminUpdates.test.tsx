@@ -11,11 +11,11 @@ import { useAdminStore } from '../src/store';
 function status(): UpdatesStatus {
   return {
     current: { version: '1.1.0', revision: 'a'.repeat(40), builtAt: '2026-10-26T10:00:00Z', schemaFingerprint: 'b'.repeat(64), dataEpoch: 'postgres-v1', buildType: 'release' },
-    repository: { name: 'lc020425-lang/ai-drawing-platform', url: 'https://github.com/lc020425-lang/ai-drawing-platform' },
+    repository: { name: 'lc020425-lang/tuhui-studio', url: 'https://github.com/lc020425-lang/tuhui-studio' },
     catalog: { state: 'ready', checkedAt: '2026-10-26T11:00:00Z', cached: false, stale: false,
       latest: { version: '1.2.0', tag: 'v1.2.0', name: '图绘 1.2.0', notes: '修复生成任务与界面交互。', publishedAt: '2026-10-26T10:30:00Z',
-        url: 'https://github.com/lc020425-lang/ai-drawing-platform/releases/tag/v1.2.0', compatible: true,
-        manifest: { format: 1, version: '1.2.0', revision: 'c'.repeat(40), builtAt: '2026-10-26T10:30:00Z', schemaFingerprint: 'b'.repeat(64), dataEpoch: 'postgres-v1', image: `ghcr.io/lc020425-lang/ai-drawing-platform@sha256:${'d'.repeat(64)}` } }, releases: [] },
+        url: 'https://github.com/lc020425-lang/tuhui-studio/releases/tag/v1.2.0', compatible: true,
+        manifest: { format: 1, version: '1.2.0', revision: 'c'.repeat(40), builtAt: '2026-10-26T10:30:00Z', schemaFingerprint: 'b'.repeat(64), dataEpoch: 'postgres-v1', image: `ghcr.io/lc020425-lang/tuhui-studio@sha256:${'d'.repeat(64)}` } }, releases: [] },
     updater: { available: true, rollback: { available: true, version: '1.0.1' }, previous: { version: '1.0.1', revision: 'e'.repeat(40), builtAt: null, schemaFingerprint: 'b'.repeat(64), dataEpoch: 'postgres-v1' }, recoveryRequired: false },
   };
 }
@@ -321,7 +321,7 @@ describe('version and release display boundaries', () => {
   });
 
   it('only links an HTTPS GitHub release from the configured repository', () => {
-    const repository = 'lc020425-lang/ai-drawing-platform';
+    const repository = 'lc020425-lang/tuhui-studio';
     expect(safeGitHubReleaseUrl(`https://github.com/${repository}/releases/tag/v1.1.0`, repository)).toContain('/releases/tag/');
     for (const value of ['javascript:alert(1)', `https://github.com.evil.example/${repository}/releases`, `https://github.com@evil.example/${repository}/releases`, 'https://github.com/other/repo/releases', `http://github.com/${repository}/releases`, `https://github.com/${repository}/settings`]) expect(safeGitHubReleaseUrl(value, repository)).toBeUndefined();
   });
@@ -336,7 +336,7 @@ describe('version and release display boundaries', () => {
             current_tag: 'v1.1.0',
             latest_tag: 'v1.2.0',
             update_available: true,
-            release_url: 'https://github.com/lc020425-lang/ai-drawing-platform/releases/tag/v1.2.0',
+            release_url: 'https://github.com/lc020425-lang/tuhui-studio/releases/tag/v1.2.0',
             status_label: '可更新',
             status_message: '发现新版本 v1.2.0',
             tone: 'success',
@@ -345,7 +345,7 @@ describe('version and release display boundaries', () => {
             update_mode: 'managed_container',
             update_mode_label: 'Docker 容器',
             checked_at: '2026-10-26T11:00:00Z',
-            config: { repository: 'lc020425-lang/ai-drawing-platform', branch: 'main', proxyPrefix: '', autoBackup: true },
+            config: { repository: 'lc020425-lang/tuhui-studio', branch: 'main', proxyPrefix: '', autoBackup: true },
           },
           repoTask: null,
           checking: false,

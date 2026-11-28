@@ -2,7 +2,7 @@ import { ProviderCredentials } from './aiProviders/types';
 import { outboundFetch } from './aiProviders/proxyFetch';
 import { VideoProviderError, videoProviderResponseError } from './videoProviderError';
 
-export type VideoMode = 'text' | 'image' | 'first_last' | 'reference' | 'edit' | 'keyframes';
+export type VideoMode = 'text' | 'image' | 'first_last' | 'reference' | 'edit' | 'extend' | 'keyframes';
 export type VideoStatus = 'queued' | 'in_progress' | 'completed' | 'failed';
 
 export interface CreateVideoOptions {
@@ -21,6 +21,9 @@ export interface CreateVideoOptions {
   aspectRatio?: string;
   resolution?: string;
   generateAudio?: boolean;
+  cameraFixed?: boolean;
+  previousInteractionId?: string;
+  stripAudio?: boolean;
   numInferenceSteps?: number;
   seed?: number;
 }

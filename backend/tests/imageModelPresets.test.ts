@@ -54,7 +54,7 @@ import {
 } from '../src/services/imageModelPresets';
 import type { ImageModelPresets } from '../src/services/imageModelPresets';
 
-type Row = Record<string, any>;
+type Row = Record<string, unknown>;
 let state: { apiConfig: Row[]; siteConfig: Row[] };
 let events: string[];
 let failWrite: string | undefined;
@@ -106,17 +106,17 @@ function operation(table: keyof typeof state, method: string, args: Row = {}) {
 
 // Exercise the real router and validators without opening a socket or using a DB.
 const adminToken = jwt.sign({ adminId: 'fixture-admin', tokenVersion: 1 }, 'provider-key-test-secret');
-function dispatch(router: Router, method: string, url: string, body: Row = {}, token: string | null = adminToken): Promise<{ status: number; body: any; headers: Record<string, string> }> {
+function dispatch(router: Router, method: string, url: string, body: Row = {}, token: string | null = adminToken): Promise<{ status: number; body: Record<string, unknown>; headers: Record<string, string> }> {
   return new Promise((resolve, reject) => {
-    const req: any = { method, url, originalUrl: url, body, query: {}, params: {}, headers: token ? { authorization: `Bearer ${token}` } : {} };
+    const req = { method, url, originalUrl: url, body, query: {}, params: {}, headers: token ? { authorization: `Bearer ${token}` } : {} };
     const headers: Record<string, string> = {};
-    const res: any = {
+    const res = {
       statusCode: 200,
       status(code: number) { this.statusCode = code; return this; },
       setHeader(name: string, value: string) { headers[name.toLowerCase()] = value; return this; },
-      json(value: unknown) { resolve({ status: this.statusCode, body: value, headers }); return this; },
+      json(value: unknown) { resolve({ status: this.statusCode, body: value as Record<string, unknown>, headers }); return this; },
     };
-    (router as any).handle(req, res, (error: any) => {
+    (router as unknown as { handle: (r: unknown, s: unknown, next: (err?: Error & { statusCode?: number }) => void) => void }).handle(req, res, (error) => {
       if (error) res.status(error.statusCode || 500).json({ error: error.message });
       else reject(new Error(`No route for ${method} ${url}`));
     });
@@ -253,6 +253,46 @@ describe('provider-specific image preset admin persistence', () => {
       'dall-e-2': ['1:1'], 'gpt-image-1': ['1:1', '4:5', '3:4', '2:3', '9:16', '4:3', '3:2', '16:9'],
     });
     expect(imageAspectRatios('custom-any', 'dall-e-2', {})).toEqual(['1:1', '4:5', '3:4', '2:3', '9:16', '4:3', '3:2', '16:9']);
+  });
+
+  it('isolates a single provider with orphaned or corrupted image presets so healthy image, video, and admin catalogs still load', async () => {
+    const healthy = await dispatch(configRouter, 'POST', '/admin/custom', customBody({ [model]: square }));
+    const gemini = await dispatch(configRouter, 'POST', '/admin/custom', customBody({ 'gemini-3.1-flash-image': landscape }, ['gemini-3.1-flash-image']));
+    const broken = await dispatch(configRouter, 'POST', '/admin/custom', customBody({ [model]: square }));
+    const video = await dispatch(configRouter, 'POST', '/admin/custom', {
+      ...customBody(undefined, ['gemini-omni-1.1-flash']),
+      apiProtocol: 'gemini-video',
+      capabilities: { 'gemini-omni-1.1-flash': { textToImage: false, imageToImage: false, strength: false, textToVideo: true, imageToVideo: true } },
+    });
+    expect([healthy.status, gemini.status, broken.status, video.status]).toEqual([201, 201, 201, 201]);
+
+    // Inject DB drift: stale preview key on gemini + corrupt JSON on broken
+    const geminiRow = state.siteConfig.find(row => row.key === imageModelPresetsKey(gemini.body.provider))!;
+    geminiRow.value = JSON.stringify({
+      'gemini-3.1-flash-image': landscape,
+      'gemini-3.1-flash-image-preview': square,
+    });
+    const brokenRow = state.siteConfig.find(row => row.key === imageModelPresetsKey(broken.body.provider))!;
+    brokenRow.value = '{broken-json';
+
+    const allProviders = await dispatch(configRouter, 'GET', '/providers', {}, null);
+    expect(allProviders.status).toBe(200);
+    expect(allProviders.body).toHaveLength(4);
+    expect(allProviders.body.find((p: Row) => p.provider === healthy.body.provider)?.aspectRatios).toEqual({ [model]: ['1:1'] });
+    // Surviving configured model preset on drifted provider is salvaged
+    expect(allProviders.body.find((p: Row) => p.provider === gemini.body.provider)?.aspectRatios).toEqual({ 'gemini-3.1-flash-image': ['16:9'] });
+    // Corrupt JSON provider degrades gracefully to default ratios instead of 500
+    expect(allProviders.body.find((p: Row) => p.provider === broken.body.provider)?.aspectRatios?.[model]).toContain('1:1');
+
+    const videoCatalog = await dispatch(configRouter, 'GET', '/providers/video', {}, null);
+    expect(videoCatalog.status).toBe(200);
+    expect(videoCatalog.body.map((p: Row) => p.provider)).toEqual([video.body.provider]);
+
+    const adminCatalog = await dispatch(configRouter, 'GET', '/admin/all');
+    expect(adminCatalog.status).toBe(200);
+    expect(adminCatalog.body.find((p: Row) => p.provider === gemini.body.provider)?.presetWarning).toContain('gemini-3.1-flash-image-preview');
+    expect(adminCatalog.body.find((p: Row) => p.provider === broken.body.provider)?.presetWarning).toContain('JSON');
+    expect(adminCatalog.body.find((p: Row) => p.provider === healthy.body.provider)?.presetWarning).toBeUndefined();
   });
 });
 
@@ -651,11 +691,12 @@ describe('public deployment profile', () => {
     vi.stubEnv('APP_EDITION', edition);
     vi.stubEnv('ADMIN_USERNAME', 'private-owner-name');
     vi.stubEnv('TEAM_NAME', '商品设计组');
+    vi.stubEnv('REGISTER_EMAIL_DOMAIN', '');
     state.siteConfig.push({ key: 'site_name', value: '图绘' }, { key: 'imgbb_api_key', value: 'private-fixture-value' });
     const response = await dispatch(configRouter, 'GET', '/site', {}, null);
     expect(response.status).toBe(200);
     expect(response.headers['cache-control']).toBe('no-store');
-    expect(response.body).toEqual({ site_name: '图绘', app_edition: edition, edition_label: edition === 'personal' ? '个人版' : '团队版', team_name: edition === 'team' ? '商品设计组' : '' });
+    expect(response.body).toEqual({ site_name: '图绘', app_edition: edition, edition_label: edition === 'personal' ? '个人版' : '团队版', team_name: edition === 'team' ? '商品设计组' : '', register_email_domain: '' });
     expect(mocks.db.admin.findUnique).not.toHaveBeenCalled();
   });
 });

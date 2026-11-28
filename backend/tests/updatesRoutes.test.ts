@@ -7,13 +7,13 @@ vi.mock('express-rate-limit', () => ({ default: () => (_req: unknown, _res: unkn
 vi.mock('../src/utils/prisma', () => ({ prisma: { admin: { findUnique: mocks.admin } } }));
 vi.mock('../src/services/buildInfo', () => ({ getBuildInfo: () => ({ version: '1.1.0', buildType: 'release' }), STABLE_VERSION: /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/ }));
 vi.mock('../src/services/releaseCatalogue', () => ({ getReleaseCatalogue: mocks.catalog, readReleaseCatalogue: mocks.catalog, freshRelease: mocks.fresh,
-  updateRepository: () => 'lc020425-lang/ai-drawing-platform', compareVersions: (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true }) }));
+  updateRepository: () => 'lc020425-lang/tuhui-studio', compareVersions: (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true }) }));
 vi.mock('../src/services/updaterClient', () => ({ getUpdaterStatus: mocks.status, callUpdater: mocks.call }));
 import { updatesRouter } from '../src/routes/updates';
 import { errorHandler } from '../src/middleware/errorHandler';
 import { getJwtSecret } from '../src/config/environment';
 const app = express(); app.use(express.json({ limit: '8kb' })); app.use('/api/admin/updates', updatesRouter); app.use(errorHandler);
-const auth = (payload = { adminId: 'admin-1', tokenVersion: 0 }) => `Bearer ${jwt.sign(payload, getJwtSecret())}`;
+const auth = (payload: Record<string, unknown> = { adminId: 'admin-1', tokenVersion: 0 }) => `Bearer ${jwt.sign(payload, getJwtSecret())}`;
 beforeEach(() => {
   vi.stubEnv('APP_EDITION', 'team'); vi.stubEnv('ADMIN_USERNAME', 'admin');
   vi.clearAllMocks(); mocks.admin.mockResolvedValue({ id: 'admin-1', username: 'admin', tokenVersion: 0 });
@@ -25,7 +25,7 @@ afterEach(() => { vi.unstubAllEnvs(); });
 describe('administrator version operation admission', () => {
   it('requires a live administrator identity rather than an ordinary user JWT', async () => {
     expect((await request(app).get('/api/admin/updates')).status).toBe(401);
-    expect((await request(app).get('/api/admin/updates').set('Authorization', auth({ userId: 'user-1', tokenType: 'user', tokenVersion: 0 } as any))).status).toBe(401);
+    expect((await request(app).get('/api/admin/updates').set('Authorization', auth({ userId: 'user-1', tokenType: 'user', tokenVersion: 0 }))).status).toBe(401);
     mocks.admin.mockResolvedValue({ id: 'admin-1', tokenVersion: 1 });
     expect((await request(app).get('/api/admin/updates').set('Authorization', auth())).status).toBe(401);
     expect(mocks.catalog).not.toHaveBeenCalled();

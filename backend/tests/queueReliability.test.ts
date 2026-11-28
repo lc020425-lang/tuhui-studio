@@ -14,9 +14,9 @@ const mocks = vi.hoisted(() => ({
   forceClose: vi.fn(), globalLimit: vi.fn(), getJob: vi.fn(),
   dbConnect: vi.fn(), dbDisconnect: vi.fn(), dbQuery: vi.fn(), configFind: vi.fn(), limit: vi.fn(),
   workerPause: vi.fn(), workerClose: vi.fn(), workerReady: vi.fn(), workerRun: vi.fn(),
-  workerProbe: { status: 'ready', hget: vi.fn() }, workerOptions: undefined as any,
+  workerProbe: { status: 'ready', hget: vi.fn() }, workerOptions: undefined as Record<string, unknown> | undefined,
   zadd: vi.fn(), zrem: vi.fn(), zrangebyscore: vi.fn(), removeExpired: vi.fn(),
-  listeners: [] as Array<{ channel?: string; callbacks: Record<string, (...args: any[]) => void>; disconnect: ReturnType<typeof vi.fn> }>,
+  listeners: [] as Array<{ channel?: string; callbacks: Record<string, (...args: unknown[]) => void>; disconnect: ReturnType<typeof vi.fn> }>,
 }));
 vi.mock('bullmq', () => ({
   Queue: class {
@@ -27,7 +27,7 @@ vi.mock('bullmq', () => ({
   },
   Worker: class {
     concurrency = 1;
-    constructor(_name: string, _processor: unknown, options: unknown) { mocks.workerOptions = options; }
+    constructor(_name: string, _processor: unknown, options: unknown) { mocks.workerOptions = options as Record<string, unknown>; }
     on = vi.fn(); waitUntilReady = mocks.workerReady; run = mocks.workerRun;
     pause = mocks.workerPause; close = mocks.workerClose;
     disconnect = mocks.disconnect; cancelAllJobs = vi.fn();
@@ -38,9 +38,9 @@ vi.mock('bullmq', () => ({
   UnrecoverableError: class extends Error {},
 }));
 vi.mock('ioredis', () => ({ default: class {
-  status = 'ready'; callbacks: Record<string, (...args: any[]) => void> = {}; channel?: string;
+  status = 'ready'; callbacks: Record<string, (...args: unknown[]) => void> = {}; channel?: string;
   constructor() { mocks.listeners.push(this); }
-  on = vi.fn((event: string, callback: (...args: any[]) => void) => { this.callbacks[event] = callback; });
+  on = vi.fn((event: string, callback: (...args: unknown[]) => void) => { this.callbacks[event] = callback; });
   once = vi.fn(); off = vi.fn(); removeAllListeners = vi.fn();
   connect = mocks.connect; publish = mocks.publish;
   subscribe = async (channel: string) => { this.channel = channel; return mocks.subscribe(channel); };
@@ -152,14 +152,14 @@ describe('queue reliability through real service seams', () => {
   });
   it('isolates overlapping attempt outputs and never cleans the winning result', async () => {
     const record = { id: 'same-task', status: 'running', provider: 'test', model: 'image', jobPayload: '{}', prompt: '', storageDir: '', width: 1, height: 1 };
-    mocks.findUnique.mockImplementation(async ({ where }: any) => where.provider
+    mocks.findUnique.mockImplementation(async ({ where }: { where: { provider?: string } }) => where.provider
       ? { isActive: true, models: '["image"]', apiKey: 'test' } : record);
     mocks.updateMany.mockResolvedValue({ count: 1 });
     mocks.generate.mockResolvedValue({ duration: 1 });
     mocks.save.mockImplementation(async (id: string) => ({ imageUrl: `/uploads/${id}.png`, thumbnailUrl: `/uploads/${id}-thumb.png` }));
     mocks.remove.mockResolvedValue({ failedPaths: [] });
     let completions = 0;
-    mocks.transaction.mockImplementation(async (action: any) => action({ generatedImage: { updateMany: async () => ({ count: ++completions === 1 ? 1 : 0 }) } }));
+    mocks.transaction.mockImplementation(async (action: (tx: unknown) => Promise<unknown>) => action({ generatedImage: { updateMany: async () => ({ count: ++completions === 1 ? 1 : 0 }) } }));
     await Promise.allSettled([runGenerationAttempt({ generationId: record.id, schemaVersion: 1 }), runGenerationAttempt({ generationId: record.id, schemaVersion: 1 })]);
     expect(mocks.save).toHaveBeenCalledTimes(2);
     const [winner, loser] = mocks.save.mock.calls.map(call => call[0]);

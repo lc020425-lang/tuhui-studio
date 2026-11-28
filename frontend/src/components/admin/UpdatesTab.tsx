@@ -72,21 +72,28 @@ export function useUpdatesStatus(active = true) {
     }
   }, []);
 
+  const [prevToken, setPrevToken] = useState(token);
+  if (token !== prevToken) {
+    setPrevToken(token);
+    setStatus(null);
+    setError('');
+    setActionError('');
+    setSubmitting(false);
+    setUncertain(hasPendingOperation());
+  }
+
   useEffect(() => {
     const state = lifecycle.current;
     state.mounted = true;
     state.identity = token;
     state.epoch += 1;
     inFlight.current = false;
-    setStatus(null);
-    setError('');
-    setActionError('');
     mutationInFlight.current = false;
     requestedOperation.current = null;
-    setSubmitting(false);
-    setUncertain(hasPendingOperation());
     pendingConfirmation.current = hasPendingOperation();
-    void load();
+    queueMicrotask(() => {
+      if (state.mounted) void load();
+    });
     return () => { state.mounted = false; state.epoch += 1; inFlight.current = false; };
   }, [token, load]);
 
@@ -328,7 +335,11 @@ export function UpdatesTab({ controller, active = true, repoController }: { cont
   const rollbackTarget = rollback?.version;
   const selectedRollback = rollbackVersion === rollbackTarget ? rollbackVersion : rollbackTarget || '';
   const closeConfirmation = useCallback(() => setConfirmation(null), []);
-  useEffect(() => { if (!active) setConfirmation(null); }, [active]);
+  const [prevActive, setPrevActive] = useState(active);
+  if (active !== prevActive) {
+    setPrevActive(active);
+    if (!active) setConfirmation(null);
+  }
   const confirm = () => {
     if (!confirmation) return;
     const action = confirmation;
@@ -362,7 +373,7 @@ export function UpdatesTab({ controller, active = true, repoController }: { cont
             <p className="text-xs leading-relaxed" style={{ color: 'var(--fg-muted)' }}>
               无需额外部署宿主机守护进程，直接拉取 GitHub 仓库（
               <code className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px]">
-                {repoController.repoStatus?.config.repository || 'lc020425-lang/ai-drawing-platform'}
+                {repoController.repoStatus?.config.repository || 'lc020425-lang/tuhui-studio'}
               </code>
               ）或 Release 发布包执行 6 阶段在线校验、同步与平滑热更新，实时进度在右侧任务抽屉展示。
             </p>

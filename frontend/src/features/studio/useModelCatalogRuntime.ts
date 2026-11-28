@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   getImageModelProviders,
   getPublicSiteConfig,
@@ -56,26 +56,34 @@ export function useModelCatalogRuntime({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
+  const latestRef = useRef({ currentProvider, currentModel, onSelectModel, onSyncSiteConfig });
+  useLayoutEffect(() => {
+    latestRef.current = { currentProvider, currentModel, onSelectModel, onSyncSiteConfig };
+  }, [currentProvider, currentModel, onSelectModel, onSyncSiteConfig]);
 
-  useEffect(() => subscribeProviderCatalogUpdates(() => setRevision(v => v + 1)), []);
+  useEffect(() => subscribeProviderCatalogUpdates(() => {
+    setLoading(true);
+    setError('');
+    setRevision(v => v + 1);
+  }), []);
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setError('');
     Promise.all([getImageModelProviders(), getPublicSiteConfig().catch(() => ({} as Record<string, string>))])
       .then(([list, site]) => {
         if (!active) return;
+        const latest = latestRef.current;
         setProviders(list);
-        onSyncSiteConfig?.(site);
+        setError('');
+        latest.onSyncSiteConfig?.(site);
 
         const defaultProviderName = site.default_provider || '';
         const defaultModelName = site.default_model || '';
-        const currentProvObj = list.find(p => p.provider === currentProvider);
+        const currentProvObj = list.find(p => p.provider === latest.currentProvider);
         const currentValid = Boolean(
           currentProvObj
-          && currentProvObj.models.includes(currentModel)
-          && modelSupportsMode(currentProvObj, currentModel, mode),
+          && currentProvObj.models.includes(latest.currentModel)
+          && modelSupportsMode(currentProvObj, latest.currentModel, mode),
         );
 
         if (!currentValid) {
@@ -85,12 +93,12 @@ export function useModelCatalogRuntime({
             && defProvObj.models.includes(defaultModelName)
             && modelSupportsMode(defProvObj, defaultModelName, mode)
           ) {
-            onSelectModel(defProvObj.provider, defaultModelName);
+            latest.onSelectModel(defProvObj.provider, defaultModelName);
           } else {
             const fallbackProv = list.find(p => p.models.some(m => modelSupportsMode(p, m, mode)));
             const fallbackModel = fallbackProv?.models.find(m => modelSupportsMode(fallbackProv, m, mode));
             if (fallbackProv && fallbackModel) {
-              onSelectModel(fallbackProv.provider, fallbackModel);
+              latest.onSelectModel(fallbackProv.provider, fallbackModel);
             }
           }
         }
@@ -140,7 +148,11 @@ export function useModelCatalogRuntime({
     [],
   );
 
-  const reload = useCallback(() => setRevision(v => v + 1), []);
+  const reload = useCallback(() => {
+    setLoading(true);
+    setError('');
+    setRevision(v => v + 1);
+  }, []);
 
   return {
     providers,

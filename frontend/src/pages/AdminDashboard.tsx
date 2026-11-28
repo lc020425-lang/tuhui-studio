@@ -55,11 +55,12 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
   const [pendingApprovalCount, setPendingApprovalCount] = useState(0);
 
   // Legacy ?tab=updates links open the unified version update modal instead of a separate page.
+  const { setModalOpen: setRepoModalOpen } = repoUpdate;
   useEffect(() => {
     if (requestedTab === 'updates') {
-      repoUpdate.setModalOpen(true);
+      setRepoModalOpen(true);
     }
-  }, [requestedTab, repoUpdate.setModalOpen]);
+  }, [requestedTab, setRepoModalOpen]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try { return window.localStorage.getItem('chatgpt2api_admin_sidebar_collapsed') === '1'; } catch { return false; }
   });

@@ -56,13 +56,13 @@ describe('admin generation log identities', () => {
 });
 
 describe('acceptance dashboard and effective settings', () => {
-  async function routeResult(routePath: string): Promise<any> {
+  async function routeResult<T = Record<string, unknown>>(routePath: string): Promise<T> {
     const route = adminRouter.stack.find(layer => layer.route?.path === routePath)!.route;
     return new Promise((resolve, reject) => route.stack.at(-1)!.handle({ query: { start: '2026-10-18', end: '2026-10-19' } }, { json: resolve }, reject));
   }
   it.each([['团队图像渠道', '团队图像渠道'], [undefined, '自定义供应商 · 666666']])('labels recent activity for supplier %s with one config query', async (displayName, label) => {
     mocks.configs.mockResolvedValue(displayName ? [{ provider, displayName, isActive: true }] : []);
-    expect((await routeResult('/dashboard')).recentImages[0].providerLabel).toBe(label);
+    expect((await routeResult<{ recentImages: Array<{ providerLabel: string }> }>('/dashboard')).recentImages[0].providerLabel).toBe(label);
     expect(mocks.configs).toHaveBeenCalledOnce();
     expect(mocks.configs).toHaveBeenCalledWith({ select: { provider: true, isActive: true, displayName: true } });
   });
@@ -94,7 +94,7 @@ describe('acceptance dashboard and effective settings', () => {
     ]);
     const setHeader = vi.fn();
     const route = adminRouter.stack.find(layer => layer.route?.path === '/site-config')!.route;
-    const response: any = await new Promise((resolve, reject) => route.stack.at(-1)!.handle({ query: {} }, { json: resolve, setHeader }, reject));
+    const response = await new Promise<Record<string, unknown>>((resolve, reject) => route.stack.at(-1)!.handle({ query: {} }, { json: resolve, setHeader }, reject));
     expect(setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
     for (const key of ['outbound_proxy_password', 'sub2api_admin_key', 'sub2api_model_bindings', 'sub2api_model_catalog']) {
       expect(response[key]).toBe('');
@@ -115,7 +115,7 @@ describe('bounded combined image and video log pages', () => {
     ];
     mocks.imageCount.mockResolvedValue(3); mocks.videoCount.mockResolvedValue(2);
     mocks.page.mockImplementation(async (_sql, limit, skip) => [...rows].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id)).slice(skip, skip + limit));
-    const details = (kind: string) => async (args: any) => rows.filter(row => row.kind === kind && (!args.where?.id || args.where.id.in.includes(row.id))).reverse().map(row => ({ ...row, provider, model: 'mock', prompt: row.id, status: 'completed', userId: null, user: null }));
+    const details = (kind: string) => async (args: { where?: { id?: { in: string[] } } }) => rows.filter(row => row.kind === kind && (!args.where?.id || args.where.id.in.includes(row.id))).reverse().map(row => ({ ...row, provider, model: 'mock', prompt: row.id, status: 'completed', userId: null, user: null }));
     mocks.images.mockImplementation(details('image')); mocks.videos.mockImplementation(details('video'));
   }
   it.each([[1, ['image:same-id', 'video:same-id']], [2, ['video:video-z', 'image:image-b']], [3, ['image:image-a']], [4, []]])('returns page %s in stable cross-table order', async (page, expected) => {
@@ -199,7 +199,7 @@ describe('bounded combined image and video log pages', () => {
 
   it('includes completed video metrics in /dashboard and /usage/model-trends', async () => {
     const dashboardRoute = adminRouter.stack.find(layer => layer.route?.path === '/dashboard')!.route;
-    const dashboard: any = await new Promise((resolve, reject) =>
+    const dashboard = await new Promise<Record<string, unknown>>((resolve, reject) =>
       dashboardRoute.stack.at(-1)!.handle({ query: { start: '2026-10-18', end: '2026-10-19' } }, { json: resolve }, reject),
     );
     expect(dashboard).toMatchObject({
@@ -214,10 +214,10 @@ describe('bounded combined image and video log pages', () => {
       .mockResolvedValueOnce([]);
     mocks.videos.mockResolvedValueOnce([{ provider, model: 'video-model', createdAt: new Date('2026-10-18T11:00:00Z') }]);
     const trendsRoute = adminRouter.stack.find(layer => layer.route?.path === '/usage/model-trends')!.route;
-    const trends: any = await new Promise((resolve, reject) =>
+    const trends = await new Promise<{ models: Array<{ model: string }>; points: Array<{ model: string; generated: number }> }>((resolve, reject) =>
       trendsRoute.stack.at(-1)!.handle({ query: { start: '2026-10-18', end: '2026-10-19' } }, { json: resolve }, reject),
     );
-    expect(trends.models.map((item: any) => item.model).sort()).toEqual(['image-model', 'video-model']);
-    expect(trends.points.some((point: any) => point.model === 'video-model' && point.generated === 1)).toBe(true);
+    expect(trends.models.map(item => item.model).sort()).toEqual(['image-model', 'video-model']);
+    expect(trends.points.some(point => point.model === 'video-model' && point.generated === 1)).toBe(true);
   });
 });

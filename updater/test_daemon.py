@@ -18,7 +18,7 @@ import urllib.error
 
 import daemon as d
 
-REPOSITORY = "lc020425-lang/ai-drawing-platform"
+REPOSITORY = "lc020425-lang/tuhui-studio"
 INVENTORY = [{"name": "20260101000000_baseline", "sha256": "a" * 64}]
 
 

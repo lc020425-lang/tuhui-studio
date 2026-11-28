@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertCircle, Bookmark, BookmarkCheck, CheckCircle2, Columns2, Download, LoaderCircle, Maximize2, SlidersHorizontal } from 'lucide-react';
+import { AlertCircle, Bookmark, BookmarkCheck, CheckCircle2, Columns2, Download, Film, Gem, LoaderCircle, Maximize2, SlidersHorizontal } from 'lucide-react';
 import type { GenerateResult } from '../../store';
 import { formatGenerationTimings, GenerationFlow, generationPhaseLabel } from '../common/GenerationFlow';
 import { ImageCompareModal } from '../common/ImageCompareModal';
@@ -145,14 +145,28 @@ export function ResultCard({
   );
 }
 
-export function BatchSelectionBar({ allSelected, selectedCount, selectableCount, onToggleAll, onKeep, onDownload }: {
+export function BatchSelectionBar({
+  allSelected,
+  selectedCount,
+  selectableCount,
+  handoffBusy = false,
+  onToggleAll,
+  onKeep,
+  onDownload,
+  onSendToGemini,
+  onSendToVideo,
+}: {
   allSelected: boolean;
   selectedCount: number;
   selectableCount: number;
+  handoffBusy?: boolean;
   onToggleAll: () => void;
   onKeep: () => void;
   onDownload: () => void;
+  onSendToGemini?: () => void;
+  onSendToVideo?: () => void;
 }) {
+  const videoLabel = selectedCount === 2 ? '首尾帧生视频' : selectedCount > 2 ? '多图参考视频' : '转视频';
   return (
     <div className="batch-bar">
       <label className="batch-bar-check">
@@ -160,6 +174,16 @@ export function BatchSelectionBar({ allSelected, selectedCount, selectableCount,
       </label>
       <span className="batch-bar-count tabular">已选 {selectedCount}/{selectableCount}</span>
       <div className="batch-bar-actions">
+        {onSendToGemini && (
+          <button type="button" onClick={onSendToGemini} disabled={!selectedCount || handoffBusy} className="btn-ghost btn-sm" title="将所选结果作为多图参考送入 Gemini 创意工坊融合精修">
+            <Gem size={13} />{selectedCount > 1 ? '送 Gemini 融合' : '送 Gemini'}
+          </button>
+        )}
+        {onSendToVideo && (
+          <button type="button" onClick={onSendToVideo} disabled={!selectedCount || handoffBusy} className="btn-ghost btn-sm" title={selectedCount === 2 ? '将所选 2 张图作为首尾帧送入视频工坊生成过渡视频' : '将所选图片送入视频工坊生成动态视频'}>
+            <Film size={13} />{videoLabel}
+          </button>
+        )}
         <button type="button" onClick={onKeep} disabled={!selectedCount} className="btn-ghost btn-sm"><Bookmark size={13} />保存所选</button>
         <button type="button" onClick={onDownload} disabled={!selectedCount} className="btn-ghost btn-sm"><Download size={13} />批量下载</button>
       </div>

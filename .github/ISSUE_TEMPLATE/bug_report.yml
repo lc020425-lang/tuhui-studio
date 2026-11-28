@@ -1,0 +1,47 @@
+name: Bug Report / 缺陷反馈
+description: Report a reproducible bug in TUHUI Studio
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先脱敏，**切勿粘贴真实 API Key、JWT、服务器密码或线上数据库内容**。
+  - type: textarea
+    id: summary
+    attributes:
+      label: 问题描述 / Summary
+      description: 简明描述发生了什么，以及预期行为是什么。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to Reproduce
+      placeholder: |
+        1. 打开页面 `...`
+        2. 选择渠道/模型 `...`
+        3. 点击 `...` 后出现报错
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: 部署方式 / Deployment Mode
+      options:
+        - Docker Compose (PostgreSQL + Redis + Worker)
+        - Local Development (npm run dev)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本号 / Commit SHA
+      placeholder: "例如 v1.4.3 或 git rev-parse --short HEAD"
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏日志或截图 / Sanitized Logs
+      description: 贴出相关接口返回状态码、控制台错误或容器日志（请务必移除敏感凭据）。
+      render: text

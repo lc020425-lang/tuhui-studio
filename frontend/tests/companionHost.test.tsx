@@ -7,7 +7,15 @@ import { useUserStore } from '../src/store';
 const mocks = vi.hoisted(() => ({ mount: vi.fn() }));
 vi.mock('../src/vendor/dafeiyu/embed', () => ({ mount: mocks.mount }));
 const permissions = { canUseWorkspace: true, canUseProductTools: true, canUseProductSuite: true, canUseGallery: true, canUseSharedPresets: true };
-const pets: any[] = [];
+type MockPetElement = HTMLDivElement & {
+  preferences: { displayName?: string } & Record<string, unknown>;
+  configure: ReturnType<typeof vi.fn>;
+  setGenerationState: ReturnType<typeof vi.fn>;
+  setVisible: ReturnType<typeof vi.fn>;
+  open: ReturnType<typeof vi.fn>;
+  close: ReturnType<typeof vi.fn>;
+};
+const pets: MockPetElement[] = [];
 beforeEach(() => {
   vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
   vi.stubGlobal('requestIdleCallback', (callback: () => void) => window.setTimeout(callback, 0));

@@ -1,7 +1,13 @@
 {
   "name": "ai-drawing-platform-backend",
   "version": "1.4.3",
-  "description": "AI Drawing Platform Backend API",
+  "description": "TUHUI Studio Backend API & Worker",
+  "license": "MIT",
+  "homepage": "https://github.com/lc020425-lang/tuhui-studio",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lc020425-lang/tuhui-studio.git"
+  },
   "main": "dist/server.js",
   "engines": {
     "node": ">=20.19.0"

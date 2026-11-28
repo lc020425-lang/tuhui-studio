@@ -12,7 +12,7 @@ const directories: string[] = [];
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 const revision = 'a'.repeat(40);
 const builtAt = '2026-10-26T10:00:00.000Z';
-const image = `ghcr.io/lc020425-lang/ai-drawing-platform@sha256:${'b'.repeat(64)}`;
+const image = `ghcr.io/lc020425-lang/tuhui-studio@sha256:${'b'.repeat(64)}`;
 
 function fixture() {
   const root = mkdtempSync(path.join(tmpdir(), 'tuhui-release-'));
@@ -49,7 +49,7 @@ describe('PostgreSQL release metadata', () => {
     for (const change of [
       { tag: 'v1.0.0' }, { tag: 'v1.1.0-beta.1' }, { version: '1.2.0' },
       { revision: 'unknown' }, { revision: 'abcd' }, { buildType: 'source' },
-      { image: 'ghcr.io/lc020425-lang/ai-drawing-platform:latest' },
+      { image: 'ghcr.io/lc020425-lang/tuhui-studio:latest' },
       { image: image.replace('lc020425-lang/', 'other-owner/') },
       { image: image.replace('@sha256:', '@sha512:') },
       { builtAt: '2026-02-31T10:00:00.000Z' }, { builtAt: '2026-10-26' },
@@ -116,18 +116,20 @@ describe('PostgreSQL release metadata', () => {
     expect(jobs.release.needs).toEqual(['meta', 'merge', 'attest']);
     expect(jobs.release.if).toBe("github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')");
     expect(jobs.release.permissions).toEqual({ contents: 'write' });
-    for (const [name, job] of Object.entries(jobs) as Array<[string, any]>) {
+    type ReleaseStep = { name?: string; id?: string; run?: string; with?: Record<string, unknown> };
+    type ReleaseJob = { permissions?: { contents?: string }; steps: ReleaseStep[] };
+    for (const [name, job] of Object.entries(jobs) as Array<[string, ReleaseJob]>) {
       if (name !== 'release') expect(job.permissions?.contents).not.toBe('write');
     }
-    const publisher = jobs.release.steps.find((step: any) => step.name === 'Publish verified release');
+    const publisher = (jobs.release.steps as ReleaseStep[]).find(step => step.name === 'Publish verified release')!;
     expect(publisher.run).toContain('--verify-tag');
     expect(publisher.run).toContain('CHANGELOG.md');
     expect(publisher.run).toContain('--notes-file');
     expect(publisher.run).toContain('cmp tuhui-release.json');
     expect(publisher.run).not.toContain('--clobber');
-    const build = jobs.build.steps.find((step: any) => step.id === 'build');
-    expect(build.with['build-args']).toContain('APP_REVISION=${{ github.sha }}');
-    expect(build.with['build-args']).toContain('APP_BUILD_TIME=${{ needs.meta.outputs.built_at }}');
+    const build = (jobs.build.steps as ReleaseStep[]).find(step => step.id === 'build')!;
+    expect(build.with?.['build-args']).toContain('APP_REVISION=${{ github.sha }}');
+    expect(build.with?.['build-args']).toContain('APP_BUILD_TIME=${{ needs.meta.outputs.built_at }}');
     const docker = readFileSync(path.join(root, 'Dockerfile'), 'utf8');
     expect(docker).toContain('node /src/scripts/release-metadata.cjs');
     expect(docker).toContain('--version "${APP_VERSION}"');

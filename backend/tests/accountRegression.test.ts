@@ -7,8 +7,10 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 const mocks = vi.hoisted(() => {
   const models = ['admin', 'user', 'adminUserNote', 'siteConfig', 'commercePlatform', 'productProject', 'creationScheme', 'generatedImage', 'generatedVideo', 'chatAttachment', 'userDailyGenerationQuota', 'dailyGenerationQuota'];
   const methods = ['findUnique', 'findFirst', 'findMany', 'groupBy', 'count', 'create', 'update', 'updateMany', 'upsert', 'delete', 'deleteMany'];
+  type ModelMocks = Record<string, ReturnType<typeof vi.fn>>;
+  const db = Object.fromEntries(models.map(model => [model, Object.fromEntries(methods.map(method => [method, vi.fn()]))])) as Record<string, ModelMocks> & { $transaction: ReturnType<typeof vi.fn> };
   return {
-    db: Object.fromEntries(models.map(model => [model, Object.fromEntries(methods.map(method => [method, vi.fn()]))])) as any,
+    db,
     remove: vi.fn(), resolveDirectory: vi.fn(), log: vi.fn(),
     secret: 'account-regression-fixture-not-a-deployment-secret',
   };
@@ -22,8 +24,8 @@ vi.mock('../src/config/environment', () => ({
   isDefaultAdminPasswordConfigured: () => false,
 }));
 vi.mock('../src/middleware/rateLimits', () => ({
-  loginRateLimit: (_req: any, _res: any, next: any) => next(),
-  userLoginRateLimit: (_req: any, _res: any, next: any) => next(),
+  loginRateLimit: (_req: unknown, _res: unknown, next: () => void) => next(),
+  userLoginRateLimit: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 vi.mock('../src/services/videoStorage', () => ({
   getVideoStorage: () => ({ remove: mocks.remove }),
@@ -56,7 +58,7 @@ const oldPassword = 'fixture-original-password';
 const newPassword = 'fixture-replacement-password';
 const stalePassword = 'fixture-stale-user-password';
 let hashes: { old: string; next: string; stale: string };
-type Row = Record<string, any>;
+type Row = Record<string, unknown>;
 let state: Record<string, Row[]>;
 let events: string[];
 let failWrite: string | undefined;
@@ -64,23 +66,24 @@ let deleteFailure: string | undefined;
 
 function matches(row: Row, where: Row = {}): boolean {
   return Object.entries(where).every(([key, value]) => {
-    if (key === 'OR') return value.some((entry: Row) => matches(row, entry));
-    if (key === 'AND') return value.every((entry: Row) => matches(row, entry));
+    if (key === 'OR') return (value as Row[]).some(entry => matches(row, entry));
+    if (key === 'AND') return (value as Row[]).every(entry => matches(row, entry));
     if (value && typeof value === 'object') {
-      if ('in' in value) return value.in.includes(row[key]);
-      if ('startsWith' in value) return row[key]?.startsWith(value.startsWith);
-      if ('contains' in value) return String(row[key]).toLowerCase().includes(String(value.contains).toLowerCase());
-      if ('not' in value) return !matches(row, { [key]: value.not });
+      const cond = value as { in?: unknown[]; startsWith?: string; contains?: string; not?: unknown };
+      if ('in' in cond) return Boolean(cond.in?.includes(row[key]));
+      if ('startsWith' in cond) return String(row[key] ?? '').startsWith(cond.startsWith ?? '');
+      if ('contains' in cond) return String(row[key]).toLowerCase().includes(String(cond.contains).toLowerCase());
+      if ('not' in cond) return !matches(row, { [key]: cond.not });
     }
     return row[key] === value;
   });
 }
 
-function projected(row: Row | undefined, select?: Row) {
+function projected(row: Row | undefined, select?: Row): Row | null {
   if (!row) return null;
   return structuredClone(select ? Object.fromEntries(Object.keys(select).filter(key => select[key]).map(key => [
     key, key === 'adminNote' && typeof select[key] === 'object'
-      ? projected(state.adminUserNote.find(note => note.userId === row.id), select[key].select)
+      ? projected(state.adminUserNote.find(note => note.userId === row.id), (select[key] as { select?: Row }).select)
       : row[key],
   ])) : row);
 }
@@ -93,7 +96,10 @@ function dbError(code: string): Error {
 function lazy(action: () => unknown) {
   let promise: Promise<unknown> | undefined;
   const execute = () => promise ??= Promise.resolve().then(action);
-  return { then: (ok: any, bad: any) => execute().then(ok, bad), catch: (bad: any) => execute().catch(bad) };
+  return {
+    then: (ok?: (value: unknown) => unknown, bad?: (reason: unknown) => unknown) => execute().then(ok, bad),
+    catch: (bad?: (reason: unknown) => unknown) => execute().catch(bad),
+  };
 }
 
 function operation(model: string, method: string, args: Row = {}) {
@@ -156,17 +162,17 @@ function operation(model: string, method: string, args: Row = {}) {
 }
 
 // Dispatch the real Express router (including validators and JWT middleware) without opening a socket.
-function dispatch(router: Router, method: string, url: string, body: Row = {}, token?: string): Promise<{ status: number; body: any }> {
+function dispatch(router: Router, method: string, url: string, body: Row = {}, token?: string): Promise<{ status: number; body: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
-    const req: any = { method, url, originalUrl: url, body, query: Object.fromEntries(new URL(url, 'http://fixture.local').searchParams), params: {}, ip: '127.0.0.1', headers: token ? { authorization: `Bearer ${token}` } : {} };
-    const res: any = {
+    const req = { method, url, originalUrl: url, body, query: Object.fromEntries(new URL(url, 'http://fixture.local').searchParams), params: {}, ip: '127.0.0.1', headers: token ? { authorization: `Bearer ${token}` } : {} };
+    const res = {
       statusCode: 200,
       status(code: number) { this.statusCode = code; return this; },
       set() { return this; },
-      json(value: any) { resolve({ status: this.statusCode, body: value }); return this; },
+      json(value: unknown) { resolve({ status: this.statusCode, body: value as Record<string, unknown> }); return this; },
     };
-    (router as any).handle(req, res, (error: any) => {
-      if (error) errorHandler(error, req, res, reject);
+    (router as unknown as { handle: (r: unknown, s: unknown, next: (err?: unknown) => void) => void }).handle(req, res, (error) => {
+      if (error) errorHandler(error as Error, req as never, res as never, reject);
       else reject(new Error(`No route handled ${method} ${url}`));
     });
   });
@@ -200,7 +206,7 @@ beforeEach(() => {
   for (const model of Object.keys(state)) {
     for (const method of Object.keys(mocks.db[model])) mocks.db[model][method].mockImplementation((args: Row) => lazy(() => operation(model, method, args)));
   }
-  mocks.db.$transaction = vi.fn(async (action: any) => {
+  mocks.db.$transaction = vi.fn(async (action: ((tx: typeof mocks.db) => Promise<unknown>) | Promise<unknown>[]) => {
     const before = structuredClone(state);
     events.push('begin');
     try {
@@ -575,11 +581,11 @@ describe('password changes keep both account records and token versions atomic',
   it.each(['user', 'admin', 'reset'])('%s change cannot overwrite a concurrent password rotation', async route => {
     const transaction = mocks.db.$transaction.getMockImplementation();
     let concurrent = '';
-    mocks.db.$transaction.mockImplementationOnce((action: any) => {
-      state.admin[0].password = hashes.stale; state.admin[0].tokenVersion += 1;
-      state.user[0].password = hashes.stale; state.user[0].tokenVersion += 1;
+    mocks.db.$transaction.mockImplementationOnce((action: ((tx: typeof mocks.db) => Promise<unknown>) | Promise<unknown>[]) => {
+      state.admin[0].password = hashes.stale; state.admin[0].tokenVersion = Number(state.admin[0].tokenVersion) + 1;
+      state.user[0].password = hashes.stale; state.user[0].tokenVersion = Number(state.user[0].tokenVersion) + 1;
       concurrent = snapshotAccounts();
-      return transaction(action);
+      return transaction!(action);
     });
     const response = await change(route);
     expect(response.status).toBeGreaterThanOrEqual(400);

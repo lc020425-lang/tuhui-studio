@@ -146,8 +146,7 @@ export function geminiModelProfile(model: string): GeminiImageModelProfile {
       supportsThinking: true,
       supportsGoogleSearch: true,
       supportsMultiTurn: true,
-      deprecated: normalized === 'gemini-3.1-flash-image',
-      ...(normalized === 'gemini-3.1-flash-image' ? { recommendedReplacement: 'gemini-nano-banana-2.1' } : {}),
+      deprecated: false,
     };
   }
   if (isGemini3 && isLite) {
@@ -162,6 +161,7 @@ export function geminiModelProfile(model: string): GeminiImageModelProfile {
       deprecated: false,
     };
   }
+  const isLegacyGemini20 = normalized.startsWith('gemini-2.0');
   return {
     badge: normalized.startsWith('gemini-2.5') ? 'Gemini 2.5 Flash Image' : 'Gemini Image',
     maxReferences: 6,
@@ -170,8 +170,8 @@ export function geminiModelProfile(model: string): GeminiImageModelProfile {
     supportsThinking: isGemini3 && !isLite,
     supportsGoogleSearch: isGemini3 && !isLite,
     supportsMultiTurn: true,
-    deprecated: normalized.startsWith('gemini-2.0') || normalized.startsWith('gemini-2.5'),
-    ...(normalized.startsWith('gemini-2.') ? { recommendedReplacement: 'gemini-nano-banana-2.1' } : {}),
+    deprecated: isLegacyGemini20,
+    ...(isLegacyGemini20 ? { recommendedReplacement: 'gemini-nano-banana-2.1' } : {}),
   };
 }
 

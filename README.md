@@ -1,74 +1,123 @@
-# 图绘 TUHUI · AI 电商视觉创作平台
+<div align="center">
 
-**TUHUI Commerce Studio** 是面向个人创作者与小团队的电商视觉自部署 Web 应用，将对话生图、商品创作、AI 助手、蒙版改图、视频生成和素材管理集中在一个工作空间。
+# 图绘 · TUHUI Studio
 
-项目中文名为 **图绘**，英文品牌为 **TUHUI**。名称沿用源码已有品牌与图标；仓库继续使用 `ai-drawing-platform`，部署镜像、数据卷和包名保留原标识，兼容已有环境。
+**开源自部署 AI 多模态视觉与视频创作工作台**
 
-> 本分支以 2026-10-26 上传的完整源码归档为基线，采用 **PostgreSQL + Redis + 独立 Worker**，与仓库旧版 SQLite 部署不同。本文描述代码现状，不代表本次已完成生产部署或真实模型验收。旧 `v1.0.0` 标签不对应本次导入。
+*Open-Source Self-Hosted AI Image, Video & Creative Studio for Creators and Teams*
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Node.js](https://img.shields.io/badge/Node.js-22-339933?logo=node.js&logoColor=white)](Dockerfile)
+[![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)](frontend/package.json)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](backend/package.json)
+[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](compose.yaml)
+
+[快速部署](#-快速部署docker-compose) · [核心能力](#-核心能力) · [系统架构](#-系统架构) · [配置说明](#-核心配置) · [本地开发](#-本地开发) · [贡献指南](CONTRIBUTING.md)
+
+</div>
+
+---
+
+**图绘 TUHUI Studio** 是一个开箱即用、可完全私有化部署的 AI 多模态创作平台，将 **Gemini 原生生图**、**GPT 电商视觉工坊**、**多引擎 AI 视频生成**、**局部蒙版精修**、**模特设计**、**灵感白板**、**多模态 AI 助手**、**作品画廊** 与 **团队配额管理后台** 整合在一个统一的现代工作空间中。
+
+支持 **个人版**（`APP_EDITION=personal`，单人私有创作空间）与 **团队版**（`APP_EDITION=team`，成员审批、细粒度权限、每日配额与渠道统一治理）一键切换。
+
+---
 
 ## 核心能力
 
-| 模块 | 当前能力 | 页面 |
+| 创作工坊 / 模块 | 核心特性 | 路由 |
 | --- | --- | --- |
-| 商品出图 | 对话生图、商品创作、参考图、输出参数、任务历史 | `/workspace` |
-| AI 助手 | 多会话、流式回复、团队 Skill、工具调用、附件与文件空间 | `/agent` |
-| 蒙版改图 | 上传图片、绘制蒙版、提交局部修改任务 | `/mask-edit` |
-| 视频创作 | 配置模型后提交与查询视频任务 | `/video` |
-| 画廊 | 生成结果、分组、标签、收藏与下载 | `/gallery` |
-| 图片压缩 | 浏览器内批量压缩与下载 | `/image-compress` |
-| 大肥鱼 | 悬浮聊天、附件交互与页面使用引导 | 用户工作区悬浮组件 |
-| 管理后台 | 成员、权限、配额、模型通道、日志、运行配置与版本管理 | `/admin/dashboard` |
+| **GPT 电商工坊** | 电商主图/场景图批量出图、最多 16 张参考图、输出格式/背景/保真度控制、AI 需求识别、创作 Skill、历史批次与跨工坊一键流转 | `/workspace` |
+| **Gemini 创意工坊** | 原生对接 Gemini 图像协议（Nano Banana 2.1 / Gemini 3 Pro / Gemini 3.1 Flash）、最多 14 张带角色标签参考图、多轮对话精修与分支回溯、1K/2K/4K 无损原图、14 种含 4:1/8:1 超宽画幅、深度思考与 Google Search 联网参考 | `/gemini-studio` |
+| **AI 视频工坊** | 统一适配 OpenAI Video、Grok Video、Gemini Omni Video、Agnes Video 协议，支持文生视频、图生视频、首尾帧、多图参考、视频续写/编辑，最高支持 4K 与内置分镜导演脚本 | `/video` |
+| **蒙版改图** | 浏览器内精细画笔涂抹遮罩、撤销/重做、透明遮罩服务端引导合成、改图对比与迭代历史 | `/mask-edit` |
+| **模特设计** | 电商模特与服装造型生成、自有素材库管理与跨工坊资产流转 | `/model-design` |
+| **无限画布 / 灵感白板** | 内置「图绘灵感白板」支持画廊素材导入、便利贴分镜与一键送入首尾帧视频；同时支持嵌入外部画布 URL（按需懒加载） | `/canvas` |
+| **AI 助手** | 多会话流式对话、支持 OpenAI / Gemini / Anthropic 协议、文档与图片附件解析（PDF/DOCX/TXT/图片）、联网搜索、团队 Skill 与文生图联动 | `/agent` |
+| **作品画廊** | 按用户文件夹/渠道/模型/日期/标签组合筛选、图组管理、收藏、原图与批量打包下载、跨工坊中转托盘 | `/gallery` |
+| **图片压缩** | 浏览器本地批量压缩与格式转换（WebP / JPEG / PNG），零服务器上传开销 | `/image-compress` |
+| **管理后台** | 渠道与模型目录治理（单渠道故障自动隔离）、成员审批与每日配额、消耗看板与模型趋势、全局/渠道出站代理（HTTP/SOCKS5）、结构化日志与版本更新 | `/admin/dashboard` |
 
-生成和聊天需要配置可用的上游模型服务；参数与能力受具体通道支持限制。旧连续改图、画布、素材库和灵感入口已删除，详见[功能与边界](docs/FEATURES.md)。
+> 生成与对话能力需在管理后台配置上游模型提供商的 API Key；具体参数与上限由所选模型协议决定。详见[功能与边界](docs/FEATURES.md)。
 
-## 技术组成
+---
 
-| 层次 | 技术 |
+## 技术栈与系统架构
+
+| 层次 | 技术选型 |
 | --- | --- |
-| 前端 | React 18、TypeScript、Vite、Tailwind CSS、Ant Design、Zustand |
-| 后端 | Node.js、Express、TypeScript、Prisma 5 |
-| 数据与任务 | PostgreSQL 16、Redis 7、BullMQ、独立图片任务 Worker |
-| 模型与工具 | 服务端模型通道、OpenAI 兼容调用、Python 图片适配脚本 |
-| 交付 | Docker 多阶段构建、Docker Compose、GitHub Actions |
+| **前端** | React 18、TypeScript 5、Vite 6、Tailwind CSS、Framer Motion、Zustand、React Router 7 |
+| **后端** | Node.js 22、Express、TypeScript、Prisma 5、Winston、Sharp、Python 3 图像适配 |
+| **数据与异步队列** | PostgreSQL 16、Redis 7、BullMQ、独立 `worker` 进程 |
+| **工程与安全** | Docker 多阶段构建、GitHub Actions（质量门禁 + 多架构镜像 + SBOM + Cosign）、Gitleaks、Semgrep CE |
 
-HTTP API 与 Worker 共用数据库、Redis 和媒体目录；一次性 `migrate` 服务在启动前执行迁移。Agent 对话运行时由 API 进程管理，图片执行交给生成队列。详细流程见[架构](docs/ARCHITECTURE.md)。
+- **解耦架构**：`app`（HTTP API + 静态前端 + Agent SSE）与 `worker`（BullMQ 生图消费与媒体落盘）共享 PostgreSQL、Redis 与持久化媒体卷；启动前由一次性 `migrate` 服务执行 Prisma 迁移门禁。
+- **高可靠设计**：幂等键防重复计费、失败自动额度补偿、单渠道坏配置隔离告警不拖垮全局目录、SSRF 防护与出站代理全链路支持。详见[架构文档](docs/ARCHITECTURE.md)。
 
-## 快速部署
+---
 
-支持**个人版**与**单团队版**：`APP_EDITION=personal` 只允许站点拥有者使用；缺省 `team` 保留成员、权限和配额管理。模式、团队名称、共享边界与已有实例切换见[个人版与团队版](docs/PERSONAL_TEAM.md)。
+## 快速部署（Docker Compose）
 
-需要 Docker Engine / Docker Desktop（Linux 容器）与 Docker Compose plugin。以下适用于**全新环境**，已有实例先读[运维指南](docs/OPERATIONS.md)。
+环境要求：Docker Engine / Docker Desktop（Linux 容器）与 Docker Compose v2。
+
+### 1. 克隆仓库并准备环境变量
 
 ```bash
-git clone --branch main https://github.com/lc020425-lang/ai-drawing-platform.git
-cd ai-drawing-platform
+git clone --branch main https://github.com/lc020425-lang/tuhui-studio.git
+cd tuhui-studio
 cp .env.example .env
 ```
 
-编辑根 `.env`，至少填写四项。JWT 和配置加密密钥应分别生成；可分别运行 `openssl rand -hex 32`。
+编辑 `.env`，至少填写以下 4 项独立随机凭据（可用 `openssl rand -hex 32` 生成）：
 
-| 配置 | 要求 |
+| 环境变量 | 说明 |
 | --- | --- |
-| `POSTGRES_PASSWORD` | 数据库独立随机密码 |
-| `JWT_SECRET` | 至少 32 字符的随机密钥 |
-| `API_CONFIG_ENCRYPTION_KEY` | 至少 32 字符的独立随机密钥，备份时必须保留 |
-| `ADMIN_PASSWORD` | 至少 12 字符且不超过 72 个 UTF-8 字节 |
+| `POSTGRES_PASSWORD` | PostgreSQL 独立随机密码（至少 16 字符） |
+| `JWT_SECRET` | 会话签名密钥（至少 32 字符） |
+| `API_CONFIG_ENCRYPTION_KEY` | 渠道 API Key / 代理密码加密密钥（至少 32 字符，**备份时务必妥善保管**） |
+| `ADMIN_PASSWORD` | 管理员登录密码（12–72 UTF-8 字节） |
+
+> Ubuntu 24.04 服务器也可直接运行 `./deploy-ubuntu.sh` 自动生成安全 `.env` 并启动服务，详见 [UBUNTU_DEPLOY.md](UBUNTU_DEPLOY.md)。
+
+### 2. 一键构建并启动
 
 ```bash
 docker compose config --quiet
 docker compose up -d --build --wait --wait-timeout 240
 docker compose ps
+```
+
+### 3. 验证服务健康
+
+```bash
+# 容器内 loopback 健康探针（宿主机匿名请求按安全策略返回 401）
 docker compose exec -T app node -e "fetch('http://127.0.0.1:3001/api/health').then(async r => { console.log(r.status, await r.text()); if (!r.ok) process.exitCode = 1; }).catch(() => process.exit(1))"
 docker compose exec -T worker node dist/scripts/worker-health.js
 ```
 
-默认入口为 `http://127.0.0.1:3001`，使用 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 登录，管理入口为 `/admin/dashboard`。远程服务器可先使用 SSH 隧道；公网使用 HTTPS 反向代理。宿主机匿名健康请求可能返回 401，上面的容器内探针用于检查服务状态。
+启动完成后访问 `http://127.0.0.1:3001`，使用 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 登录，进入 `/admin/dashboard` 配置图片/视频/对话模型渠道即可开始创作。公网部署请配合 Nginx / Caddy HTTPS 反向代理并设置 `PUBLIC_APP_URL` 与 `TRUST_PROXY=1`。
 
-登录后在后台配置模型提供商、模型和成员权限，再执行小规模生成验收。页面可访问不代表生成成功。通用 `OPENAI_API_KEY` 等示例变量不会自动创建后台通道，参见[配置说明](docs/CONFIGURATION.md)。
+---
+
+## 核心配置
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `APP_EDITION` | `team` | `team`（团队版，含成员/审批/配额）或 `personal`（个人版，仅允许 `ADMIN_USERNAME` 登录） |
+| `TEAM_NAME` | 空 | 团队版下显示的自定义团队名称 |
+| `REGISTER_EMAIL_DOMAIN` | 空 | 可选：限制自助注册的企业邮箱后缀（如 `@example.com`）；留空时允许任意标准邮箱提交注册申请（均需管理员审核并分配额度后方可使用） |
+| `APP_TIMEZONE` | `Asia/Shanghai` | 每日配额与统计日界线时区 |
+| `APP_BIND_HOST` | `127.0.0.1` | 宿主机监听地址，默认仅绑定回环供反代转发 |
+| `UPDATE_GITHUB_REPOSITORY` | `lc020425-lang/tuhui-studio` | 版本检查与更新器跟踪的 GitHub 仓库 |
+
+完整变量清单与反代/备份说明见 [配置说明](docs/CONFIGURATION.md) 与 [运维指南](docs/OPERATIONS.md)。
+
+---
 
 ## 本地开发
 
-推荐 Node.js 22；后端最低版本为 `20.19.0`。先按[开发指南](docs/DEVELOPMENT.md)准备 PostgreSQL、Redis 和 `backend/.env`，再运行：
+推荐 **Node.js 22**（后端最低 `20.19.0`），并提前准备本地 PostgreSQL 16 与 Redis 7：
 
 ```bash
 npm --prefix backend ci
@@ -77,7 +126,7 @@ npm --prefix backend run db:generate
 npm --prefix backend run db:migrate:deploy
 ```
 
-分别在三个终端启动：
+分终端启动 API、Worker 与前端开发服务：
 
 ```bash
 npm --prefix backend run dev
@@ -85,42 +134,41 @@ npm --prefix backend run worker:dev
 npm --prefix frontend run dev
 ```
 
-前端默认 `http://127.0.0.1:5173`，开发代理连接后端 `3001`。根目录没有 npm 工作区脚本，请使用以上 `--prefix` 命令。仅查看界面时可使用[只读演示预览](docs/DEVELOPMENT.md)，聊天结果为样例数据。
+前端开发服务器默认监听 `http://127.0.0.1:5173`，自动代理后端 `3001`。详细开发与只读预览模式参见 [开发指南](docs/DEVELOPMENT.md)。
 
-## 版本管理
+---
 
-管理员面板可检查本项目 GitHub 正式版本、查看更新说明和操作状态。安装独立宿主更新器后，可更新 API 与 Worker，并回退到兼容的上一版本；更新器仅自动切换迁移清单一致的镜像，保留当前业务数据。私有仓库凭据、首次接入和故障恢复见[版本更新与回退](docs/VERSION_UPDATES.md)。
-
-本次发现并修复的账号隔离、视频额度/状态竞争、图片清理竞态等问题，以及尚未处理的具体事项，见[项目逻辑检查记录](docs/PROJECT_REVIEW.md)。
-
-## 验证
+## 质量校验与测试
 
 ```bash
+# 后端：Schema 校验、编译、0 警告 ESLint、全量单元测试
 npm --prefix backend run build
-npm --prefix frontend run build
+npx --prefix backend eslint src tests --max-warnings 0
 npm --prefix backend test
+
+# 前端：0 警告 ESLint、编译、全量单元测试
+npx --prefix frontend eslint . --max-warnings 0
+npm --prefix frontend run build
 npm --prefix frontend test
+
+# 独立维护脚本与安全检查
 node --test maintenance/image-retention.test.cjs
 ```
 
-完整构建和测试需先安装依赖；迁移检查需独立测试库。安全检查使用 Gitleaks 与 Semgrep CE，说明和报告位置见[安全检查](docs/SECURITY_CHECKS.md)。已有质量与镜像工作流，是否成功以对应提交的 Actions 结果为准。镜像由版本标签或手动触发，本次导入不创建新版本标签。
+安全扫描（Gitleaks + Semgrep CE）说明见 [安全检查](docs/SECURITY_CHECKS.md) 与 [安全策略](SECURITY.md)。
 
-## 目录与文档
+---
 
-| 路径 | 内容 |
-| --- | --- |
-| `backend/` | API、模型适配、Agent 运行时、队列、Prisma 与测试 |
-| `frontend/` | 页面、状态管理、组件、静态资源与测试 |
-| `docs/` | 项目、开发、架构、配置、运维及历史设计文档 |
-| `docker/`、`deployment/` | 镜像入口与辅助部署配置 |
-| `scripts/` | 开发预览、诊断及样例服务 |
-| `maintenance/` | 图片保留清理脚本与测试，默认 Compose 未启用 |
-| `compose.yaml`、`Dockerfile` | 当前源码构建与五服务部署入口 |
+## 文档导航
 
-从[文档中心](docs/README.md)开始；另见[贡献指南](CONTRIBUTING.md)、[变更记录](CHANGELOG.md)及[原归档说明](PACKAGE_README.md)。
+- [文档中心](docs/README.md) · [功能与边界](docs/FEATURES.md) · [系统架构](docs/ARCHITECTURE.md)
+- [配置说明](docs/CONFIGURATION.md) · [Docker 部署](docs/DOCKER_DEPLOY.md) · [个人版与团队版](docs/PERSONAL_TEAM.md)
+- [运维指南](docs/OPERATIONS.md) · [版本更新与回退](docs/VERSION_UPDATES.md) · [变更记录](CHANGELOG.md)
+- [贡献指南](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [安全策略](SECURITY.md)
 
-## 许可与素材
+---
 
-项目尚未指定覆盖自身全部代码的统一开源许可证。第三方代码、字体和角色素材分别遵循原声明。
+## 开源许可与第三方素材声明
 
-**大肥鱼角色动画现有声明仅限个人非商业使用。商业部署前应取得权利人许可或替换动画与海报。** 详细来源见[第三方声明](THIRD_PARTY_NOTICES.md)。
+- 本项目自身全部源代码采用 **[MIT License](LICENSE)** 开源。
+- 第三方依赖库、字体与随库附带的角色动画素材遵循各自原始许可声明；**特别提示：`frontend/public/dafeiyu/pet/` 下的大肥鱼角色动画与海报沿用上游个人非商业声明，商业或盈利场景部署前请取得权利人许可或替换为自有素材**。完整声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

@@ -1,22 +1,34 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+type VideoRecord = Record<string, unknown>;
+type VideoWhere = {
+  id?: string;
+  userId?: string;
+  pollOwner?: string;
+  pollEpoch?: number;
+  pollLeaseUntil?: { gt?: Date };
+  status?: string | { in?: string[] };
+  OR?: unknown[];
+  acceptanceState?: string | { in?: string[] };
+};
+
 const mocks = vi.hoisted(() => ({
-  record: null as Record<string, any> | null,
-  firstRead: null as Record<string, any> | null,
+  record: null as VideoRecord | null,
+  firstRead: null as VideoRecord | null,
   createRemote: vi.fn(), statusRemote: vi.fn(), reserve: vi.fn(), release: vi.fn(),
   updateMany: vi.fn(), saveVideo: vi.fn(),
 }));
 
 vi.mock('../src/utils/prisma', () => {
   const generatedVideo = {
-    findFirst: vi.fn(async ({ where }: { where: Record<string, any> }) => {
+    findFirst: vi.fn(async ({ where }: { where: VideoWhere }) => {
       const row = mocks.record;
       if (!row || (where.id && row.id !== where.id) || (where.userId && row.userId !== where.userId) || (where.pollOwner && row.pollOwner !== where.pollOwner) || (where.pollEpoch && row.pollEpoch !== where.pollEpoch)) return null;
-      if (where.pollLeaseUntil?.gt && !(row.pollLeaseUntil > where.pollLeaseUntil.gt)) return null;
+      if (where.pollLeaseUntil?.gt && !((row.pollLeaseUntil as Date) > where.pollLeaseUntil.gt)) return null;
       return { ...row };
     }),
     findUnique: vi.fn(async () => mocks.record ? { ...mocks.record } : null),
-    create: vi.fn(async ({ data }: { data: Record<string, any> }) => {
+    create: vi.fn(async ({ data }: { data: VideoRecord }) => {
       mocks.record = {
         ...data, status: 'queued', acceptanceState: 'not_submitted', pollOwner: null, pollEpoch: 0, pollLeaseUntil: null, remoteTaskId: '', remoteVideoId: '', videoUrl: '',
         progress: 0, error: null, storageDir: '', completedAt: null,
@@ -25,7 +37,7 @@ vi.mock('../src/utils/prisma', () => {
       return { ...mocks.record };
     }),
     findUniqueOrThrow: vi.fn(async () => ({ ...mocks.record })),
-    update: vi.fn(async ({ data }: { data: Record<string, any> }) => { Object.assign(mocks.record!, data); return { ...mocks.record }; }),
+    update: vi.fn(async ({ data }: { data: VideoRecord }) => { Object.assign(mocks.record!, data); return { ...mocks.record }; }),
     findMany: vi.fn(async () => []),
     delete: vi.fn(async () => ({ ...mocks.record })),
     updateMany: mocks.updateMany,
@@ -41,7 +53,7 @@ vi.mock('../src/utils/prisma', () => {
   return { prisma };
 });
 vi.mock('../src/middleware/auth', () => ({
-  userAuthMiddleware: (req: any, _res: unknown, next: () => void) => { req.userId = 'user-1'; next(); },
+  userAuthMiddleware: (req: { userId?: string }, _res: unknown, next: () => void) => { req.userId = 'user-1'; next(); },
   requireUserPermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 vi.mock('../src/middleware/rateLimits', () => ({
@@ -89,16 +101,16 @@ const id = '6f1b6d0e-8c1f-4a52-9c55-2f4a7a3c9e10';
 const createdAt = new Date('2026-10-26T01:00:00Z');
 const remoteFailure = { taskId: 'remote-task', videoId: 'remote-video', status: 'failed', progress: 37, videoUrl: '', error: 'Upstream render failed' };
 
-function dispatch(method: string, url: string, body: Record<string, unknown> = {}): Promise<{ status: number; body: any }> {
+function dispatch(method: string, url: string, body: Record<string, unknown> = {}): Promise<{ status: number; body: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
-    const req: any = { method, url, originalUrl: url, body, query: {}, params: {}, headers: {}, ip: '127.0.0.1', get: () => undefined };
-    const res: any = {
+    const req = { method, url, originalUrl: url, body, query: {}, params: {}, headers: {}, ip: '127.0.0.1', get: () => undefined };
+    const res = {
       statusCode: 200,
       status(code: number) { this.statusCode = code; return this; },
       set() { return this; },
-      json(value: unknown) { resolve({ status: this.statusCode, body: value }); return this; },
+      json(value: unknown) { resolve({ status: this.statusCode, body: value as Record<string, unknown> }); return this; },
     };
-    (videoRouter as any).handle(req, res, (error: any) => {
+    (videoRouter as unknown as { handle: (r: unknown, s: unknown, next: (err?: Error & { statusCode?: number }) => void) => void }).handle(req, res, (error) => {
       if (error) res.status(error.statusCode || 500).json({ error: error.message });
       else reject(new Error(`${method} ${url} was not handled`));
     });
@@ -114,16 +126,20 @@ beforeEach(() => {
     videoUrl: '', keyframeUrls: '[]', progress: 0, error: null, storageDir: '',
     createdAt, updatedAt: createdAt, completedAt: null,
   };
-  mocks.updateMany.mockImplementation(async ({ where, data }: { where: any; data: any }) => {
+  mocks.updateMany.mockImplementation(async ({ where, data }: { where: VideoWhere; data: VideoRecord }) => {
     if (!mocks.record || mocks.record.id !== where.id) return { count: 0 };
     const allowed = typeof where.status === 'string' ? [where.status] : where.status?.in;
-    if (allowed && !allowed.includes(mocks.record.status)) return { count: 0 };
+    if (allowed && !allowed.includes(mocks.record.status as string)) return { count: 0 };
     if (where.userId && where.userId !== mocks.record.userId) return { count: 0 };
     if (where.pollOwner && where.pollOwner !== mocks.record.pollOwner) return { count: 0 };
     if (where.pollEpoch && where.pollEpoch !== mocks.record.pollEpoch) return { count: 0 };
-    if (where.OR && mocks.record.pollLeaseUntil && mocks.record.pollLeaseUntil > new Date()) return { count: 0 };
-    if (where.acceptanceState && (typeof where.acceptanceState === 'string' ? where.acceptanceState !== mocks.record.acceptanceState : !where.acceptanceState.in.includes(mocks.record.acceptanceState))) return { count: 0 };
-    for (const [key, value] of Object.entries(data) as Array<[string, any]>) mocks.record[key] = value && typeof value === 'object' && 'increment' in value ? mocks.record[key] + value.increment : value;
+    if (where.OR && mocks.record.pollLeaseUntil && (mocks.record.pollLeaseUntil as Date) > new Date()) return { count: 0 };
+    if (where.acceptanceState && (typeof where.acceptanceState === 'string' ? where.acceptanceState !== mocks.record.acceptanceState : !where.acceptanceState.in?.includes(mocks.record.acceptanceState as string))) return { count: 0 };
+    for (const [key, value] of Object.entries(data)) {
+      mocks.record[key] = value && typeof value === 'object' && 'increment' in value
+        ? Number(mocks.record[key]) + Number((value as { increment: number }).increment)
+        : value;
+    }
     return { count: 1 };
   });
   mocks.statusRemote.mockResolvedValue({ ...remoteFailure });
@@ -234,7 +250,7 @@ describe('video route terminal result lifecycle', () => {
       const makeReq = (host: string, proto = 'https') => ({
         protocol: proto,
         get: (header: string) => (header.toLowerCase() === 'host' ? host : undefined),
-      }) as any;
+      }) as unknown as Parameters<typeof publicOriginFromRequest>[0];
       expect(publicOriginFromRequest(makeReq('localhost:3001', 'http'))).toBe('https://draw.example.com');
       expect(publicOriginFromRequest(makeReq('192.168.1.20:3001', 'http'))).toBe('https://draw.example.com');
       expect(publicOriginFromRequest(makeReq('198-44-5-119.sslip.io', 'https'))).toBe('https://198-44-5-119.sslip.io');

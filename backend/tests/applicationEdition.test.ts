@@ -17,15 +17,15 @@ const token = (kind: 'user' | 'admin', version = 3) => jwt.sign(kind === 'user'
 
 function invoke(middleware: typeof authMiddleware, bearer?: string, extra: Record<string, unknown> = {}) {
   return new Promise<{ status: number; body?: unknown }>((resolve, reject) => {
-    const req: any = {
+    const req = {
       headers: { 'x-forwarded-for': '203.0.113.7', ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
       socket: { remoteAddress: '127.0.0.1' }, ...extra,
-    };
-    const res: any = {
+    } as Parameters<typeof authMiddleware>[0];
+    const res = {
       statusCode: 200,
       status(value: number) { this.statusCode = value; return this; },
       json(body: unknown) { resolve({ status: this.statusCode, body }); return this; },
-    };
+    } as unknown as Parameters<typeof authMiddleware>[1];
     Promise.resolve(middleware(req, res, (error?: unknown) => error ? reject(error) : resolve({ status: 200 }))).catch(reject);
   });
 }

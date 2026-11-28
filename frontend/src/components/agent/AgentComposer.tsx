@@ -42,7 +42,8 @@ export function AgentComposer({
     attachments.add(files.slice(0, remainingSlots));
   };
   const remaining = AGENT_MAX_TEXT_LENGTH - text.length;
-  useEffect(() => { if (recoveryAttachments.length + (attachments?.items.length || 0) < 4) setAttachmentLimitError(''); }, [recoveryAttachments.length, attachments?.items.length]);
+  const effectiveAttachmentLimitError =
+    recoveryAttachments.length + (attachments?.items.length || 0) < 4 ? '' : attachmentLimitError;
 
   // 输入变化后重新计算高度：先归零再按 scrollHeight 设置，才能正确收缩。
   useEffect(() => {
@@ -93,7 +94,7 @@ export function AgentComposer({
         </div>
       </div>
       {retryDraft && <p className="agent-retry-hint" role="status">已恢复原消息与附件，可编辑后点击发送重试。创建分支尚未调用模型。</p>}
-      {(attachmentLimitError || attachmentCount > 4) && <p role="alert" className="chat-attachment-error">{attachmentLimitError || '每条消息最多 4 个附件，请先移除部分附件。'}</p>}
+      {(effectiveAttachmentLimitError || attachmentCount > 4) && <p role="alert" className="chat-attachment-error">{effectiveAttachmentLimitError || '每条消息最多 4 个附件，请先移除部分附件。'}</p>}
       {remaining <= 500 && <p className="composer-hint tabular">剩 {remaining} 字</p>}
       <p className="composer-hint">AI 助手会自行判断是否出图；一轮最多 4 张，出图会消耗今日额度。Enter 发送，Shift+Enter 换行。</p>
     </div>

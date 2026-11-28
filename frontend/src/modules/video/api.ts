@@ -1,7 +1,7 @@
 import { apiClient as api } from '../../core/http/client';
 
 export type VideoAcceptanceState = 'not_submitted' | 'submitting' | 'accepted' | 'unknown_acceptance' | 'reconciled' | 'rejected';
-export type VideoGenerationMode = 'text' | 'image' | 'first_last' | 'reference' | 'edit' | 'keyframes';
+export type VideoGenerationMode = 'text' | 'image' | 'first_last' | 'reference' | 'edit' | 'extend' | 'keyframes';
 export type VideoGenerationStatus = 'queued' | 'in_progress' | 'completed' | 'failed';
 
 export interface VideoGeneration {
@@ -49,8 +49,11 @@ export interface CreateVideoGenerationPayload {
   height?: number;
   duration?: number;
   aspectRatio?: string;
-  resolution?: '480p' | '720p' | '1080p';
+  resolution?: '360p' | '480p' | '720p' | '1080p' | '4k';
   generateAudio?: boolean;
+  cameraFixed?: boolean;
+  previousInteractionId?: string;
+  stripAudio?: boolean;
   numFrames?: number;
   frameRate?: number;
   numInferenceSteps?: number;

@@ -35,13 +35,11 @@ export function UsageTrendChart({ data }: { data: ModelTrendResponse }) {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const { ref, width } = useContainerWidth();
 
-  useEffect(() => {
-    setSelected(current => {
-      const available = new Set(data.models.map(model => model.key));
-      const retained = current.filter(key => available.has(key));
-      return retained.length > 0 ? retained.slice(0, 8) : data.models.slice(0, 8).map(model => model.key);
-    });
-  }, [data]);
+  const effectiveSelected = useMemo(() => {
+    const available = new Set(data.models.map(model => model.key));
+    const retained = selected.filter(key => available.has(key));
+    return retained.length > 0 ? retained.slice(0, 8) : data.models.slice(0, 8).map(model => model.key);
+  }, [data.models, selected]);
 
   const chartData = useMemo(() => {
     const days: string[] = [];
@@ -69,9 +67,9 @@ export function UsageTrendChart({ data }: { data: ModelTrendResponse }) {
     return Array.from(byDate.values());
   }, [data]);
 
-  const toggleModel = (key: string) => setSelected(current => current.includes(key)
-    ? current.filter(item => item !== key)
-    : current.length < 8 ? [...current, key] : current);
+  const toggleModel = (key: string) => setSelected(() => effectiveSelected.includes(key)
+    ? effectiveSelected.filter(item => item !== key)
+    : effectiveSelected.length < 8 ? [...effectiveSelected, key] : effectiveSelected);
 
   const displayLabel = (model: ModelTrendResponse['models'][number]) => {
     if (data.models.filter(item => item.model === model.model).length < 2) return model.model;
@@ -83,7 +81,7 @@ export function UsageTrendChart({ data }: { data: ModelTrendResponse }) {
     return <div className="flex h-[280px] items-center justify-center text-sm" style={{ color: 'var(--theme-text-subtle)' }}>该时间范围暂无成功生图记录</div>;
   }
 
-  const chosenModels = data.models.filter(model => selected.includes(model.key));
+  const chosenModels = data.models.filter(model => effectiveSelected.includes(model.key));
 
   const plotWidth = Math.max(0, width - PAD.left - PAD.right);
   const plotHeight = CHART_HEIGHT - PAD.top - PAD.bottom;
@@ -117,12 +115,12 @@ export function UsageTrendChart({ data }: { data: ModelTrendResponse }) {
   return <div className="admin-usage-chart">
     <div className="admin-chart-models" aria-label="选择展示的模型">
       {data.models.map((model, index) => {
-        const active = selected.includes(model.key);
+        const active = effectiveSelected.includes(model.key);
         const color = COLORS[index % COLORS.length];
         return <button key={model.key} type="button" onClick={() => toggleModel(model.key)} aria-pressed={active}
-          disabled={!active && selected.length >= 8}
+          disabled={!active && effectiveSelected.length >= 8}
           className={'admin-chart-model' + (active ? ' active' : '')}
-          title={model.providerLabel + ' / ' + model.model + '；生成 ' + model.generated + ' 张，保存 ' + model.kept + ' 张；' + (active ? '点击隐藏' : selected.length >= 8 ? '最多同时显示 8 个模型' : '点击显示')}>
+          title={model.providerLabel + ' / ' + model.model + '；生成 ' + model.generated + ' 张，保存 ' + model.kept + ' 张；' + (active ? '点击隐藏' : effectiveSelected.length >= 8 ? '最多同时显示 8 个模型' : '点击显示')}>
           <span className="admin-chart-swatch" style={{ backgroundColor: color }} aria-hidden="true" />
           <span>{displayLabel(model)}</span><strong>{model.generated.toLocaleString('zh-CN')}</strong>
         </button>;

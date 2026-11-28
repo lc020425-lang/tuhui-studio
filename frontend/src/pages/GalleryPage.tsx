@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback, useMemo, useRef, useId } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, useId, useContext } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { UNSAFE_NavigationContext, useInRouterContext } from 'react-router-dom';
 import {
   Search, Heart, X, Download, Grid3X3, LayoutGrid, Check, Copy, BookOpen, RotateCcw, SlidersHorizontal, ChevronDown, Info,
-  FolderPlus, Folder, FolderOpen, ArrowLeft, ChevronRight, Pencil, Images, Trash2, Film, Play, LoaderCircle,
+  FolderPlus, Folder, FolderOpen, ArrowLeft, ChevronRight, Pencil, Images, Trash2, Film, Play, LoaderCircle, Gem, Sparkles, Pin,
 } from 'lucide-react';
 import {
   createGalleryGroup,
@@ -31,6 +32,10 @@ import { DIALOG_DURATION_SECONDS, EASE_OUT_STRONG, ENTER_DURATION_SECONDS } from
 import { downloadGalleryMedia, type GalleryDownload } from '../services/galleryDownloads';
 import { AssetActions } from '../components/workspace/AssetActions';
 import { getGalleryFilterOptions, type GalleryModelOption, type GalleryProviderOption } from '../modules/gallery/filters';
+import { useUserStore } from '../store';
+import { handOffAsset } from '../services/assetHandoff';
+import { useAssetTray } from '../services/assetTray';
+import { toReferenceDataUrl } from '../services/referenceImages';
 
 function localDateKey(value: Date | string): string {
   const date = typeof value === 'string' ? new Date(value) : value;
@@ -58,6 +63,68 @@ type GroupEditor =
 
 function groupImages(editor: GroupEditor): GalleryImage[] {
   return editor.kind === 'create' ? editor.images : editor.group.images;
+}
+
+function GalleryVideoTile({
+  video,
+  selected,
+  selectionMode,
+  downloading,
+  onToggle,
+  onPreview,
+  onDownload,
+}: {
+  video: GalleryVideo;
+  selected: boolean;
+  selectionMode: boolean;
+  downloading: boolean;
+  onToggle: (id: string) => void;
+  onPreview: (video: GalleryVideo) => void;
+  onDownload: (media: GalleryDownload[]) => void;
+}) {
+  return (
+    <div
+      className={'gallery-card gallery-video-card' + (selected ? ' is-selected' : '') + (selectionMode ? ' is-selecting' : '')}
+      role="button"
+      tabIndex={0}
+      aria-label={`${selectionMode ? '选择' : '查看'}视频 ${video.prompt}`}
+      aria-pressed={selectionMode ? selected : undefined}
+      onClick={() => (selectionMode ? onToggle(video.id) : onPreview(video))}
+      onKeyDown={event => {
+        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault();
+          if (selectionMode) onToggle(video.id);
+          else onPreview(video);
+        }
+      }}
+    >
+      <video src={video.videoUrl} muted playsInline preload="metadata" aria-label={video.prompt} />
+      <span className="gallery-video-play" aria-hidden="true"><Play size={22} /></span>
+      <div className="gallery-video-caption">
+        <p>{video.prompt}</p>
+        <span>{video.ownerName} · {video.width} × {video.height}</span>
+      </div>
+      {selectionMode ? (
+        <span className="gallery-card-check" aria-hidden="true"><Check size={13} /></span>
+      ) : (
+        <div className="gallery-card-actions">
+          <button
+            type="button"
+            className="gallery-card-action"
+            aria-label={`下载视频 ${video.prompt}`}
+            title="下载视频"
+            disabled={downloading}
+            onClick={event => {
+              event.stopPropagation();
+              onDownload([{ id: video.id, url: video.videoUrl, kind: 'video' }]);
+            }}
+          >
+            <Download size={14} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function GalleryPage() {
@@ -114,6 +181,12 @@ export function GalleryPage() {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [cols, setCols] = useState<4 | 8>(4);
+  const [handoffBusy, setHandoffBusy] = useState(false);
+  const inRouter = useInRouterContext();
+  const navigation = useContext(UNSAFE_NavigationContext);
+  const userId = useUserStore(state => state.userId);
+  const canUseWorkspace = useUserStore(state => Boolean(state.permissions?.canUseWorkspace));
+  const { pin: pinToTray, unpin: unpinFromTray, isPinned: isInTray } = useAssetTray();
   const openLightbox = useCallback((image: GalleryImage) => {
     setReferencePreview('');
     setStudyOpen(false);
@@ -238,15 +311,14 @@ export function GalleryPage() {
     };
   }, [filterOptionsQuery]);
 
-  const loadFolders = useCallback(async () => {
+  const runFoldersFetch = useCallback(async () => {
     const requestId = ++folderRequestVersion.current;
-    setFoldersLoading(true);
-    setFoldersError('');
     try {
       const data = await getGalleryFolders({ ...galleryQuery, ownerId: undefined, mediaType });
       if (requestId !== folderRequestVersion.current) return;
       setFolders(data.folders);
       setFolderTotal(data.total);
+      setFoldersError('');
     } catch (error: unknown) {
       if (requestId === folderRequestVersion.current) setFoldersError(error instanceof Error ? error.message : '加载用户文件夹失败');
     } finally {
@@ -254,14 +326,21 @@ export function GalleryPage() {
     }
   }, [galleryQuery, mediaType]);
 
-  const loadGroups = useCallback(async () => {
+  const loadFolders = useCallback(async () => {
+    setFoldersLoading(true);
+    setFoldersError('');
+    await runFoldersFetch();
+  }, [runFoldersFetch]);
+
+  const runGroupsFetch = useCallback(async () => {
     if (!activeOwnerId || isVideo || assetsOnly) return;
-    setGroupsLoading(true);
-    setGroupsError('');
     const requestId = ++groupRequestVersion.current;
     try {
       const data = await getGalleryGroups(galleryQuery);
-      if (requestId === groupRequestVersion.current) setGroups(data);
+      if (requestId === groupRequestVersion.current) {
+        setGroups(data);
+        setGroupsError('');
+      }
     } catch (error: unknown) {
       if (requestId === groupRequestVersion.current) {
         setGroupsError(error instanceof Error ? error.message : '加载图组失败');
@@ -271,11 +350,16 @@ export function GalleryPage() {
     }
   }, [galleryQuery, activeOwnerId, isVideo, assetsOnly]);
 
-  const load = useCallback(async (reset = false, nextCursor?: string | null) => {
+  const loadGroups = useCallback(async () => {
+    if (!activeOwnerId || isVideo || assetsOnly) return;
+    setGroupsLoading(true);
+    setGroupsError('');
+    await runGroupsFetch();
+  }, [activeOwnerId, isVideo, assetsOnly, runGroupsFetch]);
+
+  const runItemsFetch = useCallback(async (reset = false, nextCursor?: string | null) => {
     if (!activeOwnerId && !assetsOnly) return;
-    setImagesError('');
     const requestId = ++requestVersion.current;
-    setLoading(true);
     try {
       const query = {
         limit: 20,
@@ -289,12 +373,14 @@ export function GalleryPage() {
         setVideos(previous => reset ? data.items : [...new Map([...previous, ...data.items].map(item => [item.id, item])).values()]);
         setTotal(data.total);
         setCursor(data.nextCursor);
+        setImagesError('');
       } else {
         const data = await (assetsOnly ? getMyAssets(query) : getGallery(query));
         if (requestId !== requestVersion.current) return;
         setItems(previous => reset ? data.items : [...new Map([...previous, ...data.items].map(item => [item.id, item])).values()]);
         setTotal(data.total);
         setCursor(data.nextCursor);
+        setImagesError('');
       }
     } catch (error: unknown) {
       if (requestId === requestVersion.current) {
@@ -305,42 +391,141 @@ export function GalleryPage() {
     }
   }, [galleryQuery, activeOwnerId, isVideo, favOnly, assetsOnly]);
 
+  const load = useCallback(async (reset = false, nextCursor?: string | null) => {
+    if (!activeOwnerId && !assetsOnly) return;
+    setImagesError('');
+    setLoading(true);
+    await runItemsFetch(reset, nextCursor);
+  }, [activeOwnerId, assetsOnly, runItemsFetch]);
+
   const refreshGallery = useCallback(async () => {
     setCursor(null);
     setSelectedIds(new Set());
     await Promise.all([loadFolders(), load(true), loadGroups()]);
   }, [load, loadGroups, loadFolders]);
 
-  useEffect(() => {
-    viewVersion.current += 1;
-    downloadVersion.current += 1;
-    downloadController.current?.abort();
+  const galleryViewKey = useMemo(
+    () => JSON.stringify([galleryQuery, activeOwnerId, isVideo, favOnly, assetsOnly]),
+    [galleryQuery, activeOwnerId, isVideo, favOnly, assetsOnly],
+  );
+  const [prevGalleryViewKey, setPrevGalleryViewKey] = useState(galleryViewKey);
+  if (galleryViewKey !== prevGalleryViewKey) {
+    setPrevGalleryViewKey(galleryViewKey);
     setDownloading(false);
     setDownloadProgress('');
     setItems([]);
     setVideos([]);
     setGroups([]);
-    setLoading(false);
-    setGroupsLoading(false);
+    setFoldersLoading(true);
+    setLoading(Boolean(activeOwnerId || assetsOnly));
+    setGroupsLoading(Boolean(activeOwnerId && !isVideo && !assetsOnly));
     setTotal(0);
     setCursor(null);
     setSelectionMode(false);
     setSelectedIds(new Set());
     setImagesError('');
     setGroupsError('');
+    setFoldersError('');
     setExpandedGroup(null);
     setLightbox(null);
     setVideoPreview(null);
     setGroupEditor(null);
     setSavingGroup(false);
-    void refreshGallery();
+  }
+
+  useEffect(() => {
+    viewVersion.current += 1;
+    downloadVersion.current += 1;
+    downloadController.current?.abort();
+
+    const folderReqId = ++folderRequestVersion.current;
+    void getGalleryFolders({ ...galleryQuery, ownerId: undefined, mediaType })
+      .then(data => {
+        if (folderReqId !== folderRequestVersion.current) return;
+        setFolders(data.folders);
+        setFolderTotal(data.total);
+        setFoldersError('');
+      })
+      .catch((error: unknown) => {
+        if (folderReqId === folderRequestVersion.current) {
+          setFoldersError(error instanceof Error ? error.message : '加载用户文件夹失败');
+        }
+      })
+      .finally(() => {
+        if (folderReqId === folderRequestVersion.current) setFoldersLoading(false);
+      });
+
+    if (activeOwnerId || assetsOnly) {
+      const itemReqId = ++requestVersion.current;
+      const query = {
+        limit: 20,
+        ...galleryQuery,
+        favorite: !isVideo && favOnly || undefined,
+        cursor: undefined,
+      };
+      if (isVideo) {
+        void getGalleryVideos(query)
+          .then(data => {
+            if (itemReqId !== requestVersion.current) return;
+            setVideos(data.items);
+            setTotal(data.total);
+            setCursor(data.nextCursor);
+            setImagesError('');
+          })
+          .catch((error: unknown) => {
+            if (itemReqId === requestVersion.current) {
+              setImagesError(error instanceof Error ? error.message : '加载画廊失败');
+            }
+          })
+          .finally(() => {
+            if (itemReqId === requestVersion.current) setLoading(false);
+          });
+      } else {
+        void (assetsOnly ? getMyAssets(query) : getGallery(query))
+          .then(data => {
+            if (itemReqId !== requestVersion.current) return;
+            setItems(data.items);
+            setTotal(data.total);
+            setCursor(data.nextCursor);
+            setImagesError('');
+          })
+          .catch((error: unknown) => {
+            if (itemReqId === requestVersion.current) {
+              setImagesError(error instanceof Error ? error.message : '加载画廊失败');
+            }
+          })
+          .finally(() => {
+            if (itemReqId === requestVersion.current) setLoading(false);
+          });
+      }
+    }
+
+    if (activeOwnerId && !isVideo && !assetsOnly) {
+      const groupReqId = ++groupRequestVersion.current;
+      void getGalleryGroups(galleryQuery)
+        .then(data => {
+          if (groupReqId === groupRequestVersion.current) {
+            setGroups(data);
+            setGroupsError('');
+          }
+        })
+        .catch((error: unknown) => {
+          if (groupReqId === groupRequestVersion.current) {
+            setGroupsError(error instanceof Error ? error.message : '加载图组失败');
+          }
+        })
+        .finally(() => {
+          if (groupReqId === groupRequestVersion.current) setGroupsLoading(false);
+        });
+    }
+
     return () => {
       viewVersion.current += 1;
       requestVersion.current += 1;
       groupRequestVersion.current += 1;
       folderRequestVersion.current += 1;
     };
-  }, [refreshGallery]);
+  }, [galleryQuery, mediaType, activeOwnerId, isVideo, favOnly, assetsOnly]);
 
   useEffect(() => () => {
     downloadVersion.current += 1;
@@ -492,7 +677,57 @@ export function GalleryPage() {
   const allSelected = selectableMedia.length > 0 && selectedMedia.length === selectableMedia.length;
   const canCreateGroup = !isVideo && selectedMedia.length >= 2 && selectedMedia.length <= 50
     && items.filter(image => selectedIds.has(image.id) && image.isMine && !image.galleryGroupId).length === selectedMedia.length;
-  const handleDownload = useCallback(async (media: GalleryDownload[]) => {
+
+  const handoffSelectedImages = useCallback(async (target: 'gemini-studio' | 'video') => {
+    if (!userId || !inRouter || handoffBusy) return;
+    const selectedImages = visibleImages.filter(img => selectedIds.has(img.id)).slice(0, 14);
+    if (!selectedImages.length) {
+      toast.error('请先选择至少 1 张作品');
+      return;
+    }
+    setHandoffBusy(true);
+    try {
+      const dataUrls = await Promise.all(selectedImages.map(img => toReferenceDataUrl(img.imageUrl)));
+      const first = selectedImages[0];
+      const videoMode = dataUrls.length === 1 ? 'image' : dataUrls.length === 2 ? 'first_last' : 'reference';
+      handOffAsset(userId, target, {
+        imageDataUrl: dataUrls[0],
+        imageDataUrls: dataUrls,
+        ...(target === 'video' ? { videoMode } : {}),
+        prompt: first.prompt,
+        model: first.model || undefined,
+        width: first.width,
+        height: first.height,
+        sourceRef: { page: '/gallery', messageId: first.id },
+      });
+      navigation?.navigator.push(target === 'video' ? '/video' : '/gemini-studio', {
+        assetSource: { prompt: first.prompt, width: first.width, height: first.height },
+      });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '作品准备失败，请重试');
+    } finally {
+      setHandoffBusy(false);
+    }
+  }, [handoffBusy, inRouter, navigation, selectedIds, userId, visibleImages]);
+
+  const handoffVideoToStudio = useCallback((video: GalleryVideo, videoMode: 'edit' | 'extend') => {
+    if (!userId || !inRouter) return;
+    handOffAsset(userId, 'video', {
+      imageDataUrl: '',
+      videoUrl: video.videoUrl,
+      videoMode,
+      prompt: video.prompt,
+      model: video.model || undefined,
+      width: video.width,
+      height: video.height,
+      sourceRef: { page: '/gallery', messageId: video.id },
+    });
+    setVideoPreview(null);
+    navigation?.navigator.push('/video', {
+      assetSource: { prompt: video.prompt, width: video.width, height: video.height },
+    });
+  }, [inRouter, navigation, userId]);
+  const handleDownload = async (media: GalleryDownload[]) => {
     if (downloadController.current && !downloadController.current.signal.aborted) return;
     const version = ++downloadVersion.current;
     const controller = new AbortController();
@@ -519,7 +754,7 @@ export function GalleryPage() {
         setDownloadProgress('');
       }
     }
-  }, []);
+  };
   const videoSections = useMemo(() => {
     const sections: Array<{ key: string; label: string; items: GalleryVideo[] }> = [];
     for (const item of videos) {
@@ -570,6 +805,32 @@ export function GalleryPage() {
           <span className="gallery-card-check" aria-hidden="true"><Check size={13} /></span>
         ) : (
           <div className="gallery-card-actions">
+            <button
+              type="button"
+              onClick={event => {
+                event.stopPropagation();
+                if (isInTray(item.imageUrl)) {
+                  unpinFromTray(item.imageUrl);
+                  toast('已移出跨工坊托盘');
+                } else {
+                  pinToTray({
+                    kind: 'image',
+                    url: item.imageUrl,
+                    thumbnailUrl: item.thumbnailUrl || item.imageUrl,
+                    prompt: item.prompt,
+                    sourceStudio: '画廊',
+                    width: item.width,
+                    height: item.height,
+                  });
+                  toast.success('已收入右侧跨工坊中转托盘');
+                }
+              }}
+              className={'gallery-card-action' + (isInTray(item.imageUrl) ? ' is-active' : '')}
+              aria-label={isInTray(item.imageUrl) ? '移出托盘' : '收入跨工坊托盘'}
+              title={isInTray(item.imageUrl) ? '移出托盘' : '收入右侧跨工坊托盘'}
+            >
+              <Pin size={14} />
+            </button>
             <button type="button" onClick={event => { event.stopPropagation(); void handleDownload([{ id: item.id, url: item.imageUrl, kind: 'image' }]); }} disabled={downloading} className="gallery-card-action" aria-label={`下载图片 ${item.prompt}`} title="下载原图">
               <Download size={14} />
             </button>
@@ -700,6 +961,12 @@ export function GalleryPage() {
           <span>已选择 <strong className="tabular">{selectedMedia.length}</strong> 个作品<span className="ml-2 text-xs text-[var(--fg-muted)]">多选打包 ZIP · 每次最多 50 个 / 200 MB</span></span>
           <div className="gallery-selection-actions">
             <button type="button" className="btn-ghost btn-sm" disabled={!selectableMedia.length} onClick={() => setSelectedIds(allSelected ? new Set() : new Set(selectableMedia.map(item => item.id)))}>{allSelected ? '取消全选' : '全选已加载作品'}</button>
+            {!isVideo && inRouter && canUseWorkspace && (
+              <>
+                <button type="button" className="btn-ghost btn-sm" disabled={!selectedMedia.length || selectedMedia.length > 14 || handoffBusy} onClick={() => void handoffSelectedImages('gemini-studio')} title="最多选 14 张图片送入 Gemini 创意工坊多图融合"><Gem size={14} />送 Gemini{selectedMedia.length > 1 ? ' 融合' : ''}</button>
+                <button type="button" className="btn-ghost btn-sm" disabled={!selectedMedia.length || selectedMedia.length > 14 || handoffBusy} onClick={() => void handoffSelectedImages('video')} title="2 张自动组首尾帧，3–14 张自动进多图参考视频"><Film size={14} />{selectedMedia.length === 2 ? '首尾帧生视频' : selectedMedia.length > 2 ? '多图参考视频' : '转视频'}</button>
+              </>
+            )}
             {!isVideo && !assetsOnly && currentFolder.isMine && <button type="button" onClick={openCreateGroup} disabled={!canCreateGroup} className="btn-ghost btn-sm" title="选择 2 至 50 张本人未分组图片"><FolderPlus size={14} />创建图组</button>}
             <button type="button" className="btn-primary btn-sm" disabled={!selectedMedia.length || downloading} onClick={() => void handleDownload(selectedMedia)}><Download size={14} />{downloading ? '下载中…' : `下载选中（${selectedMedia.length}）`}</button>
           </div>
@@ -761,15 +1028,16 @@ export function GalleryPage() {
                 <div className="section-heading"><h2 className="page-section-title">{section.label}</h2><span className="badge tabular">{section.items.length} 个视频</span></div>
                 <div className={gridClass}>
                   {section.items.map(video => (
-                    <div key={video.id} className={'gallery-card gallery-video-card' + (selectedIds.has(video.id) ? ' is-selected' : '') + (selectionMode ? ' is-selecting' : '')} role="button" tabIndex={0}
-                      aria-label={`${selectionMode ? '选择' : '查看'}视频 ${video.prompt}`} aria-pressed={selectionMode ? selectedIds.has(video.id) : undefined}
-                      onClick={() => selectionMode ? toggleSelection(video.id) : setVideoPreview(video)}
-                      onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); if (selectionMode) toggleSelection(video.id); else setVideoPreview(video); } }}>
-                      <video src={video.videoUrl} muted playsInline preload="metadata" aria-label={video.prompt} />
-                      <span className="gallery-video-play" aria-hidden="true"><Play size={22} /></span>
-                      <div className="gallery-video-caption"><p>{video.prompt}</p><span>{video.ownerName} · {video.width} × {video.height}</span></div>
-                      {selectionMode ? <span className="gallery-card-check" aria-hidden="true"><Check size={13} /></span> : <div className="gallery-card-actions"><button type="button" className="gallery-card-action" aria-label={`下载视频 ${video.prompt}`} title="下载视频" disabled={downloading} onClick={event => { event.stopPropagation(); void handleDownload([{ id: video.id, url: video.videoUrl, kind: 'video' }]); }}><Download size={14} /></button></div>}
-                    </div>
+                    <GalleryVideoTile
+                      key={video.id}
+                      video={video}
+                      selected={selectedIds.has(video.id)}
+                      selectionMode={selectionMode}
+                      downloading={downloading}
+                      onToggle={toggleSelection}
+                      onPreview={setVideoPreview}
+                      onDownload={media => { void handleDownload(media); }}
+                    />
                   ))}
                 </div>
               </div>
@@ -844,7 +1112,15 @@ export function GalleryPage() {
             <div ref={videoDialogRef} role="dialog" aria-modal="true" aria-label="视频预览" tabIndex={-1} className="dialog w-full max-w-5xl" onClick={event => event.stopPropagation()}>
               <div className="dialog-header"><h3 className="dialog-title">视频预览</h3><button type="button" className="icon-btn" aria-label="关闭视频预览" onClick={() => setVideoPreview(null)}><X size={18} /></button></div>
               <div className="dialog-body p-5"><video className="gallery-video-player" src={videoPreview.videoUrl} controls autoPlay playsInline /><p className="mt-4 text-sm">{videoPreview.prompt}</p><p className="mt-2 text-xs text-[var(--fg-muted)]">{videoPreview.ownerName} · {providerLabelMap.get(videoPreview.provider) || videoPreview.provider}{videoPreview.model ? ` / ${videoPreview.model}` : ''} · {videoPreview.width} × {videoPreview.height} · {new Date(videoPreview.createdAt).toLocaleString()}</p></div>
-              <div className="dialog-footer"><button type="button" className="btn-primary" disabled={downloading} onClick={() => void handleDownload([{ id: videoPreview.id, url: videoPreview.videoUrl, kind: 'video' }])}><Download size={15} />{downloading ? '下载中…' : '下载视频'}</button></div>
+              <div className="dialog-footer flex-wrap gap-2">
+                {inRouter && canUseWorkspace && (
+                  <>
+                    <button type="button" className="btn-ghost" onClick={() => handoffVideoToStudio(videoPreview, 'extend')}><Film size={15} />去视频工坊续写</button>
+                    <button type="button" className="btn-ghost" onClick={() => handoffVideoToStudio(videoPreview, 'edit')}><Sparkles size={15} />去视频工坊编辑</button>
+                  </>
+                )}
+                <button type="button" className="btn-primary" disabled={downloading} onClick={() => void handleDownload([{ id: videoPreview.id, url: videoPreview.videoUrl, kind: 'video' }])}><Download size={15} />{downloading ? '下载中…' : '下载视频'}</button>
+              </div>
             </div>
           </motion.div>
         </OverlayPortal>}

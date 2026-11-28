@@ -83,6 +83,10 @@ import {
   submitGenerationWithIdempotency,
 } from '../services/generationSubmission';
 import { subscribeProviderCatalogUpdates } from '../providerCatalogEvents';
+import { subscribeTrayInject } from '../services/assetTray';
+import { OpticalBackdropSwitch, useOpticalBackdrop } from '../components/common/OpticalBackdropSwitch';
+import { CatalogStatusAlert, formatCatalogError } from '../components/common/CatalogStatusAlert';
+import { toReferenceDataUrl } from '../services/referenceImages';
 import { useUserStore } from '../store';
 import '../styles/model-design.css';
 
@@ -155,6 +159,9 @@ export function ModelDesignPage() {
 
   // Provider & output params (reusing TUHUI's configured image providers)
   const [providers, setProviders] = useState<PublicProvider[]>([]);
+  const [rawProviderCount, setRawProviderCount] = useState(0);
+  const [providersLoading, setProvidersLoading] = useState(true);
+  const [providersError, setProvidersError] = useState('');
   const [selectedProvider, setSelectedProvider] = useState('');
   const [selectedModel, setSelectedModel] = useState('');
   const [aspectRatio, setAspectRatio] = useState<ImageAspectRatio>('3:4');
@@ -177,6 +184,7 @@ export function ModelDesignPage() {
   const [sheetPreviewUrl, setSheetPreviewUrl] = useState('');
   const [sheetBusy, setSheetBusy] = useState(false);
   const [lightbox, setLightbox] = useState<{ src: string; title: string; subtitle?: string; onPick?: () => void; pickLabel?: string } | null>(null);
+  const [backdrop, setBackdrop] = useOpticalBackdrop();
 
   // Hidden file input for quick slot upload
   const slotFileTarget = useRef<'portrait' | 'costume' | 'pose' | 'extra'>('extra');
@@ -186,10 +194,16 @@ export function ModelDesignPage() {
     void getModelDesignStatus().then(setStatus).catch(() => undefined);
   }, []);
 
-  const loadProviders = useCallback(() => {
+  const loadProviders = useCallback((showLoading = false) => {
+    if (showLoading) {
+      setProvidersLoading(true);
+      setProvidersError('');
+    }
     void getImageModelProviders().then(list => {
+      setRawProviderCount(list.length);
       const usable = list.filter(p => p.models.length > 0);
       setProviders(usable);
+      setProvidersError('');
       if (usable.length > 0) {
         setSelectedProvider(prev => {
           if (prev && usable.some(p => p.provider === prev)) return prev;
@@ -197,13 +211,17 @@ export function ModelDesignPage() {
           return (img2imgProvider || usable[0]).provider;
         });
       }
-    }).catch(() => undefined);
+    }).catch(error => {
+      setProvidersError(formatCatalogError(error, '模特生图渠道加载失败'));
+    }).finally(() => {
+      setProvidersLoading(false);
+    });
   }, []);
 
   useEffect(() => {
     loadStatus();
-    loadProviders();
-    return subscribeProviderCatalogUpdates(loadProviders);
+    loadProviders(false);
+    return subscribeProviderCatalogUpdates(() => loadProviders(true));
   }, [loadStatus, loadProviders]);
 
   const currentProviderObj = useMemo(
@@ -379,6 +397,53 @@ export function ModelDesignPage() {
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
   }, [activeTab]);
+
+  // Receive assets directly from Global Asset Tray
+  useEffect(
+    () =>
+      subscribeTrayInject(injected => {
+        const imgs = injected.filter(item => item.kind === 'image');
+        if (!imgs.length) return;
+        void (async () => {
+          try {
+            const slots: RecipeSlotRef[] = await Promise.all(
+              imgs.slice(0, MAX_EXTRA_REFS + 2).map(async (entry, idx) => {
+                const dataUrl = await toReferenceDataUrl(entry.url);
+                return {
+                  id: `tray:${Date.now()}:${idx}`,
+                  source: 'upload' as const,
+                  name: (entry.prompt || entry.sourceStudio || `托盘素材 #${idx + 1}`).slice(0, 32),
+                  subtitle: `来自 ${entry.sourceStudio}`,
+                  promptHint: entry.prompt?.slice(0, 120) || '',
+                  thumbUrl: dataUrl,
+                  imageUrl: dataUrl,
+                  dataUrl,
+                };
+              }),
+            );
+            let targetDesc = '附加商品槽';
+            setRecipe(prev => {
+              if (slots.length === 1 && !prev.portrait) {
+                targetDesc = '人像五官槽';
+                return { ...prev, portrait: slots[0] };
+              }
+              if (slots.length === 1 && !prev.costume) {
+                targetDesc = '服装穿搭槽';
+                return { ...prev, costume: slots[0] };
+              }
+              const nextExtras = [...prev.extras, ...slots].slice(0, MAX_EXTRA_REFS);
+              return { ...prev, extras: nextExtras };
+            });
+            setManualPrompt(null);
+            setActiveTab('studio');
+            toast.success(`已将 ${slots.length} 张托盘素材填入${targetDesc}`);
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : '接收托盘素材失败');
+          }
+        })();
+      }),
+    [],
+  );
 
   const handleRandomRecipe = async () => {
     if (shuffling) return;
@@ -1041,6 +1106,34 @@ export function ModelDesignPage() {
 
             {/* STICKY EXECUTION DOCK: ALWAYS ACCESSIBLE */}
             <div className="md-studio-dock">
+              {providersError ? (
+                <div className="mb-2">
+                  <CatalogStatusAlert
+                    kind="error"
+                    endpoint="GET /api/config/providers/image"
+                    capability="商业模特生成"
+                    detail={providersError}
+                    retrying={providersLoading}
+                    onRetry={() => loadProviders(true)}
+                  />
+                </div>
+              ) : !providersLoading && !providers.length ? (
+                <div className="mb-2">
+                  <CatalogStatusAlert
+                    kind="empty"
+                    endpoint="GET /api/config/providers/image"
+                    capability="商业模特生成"
+                    detail={
+                      rawProviderCount === 0
+                        ? '接口正常，但管理后台尚未启用任何图片模型渠道。'
+                        : '已检测到图片渠道，但渠道的模型列表为空；请在管理后台为渠道勾选生图模型。'
+                    }
+                    retrying={providersLoading}
+                    onRetry={() => loadProviders(true)}
+                  />
+                </div>
+              ) : null}
+
               <div className="md-dock-params">
                 <select
                   className="md-dock-select"
@@ -1049,7 +1142,11 @@ export function ModelDesignPage() {
                   onChange={e => setSelectedProvider(e.target.value)}
                   disabled={!providers.length}
                 >
-                  {!providers.length && <option value="">暂无可用渠道</option>}
+                  {!providers.length && (
+                    <option value="">
+                      {providersLoading ? '正在加载模型渠道…' : providersError ? '渠道加载失败' : '暂无可用渠道'}
+                    </option>
+                  )}
                   {providers.map(p => (
                     <option key={p.provider} value={p.provider}>{p.label}</option>
                   ))}
@@ -1122,7 +1219,7 @@ export function ModelDesignPage() {
           </section>
 
           {/* RIGHT STAGE: LIVE RESULTS & ATELIER SHOWCASE */}
-          <section className="md-studio-right" aria-label="模特设计生成结果">
+          <section className="md-studio-right" data-backdrop={backdrop} aria-label="模特设计生成结果">
             <header className="md-results-header">
               <div className="md-results-heading">
                 <h2>模特成图画板</h2>
@@ -1133,6 +1230,7 @@ export function ModelDesignPage() {
                 )}
               </div>
               <div className="md-results-header-actions">
+                <OpticalBackdropSwitch value={backdrop} onChange={setBackdrop} compact />
                 {slotCount > 0 && (
                   <button
                     type="button"

@@ -35,19 +35,19 @@ const userId = '20000000-0000-4000-8000-000000000001';
 const adminId = '10000000-0000-4000-8000-000000000001';
 const source = (relativePath: string) => readFileSync(new URL(relativePath, import.meta.url), 'utf8');
 
-function dispatch(method: string, body: unknown = {}, authorized = true): Promise<{ status: number; body: any; headers: Record<string, string> }> {
+function dispatch(method: string, body: unknown = {}, authorized = true): Promise<{ status: number; body: Record<string, unknown>; headers: Record<string, string> }> {
   return new Promise((resolve, reject) => {
     const url = `/users/${userId}/image-api-keys`;
     const token = jwt.sign({ adminId, tokenVersion: 1 }, mocks.secret);
-    const req: any = { method, url, originalUrl: url, body, query: {}, params: {}, headers: authorized ? { authorization: `Bearer ${token}` } : {} };
+    const req = { method, url, originalUrl: url, body, query: {}, params: {}, headers: authorized ? { authorization: `Bearer ${token}` } : {} };
     const headers: Record<string, string> = {};
-    const res: any = {
+    const res = {
       statusCode: 200,
       status(code: number) { this.statusCode = code; return this; },
       set(name: string, value: string) { headers[name] = value; return this; },
-      json(value: unknown) { resolve({ status: this.statusCode, body: value, headers }); return this; },
+      json(value: unknown) { resolve({ status: this.statusCode, body: value as Record<string, unknown>, headers }); return this; },
     };
-    (adminRouter as any).handle(req, res, (error: unknown) => reject(error ?? new Error('退役接口未处理请求')));
+    (adminRouter as unknown as { handle: (r: unknown, s: unknown, next: (error?: unknown) => void) => void }).handle(req, res, (error: unknown) => reject(error ?? new Error('退役接口未处理请求')));
   });
 }
 

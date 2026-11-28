@@ -11,6 +11,10 @@ import { PageToolbar } from '../components/layout/PageToolbar';
 import { ParamSelect } from '../components/workspace/ParamSelect';
 import { ImageFormatControls } from '../components/workspace/ImageOutputControls';
 import { ProgressiveImage } from '../components/common/ProgressiveImage';
+import { AssetActions } from '../components/workspace/AssetActions';
+import { OpticalBackdropSwitch, useOpticalBackdrop } from '../components/common/OpticalBackdropSwitch';
+import { CatalogStatusAlert, formatCatalogError } from '../components/common/CatalogStatusAlert';
+import { subscribeTrayInject } from '../services/assetTray';
 import { createIdempotencyKey, submitGenerationWithIdempotency } from '../services/generationSubmission';
 import { subscribeProviderCatalogUpdates } from '../providerCatalogEvents';
 import { maskEditingProviders, maskEditAspectRatio, readMaskEditHistory, writeMaskEditHistory, takeMaskEditHandoff, type MaskEditHandoff, type MaskEditTask } from '../services/maskEdit';
@@ -37,6 +41,7 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
   const [source, setSource] = useState<MaskEditHandoff | null>(null);
   const [loadingImage, setLoadingImage] = useState(false);
   const [providers, setProviders] = useState<PublicProvider[]>([]);
+  const [totalImageProviders, setTotalImageProviders] = useState(0);
   const [model, setModel] = useState('');
   const [loadingModels, setLoadingModels] = useState(true);
   const [modelsError, setModelsError] = useState('');
@@ -48,6 +53,7 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
   const [pollError, setPollError] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
+  const [backdrop, setBackdrop] = useOpticalBackdrop();
   const fileInput = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
   const sourceVersion = useRef(0);
@@ -64,20 +70,27 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
   }))), [providers]);
   const selected = options.find(option => option.value === model);
 
+  const reloadModels = useCallback(() => {
+    setLoadingModels(true);
+    setModelsError('');
+    setCatalogRevision(value => value + 1);
+  }, []);
+
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; sourceVersion.current += 1; }; }, []);
   useEffect(() => { writeMaskEditHistory(owner, tasks); }, [owner, tasks]);
-  useEffect(() => subscribeProviderCatalogUpdates(() => setCatalogRevision(value => value + 1)), []);
+  useEffect(() => subscribeProviderCatalogUpdates(() => { reloadModels(); }), [reloadModels]);
   useEffect(() => {
     let cancelled = false;
-    setLoadingModels(true); setModelsError('');
     Promise.all([getImageModelProviders(), getPublicSiteConfig().catch(() => ({} as Record<string, string>))]).then(([all, defaults]) => {
       if (cancelled) return;
+      setTotalImageProviders(all.length);
       const available = maskEditingProviders(all);
       setProviders(available);
+      setModelsError('');
       const values = available.flatMap(provider => provider.models.map(id => JSON.stringify([provider.provider, id])));
       const preferred = JSON.stringify([defaults.default_provider, defaults.default_model]);
       setModel(current => values.includes(current) ? current : values.includes(preferred) ? preferred : values[0] || '');
-    }).catch(error => { if (!cancelled) setModelsError(message(error, '模型读取失败')); })
+    }).catch(error => { if (!cancelled) setModelsError(formatCatalogError(error, '改图模型目录读取失败')); })
       .finally(() => { if (!cancelled) setLoadingModels(false); });
     return () => { cancelled = true; };
   }, [catalogRevision]);
@@ -98,9 +111,24 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
     if (incoming.current) void loadSource(incoming.current.dataUrl, incoming.current.title, incoming.current.canvasId);
   }, [owner, loadSource]);
 
+  useEffect(
+    () =>
+      subscribeTrayInject(injected => {
+        const firstImg = injected.find(item => item.kind === 'image');
+        if (firstImg) void loadSource(firstImg.url, '中转托盘素材');
+      }),
+    [loadSource],
+  );
+
   useEffect(() => {
     const draft = takeAssetDraft(owner, 'mask');
-    if (draft) { setInitialPrompt(draft.prompt); void loadSource(draft.imageDataUrl, '已有作品'); }
+    if (draft) {
+      queueMicrotask(() => {
+        if (!ownsPage()) return;
+        setInitialPrompt(draft.prompt);
+        void loadSource(draft.imageDataUrl, '已有作品');
+      });
+    }
     const task = (location.state as { sourceTask?: { id: string; safeParams?: { prompt?: string } } } | null)?.sourceTask;
     if (!task) return;
     void getGenerateStatus(task.id).then(status => {
@@ -127,7 +155,7 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
   };
   const pendingIds = tasks.filter(pending).map(task => task.id).join(',');
   useEffect(() => {
-    if (!pendingIds) { setPollError(false); return; }
+    if (!pendingIds) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     let failures = 0;
@@ -235,34 +263,59 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
           controls={<div className="mask-edit-model-settings">
             <label className="field"><span className="field-label">图片模型</span>
               <ParamSelect block ariaLabel="蒙版编辑模型" value={model} disabled={busy || !options.length} onChange={setModel}>
-                {!options.length && <option value="">{loadingModels ? '正在加载模型…' : '暂无可用的改图模型'}</option>}{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                {!options.length && <option value="">{loadingModels ? '正在加载模型…' : modelsError ? '模型目录加载失败' : '暂无可用的改图模型'}</option>}{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
               </ParamSelect>
             </label>
             <p className="field-hint">按涂抹区域局部修改，未涂抹区域保留原图，输出尺寸与原图一致。</p>
             <ImageFormatControls block />
             {source && <p className="mask-edit-source-name" title={source.title}>{source.title}</p>}
-            {!loadingModels && !options.length && !modelsError && <p role="status" className="alert alert-warning">请管理员启用支持图片编辑的模型。</p>}
-            {modelsError && <p role="alert" className="alert alert-danger">{modelsError} <button type="button" className="text-link" onClick={() => setCatalogRevision(value => value + 1)}>重新加载</button></p>}
+            {modelsError ? (
+              <CatalogStatusAlert
+                kind="error"
+                endpoint="GET /api/config/providers/image"
+                capability="局部蒙版改图"
+                detail={modelsError}
+                retrying={loadingModels}
+                onRetry={reloadModels}
+              />
+            ) : !loadingModels && !options.length ? (
+              <CatalogStatusAlert
+                kind="empty"
+                endpoint="GET /api/config/providers/image"
+                capability="局部蒙版改图"
+                detail={
+                  totalImageProviders === 0
+                    ? '接口正常，但管理后台尚未配置或启用任何图片模型渠道。'
+                    : '已读取图片渠道，但当前启用的渠道中暂无支持局部编辑/蒙版的模型；请管理员启用支持图片编辑的模型。'
+                }
+                retrying={loadingModels}
+                onRetry={reloadModels}
+              />
+            ) : null}
             {submitError && <p role="alert" className="field-error">{submitError}</p>}
           </div>} />
       </section>
-      {tasks.length > 0 && <section className="mask-edit-results" aria-label="改图结果">
+      {tasks.length > 0 && <section className="mask-edit-results" aria-label="改图结果" data-backdrop={backdrop}>
         <div className="section-heading">
           <h2 className="page-section-title">改图结果</h2>
           {activeCount > 0 && <span className="badge badge-accent"><LoaderCircle size={12} className="animate-spin" />正在生成</span>}
+          <div className="ml-auto"><OpticalBackdropSwitch value={backdrop} onChange={setBackdrop} compact /></div>
         </div>
-        {pollError && <p role="status" className="alert alert-warning">结果暂时读取失败，正在自动重试；已提交任务会继续执行。</p>}
+        {pollError && pendingIds && <p role="status" className="alert alert-warning">结果暂时读取失败，正在自动重试；已提交任务会继续执行。</p>}
         <div className="mask-edit-results-grid">{tasks.map(task => <article key={task.id} id={'mask-task-' + task.id} className="mask-edit-result">
           {task.status === 'completed' && task.imageUrl ? <button type="button" className="mask-edit-result-preview" aria-label={'查看改图结果：' + task.prompt} onClick={() => setPreview(task.imageUrl)}><ProgressiveImage src={task.imageUrl} placeholder={task.thumbnailUrl} alt={task.prompt} /></button>
             : <div className={'mask-edit-result-placeholder' + (pending(task) ? '' : ' is-failed')}>{pending(task) ? <><span className="spinner h-6 w-6" /><span>正在修改图片…</span></> : <><Brush size={20} /><span>{task.error || '这次改图没有完成，请重新提交'}</span></>}</div>}
           <div className="mask-edit-result-body">
             <p className="mask-edit-result-prompt" title={task.prompt}>{task.prompt}</p>
-            {task.status === 'completed' && task.imageUrl && <div className="mask-edit-result-actions">
-              <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => void loadSource(task.imageUrl, task.sourceName || '改图结果')}><Brush size={13} />继续改图</button>
-              {source?.dataUrl && <button type="button" className="btn-ghost btn-sm" onClick={() => setCompareTask(task)}><SlidersHorizontal size={13} />对比原图</button>}
-              <button type="button" className="btn-quiet btn-sm" disabled={saving === task.id} onClick={() => void keep(task)}>{task.kept ? <BookmarkCheck size={13} /> : <Bookmark size={13} />}{task.kept ? '已保存' : '保存作品'}</button>
-              <a className="icon-btn icon-btn-sm ml-auto" href={task.imageUrl} download aria-label="下载改图结果" title="下载"><Download size={15} /></a>
-            </div>}
+            {task.status === 'completed' && task.imageUrl && <>
+              <div className="mask-edit-result-actions">
+                <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => void loadSource(task.imageUrl, task.sourceName || '改图结果')}><Brush size={13} />继续改图</button>
+                {source?.dataUrl && <button type="button" className="btn-ghost btn-sm" onClick={() => setCompareTask(task)}><SlidersHorizontal size={13} />对比原图</button>}
+                <button type="button" className="btn-quiet btn-sm" disabled={saving === task.id} onClick={() => void keep(task)}>{task.kept ? <BookmarkCheck size={13} /> : <Bookmark size={13} />}{task.kept ? '已保存' : '保存作品'}</button>
+                <a className="icon-btn icon-btn-sm ml-auto" href={task.imageUrl} download aria-label="下载改图结果" title="下载"><Download size={15} /></a>
+              </div>
+              <AssetActions imageUrl={task.imageUrl} prompt={task.prompt} sourceRef={{ page: '/mask-edit', messageId: task.id }} />
+            </>}
           </div>
         </article>)}</div>
       </section>}

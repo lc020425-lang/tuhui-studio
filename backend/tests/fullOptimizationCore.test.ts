@@ -1,39 +1,47 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GeneratedVideo, Prisma } from '@prisma/client';
 
-const state = vi.hoisted(() => ({ row: null as any, refunds: 0, query: null as any, site: 0 }));
-function matches(row: any, where: any): boolean {
+type LooseRecord = Record<string, unknown>;
+type WhereCondition = { in?: unknown[]; gt?: unknown; lte?: unknown };
+
+const state = vi.hoisted(() => ({ row: null as LooseRecord | null, refunds: 0, query: null as unknown, site: 0 }));
+function matches(row: LooseRecord | null, where?: LooseRecord): boolean {
   if (!row) return false;
-  return Object.entries(where || {}).every(([key, value]: any) => {
-    if (key === 'OR') return value.some((item: any) => matches(row, item));
+  return Object.entries(where || {}).every(([key, value]) => {
+    if (key === 'OR') return (value as LooseRecord[]).some(item => matches(row, item));
     if (value && typeof value === 'object' && !(value instanceof Date)) {
-      if ('in' in value) return value.in.includes(row[key]);
-      if ('gt' in value) return row[key] !== null && row[key] > value.gt;
-      if ('lte' in value) return row[key] !== null && row[key] <= value.lte;
+      const cond = value as WhereCondition;
+      if ('in' in cond) return Boolean(cond.in?.includes(row[key]));
+      if ('gt' in cond) return row[key] !== null && (row[key] as number | Date) > (cond.gt as number | Date);
+      if ('lte' in cond) return row[key] !== null && (row[key] as number | Date) <= (cond.lte as number | Date);
     }
     return row[key] === value;
   });
 }
 const video = vi.hoisted(() => ({
-  updateMany: vi.fn(async ({ where, data }: any) => {
+  updateMany: vi.fn(async ({ where, data }: { where?: LooseRecord; data: LooseRecord }) => {
     if (!matches(state.row, where)) return { count: 0 };
-    for (const [key, value] of Object.entries(data) as any) state.row[key] = value && typeof value === 'object' && 'increment' in value ? state.row[key] + value.increment : value;
+    for (const [key, value] of Object.entries(data)) {
+      state.row![key] = value && typeof value === 'object' && 'increment' in value
+        ? Number(state.row![key]) + Number((value as { increment: number }).increment)
+        : value;
+    }
     return { count: 1 };
   }),
-  findFirst: vi.fn(async ({ where }: any) => matches(state.row, where) ? { ...state.row } : null),
+  findFirst: vi.fn(async ({ where }: { where?: LooseRecord }) => matches(state.row, where) ? { ...state.row } : null),
   findUnique: vi.fn(async () => state.row ? { ...state.row } : null),
   findMany: vi.fn(async () => []),
 }));
 vi.mock('../src/utils/prisma', () => ({ prisma: {
   generatedVideo: video,
-  generatedImage: { findMany: vi.fn(async (query: any) => { state.query = query; return []; }) },
+  generatedImage: { findMany: vi.fn(async (query: unknown) => { state.query = query; return []; }) },
   agentChatMessage: { findMany: vi.fn(async () => []) },
-  $transaction: (action: any) => action({ generatedVideo: video,
+  $transaction: <T>(action: (tx: unknown) => T) => action({ generatedVideo: video,
     dailyGenerationQuota: { updateMany: async () => { state.refunds += 1; return { count: 1 }; } },
     userDailyGenerationQuota: { updateMany: async () => ({ count: 1 }) },
   }),
 } }));
-vi.mock('../src/utils/databaseRetry', () => ({ withDatabaseRetry: (_operation: string, action: any) => action(), isTransientDatabaseError: () => false }));
+vi.mock('../src/utils/databaseRetry', () => ({ withDatabaseRetry: <T>(_operation: string, action: () => T) => action(), isTransientDatabaseError: () => false }));
 
 import { requestFingerprint } from '../src/services/requestFingerprint';
 import { acquireVideoPollLease, failVideoGeneration, markVideoAcceptanceUnknown, releaseVideoPollLease } from '../src/services/videoGenerationLifecycle';

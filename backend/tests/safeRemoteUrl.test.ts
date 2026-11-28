@@ -33,14 +33,14 @@ describe('safe remote URL SSRF and streaming guards', () => {
   });
 
   it('rejects DNS resolution to a private address', async () => {
-    const lookup = vi.fn(async () => [{ address: '127.0.0.1', family: 4 }]) as any;
+    const lookup = vi.fn(async () => [{ address: '127.0.0.1', family: 4 }]) as unknown as NonNullable<Parameters<typeof assertSafeRemoteUrl>[1]>['lookup'];
     await expect(assertSafeRemoteUrl(new URL('https://rebind.example.com/skills.json'), { lookup }))
       .rejects.toMatchObject({ statusCode: 400 });
   });
 
   it('strips Authorization header on cross-origin redirect and blocks redirects to private hosts', async () => {
     const seenHeaders: Array<Record<string, string>> = [];
-    const lookup = vi.fn(async () => [{ address: '93.184.216.34', family: 4 }]) as any;
+    const lookup = vi.fn(async () => [{ address: '93.184.216.34', family: 4 }]) as unknown as NonNullable<Parameters<typeof fetchSafeRemoteBytes>[1]>['lookup'];
     const fetcher = vi.fn(async (url: string, init: RequestInit) => {
       seenHeaders.push((init.headers || {}) as Record<string, string>);
       if (url.startsWith('http://127.0.0.1:8787/')) {
@@ -72,7 +72,7 @@ describe('safe remote URL SSRF and streaming guards', () => {
   });
 
   it('aborts streaming responses that exceed maxBytes', async () => {
-    const lookup = vi.fn(async () => [{ address: '93.184.216.34', family: 4 }]) as any;
+    const lookup = vi.fn(async () => [{ address: '93.184.216.34', family: 4 }]) as unknown as NonNullable<Parameters<typeof fetchSafeRemoteBytes>[1]>['lookup'];
     const fetcher = vi.fn(async () => new Response(new ReadableStream({
       start(controller) {
         controller.enqueue(new Uint8Array(64));

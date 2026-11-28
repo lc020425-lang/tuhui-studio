@@ -116,6 +116,7 @@ beforeEach(() => {
       displayName: 'Gemini',
       apiProtocol: 'gemini',
       models: JSON.stringify([
+        'gemini-2.0-flash-exp-image',
         'gemini-3.1-flash-image',
         'gemini-3-pro-image',
         'gemini-nano-banana-2.1',
@@ -145,7 +146,15 @@ describe('Gemini native provider capabilities', () => {
     expect(pro.supportedRatios).toContain('21:9');
     expect(pro.supportedRatios).not.toContain('8:1');
 
-    const legacy = geminiModelProfile('gemini-3.1-flash-image');
+    const flash31 = geminiModelProfile('gemini-3.1-flash-image');
+    expect(flash31.deprecated).toBe(false);
+    expect(flash31.recommendedReplacement).toBeUndefined();
+
+    const flash25 = geminiModelProfile('gemini-2.5-flash-image');
+    expect(flash25.deprecated).toBe(false);
+    expect(flash25.recommendedReplacement).toBeUndefined();
+
+    const legacy = geminiModelProfile('gemini-2.0-flash-exp-image');
     expect(legacy.deprecated).toBe(true);
     expect(legacy.recommendedReplacement).toBe('gemini-nano-banana-2.1');
   });
@@ -260,6 +269,7 @@ describe('/api/gemini-studio HTTP routes', () => {
       'gemini-nano-banana-2.1',
       'gemini-3-pro-image',
       'gemini-3.1-flash-image',
+      'gemini-2.0-flash-exp-image',
     ]);
   });
 

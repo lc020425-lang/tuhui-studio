@@ -28,16 +28,46 @@ import { ensureLocalCompletedVideo, pollRemoteVideo, submitVideo, VideoSubmissio
 export const videoRouter = Router();
 
 const VIDEO_SIZES = new Set([
+  // 4K presets (Gemini Omni)
+  '3840x2160', '2160x3840',
   // 1080p presets
   '1920x1080', '1620x1080', '1080x1920', '1080x1080', '1440x1080', '1080x1440', '1080x1620', '2520x1080', '2700x1080',
   // 720p presets
   '1280x720', '1152x648', '1152x768', '720x1280', '648x1152', '768x768', '1024x768', '768x1024', '768x1152', '1680x720', '1800x720',
-  // 480p presets
+  // 480p / 360p presets
   '640x360', '720x480', '360x640', '480x480', '640x480', '480x640', '480x720', '840x360', '900x360',
 ]);
 
 const MAX_SOURCE_IMAGE_BYTES = 5 * 1024 * 1024;
-const MAX_SOURCE_VIDEO_BYTES = 25 * 1024 * 1024;
+const MAX_SOURCE_VIDEO_BYTES = 50 * 1024 * 1024;
+
+function isSignedLocalVideoAssetUrl(value: unknown): boolean {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  const trimmed = value.trim();
+  let pathname = '';
+  let hasToken = false;
+  if (trimmed.startsWith('/videos/')) {
+    const [rawPath, rawQuery = ''] = trimmed.split('?', 2);
+    pathname = rawPath;
+    hasToken = new URLSearchParams(rawQuery).has('access_token');
+  } else {
+    try {
+      const parsed = new URL(trimmed);
+      if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return false;
+      pathname = parsed.pathname;
+      hasToken = parsed.searchParams.has('access_token');
+    } catch {
+      return false;
+    }
+  }
+  if (!hasToken) return false;
+  return /^\/videos\/sources\/[a-f0-9-]{8,64}\.(?:mp4|mov|webm|jpg|jpeg|png|webp)$/i.test(pathname)
+    || /^\/videos\/[a-zA-Z0-9._-]{4,160}\.(?:mp4|mov|webm)$/i.test(pathname);
+}
+
+function isAcceptedVideoSourceUrl(value: unknown): boolean {
+  return isPublicHttpUrl(value) || isSignedLocalVideoAssetUrl(value);
+}
 
 const isConfiguredProviderIdentifier = (value: string) =>
   isSupportedProvider(value) || isCustomProviderName(value) || isLogicalProvider(value);
@@ -153,12 +183,40 @@ videoRouter.post(
     const mimeType = match[1].toLowerCase();
     const raw = Buffer.from(match[2].replace(/[\r\n]/g, ''), 'base64');
     if (!raw.length || raw.length > MAX_SOURCE_VIDEO_BYTES) {
-      throw new HttpError(400, '源视频大小不能超过 25MB（建议 8.7 秒以内 720p MP4）');
+      throw new HttpError(400, '源视频大小不能超过 50MB');
     }
     const ext = detectVideoContainerExt(raw, mimeType);
     if (!ext) throw new HttpError(400, '视频文件格式无效或已损坏');
     const url = await saveLocalSourceAsset(req, raw, ext);
     res.status(201).json({ url, mimeType, sizeBytes: raw.length });
+  }),
+);
+
+videoRouter.post(
+  '/director-script',
+  videoImageUploadRateLimit,
+  body('idea').optional({ values: 'null' }).isString().trim().isLength({ max: 2000 }).withMessage('idea must contain at most 2000 characters'),
+  body('mode').optional().isIn(['text', 'image', 'first_last', 'reference', 'edit', 'extend', 'keyframes']).withMessage('mode is invalid'),
+  body('model').optional().isString().trim().isLength({ max: 128 }),
+  body('duration').optional().isInt({ min: 1, max: 30 }).toInt(),
+  body('aspectRatio').optional().isString().trim().isLength({ max: 16 }),
+  body('generateAudio').optional().isBoolean().toBoolean(),
+  body('referenceImageUrl').optional({ values: 'falsy' }).isString().trim().isLength({ max: 2048 }),
+  handleValidationErrors,
+  userAuthMiddleware,
+  requireUserPermission('canUseWorkspace'),
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const { generateVideoDirectorScript } = await import('../../services/videoDirector');
+    const result = await generateVideoDirectorScript({
+      idea: req.body.idea,
+      mode: req.body.mode,
+      model: req.body.model,
+      duration: req.body.duration,
+      aspectRatio: req.body.aspectRatio,
+      generateAudio: req.body.generateAudio,
+      referenceImageUrl: req.body.referenceImageUrl,
+    });
+    res.json(result);
   }),
 );
 
@@ -169,17 +227,20 @@ videoRouter.post(
   body('negativePrompt').optional().isString().trim().isLength({ max: 2000 }).withMessage('negativePrompt must contain at most 2000 characters'),
   providerValidator,
   body('model').isString().trim().isLength({ min: 1, max: 128 }).withMessage('model must contain 1 to 128 characters'),
-  body('mode').isIn(['text', 'image', 'first_last', 'reference', 'edit', 'keyframes']).withMessage('mode must be text, image, first_last, reference, edit or keyframes'),
-  body('sourceImageUrl').optional({ values: 'falsy' }).isString().trim().isLength({ max: 2048 }).custom(isPublicHttpUrl).withMessage('sourceImageUrl must be a public HTTP(S) URL'),
-  body('sourceVideoUrl').optional({ values: 'falsy' }).isString().trim().isLength({ max: 2048 }).custom(isPublicHttpUrl).withMessage('sourceVideoUrl must be a public HTTP(S) URL'),
-  body('keyframeUrls').optional().isArray({ min: 1, max: 8 }).withMessage('keyframeUrls must contain 1 to 8 URLs'),
-  body('keyframeUrls.*').optional().isString().trim().isLength({ max: 2048 }).custom(isPublicHttpUrl).withMessage('each reference/keyframe must be a public HTTP(S) URL'),
-  body('width').optional().isInt({ min: 256, max: 2880 }).toInt().withMessage('width must be an integer from 256 to 2880'),
-  body('height').optional().isInt({ min: 256, max: 2880 }).toInt().withMessage('height must be an integer from 256 to 2880'),
+  body('mode').isIn(['text', 'image', 'first_last', 'reference', 'edit', 'extend', 'keyframes']).withMessage('mode must be text, image, first_last, reference, edit, extend or keyframes'),
+  body('sourceImageUrl').optional({ values: 'falsy' }).isString().trim().isLength({ max: 2048 }).custom(isAcceptedVideoSourceUrl).withMessage('sourceImageUrl must be a valid video source URL'),
+  body('sourceVideoUrl').optional({ values: 'falsy' }).isString().trim().isLength({ max: 2048 }).custom(isAcceptedVideoSourceUrl).withMessage('sourceVideoUrl must be a valid video source URL'),
+  body('keyframeUrls').optional().isArray({ min: 1, max: 14 }).withMessage('keyframeUrls must contain 1 to 14 URLs'),
+  body('keyframeUrls.*').optional().isString().trim().isLength({ max: 2048 }).custom(isAcceptedVideoSourceUrl).withMessage('each reference/keyframe must be a valid source URL'),
+  body('width').optional().isInt({ min: 256, max: 3840 }).toInt().withMessage('width must be an integer from 256 to 3840'),
+  body('height').optional().isInt({ min: 256, max: 3840 }).toInt().withMessage('height must be an integer from 256 to 3840'),
   body('duration').optional().isInt({ min: 1, max: 30 }).toInt().withMessage('duration must be an integer from 1 to 30'),
   body('aspectRatio').optional().isString().trim().isIn([...GROK_ASPECT_RATIOS]).withMessage('aspectRatio is not supported'),
-  body('resolution').optional().isString().trim().isIn(['480p', '720p', '1080p']).withMessage('resolution must be 480p, 720p or 1080p'),
+  body('resolution').optional().isString().trim().isIn(['360p', '480p', '720p', '1080p', '4k']).withMessage('resolution must be 360p, 480p, 720p, 1080p or 4k'),
   body('generateAudio').optional().isBoolean().toBoolean(),
+  body('cameraFixed').optional().isBoolean().toBoolean(),
+  body('stripAudio').optional().isBoolean().toBoolean(),
+  body('previousInteractionId').optional({ values: 'falsy' }).isString().trim().isLength({ max: 256 }).withMessage('previousInteractionId is too long'),
   body('numFrames').optional().isInt({ min: 1, max: 721 }).toInt().custom(value => (value - 1) % 8 === 0).withMessage('numFrames must be at most 721 and satisfy 8n + 1'),
   body('frameRate').optional().isInt({ min: 1, max: 60 }).toInt().withMessage('frameRate must be an integer from 1 to 60'),
   body('numInferenceSteps').optional().isInt({ min: 1, max: 100 }).toInt().withMessage('numInferenceSteps must be an integer from 1 to 100'),
@@ -191,16 +252,18 @@ videoRouter.post(
     return true;
   }).withMessage('prompt is required for the selected mode'),
   body().custom((_value, { req }) => {
-    if (req.body.mode === 'edit') return true;
+    if (req.body.mode === 'edit' || req.body.mode === 'extend') return true;
     const width = req.body.width ?? 1280;
     const height = req.body.height ?? 720;
     return VIDEO_SIZES.has(`${width}x${height}`);
   }).withMessage('width and height combination is not supported'),
   body().custom((_value, { req }) => {
-    if (req.body.mode === 'image') return isPublicHttpUrl(req.body.sourceImageUrl);
-    if (req.body.mode === 'edit') return isPublicHttpUrl(req.body.sourceVideoUrl || req.body.sourceImageUrl);
+    if (req.body.mode === 'image') return isAcceptedVideoSourceUrl(req.body.sourceImageUrl);
+    if (req.body.mode === 'edit' || req.body.mode === 'extend') {
+      return Boolean(req.body.previousInteractionId) || isAcceptedVideoSourceUrl(req.body.sourceVideoUrl || req.body.sourceImageUrl);
+    }
     if (req.body.mode === 'first_last') return Array.isArray(req.body.keyframeUrls) && req.body.keyframeUrls.length === 2;
-    if (req.body.mode === 'reference') return Array.isArray(req.body.keyframeUrls) && req.body.keyframeUrls.length >= 1 && req.body.keyframeUrls.length <= 4;
+    if (req.body.mode === 'reference') return Array.isArray(req.body.keyframeUrls) && req.body.keyframeUrls.length >= 1 && req.body.keyframeUrls.length <= 14;
     if (req.body.mode === 'keyframes') return Array.isArray(req.body.keyframeUrls) && req.body.keyframeUrls.length >= 2;
     return true;
   }).withMessage('the selected mode requires its source media URL(s)'),

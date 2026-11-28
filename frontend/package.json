@@ -1,6 +1,13 @@
 {
   "name": "ai-drawing-platform-frontend",
   "version": "1.4.3",
+  "description": "TUHUI Studio Web Frontend",
+  "license": "MIT",
+  "homepage": "https://github.com/lc020425-lang/tuhui-studio",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lc020425-lang/tuhui-studio.git"
+  },
   "private": true,
   "type": "module",
   "scripts": {

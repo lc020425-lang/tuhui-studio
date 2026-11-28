@@ -11,7 +11,7 @@ import { getProvider, normalizeCustomApiProtocol, resolveProviderApiKey } from '
 import { getGlobalOutboundProxyUrl } from '../../services/aiProviders/proxyFetch';
 import { verifyNativeWebSearch } from '../../services/nativeWebSearchVerification';
 import rateLimit from 'express-rate-limit';
-import { loadProviderImagePresets } from '../../services/imageModelPresets';
+import { loadProviderImagePresetsWithWarnings } from '../../services/imageModelPresets';
 import { modelValidators, apiKeyValidator, clearApiKeyValidator, baseUrlValidator, proxyUrlValidator, clearProxyUrlValidator, customApiProtocolValidator, providerNameParamValidation, supportedProviderParamValidation, customProviderParamValidation, customProviderSaveValidators } from './validation';
 import { normaliseBaseUrl, sanitizeConnectionTestError, storedOrSubmittedApiKey, resolvedProviderProxy, listCustomProviderModels, deleteProviderConfig, createCustomProvider, updateCustomProvider, saveBuiltInProvider, urlOriginOrNull } from './providerConfig.service';
 
@@ -27,8 +27,14 @@ export function registerProviderConfigRoutes(configRouter: Router): void {
   configRouter.get('/admin/all', asyncHandler<AuthRequest>(async (_req, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const configs = await prisma.apiConfig.findMany();
-    const presets = await loadProviderImagePresets(configs.map(config => ({ provider: config.provider, models: parseModels(config.models) })));
-    res.json(configs.map(config => ({ ...serialiseProvider(config), imagePresets: presets.get(config.provider) || {} })));
+    const { presets, warnings } = await loadProviderImagePresetsWithWarnings(
+      configs.map(config => ({ provider: config.provider, models: parseModels(config.models) })),
+    );
+    res.json(configs.map(config => ({
+      ...serialiseProvider(config),
+      imagePresets: presets.get(config.provider) || {},
+      ...(warnings.has(config.provider) ? { presetWarning: warnings.get(config.provider) } : {}),
+    })));
   }));
 
   configRouter.post(

@@ -1,16 +1,23 @@
 import { ImageOutputControls } from '../components/workspace/ImageOutputControls';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, UNSAFE_NavigationContext, useInRouterContext } from 'react-router-dom';
 import { AnimatePresence } from 'framer-motion';
 import {
   ChevronRight,
+  Gem,
   History,
   ImagePlus,
+  Layers,
   Plus,
   Package,
+  PanelLeftClose,
+  PanelLeftOpen,
   BookOpen,
   ClipboardPaste,
   LoaderCircle,
   RefreshCw,
+  SlidersHorizontal,
+  Sparkles,
   Wand2,
   X,
 } from 'lucide-react';
@@ -21,7 +28,7 @@ import { useWorkspaceResults } from '../features/studio/useWorkspaceResults';
 import toast from 'react-hot-toast';
 import { useGenerateStore, useUserStore, type GenerateResult } from '../store';
 import { requestCompletionNotices } from '../services/completionNotice';
-import { imageOutputChoices, getGenerateStatus, keepGeneratedImage, keepGeneratedImages, getImageModelProviders, getAgentSkills, providerModelLabel, getPublicSiteConfig, getCurrentUser, IMAGE_ASPECT_RATIOS, isCustomImageAspectRatio, getPromptOptions, understandProductRequest, type AgentSkillSummary, type ImageAspectRatio, type GeneratePayload, type ProductUnderstandingResult, type PublicProvider } from '../api';
+import { imageOutputChoices, imageQualityOptions, isOpenAIImageModel, getGenerateStatus, keepGeneratedImage, keepGeneratedImages, getImageModelProviders, getAgentSkills, providerModelLabel, getPublicSiteConfig, getCurrentUser, IMAGE_ASPECT_RATIOS, isCustomImageAspectRatio, getPromptOptions, generateTextPrompt, understandProductRequest, type AgentSkillSummary, type ImageAspectRatio, type GeneratePayload, type ProductUnderstandingResult, type PublicProvider } from '../api';
 import { stageWorkspaceReferences, submitWorkspaceBatch } from '../features/studio/workspaceBatch';
 import { PromptLibraryDialog } from '../components/workspace/PromptLibraryDialog';
 import { subscribeProviderCatalogUpdates } from '../providerCatalogEvents';
@@ -29,6 +36,12 @@ import { Dialog } from '../components/common/Dialog';
 import { AppleHelloOverlay } from '../components/auth/AppleHelloOverlay';
 import { useTaskLocation } from '../hooks/useTaskLocation';
 import { downloadWorkspaceSelection } from '../hooks/useWorkspaceBatchActions';
+import { GPT_ECOMMERCE_PRESETS, partitionWorkspaceProviders, type GptEcommercePreset } from '../components/workspace/gptPresets';
+import { handOffAsset, takeAssetDraft } from '../services/assetHandoff';
+import { subscribeTrayInject } from '../services/assetTray';
+import { OpticalBackdropSwitch, useOpticalBackdrop } from '../components/common/OpticalBackdropSwitch';
+import { CatalogStatusAlert, formatCatalogError } from '../components/common/CatalogStatusAlert';
+import { toReferenceDataUrl } from '../services/referenceImages';
 
 const MAX_IMG2IMG_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_REFERENCE_IMAGES = 16;
@@ -98,8 +111,7 @@ export function ProductImagePage() {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [modelsLoading, setModelsLoading] = useState(true);
   const [modelsError, setModelsError] = useState('');
-  const [progress, setProgress] = useState(0);
-  const [welcomeVisible, setWelcomeVisible] = useState(false);
+  const [welcomeDismissedKey, setWelcomeDismissedKey] = useState('');
   const [keepingIds, setKeepingIds] = useState<Set<string>>(new Set());
   const [selectedResultIds, setSelectedResultIds] = useState<Set<string>>(new Set());
   const [compareResultIds, setCompareResultIds] = useState<Set<string>>(new Set());
@@ -114,9 +126,30 @@ export function ProductImagePage() {
   const [understandingAvailable, setUnderstandingAvailable] = useState(false);
   const [understandingOn, setUnderstandingOn] = useState(false);
   const [understandingLoading, setUnderstandingLoading] = useState(false);
-  const [understanding, setUnderstanding] = useState<ProductUnderstandingResult | null>(null);
+  const [understandingState, setUnderstandingState] = useState<{ key: string; data: ProductUnderstandingResult } | null>(null);
   const quota = useUserStore(state => state.quota);
+  const username = useUserStore(state => state.username);
+  const welcomeStorageKey = userId ? `ai-draw-hello-seen:${username || userId}` : '';
+  const welcomeVisible = useMemo(() => {
+    if (!welcomeStorageKey || welcomeDismissedKey === welcomeStorageKey) return false;
+    try {
+      return sessionStorage.getItem(welcomeStorageKey) !== '1';
+    } catch {
+      return false;
+    }
+  }, [welcomeDismissedKey, welcomeStorageKey]);
+  const dismissWelcome = useCallback(() => {
+    if (welcomeStorageKey) {
+      try { sessionStorage.setItem(welcomeStorageKey, '1'); } catch { /* ignore storage errors */ }
+      setWelcomeDismissedKey(welcomeStorageKey);
+    }
+  }, [welcomeStorageKey]);
   const references = params.sourceImages?.length ? params.sourceImages : params.sourceImage ? [params.sourceImage] : [];
+  const understandingKey = useMemo(
+    () => JSON.stringify([userId, activeTaskId, params.prompt, params.sourceImage || '', params.sourceImages || []]),
+    [activeTaskId, params.prompt, params.sourceImage, params.sourceImages, userId],
+  );
+  const understanding = understandingState?.key === understandingKey ? understandingState.data : null;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const promptTextareaRef = useRef<HTMLTextAreaElement>(null);
   const dragCounterRef = useRef(0);
@@ -144,13 +177,78 @@ export function ProductImagePage() {
     resizePromptField();
   }, [params.prompt, resizePromptField]);
 
+  const inRouter = useInRouterContext();
+  const navigation = useContext(UNSAFE_NavigationContext);
+  const [polishingPrompt, setPolishingPrompt] = useState(false);
+  const [batchHandoffBusy, setBatchHandoffBusy] = useState(false);
+  const [wideCanvas, setWideCanvas] = useState(false);
+  const [backdrop, setBackdrop] = useOpticalBackdrop();
   const activeTask = tasks.find(t => t.id === activeTaskId) || tasks[0];
 
   useEffect(() => {
-    if (!userId || sessionStorage.getItem(`ai-draw-hello-seen:${useUserStore.getState().username || userId}`) === '1') return;
-    setWelcomeVisible(true);
-    sessionStorage.setItem(`ai-draw-hello-seen:${useUserStore.getState().username || userId}`, '1');
+    if (!userId) return;
+    const draft = takeAssetDraft(userId, 'workspace');
+    if (!draft) return;
+    queueMicrotask(() => {
+      const store = useGenerateStore.getState();
+      if (store.results.length > 0 || store.isGenerating) store.createTask('接力精修');
+      const incomingImages = (draft.imageDataUrls?.length ? draft.imageDataUrls : [draft.imageDataUrl])
+        .filter(Boolean)
+        .slice(0, MAX_REFERENCE_IMAGES);
+      store.setParams({
+        sourceImages: incomingImages,
+        sourceImage: incomingImages.length === 1 ? incomingImages[0] : undefined,
+        ...(draft.prompt?.trim() ? { prompt: draft.prompt.trim() } : {}),
+      });
+      if (incomingImages.length) store.setMode('img2img');
+      toast.success(incomingImages.length > 1 ? `已接收 ${incomingImages.length} 张参考图，可直接多图融合精修` : '已接收参考图，可直接套用 GPT 透明底或高保真精修');
+    });
   }, [userId]);
+
+  const polishPrompt = async () => {
+    const raw = params.prompt.trim();
+    if (!raw) {
+      toast.error('请先输入简短的商品或画面想法，再点 AI 润色');
+      return;
+    }
+    if (polishingPrompt || isGenerating) return;
+    setPolishingPrompt(true);
+    try {
+      const generated = await generateTextPrompt({ product: raw });
+      if (generated.prompt?.trim()) {
+        setParams({ prompt: generated.prompt.trim() });
+        requestAnimationFrame(resizePromptField);
+        toast.success('AI 已扩写商业级生图提示词');
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'AI 提示词润色失败，请稍后重试');
+    } finally {
+      setPolishingPrompt(false);
+    }
+  };
+
+  const fetchModels = useCallback(async (isInitial = false) => {
+    setModelsLoading(true);
+    setModelsError('');
+    try {
+      const [data, siteConfig] = await Promise.all([
+        getImageModelProviders(),
+        isInitial ? getPublicSiteConfig().catch(() => ({} as Record<string, string>)) : Promise.resolve({} as Record<string, string>),
+      ]);
+      setProviders(data);
+      const currentProvider = useGenerateStore.getState().params.provider;
+      if (!currentProvider) {
+        const { workspaceProviders } = partitionWorkspaceProviders(data);
+        const configured = workspaceProviders.find(p => p.provider === siteConfig.default_provider && p.models.includes(siteConfig.default_model));
+        const fb = configured || workspaceProviders[0];
+        if (fb) useGenerateStore.getState().setParams({ provider: fb.provider, model: configured ? siteConfig.default_model : fb.models[0] || '' });
+      }
+    } catch (error) {
+      setModelsError(formatCatalogError(error, '图片模型目录加载失败'));
+    } finally {
+      setModelsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     let disposed = false;
@@ -158,37 +256,41 @@ export function ProductImagePage() {
       .then(([data, siteConfig]) => {
         if (disposed) return;
         setProviders(data);
-        if (params.provider) return;
-        const configured = data.find(p => p.provider === siteConfig.default_provider && p.models.includes(siteConfig.default_model));
-        const fb = configured || data[0];
-        if (fb) setParams({ provider: fb.provider, model: configured ? siteConfig.default_model : fb.models[0] || '' });
+        setModelsError('');
+        if (useGenerateStore.getState().params.provider) return;
+        const { workspaceProviders } = partitionWorkspaceProviders(data);
+        const configured = workspaceProviders.find(p => p.provider === siteConfig.default_provider && p.models.includes(siteConfig.default_model));
+        const fb = configured || workspaceProviders[0];
+        if (fb) useGenerateStore.getState().setParams({ provider: fb.provider, model: configured ? siteConfig.default_model : fb.models[0] || '' });
       })
-      .catch(() => { if (!disposed) setModelsError('模型加载失败，请刷新重试'); })
+      .catch(error => { if (!disposed) setModelsError(formatCatalogError(error, '图片模型目录加载失败')); })
       .finally(() => { if (!disposed) setModelsLoading(false); });
     return () => { disposed = true; };
   }, []);
 
   useEffect(() => {
-    const onCatalog = () => {
-      getImageModelProviders().then(data => { setProviders(data); setModelsError(''); }).catch(() => setModelsError('模型目录更新失败，请刷新重试'));
-    };
-    const unsub = subscribeProviderCatalogUpdates(onCatalog);
-    return unsub;
-  }, []);
+    const onCatalog = () => { void fetchModels(false); };
+    return subscribeProviderCatalogUpdates(onCatalog);
+  }, [fetchModels]);
 
-  // Skills enabled for 对话生图 append their compact constraint to every prompt of the task.
+  // Skills enabled for GPT 电商工坊 append their compact constraint to every prompt of the task.
   useEffect(() => {
     let disposed = false;
     getAgentSkills('workspace').then(items => { if (!disposed) setWorkspaceSkills(items); }).catch(() => undefined);
     return () => { disposed = true; };
   }, []);
 
-  const visibleProviders = useMemo(() => providers
+  const { workspaceProviders, hasGeminiProviders } = useMemo(
+    () => partitionWorkspaceProviders(providers),
+    [providers],
+  );
+
+  const visibleProviders = useMemo(() => workspaceProviders
     .map(p => ({
       ...p,
       models: p.models.filter(m => mode === 'img2img' ? supportsImg2Img(p, m) : p.capabilities?.[m]?.textToImage !== false),
     }))
-    .filter(p => p.models.length > 0), [mode, providers]);
+    .filter(p => p.models.length > 0), [mode, workspaceProviders]);
 
   const selectedProvider = visibleProviders.find(p => p.provider === params.provider);
   const aspectRatios = selectedProvider?.aspectRatios?.[params.model] || IMAGE_ASPECT_RATIOS;
@@ -199,7 +301,33 @@ export function ProductImagePage() {
   const customRatioError = isCustomRatio && !isCustomImageAspectRatio(params.customAspectRatio)
     ? '请输入 1–1000 的正整数，比例范围为 1:3 至 3:1' : '';
   const modelAvailable = Boolean(selectedProvider?.models.includes(params.model) && aspectRatio && !modelsError);
-  const img2imgAvailable = useMemo(() => providers.some(p => p.models.some(m => supportsImg2Img(p, m))), [providers]);
+  const img2imgAvailable = useMemo(() => workspaceProviders.some(p => p.models.some(m => supportsImg2Img(p, m))), [workspaceProviders]);
+  const selectedIsGpt = isOpenAIImageModel(params.model);
+
+  const applyGptPreset = useCallback((preset: GptEcommercePreset, replacePrompt = false) => {
+    const availableQualities = imageQualityOptions(selectedProvider, params.model);
+    const resolvedQuality = preset.outputQuality && availableQualities.includes(preset.outputQuality)
+      ? preset.outputQuality
+      : availableQualities.includes('high')
+        ? 'high'
+        : undefined;
+    const formatPatch = preset.outputFormat
+      ? { outputFormat: preset.outputFormat, ...(preset.outputFormat === 'png' ? { outputCompression: undefined } : {}) }
+      : preset.outputBackground === 'transparent' && params.outputFormat === 'jpeg'
+        ? { outputFormat: 'png' as const, outputCompression: undefined }
+        : {};
+    setParams({
+      ...(replacePrompt || !params.prompt.trim() ? { prompt: preset.starterPrompt } : {}),
+      ...(aspectRatios.includes(preset.aspectRatio) ? { aspectRatio: preset.aspectRatio, customAspectRatio: undefined } : {}),
+      ...(resolvedQuality ? { outputQuality: resolvedQuality } : {}),
+      ...formatPatch,
+      outputBackground: preset.outputBackground,
+      outputInputFidelity: preset.outputInputFidelity,
+      outputModeration: preset.outputModeration,
+    });
+    requestAnimationFrame(resizePromptField);
+    toast.success(`已套用「${preset.title}」场景参数`);
+  }, [aspectRatios, params.model, params.outputFormat, params.prompt, resizePromptField, selectedProvider, setParams]);
 
   useEffect(() => {
     const prov = visibleProviders.find(p => p.provider === params.provider);
@@ -222,7 +350,7 @@ export function ProductImagePage() {
 
   const applyImageFile = useCallback(async (file: File) => {
     try { return await readImageFile(file); }
-    catch (e: any) { toast.error(e?.message || '图片读取失败'); return null; }
+    catch (error: unknown) { toast.error(error instanceof Error ? error.message : '图片读取失败'); return null; }
   }, []);
 
   const addImageFiles = useCallback(async (files: File[]) => {
@@ -233,6 +361,21 @@ export function ProductImagePage() {
     const ok = loaded.filter((x): x is string => !!x);
     if (ok.length) applySourceImages([...cur, ...ok]);
   }, [applyImageFile, applySourceImages, params.sourceImage, params.sourceImages]);
+
+  useEffect(
+    () =>
+      subscribeTrayInject(injected => {
+        const imgs = injected.filter(item => item.kind === 'image');
+        if (!imgs.length) return;
+        void Promise.all(imgs.map(item => toReferenceDataUrl(item.url)))
+          .then(dataUrls => {
+            const cur = params.sourceImages?.length ? params.sourceImages : params.sourceImage ? [params.sourceImage] : [];
+            applySourceImages([...cur, ...dataUrls]);
+          })
+          .catch(() => toast.error('托盘参考图读取失败'));
+      }),
+    [applySourceImages, params.sourceImage, params.sourceImages],
+  );
 
   const handlePaste = useCallback((e: React.ClipboardEvent<HTMLElement>) => {
     const f = getClipboardImageFile(e.clipboardData);
@@ -274,19 +417,20 @@ export function ProductImagePage() {
 
   const submittingRef = useRef(false);
   const recognitionToken = useRef(0);
-  useEffect(() => { recognitionToken.current += 1; setUnderstanding(null); setUnderstandingLoading(false); }, [userId, activeTaskId, params.prompt, params.sourceImage, params.sourceImages]);
+  useEffect(() => { recognitionToken.current += 1; }, [understandingKey]);
   useEffect(() => () => { recognitionToken.current += 1; }, []);
   const recognize = async () => {
     if (submittingRef.current || !understandingOn || !understandingAvailable) return;
     if (!references[0]) { toast.error('AI 需求识别需要先上传商品图'); return; }
     if (!params.prompt.trim()) { toast.error('请先填写商品卖点与画面要求'); return; }
     const version = ++recognitionToken.current;
-    submittingRef.current=true; setUnderstanding(null); setUnderstandingLoading(true);
+    const keySnapshot = understandingKey;
+    submittingRef.current = true; setUnderstandingState(null); setUnderstandingLoading(true);
     try {
-      const result = await understandProductRequest({productImage:references[0], requirement:params.prompt.trim()});
-      if (version === recognitionToken.current) setUnderstanding(result);
+      const result = await understandProductRequest({ productImage: references[0], requirement: params.prompt.trim() });
+      if (version === recognitionToken.current) setUnderstandingState({ key: keySnapshot, data: result });
     } catch { if (version === recognitionToken.current) toast.error('需求识别失败，可重试或关闭识别后生成'); }
-    finally { submittingRef.current=false; if (version === recognitionToken.current) setUnderstandingLoading(false); }
+    finally { submittingRef.current = false; if (version === recognitionToken.current) setUnderstandingLoading(false); }
   };
   const handleGenerate = async () => {
     if (submittingRef.current || useGenerateStore.getState().isGenerating) return;
@@ -295,10 +439,10 @@ export function ProductImagePage() {
     requestCompletionNotices();
     try {
       if (understanding) {
-        await submitGeneration({prompt:understanding.prompt,negativePrompt:understanding.negativePrompt,sourceImage:references[0]});
-        setUnderstanding(null);
+        await submitGeneration({ prompt: understanding.prompt, negativePrompt: understanding.negativePrompt, sourceImage: references[0] });
+        setUnderstandingState(null);
       } else await submitGeneration();
-    } finally { submittingRef.current=false; }
+    } finally { submittingRef.current = false; }
   };
 
   const submitGeneration = async (override?: { prompt: string; negativePrompt?: string; sourceImage?: string }) => {
@@ -357,6 +501,35 @@ export function ProductImagePage() {
   };
   const dlBatch = () => {
     void downloadWorkspaceSelection(completedResults, selectedResultIds);
+  };
+
+  const handoffSelectedBatch = async (target: 'gemini-studio' | 'video') => {
+    if (!userId || !inRouter || batchHandoffBusy) return;
+    const chosen = completedResults.filter(r => selectedResultIds.has(r.id)).slice(0, 14);
+    if (!chosen.length) {
+      toast.error('请先勾选至少 1 张已完成图片');
+      return;
+    }
+    setBatchHandoffBusy(true);
+    try {
+      const dataUrls = await Promise.all(chosen.map(item => toReferenceDataUrl(item.imageUrl)));
+      const promptText = chosen[0].scenePrompt || params.prompt;
+      const videoMode = dataUrls.length === 1 ? 'image' : dataUrls.length === 2 ? 'first_last' : 'reference';
+      handOffAsset(userId, target, {
+        imageDataUrl: dataUrls[0],
+        imageDataUrls: dataUrls,
+        ...(target === 'video' ? { videoMode } : {}),
+        prompt: promptText,
+        model: params.model,
+      });
+      navigation?.navigator.push(target === 'video' ? '/video' : '/gemini-studio', {
+        assetSource: { prompt: promptText, model: params.model },
+      });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '图片准备失败，请重试');
+    } finally {
+      setBatchHandoffBusy(false);
+    }
   };
 
   const applyKeepState = (id: string, kept: boolean) => {
@@ -453,15 +626,75 @@ export function ProductImagePage() {
     : '额度以账户设置为准';
   const placeholderRatio = isCustomRatio ? params.customAspectRatio : aspectRatio;
 
+  const activePresetId = useMemo(() => {
+    if (!selectedIsGpt) return '';
+    if (params.outputBackground === 'transparent') return 'transparent-cutout';
+    if (params.outputModeration === 'low') return 'apparel-moderation-low';
+    if (params.outputBackground === 'opaque' && params.outputInputFidelity === 'high') return 'product-white-fidelity';
+    if (!params.outputBackground && !params.outputModeration && params.outputInputFidelity === 'high' && aspectRatio === '3:4') {
+      return 'multi-ref-fusion';
+    }
+    return '';
+  }, [aspectRatio, params.outputBackground, params.outputInputFidelity, params.outputModeration, selectedIsGpt]);
+
   return (
-    <div className="product-studio">
+    <div className={'product-studio' + (wideCanvas ? ' is-wide-canvas' : '')} data-backdrop={backdrop}>
       <section className={'product-form' + (draggingFile ? ' is-dragging' : '')} aria-label="商品出图设置"
         onPaste={handlePaste} onDragEnter={handleDragEnter} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
+        <div className="studio-panel-head">
+          <span className="studio-panel-title">
+            <SlidersHorizontal size={14} aria-hidden="true" />
+            <span>GPT 创作配置</span>
+          </span>
+          <span className={'studio-count-badge' + (references.length ? ' is-accent' : '')}>
+            {references.length ? `${references.length}/${MAX_REFERENCE_IMAGES} 图` : (selectedIsGpt ? 'GPT-Image' : '批量模式')}
+          </span>
+        </div>
+
         <div className="product-form-scroll">
+          {selectedIsGpt && (
+            <div className="field">
+              <div className="field-label">
+                <span>GPT 电商快捷场景</span>
+                <small>一键预设参数</small>
+              </div>
+              <div className="gpt-scene-strip" role="group" aria-label="GPT 电商快捷场景">
+                {GPT_ECOMMERCE_PRESETS.map(preset => {
+                  const isActive = activePresetId === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      aria-pressed={isActive}
+                      className={'gpt-scene-pill' + (isActive ? ' is-active' : '')}
+                      title={preset.description}
+                      onClick={() => applyGptPreset(preset, false)}
+                    >
+                      <strong>{preset.title}</strong>
+                      <small>{preset.badge}</small>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="field">
             <div className="field-label">
               <label htmlFor="product-prompt">商品卖点与画面要求</label>
-              <button type="button" className="text-link" onClick={() => setPromptLibraryOpen(true)}><BookOpen size={13.5} />提示词库</button>
+              <span className="inline-flex items-center gap-2.5">
+                <button
+                  type="button"
+                  className="text-link"
+                  disabled={polishingPrompt || isGenerating}
+                  onClick={() => void polishPrompt()}
+                  title="调用语言大模型将简短商品描述扩写为高质感商业绘图提示词"
+                >
+                  {polishingPrompt ? <LoaderCircle size={13} className="animate-spin" /> : <Sparkles size={13} />}
+                  {polishingPrompt ? '润色中…' : 'AI 润色'}
+                </button>
+                <button type="button" className="text-link" onClick={() => setPromptLibraryOpen(true)}><BookOpen size={13.5} />提示词库</button>
+              </span>
             </div>
             <textarea id="product-prompt" aria-label="绘图提示词" ref={promptTextareaRef} rows={3} maxLength={32000} className="input-field product-prompt"
               placeholder="例如：米白色磨砂保温杯，保留杯身 Logo，柔和棚拍顶光，极简石膏台面构图，不加文字…"
@@ -478,6 +711,7 @@ export function ProductImagePage() {
             {references.length ? <div className="reference-grid">
               {references.map((image, index) => <div className="thumb reference-thumb" key={index}>
                 <img src={image} alt={'参考图 ' + (index + 1)} />
+                <span className="reference-thumb-num" aria-hidden="true">#{index + 1}</span>
                 <button type="button" className="thumb-remove" onClick={() => applySourceImages(references.filter((_, position) => position !== index))} aria-label={'移除参考图 ' + (index + 1)}><X size={12} /></button>
               </div>)}
               {references.length < MAX_REFERENCE_IMAGES && <button type="button" className="reference-add" onClick={() => fileInputRef.current?.click()} aria-label="继续添加参考图"><Plus size={18} /></button>}
@@ -485,7 +719,7 @@ export function ProductImagePage() {
               <span className="dropzone-icon"><ImagePlus size={18} /></span>
               <span className="product-dropzone-copy">
                 <strong>{draggingFile ? '松开以添加商品图' : '上传商品参考图'}</strong>
-                <small>点击、拖拽或粘贴 PNG / JPG / WebP · 先放主图再补细节</small>
+                <small>点击、拖拽或粘贴 PNG / JPG / WebP · 最多 {MAX_REFERENCE_IMAGES} 张</small>
               </span>
             </button>}
           </div>
@@ -504,7 +738,7 @@ export function ProductImagePage() {
                   type="checkbox"
                   checked={understandingOn}
                   disabled={isGenerating || understandingLoading}
-                  onChange={event => { setUnderstandingOn(event.target.checked); setUnderstanding(null); }}
+                  onChange={event => { setUnderstandingOn(event.target.checked); setUnderstandingState(null); }}
                   aria-label="开启 AI 需求识别"
                 />
                 <span className="understanding-switch-thumb" aria-hidden="true" />
@@ -535,21 +769,60 @@ export function ProductImagePage() {
           </div>}
 
           <div className="form-section">
-            <p className="form-section-title">输出设置</p>
+            <div className="product-section-head">
+              <p className="form-section-title">输出参数</p>
+              <span className="product-section-meta tabular">{isCustomRatio ? (params.customAspectRatio || '自定义') : (aspectRatio || '1:1')} · {params.count} 张</span>
+            </div>
             <div className="param-grid">
               <label className="field param-span-full"><span className="field-label">图片模型</span>
                 <ParamSelect block value={JSON.stringify([params.provider, params.model])} onChange={value => { const [provider, model] = JSON.parse(value) as [string, string]; setParams({ provider, model }); }} ariaLabel="模型与供应商" disabled={!visibleProviders.length}>
-                  {!visibleProviders.length && <option value={JSON.stringify([params.provider, params.model])}>{modelsLoading ? '正在加载模型…' : '暂无可用模型'}</option>}
+                  {!visibleProviders.length && <option value={JSON.stringify([params.provider, params.model])}>{modelsLoading ? '正在加载模型…' : modelsError ? '模型目录加载失败' : '暂无可用模型'}</option>}
                   {visibleProviders.map(provider => <optgroup key={provider.provider} label={provider.label || provider.provider}>{provider.models.map(model => <option key={model} value={JSON.stringify([provider.provider, model])}>{providerModelLabel(provider, model)} · {provider.label || provider.provider}</option>)}</optgroup>)}
                 </ParamSelect>
+                {hasGeminiProviders && (
+                  <div className="gpt-gemini-hint">
+                    <span>原生 4K、14 种超宽比例、思考规划与多轮改图已归口至 Gemini 专场</span>
+                    {inRouter && <Link to="/gemini-studio"><Gem size={12} aria-hidden="true" />前往 Gemini 创意工坊</Link>}
+                  </div>
+                )}
               </label>
-              <label className="field param-span-half"><span className="field-label">画面比例</span>
+              {aspectRatios.length > 1 && (
+                <div className="field param-span-full">
+                  <span className="field-label">
+                    <span>常用画幅速选</span>
+                    <small>几何可视</small>
+                  </span>
+                  <div className="optical-ratio-pills" role="group" aria-label="快捷画幅选择">
+                    {aspectRatios.slice(0, 6).map(ratio => {
+                      const [rw, rh] = ratio.split(':').map(Number);
+                      const maxSide = Math.max(rw || 1, rh || 1);
+                      const boxW = Math.max(7, Math.round(((rw || 1) / maxSide) * 13));
+                      const boxH = Math.max(7, Math.round(((rh || 1) / maxSide) * 13));
+                      const active = !isCustomRatio && aspectRatio === ratio;
+                      return (
+                        <button
+                          key={ratio}
+                          type="button"
+                          disabled={!modelAvailable}
+                          aria-pressed={active}
+                          onClick={() => setParams({ aspectRatio: ratio as ImageAspectRatio, customAspectRatio: undefined })}
+                          className={'optical-ratio-pill' + (active ? ' is-active' : '')}
+                        >
+                          <span className="optical-ratio-frame" style={{ width: `${boxW}px`, height: `${boxH}px` }} aria-hidden="true" />
+                          <span>{ratio}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              <label className="field"><span className="field-label">画面比例</span>
                 <ParamSelect block value={isCustomRatio ? 'custom' : aspectRatio || ''} onChange={value => setParams(value === 'custom' ? { aspectRatio: undefined, customAspectRatio: aspectRatio || '1:1' } : { aspectRatio: value as ImageAspectRatio, customAspectRatio: undefined })} ariaLabel="画面比例" disabled={!modelAvailable}>
                   {aspectRatios.map(ratio => <option key={ratio} value={ratio}>{ratio}</option>)}<option value="custom">自定义比例</option>
                 </ParamSelect>
               </label>
-              <label className="field param-span-half"><span className="field-label">生成张数</span>
-                <ParamSelect block value={String(params.count)} onChange={value => setParams({ count: Number(value) })} ariaLabel="数量">{[1, 2, 3, 4, 5, 6, 7, 8].map(count => <option key={count} value={count}>{count}</option>)}</ParamSelect>
+              <label className="field"><span className="field-label">生成张数</span>
+                <ParamSelect block value={String(params.count)} onChange={value => setParams({ count: Number(value) })} ariaLabel="数量">{[1, 2, 3, 4, 5, 6, 7, 8].map(count => <option key={count} value={count}>{count} 张</option>)}</ParamSelect>
               </label>
               <ImageOutputControls provider={selectedProvider} labels />
               {workspaceSkills.length > 0 && <label className="field param-span-full"><span className="field-label">创作 Skill</span>
@@ -560,7 +833,31 @@ export function ProductImagePage() {
                 }} ariaLabel="创作 Skill"><option value="">不使用 Skill</option>{workspaceSkills.map(skill => <option key={skill.id} value={skill.id}>{skill.name}</option>)}</ParamSelect>
               </label>}
             </div>
-            {modelsError && <p role="alert" className="field-error">{modelsError}</p>}
+            {modelsError ? (
+              <CatalogStatusAlert
+                kind="error"
+                endpoint="GET /api/config/providers/image"
+                capability="图片生成"
+                detail={modelsError}
+                retrying={modelsLoading}
+                onRetry={() => void fetchModels(true)}
+              />
+            ) : !modelsLoading && !visibleProviders.length ? (
+              <CatalogStatusAlert
+                kind="empty"
+                endpoint="GET /api/config/providers/image"
+                capability={mode === 'img2img' ? '图生图 / 垫图精修' : '图片生成'}
+                detail={
+                  providers.length === 0
+                    ? '目录接口已响应，但后台尚未启用任何图片模型渠道。'
+                    : mode === 'img2img'
+                      ? '已读取图片渠道，但当前渠道下暂无支持图生图（垫图）的模型；请移除参考图切回文生图，或在后台开启图生图能力。'
+                      : '已读取图片渠道，但当前渠道下暂无可用的文生图模型。'
+                }
+                retrying={modelsLoading}
+                onRetry={() => void fetchModels(true)}
+              />
+            ) : null}
             {isCustomRatio && <div className="ratio-inputs is-block">
               <label>宽<input aria-label="自定义比例宽" aria-describedby="custom-ratio-hint" aria-invalid={!!customRatioError} type="number" inputMode="numeric" min={1} max={1000} step={1} value={customRatioWidth} onChange={event => setParams({ customAspectRatio: event.target.value + ':' + customRatioHeight })} /></label>
               <span aria-hidden="true">:</span>
@@ -586,56 +883,98 @@ export function ProductImagePage() {
       </section>
 
       <section className="product-results" aria-label="生成批次">
-        <header className="product-results-header">
+        <header className="studio-panel-head product-results-header">
           <div className="product-results-heading">
-            <h2 className="panel-title">生成批次</h2>
+            <h2 className="studio-panel-title">
+              <Layers size={14} aria-hidden="true" />
+              <span>生成批次</span>
+            </h2>
             <span className="product-results-meta truncate">{results.length > 0
               ? `${activeTask?.name || '当前批次'} · ${finished}/${results.length} 完成${failed ? ' · ' + failed + ' 张失败' : ''}`
               : '图片按批次保存，可在历史批次中找回'}</span>
           </div>
           <div className="product-results-actions">
+            <OpticalBackdropSwitch value={backdrop} onChange={setBackdrop} compact />
+            <button
+              type="button"
+              className="btn-ghost btn-sm hidden md:inline-flex"
+              onClick={() => setWideCanvas(v => !v)}
+              title={wideCanvas ? '展开左侧创作配置栏' : '收起左侧配置栏，开启宽屏审片'}
+            >
+              {wideCanvas ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />}
+              <span>{wideCanvas ? '展开配置' : '宽屏审片'}</span>
+            </button>
             {results.length > 0 && <>
-              <button type="button" className="btn-quiet btn-sm" onClick={() => createTask()}><Plus size={14} />新批次</button>
+              <button type="button" className="btn-quiet btn-sm" onClick={() => createTask()}><Plus size={13} />新批次</button>
               <button type="button" className="btn-quiet btn-sm" onClick={clearTask}>清空</button>
             </>}
-            <button type="button" className="btn-ghost btn-sm" onClick={() => setHistoryOpen(true)}><History size={14} />历史批次</button>
-            <button type="button" className="btn-ghost btn-sm" disabled={refreshing} onClick={() => void refreshResults()}><RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />刷新</button>
+            <button type="button" className="btn-ghost btn-sm" onClick={() => setHistoryOpen(true)}><History size={13} />历史批次</button>
+            <button type="button" className="btn-ghost btn-sm" disabled={refreshing} onClick={() => void refreshResults()}><RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} />刷新</button>
           </div>
         </header>
         {results.length > 0 && (
           <div className="product-results-bar">
-            <BatchSelectionBar allSelected={allSel} selectedCount={selectedResultIds.size} selectableCount={completedIds.length}
-              onToggleAll={toggleAll} onKeep={() => void keepBatch()} onDownload={dlBatch} />
+            <BatchSelectionBar
+              allSelected={allSel}
+              selectedCount={selectedResultIds.size}
+              selectableCount={completedIds.length}
+              handoffBusy={batchHandoffBusy}
+              onToggleAll={toggleAll}
+              onKeep={() => void keepBatch()}
+              onDownload={dlBatch}
+              onSendToGemini={inRouter && hasGeminiProviders ? () => void handoffSelectedBatch('gemini-studio') : undefined}
+              onSendToVideo={inRouter ? () => void handoffSelectedBatch('video') : undefined}
+            />
           </div>
         )}
 
         <div className="product-results-body">
           {results.length === 0 ? (
-            <div className="product-empty-stage">
-              <div className="product-empty-card">
-                <span className="product-empty-icon"><Package size={22} strokeWidth={1.65} /></span>
-                <h3 className="product-empty-title">准备生成商品批次图</h3>
-                <p className="product-empty-text">在左侧填写商品卖点或上传商品参考图，生成结果将按批次排列展示，支持原图滑杆对比、精选保留与打包下载。</p>
-                <div className="product-empty-presets" role="group" aria-label="快速商品场景模板">
-                  {[
-                    { title: '电商纯净白底', ratio: '1:1' as ImageAspectRatio, prompt: '电商纯净柔白商业棚拍背景，保留商品真实外观、材质肌理与品牌细节，柔和轮廓补光与自然接触投影，画面干净无多余装饰' },
-                    { title: '自然光木质场景', ratio: '3:4' as ImageAspectRatio, prompt: '将商品摆放在清晨温润原木台面，窗边柔和自然光斑与浅景深绿植虚化背景，高级生活方式商业静物摄影' },
-                    { title: '极简建筑台面', ratio: '3:4' as ImageAspectRatio, prompt: '极简微水泥与石膏几何立体展台，细腻微光泽金属点缀，柔和商业棚拍顶光，杂志级商品主图构图' },
-                  ].map(preset => (
+            <div className="studio-hero">
+              <div className="studio-overview">
+                <div className="studio-overview-head">
+                  <span className="studio-overview-icon" aria-hidden="true"><Package size={15} /></span>
+                  <h3>GPT 电商工坊</h3>
+                  <span className="studio-engine-tag">{selectedIsGpt ? 'GPT-Image 原生' : '批量出图引擎'}</span>
+                </div>
+                <div className="studio-feature-list" aria-label="核心功能">
+                  {selectedIsGpt ? (
+                    <>
+                      <span className="studio-feature-item">透明底免抠 PNG</span>
+                      <span className="studio-feature-item">高保真锁商品</span>
+                      <span className="studio-feature-item">最高 16 图融合</span>
+                      <span className="studio-feature-item">1–8 张批量并发</span>
+                      <span className="studio-feature-item">宽松审核防误拒</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="studio-feature-item">1–8 张批量并发</span>
+                      <span className="studio-feature-item">多图参考精修</span>
+                      <span className="studio-feature-item">批次对比与下载</span>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="studio-shortcuts">
+                <div className="studio-shortcuts-head">
+                  <span>快捷场景</span>
+                  <small>点击一键填入参数与模板</small>
+                </div>
+                <div className="studio-hero-grid" role="group" aria-label="快速商品场景模板">
+                  {GPT_ECOMMERCE_PRESETS.map(preset => (
                     <button
-                      key={preset.title}
+                      key={preset.id}
                       type="button"
-                      className="product-preset-chip"
-                      onClick={() => {
-                        setParams({
-                          prompt: preset.prompt,
-                          ...(aspectRatios.includes(preset.ratio) ? { aspectRatio: preset.ratio, customAspectRatio: undefined } : {}),
-                        });
-                        requestAnimationFrame(resizePromptField);
-                      }}
+                      className="studio-hero-card"
+                      title={preset.description}
+                      onClick={() => applyGptPreset(preset, true)}
                     >
-                      <strong>{preset.title}</strong>
-                      <span>{preset.ratio}</span>
+                      <div className="studio-hero-card-top">
+                        <strong>{preset.title}</strong>
+                        <span className="studio-hero-tag">{preset.badge}</span>
+                      </div>
+                      <p>{preset.description}</p>
                     </button>
                   ))}
                 </div>
@@ -645,7 +984,7 @@ export function ProductImagePage() {
             <div className="results-grid">
               {results.map((result, index) => (
                 <ResultCard
-                  key={result.id}
+                  key={`${result.idempotencyKey || result.id}:${index}`}
                   result={result}
                   index={index}
                   selected={selectedResultIds.has(result.id)}
@@ -680,7 +1019,7 @@ export function ProductImagePage() {
         </div>
       </Dialog>
       <AnimatePresence>
-        {welcomeVisible && <AppleHelloOverlay userName={useUserStore.getState().username || 'Creator'} onComplete={() => setWelcomeVisible(false)} />}
+        {welcomeVisible && <AppleHelloOverlay userName={username || 'Creator'} onComplete={dismissWelcome} />}
       </AnimatePresence>
       <AnimatePresence>
         {promptLibraryOpen && <PromptLibraryDialog open={promptLibraryOpen} onClose={() => setPromptLibraryOpen(false)} onSelect={p => setParams({ prompt: p })} />}

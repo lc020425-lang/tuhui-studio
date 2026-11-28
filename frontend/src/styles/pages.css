@@ -396,7 +396,7 @@
   color: var(--accent-text);
   font-weight: 600;
 }
-.video-meta-actions { display: flex; flex: none; align-items: center; gap: 6px; }
+.video-meta-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; }
 .video-history { width: 100%; max-width: 1120px; margin: 0 auto; }
 .video-history-empty {
   padding: 20px;
@@ -963,6 +963,86 @@
 
 .video-tier-grid.is-3col {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.video-tier-grid.is-4col {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.video-scene-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.video-scene-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-inset);
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+.video-scene-pill:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.video-scene-pill small {
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--fg-subtle);
+}
+.video-chain-badge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+.video-footer-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.video-batch-picker {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-inset);
+  gap: 2px;
+}
+.video-batch-pill {
+  min-width: 32px;
+  height: 100%;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.video-batch-pill:hover {
+  color: var(--fg);
+}
+.video-batch-pill.is-active {
+  background: var(--bg-panel);
+  color: var(--accent-text);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
 }
 .video-tier-tile:disabled {
   opacity: 0.45;

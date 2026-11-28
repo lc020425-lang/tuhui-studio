@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Plus, Save, Trash2, Wifi } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { AdminLanguageModelConfig, LanguageApiProtocol, discoverAdminLanguageModels, getAdminLanguageModel, updateAdminLanguageModel } from '../../api';
@@ -12,8 +12,9 @@ export function LegacyLanguageSection({ revision, onSaved }: { revision: number;
   const request = useAdminRequest('旧语言配置加载失败');
   const discovery = useAdminRequest('获取语言模型失败');
   const saving = useAdminRequest('保存旧语言配置失败');
-  const load = () => request.run(() => getAdminLanguageModel('language'), result => { setConfig({ ...result, apiProtocol: result.apiProtocol || 'openai-messages', protocols: result.protocols || {} }); setKnown(uniqueModels([result.model, ...result.models].filter(Boolean))); });
-  useEffect(() => { void load(); }, [revision]);
+  const { run: runLoad } = request;
+  const load = useCallback(() => runLoad(() => getAdminLanguageModel('language'), result => { setConfig({ ...result, apiProtocol: result.apiProtocol || 'openai-messages', protocols: result.protocols || {} }); setKnown(uniqueModels([result.model, ...result.models].filter(Boolean))); }), [runLoad]);
+  useEffect(() => { void load(); }, [load, revision]);
   const selected = uniqueModels([config.model, ...config.models].filter(Boolean));
   const update = (patch: Partial<AdminLanguageModelConfig>) => setConfig(current => ({ ...current, ...patch }));
   const updateConnection = (patch: Partial<AdminLanguageModelConfig>) => { discovery.invalidate(); update(patch); };

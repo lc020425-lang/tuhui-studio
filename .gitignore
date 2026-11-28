@@ -66,3 +66,6 @@ __pycache__/
 
 # Local database export snapshots
 /exports/
+
+# Local UI motion showcase scratchpad
+/motion-ui-showcase/

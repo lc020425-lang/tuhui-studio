@@ -291,7 +291,7 @@ describe('real-router account redirects', () => {
     expect((screen.getByLabelText('密码') as HTMLInputElement).value).toBe('');
   });
 
-  it('supports @cqyxcy.com registration with prefix input, dual password check, and independent eye toggles', async () => {
+  it('supports configurable domain registration with prefix input, dual password check, and independent eye toggles', async () => {
     adapter.mockImplementation(config => {
       if ((config.url || '').includes('/config/site')) {
         return Promise.resolve({
@@ -299,7 +299,12 @@ describe('real-router account redirects', () => {
           headers: {},
           status: 200,
           statusText: 'OK',
-          data: { app_edition: 'team', edition_label: '团队版', team_name: '我的团队' },
+          data: {
+            app_edition: 'team',
+            edition_label: '团队版',
+            team_name: '我的团队',
+            register_email_domain: '@corp.example',
+          },
         });
       }
       if ((config.url || '').includes('/user-auth/register')) {
@@ -311,7 +316,7 @@ describe('real-router account redirects', () => {
           statusText: 'Created',
           data: {
             pendingApproval: true,
-            username: `${body.emailPrefix}@cqyxcy.com`,
+            username: `${body.emailPrefix}@corp.example`,
             message: '注册申请已提交，请等待管理员审核同意并分配额度后使用',
           },
         });
@@ -320,13 +325,14 @@ describe('real-router account redirects', () => {
     });
 
     routerAt('/login');
+    await screen.findByRole('button', { name: '立即注册' });
     fireEvent.click(screen.getByRole('button', { name: '立即注册' }));
 
     const prefixInput = screen.getByLabelText('邮箱账号') as HTMLInputElement;
     const passInput = screen.getByLabelText('设置密码') as HTMLInputElement;
     const confirmInput = screen.getByLabelText('确认密码') as HTMLInputElement;
 
-    expect(screen.getByLabelText('固定邮箱后缀 @cqyxcy.com')).toHaveTextContent('@cqyxcy.com');
+    expect(screen.getByLabelText('固定邮箱后缀 @corp.example')).toHaveTextContent('@corp.example');
     expect(passInput.type).toBe('password');
     expect(confirmInput.type).toBe('password');
 
@@ -346,10 +352,10 @@ describe('real-router account redirects', () => {
     fireEvent.click(screen.getByRole('button', { name: '隐藏确认密码' }));
     expect(confirmInput.type).toBe('password');
 
-    // Strips pasted @cqyxcy.com suffix automatically and blocks mismatched passwords
-    fireEvent.change(prefixInput, { target: { value: 'ZhangSan@cqyxcy.com' } });
+    // Strips pasted @corp.example suffix automatically and blocks mismatched passwords
+    fireEvent.change(prefixInput, { target: { value: 'ZhangSan@corp.example' } });
     expect(prefixInput.value).toBe('ZhangSan');
-    expect(screen.getByTitle('zhangsan@cqyxcy.com')).toBeInTheDocument();
+    expect(screen.getByTitle('zhangsan@corp.example')).toBeInTheDocument();
 
     fireEvent.change(passInput, { target: { value: 'MyPass#2026' } });
     fireEvent.change(confirmInput, { target: { value: 'Different#2026' } });
@@ -362,16 +368,76 @@ describe('real-router account redirects', () => {
     fireEvent.submit(screen.getByRole('button', { name: '提交注册申请' }).closest('form')!);
     const pendingNotice = await screen.findByRole('status');
     expect(pendingNotice).toHaveTextContent('注册申请已提交，等待管理员审核');
-    expect(pendingNotice).toHaveTextContent('zhangsan@cqyxcy.com');
+    expect(pendingNotice).toHaveTextContent('zhangsan@corp.example');
     expect(useUserStore.getState().token).toBeNull();
-    expect((screen.getByLabelText('用户名') as HTMLInputElement).value).toBe('zhangsan@cqyxcy.com');
+    expect((screen.getByLabelText('用户名') as HTMLInputElement).value).toBe('zhangsan@corp.example');
 
     const regCall = adapter.mock.calls.find(([c]) => (c.url || '').includes('/user-auth/register'));
     expect(regCall).toBeTruthy();
     expect(JSON.parse(String(regCall![0].data))).toEqual({
+      email: 'zhangsan',
       emailPrefix: 'zhangsan',
       password: 'MyPass#2026',
       confirmPassword: 'MyPass#2026',
+    });
+  });
+
+  it('supports unrestricted email registration by default when register_email_domain is empty', async () => {
+    adapter.mockImplementation(config => {
+      if ((config.url || '').includes('/config/site')) {
+        return Promise.resolve({
+          config,
+          headers: {},
+          status: 200,
+          statusText: 'OK',
+          data: {
+            app_edition: 'team',
+            edition_label: '团队版',
+            team_name: '我的团队',
+            register_email_domain: '',
+          },
+        });
+      }
+      if ((config.url || '').includes('/user-auth/register')) {
+        const body = JSON.parse(String(config.data || '{}'));
+        return Promise.resolve({
+          config,
+          headers: {},
+          status: 201,
+          statusText: 'Created',
+          data: {
+            pendingApproval: true,
+            username: String(body.email || '').toLowerCase(),
+            message: '注册申请已提交，请等待管理员审核同意并分配额度后使用',
+          },
+        });
+      }
+      return Promise.resolve({ config, headers: {}, status: 200, statusText: 'OK', data: {} });
+    });
+
+    routerAt('/login');
+    await screen.findByRole('button', { name: '立即注册' });
+    fireEvent.click(screen.getByRole('button', { name: '立即注册' }));
+
+    const emailInput = screen.getByLabelText('邮箱账号') as HTMLInputElement;
+    const passInput = screen.getByLabelText('设置密码') as HTMLInputElement;
+    const confirmInput = screen.getByLabelText('确认密码') as HTMLInputElement;
+    expect(emailInput.type).toBe('email');
+
+    fireEvent.change(emailInput, { target: { value: 'Designer@Example.Org' } });
+    fireEvent.change(passInput, { target: { value: 'OpenPass#2026' } });
+    fireEvent.change(confirmInput, { target: { value: 'OpenPass#2026' } });
+    fireEvent.submit(screen.getByRole('button', { name: '提交注册申请' }).closest('form')!);
+
+    const pendingNotice = await screen.findByRole('status');
+    expect(pendingNotice).toHaveTextContent('designer@example.org');
+    const regCall = adapter.mock.calls.find(([c]) => (c.url || '').includes('/user-auth/register'));
+    expect(regCall).toBeTruthy();
+    expect(JSON.parse(String(regCall![0].data))).toEqual({
+      email: 'designer@example.org',
+      emailPrefix: 'designer@example.org',
+      password: 'OpenPass#2026',
+      confirmPassword: 'OpenPass#2026',
     });
   });
 

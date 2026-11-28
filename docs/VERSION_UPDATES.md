@@ -8,7 +8,7 @@
 | --- | --- |
 | 当前版本 | 镜像中 `/app/release.json`，由构建过程生成 |
 | 版本号 | 根目录 [`VERSION`](../VERSION)，当前为 `1.4.3` |
-| 版本检测 | `UPDATE_GITHUB_REPOSITORY` 指定的 GitHub Releases，默认 `lc020425-lang/ai-drawing-platform` |
+| 版本检测 | `UPDATE_GITHUB_REPOSITORY` 指定的 GitHub Releases，默认 `lc020425-lang/tuhui-studio` |
 | 可安装目标 | 正式 Release 的 `tuhui-release.json`，包含本仓库镜像的不可变摘要 |
 | 可回退目标 | 此宿主更新器持久记录的上一版本，包含其镜像与数据兼容信息 |
 
@@ -114,7 +114,7 @@ Windows 和 Linux 均可运行 `node scripts/build-local-image.cjs --deploy`。�
 | `UPDATE_SOCKET_PATH` | `/run/tuhui-update/updater.sock`，宿主更新器 Unix socket |
 | `UPDATE_TOKEN_FILE` | `/run/tuhui-update/token`，独立机器令牌文件 |
 | `UPDATE_MAINTENANCE_FILE` | `/run/tuhui-update/maintenance.lock`，API 与 Worker 共用维护标记 |
-| `UPDATE_GITHUB_REPOSITORY` | 默认 `lc020425-lang/ai-drawing-platform`，与宿主根配置保持一致 |
+| `UPDATE_GITHUB_REPOSITORY` | 默认 `lc020425-lang/tuhui-studio`，与宿主根配置保持一致 |
 | `UPDATE_GITHUB_TOKEN_FILE` / `UPDATE_GITHUB_TOKEN` | 私有发布读取凭据，文件配置优先 |
 
 更新器未安装、socket 不可用或当前镜像缺少元数据时，版本检查仍可显示检测结果，但执行按钮会给出不可用原因。已有旧镜像不能依靠新面板完成首次自我升级。

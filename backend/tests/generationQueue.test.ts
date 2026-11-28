@@ -68,7 +68,7 @@ describe('generation queue and worker', () => {
 
   it('only reconciles server-executed tasks', async () => {
     mocks.findMany.mockResolvedValue([]);
-    await reconcilePendingGenerations({ getJob: mocks.getJob } as any);
+    await reconcilePendingGenerations({ getJob: mocks.getJob } as unknown as Parameters<typeof reconcilePendingGenerations>[0]);
     expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { status: { in: ['pending', 'running'] }, execution: 'server' } }));
   });
 

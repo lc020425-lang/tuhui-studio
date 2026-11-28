@@ -34,7 +34,7 @@ export function readReleaseCatalogue(current: BuildInfo): ReleaseCatalogue {
 }
 
 export function updateRepository(): string {
-  const repo = process.env.UPDATE_GITHUB_REPOSITORY?.trim() || 'lc020425-lang/ai-drawing-platform';
+  const repo = process.env.UPDATE_GITHUB_REPOSITORY?.trim() || 'lc020425-lang/tuhui-studio';
   if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(repo)) {
     throw new HttpError(503, 'GitHub 仓库配置无效');
   }

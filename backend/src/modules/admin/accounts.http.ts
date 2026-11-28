@@ -9,7 +9,7 @@ import { HttpError } from '../../utils/httpError';
 import { editionAllowsUsername, isPersonalEdition } from '../../config/applicationEdition';
 import { AccountTransferRequiredError, deleteAccount, getAccountDeletionOptions } from '../../services/accountDeletion';
 import { MANAGED_USER_SELECT, serializeManagedUser } from './account.view';
-import { CORPORATE_EMAIL_DOMAIN, isValidCorporateEmailUsername } from '../../utils/corporateEmail';
+import { emailLocalPart, isValidEmailUsername } from '../../utils/corporateEmail';
 
 const MAX_USER_DAILY_GENERATION_QUOTA = 100_000;
 const ORDINARY_USERNAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,31}$/;
@@ -23,9 +23,9 @@ export function registerAccountRoutes(adminRouter: Router): void {
       .isLength({ min: 3, max: 64 }).withMessage('username must contain 3 to 64 characters')
       .custom(value => {
         const lower = value.toLowerCase();
-        return ORDINARY_USERNAME_PATTERN.test(value) || isValidCorporateEmailUsername(lower);
+        return ORDINARY_USERNAME_PATTERN.test(value) || isValidEmailUsername(lower);
       })
-      .withMessage('username must be 3 to 32 letters/numbers/._- or a valid @cqyxcy.com email'),
+      .withMessage('username must be 3 to 32 letters/numbers/._- or a valid email address'),
     body('password')
       .isString().withMessage('password must be a string')
       .isLength({ min: 8 }).withMessage('password must contain at least 8 characters')
@@ -44,8 +44,8 @@ export function registerAccountRoutes(adminRouter: Router): void {
         dailyGenerationQuota: number;
         isActive?: boolean;
       };
-      const isCorporateEmail = rawUsername.toLowerCase().endsWith(CORPORATE_EMAIL_DOMAIN);
-      const username = isCorporateEmail ? rawUsername.toLowerCase() : rawUsername;
+      const isEmailAccount = isValidEmailUsername(rawUsername.toLowerCase());
+      const username = isEmailAccount ? rawUsername.toLowerCase() : rawUsername;
       if (isPersonalEdition()) throw new HttpError(403, '个人版不开放新增成员，请在部署配置中切换为团队版后使用');
       const [existing, reservedAdmin] = await Promise.all([
         prisma.user.findUnique({ where: { username } }),
@@ -56,9 +56,9 @@ export function registerAccountRoutes(adminRouter: Router): void {
       const user = await prisma.user.create({
         data: {
           username,
-          ...(isCorporateEmail ? {
+          ...(isEmailAccount ? {
             email: username,
-            displayName: username.slice(0, -CORPORATE_EMAIL_DOMAIN.length).slice(0, 40),
+            displayName: emailLocalPart(username).slice(0, 40),
           } : {}),
           password: await bcrypt.hash(password, 12),
           imageExecution: 'server',

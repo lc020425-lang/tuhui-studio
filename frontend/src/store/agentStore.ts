@@ -83,12 +83,6 @@ interface AgentState extends AgentStreamState {
   detach: () => void;
 }
 
-const SESSION_PREVIEW_LIMIT = 60;
-
-function previewOf(text: string): string {
-  return text.replace(/\s+/g, ' ').trim().slice(0, SESSION_PREVIEW_LIMIT);
-}
-
 function errorText(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }

@@ -2,7 +2,6 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspacePage } from '../src/pages/WorkspacePage';
 import { getUserScopedStorageKey, useGenerateStore, useUserStore } from '../src/store';
-vi.mock('../src/pages/ConversationImagePage', () => ({ ConversationImagePage: () => <div>对话创作区</div> }));
 vi.mock('../src/pages/ProductImagePage', () => ({ ProductImagePage: () => <div>商品创作区</div> }));
 beforeEach(() => {
   localStorage.clear();
@@ -24,8 +23,6 @@ describe('workspace-owned recent tasks', () => {
     fireEvent.click(screen.getByRole('button', { name: /春季杯子 草稿/ }));
     expect(useGenerateStore.getState().activeTaskId).toBe(first.id);
     expect(screen.queryByRole('dialog', { name: '最近任务' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '对话生图', exact: true }));
-    await screen.findByText('对话创作区');
     fireEvent.click(screen.getByRole('button', { name: '最近任务', exact: true }));
     expect(screen.getByRole('button', { name: /春季杯子 草稿/ })).toHaveAttribute('aria-current', 'page');
   });

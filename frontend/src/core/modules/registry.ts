@@ -15,7 +15,7 @@ export interface FeatureManifest {
   readonly load: () => Promise<{ default: ComponentType }>;
   readonly nav?: {
     readonly icon: ElementType;
-    readonly group: 'core' | 'utility';
+    readonly group: 'core' | 'tools' | 'utility';
     readonly order: number;
     readonly mobileOrder?: number;
     readonly visibleWhen?: 'canvas-enabled';
@@ -57,7 +57,7 @@ export function createModuleRegistry(
     if (entry.layout !== 'admin' && entry.path.startsWith('/admin/')) fail('non-admin pages cannot claim the admin namespace');
     if ('permission' in entry.access && (entry.access.session !== 'user' || !permissions.has(entry.access.permission!))) fail('unknown permission');
     if (entry.nav) {
-      if (entry.layout !== 'application' || !['core', 'utility'].includes(entry.nav.group)) fail('invalid navigation group');
+      if (entry.layout !== 'application' || !['core', 'tools', 'utility'].includes(entry.nav.group)) fail('invalid navigation group');
       if (!entry.nav.icon || !validOrder(entry.nav.order) || (entry.nav.mobileOrder !== undefined && !validOrder(entry.nav.mobileOrder))) fail('invalid navigation order or icon');
       if (entry.nav.visibleWhen !== undefined && entry.nav.visibleWhen !== 'canvas-enabled') fail('unknown navigation visibility');
     }

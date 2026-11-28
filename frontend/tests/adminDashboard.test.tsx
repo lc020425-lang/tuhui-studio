@@ -32,7 +32,7 @@ vi.mock('react-hot-toast', () => ({ default: { error: api.error, success: api.su
 vi.mock('../src/hooks/useRuntimeStatus', () => ({ useRuntimeStatus: () => null }));
 vi.mock('../src/api/updates', () => ({ getUpdatesStatus: async () => ({
   current: { version: '1.1.0', revision: null, builtAt: null, schemaFingerprint: null, dataEpoch: 'postgres-v1' },
-  repository: { name: 'lc020425-lang/ai-drawing-platform', url: 'https://github.com/lc020425-lang/ai-drawing-platform' },
+  repository: { name: 'lc020425-lang/tuhui-studio', url: 'https://github.com/lc020425-lang/tuhui-studio' },
   catalog: { state: 'unchecked', checkedAt: null, cached: false, stale: false, latest: null, releases: [] },
   updater: { available: false, reason: '未连接更新服务', rollback: { available: false }, recoveryRequired: false },
 }) }));
@@ -41,7 +41,7 @@ vi.mock('../src/api/repoUpdates', () => ({
     current_tag: 'v1.1.1',
     latest_tag: 'v1.1.1',
     update_available: false,
-    release_url: 'https://github.com/lc020425-lang/ai-drawing-platform/releases',
+    release_url: 'https://github.com/lc020425-lang/tuhui-studio/releases',
     status_label: '已至最新',
     status_message: '当前版本 v1.1.1 无需更新。',
     tone: 'muted',
@@ -50,7 +50,7 @@ vi.mock('../src/api/repoUpdates', () => ({
     update_mode: 'release_bundle',
     update_mode_label: 'Release 发布包在线更新',
     checked_at: '2026-11-16T00:00:00.000Z',
-    config: { repository: 'lc020425-lang/ai-drawing-platform', branch: 'main', proxyPrefix: '', autoBackup: true },
+    config: { repository: 'lc020425-lang/tuhui-studio', branch: 'main', proxyPrefix: '', autoBackup: true },
   }),
   getRepoUpdateTask: async () => ({
     task_id: '',
@@ -156,8 +156,8 @@ describe('real admin tab request lifecycle', () => {
     api.groups.mockReset().mockResolvedValue([]);
     api.createGroup.mockReset().mockResolvedValue({ id: 'group-1', name: '测试组' });
     api.deleteGroup.mockReset().mockResolvedValue({ success: true, releasedUsers: 0, deletedUsers: 0 });
-    api.approveUser.mockReset().mockResolvedValue({ id: 'pending-1', username: 'newbie@cqyxcy.com', approvalStatus: 'approved', isActive: true, dailyGenerationQuota: 80 });
-    api.rejectUser.mockReset().mockResolvedValue({ id: 'pending-1', username: 'newbie@cqyxcy.com', approvalStatus: 'rejected', isActive: false, dailyGenerationQuota: 0 });
+    api.approveUser.mockReset().mockResolvedValue({ id: 'pending-1', username: 'newbie@example.com', approvalStatus: 'approved', isActive: true, dailyGenerationQuota: 80 });
+    api.rejectUser.mockReset().mockResolvedValue({ id: 'pending-1', username: 'newbie@example.com', approvalStatus: 'rejected', isActive: false, dailyGenerationQuota: 0 });
     vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
   afterEach(() => { cleanup(); useAdminStore.setState({ username: null }); });
@@ -798,7 +798,7 @@ describe('real admin tab request lifecycle', () => {
       ...accounts(),
       pendingApprovals: [{
         id: 'pending-1',
-        username: 'newbie@cqyxcy.com',
+        username: 'newbie@example.com',
         approvalStatus: 'pending',
         isActive: false,
         dailyGenerationQuota: 0,
@@ -816,9 +816,9 @@ describe('real admin tab request lifecycle', () => {
 
     mount('accounts', 'today');
     const panel = await screen.findByRole('region', { name: '待审核注册申请' });
-    expect(within(panel).getByText('newbie@cqyxcy.com')).toBeInTheDocument();
+    expect(within(panel).getByText('newbie@example.com')).toBeInTheDocument();
 
-    const quotaInput = within(panel).getByLabelText('为 newbie@cqyxcy.com 分配每日额度') as HTMLInputElement;
+    const quotaInput = within(panel).getByLabelText('为 newbie@example.com 分配每日额度') as HTMLInputElement;
     expect(quotaInput.value).toBe('50');
 
     // Rejects 0 quota before calling backend

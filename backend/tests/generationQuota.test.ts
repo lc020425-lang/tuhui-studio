@@ -59,7 +59,7 @@ describe('generation admission checks account permissions', () => {
 describe('generation quota release after account deletion', () => {
   it('releases the original day global reservation without touching another user or going negative', async () => {
     let siteUsed = 1;
-    tx.dailyGenerationQuota.updateMany.mockImplementation(async ({ where }: any) => {
+    tx.dailyGenerationQuota.updateMany.mockImplementation(async ({ where }: { where: { date?: string } }) => {
       expect(where.date).toBe('2026-10-25');
       if (siteUsed > 0) { siteUsed -= 1; return { count: 1 }; }
       return { count: 0 };
@@ -110,7 +110,7 @@ describe('quota concurrency serialization and retry jitter', () => {
   it('serializes concurrent in-process quota transactions to avoid P2034 contention', async () => {
     let active = 0;
     let maxActive = 0;
-    const txSpy = vi.spyOn(prisma, '$transaction').mockImplementation((async (fn: any) => {
+    const txSpy = vi.spyOn(prisma, '$transaction').mockImplementation((async (fn: (client: unknown) => Promise<unknown>) => {
       active += 1;
       maxActive = Math.max(maxActive, active);
       await new Promise(resolve => setTimeout(resolve, 10));
@@ -119,7 +119,7 @@ describe('quota concurrency serialization and retry jitter', () => {
       } finally {
         active -= 1;
       }
-    }) as any);
+    }) as unknown as typeof prisma.$transaction);
     try {
       const results = await Promise.all(
         Array.from({ length: 8 }, (_, idx) => withGenerationQuotaTransaction(`burst-${idx}`, async () => idx)),

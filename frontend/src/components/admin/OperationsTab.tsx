@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Activity, AlertTriangle, CheckCircle2, Clock3, Cpu, HardDrive, Image, Layers3, RefreshCw, ServerCog, ShieldCheck, Tag, TriangleAlert } from 'lucide-react';
 import { getDashboard, getModelTrends, type DashboardRecentImage, type DashboardStats, type ModelTrendResponse } from '../../api';
 import { useRuntimeStatus } from '../../hooks/useRuntimeStatus';
@@ -97,27 +97,36 @@ export function OperationsTab({
   const runtime = useRuntimeStatus();
   const service = serviceState(runtime);
 
-  const loadDashboard = (range = appliedRange) => dashboardRequest.run(
+  const { run: runDashboard } = dashboardRequest;
+  const { run: runTrends } = trendRequest;
+  const appliedRangeRef = useRef(appliedRange);
+  const pendingCountHandlerRef = useRef(onPendingApprovalsCountChange);
+  useLayoutEffect(() => {
+    appliedRangeRef.current = appliedRange;
+    pendingCountHandlerRef.current = onPendingApprovalsCountChange;
+  }, [appliedRange, onPendingApprovalsCountChange]);
+
+  const loadDashboard = useCallback((range = appliedRangeRef.current) => runDashboard(
     () => getDashboard(range),
     data => {
       setDashboard(data);
       if (typeof data.pendingApprovalCount === 'number') {
-        onPendingApprovalsCountChange?.(data.pendingApprovalCount);
+        pendingCountHandlerRef.current?.(data.pendingApprovalCount);
       }
     },
-  );
-  const loadTrends = (range = appliedRange) => trendRequest.run(
+  ), [runDashboard]);
+  const loadTrends = useCallback((range = appliedRangeRef.current) => runTrends(
     () => getModelTrends(range),
     setTrends,
-  );
-  const reload = (range = appliedRange) => {
+  ), [runTrends]);
+  const reload = useCallback((range = appliedRangeRef.current) => {
     void loadDashboard(range);
     void loadTrends(range);
-  };
+  }, [loadDashboard, loadTrends]);
 
   useEffect(() => {
     if (active) reload();
-  }, [active]);
+  }, [active, reload]);
 
   const applyRange = (rangeToApply = draftRange) => {
     if (!rangeToApply.start || !rangeToApply.end || rangeToApply.start > rangeToApply.end) return;
@@ -150,7 +159,7 @@ export function OperationsTab({
 
   const keepRatePercent = useMemo(() => {
     return summary?.keepRate != null ? Math.min(100, Math.max(0, Number(summary.keepRate))) : 0;
-  }, [summary?.keepRate]);
+  }, [summary]);
 
   const activityCells = useMemo<Array<{ label: string; total: number; kept: number }>>(() => {
     const pts = trends?.points || [];

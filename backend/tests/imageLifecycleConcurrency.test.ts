@@ -15,24 +15,28 @@ type Row = {
   isPublic: boolean;
 };
 
+type WhereFilter = Record<string, unknown>;
+type WriteArgs = { where?: WhereFilter; data: Partial<Row> };
+
 const fixture = vi.hoisted(() => ({
   rows: [] as Row[],
   files: new Set<string>(),
   afterRead: undefined as undefined | ((transaction: boolean) => Promise<void>),
-  beforeWrite: undefined as undefined | ((args: any, transaction: boolean) => Promise<void>),
+  beforeWrite: undefined as undefined | ((args: WriteArgs, transaction: boolean) => Promise<void>),
   onRemove: undefined as undefined | ((urls: string[]) => Promise<{ failedPaths: string[] } | void>),
   removals: [] as string[][],
 }));
 
-function matches(row: Row, where: any): boolean {
-  return Object.entries(where || {}).every(([key, value]: [string, any]) => {
-    if (key === 'OR') return value.some((part: any) => matches(row, part));
-    if (key === 'AND') return value.every((part: any) => matches(row, part));
+function matches(row: Row, where?: WhereFilter): boolean {
+  return Object.entries(where || {}).every(([key, value]) => {
+    if (key === 'OR') return (value as WhereFilter[]).some(part => matches(row, part));
+    if (key === 'AND') return (value as WhereFilter[]).every(part => matches(row, part));
     const actual = row[key as keyof Row];
     if (value && typeof value === 'object' && !(value instanceof Date)) {
-      if ('in' in value && !value.in.includes(actual)) return false;
-      if ('not' in value && actual === value.not) return false;
-      if ('lt' in value && !(Number(actual) < Number(value.lt))) return false;
+      const cond = value as { in?: unknown[]; not?: unknown; lt?: unknown };
+      if ('in' in cond && !cond.in?.includes(actual)) return false;
+      if ('not' in cond && actual === cond.not) return false;
+      if ('lt' in cond && !(Number(actual) < Number(cond.lt))) return false;
       return true;
     }
     return actual === value;
@@ -43,13 +47,13 @@ function matches(row: Row, where: any): boolean {
 // are individually undone on failure; independent interleaved writes are retained.
 function client(transaction = false, undo: Array<() => void> = []) {
   const generatedImage = {
-    findMany: vi.fn(async ({ where }: any) => {
+    findMany: vi.fn(async ({ where }: { where?: WhereFilter }) => {
       const snapshot = structuredClone(fixture.rows.filter(row => matches(row, where)));
       const hook = fixture.afterRead;
       if (hook) { fixture.afterRead = undefined; await hook(transaction); }
       return snapshot;
     }),
-    updateMany: vi.fn(async (args: any) => {
+    updateMany: vi.fn(async (args: WriteArgs) => {
       await fixture.beforeWrite?.(args, transaction);
       const rows = fixture.rows.filter(row => matches(row, args.where));
       for (const row of rows) {
@@ -59,7 +63,7 @@ function client(transaction = false, undo: Array<() => void> = []) {
       }
       return { count: rows.length };
     }),
-    update: vi.fn(async (args: any) => {
+    update: vi.fn(async (args: WriteArgs) => {
       await fixture.beforeWrite?.(args, transaction);
       const row = fixture.rows.find(item => matches(item, args.where));
       if (!row) throw Object.assign(new Error('Missing row'), { code: 'P2025' });
@@ -68,8 +72,8 @@ function client(transaction = false, undo: Array<() => void> = []) {
       if (transaction) undo.push(() => Object.assign(row, before));
       return structuredClone(row);
     }),
-    count: vi.fn(async ({ where }: any) => fixture.rows.filter(row => matches(row, where)).length),
-    findFirst: vi.fn(async ({ where, orderBy }: any) => {
+    count: vi.fn(async ({ where }: { where?: WhereFilter }) => fixture.rows.filter(row => matches(row, where)).length),
+    findFirst: vi.fn(async ({ where, orderBy }: { where?: WhereFilter; orderBy: { createdAt?: 'asc' | 'desc' } }) => {
       const rows = fixture.rows.filter(row => matches(row, where))
         .sort((left, right) => Number(left.createdAt) - Number(right.createdAt));
       return structuredClone((orderBy.createdAt === 'desc' ? rows.at(-1) : rows[0]) || null);

@@ -77,24 +77,49 @@ export function ImageMaskEditor({ dataUrl, initialPrompt = '', active: open = tr
     const [historySize, setHistorySize] = useState(0);
     const [redoSize, setRedoSize] = useState(0);
     const [brushPreview, setBrushPreview] = useState<BrushPreview | null>(null);
-    const viewport = useImageEditorViewport(image, open && Boolean(image));
+    const {
+        viewportRef,
+        stageRef,
+        zoom,
+        isPanning,
+        spacePressed,
+        scrollClassName,
+        panHandlers,
+        canZoomIn,
+        canZoomOut,
+        imageScale,
+        zoomIn,
+        zoomOut,
+        resetZoom,
+        contentStyle,
+        stageStyle,
+        mediaStyle,
+    } = useImageEditorViewport(image, open && Boolean(image));
+    const resetKey = open ? `${dataUrl}|${initialPrompt}` : '';
+    const [prevResetKey, setPrevResetKey] = useState(resetKey);
+
+    if (resetKey !== prevResetKey) {
+        setPrevResetKey(resetKey);
+        if (open) {
+            setPrompt(initialPrompt);
+            setBrushSize(defaultBrushSize);
+            setFeatherPx(0);
+            setMaskVisible(true);
+            setMode("paint");
+            setError("");
+            setHistorySize(0);
+            setRedoSize(0);
+            setBrushPreview(null);
+            setImage(null);
+        }
+    }
 
     useEffect(() => {
         if (!open) return;
-        setPrompt(initialPrompt);
-        setBrushSize(defaultBrushSize);
-        setFeatherPx(0);
-        setMaskVisible(true);
-        setMode("paint");
-        setError("");
-        setHistorySize(0);
-        setRedoSize(0);
-        setBrushPreview(null);
         historyRef.current = [];
         redoRef.current = [];
         brushAdjustRef.current = null;
         drawingRef.current = { active: false, stroke: null };
-        setImage(null);
         if (!dataUrl) return;
         let cancelled = false;
         const source = new Image();
@@ -287,17 +312,17 @@ export function ImageMaskEditor({ dataUrl, initialPrompt = '', active: open = tr
     return (
             <div className="mask-editor-grid grid gap-5 lg:grid-cols-[minmax(360px,1fr)_320px]" data-canvas-no-zoom>
                 <div
-                    ref={viewport.viewportRef}
-                    {...viewport.panHandlers}
-                    className={`mask-editor-viewport relative h-[min(68vh,720px)] min-h-[360px] rounded-xl border border-black/10 bg-transparent dark:border-white/10 ${viewport.scrollClassName} ${viewport.isPanning ? "cursor-grabbing" : viewport.spacePressed ? "cursor-grab" : ""}`}
+                    ref={viewportRef}
+                    {...panHandlers}
+                    className={`mask-editor-viewport relative h-[min(68vh,720px)] min-h-[360px] rounded-xl border border-black/10 bg-transparent dark:border-white/10 ${scrollClassName} ${isPanning ? "cursor-grabbing" : spacePressed ? "cursor-grab" : ""}`}
                 >
                     {!dataUrl && emptyState}
-                    <div className="relative" style={viewport.contentStyle}>
-                        <div ref={viewport.stageRef} className="absolute isolate overflow-hidden rounded-lg bg-transparent select-none [backface-visibility:hidden] [contain:layout_paint] [transform:translateZ(0)]" style={viewport.stageStyle}>
+                    <div className="relative" style={contentStyle}>
+                        <div ref={stageRef} className="absolute isolate overflow-hidden rounded-lg bg-transparent select-none [backface-visibility:hidden] [contain:layout_paint] [transform:translateZ(0)]" style={stageStyle}>
                             {image ? (
                                 <>
                                     <canvas ref={maskCanvasRef} width={image.width} height={image.height} className="hidden" />
-                                    <div className="absolute left-0 top-0 [backface-visibility:hidden]" style={viewport.mediaStyle}>
+                                    <div className="absolute left-0 top-0 [backface-visibility:hidden]" style={mediaStyle}>
                                         <img ref={imageRef} src={dataUrl} alt="" className="absolute inset-0 block h-full w-full bg-transparent object-contain" draggable={false} />
                                         <canvas
                                             ref={previewCanvasRef}
@@ -326,7 +351,7 @@ export function ImageMaskEditor({ dataUrl, initialPrompt = '', active: open = tr
                     ? createPortal(
                           <div
                               className={`pointer-events-none fixed z-[1100] rounded-full border-2 ${brushPreview.adjusting ? "border-[#fbbf24] bg-black/10" : "border-white/90 bg-black/5"} shadow-[0_0_0_1px_rgba(0,0,0,.8)]`}
-                              style={{ left: brushPreview.x, top: brushPreview.y, width: Math.max(4, brushPreview.size * viewport.imageScale), aspectRatio: 1, transform: "translate(-50%, -50%)" }}
+                              style={{ left: brushPreview.x, top: brushPreview.y, width: Math.max(4, brushPreview.size * imageScale), aspectRatio: 1, transform: "translate(-50%, -50%)" }}
                           >
                               {brushPreview.adjusting ? <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded bg-black/75 px-1.5 py-0.5 text-xs font-semibold text-white">{brushSize}px</span> : null}
                           </div>,
@@ -379,13 +404,13 @@ export function ImageMaskEditor({ dataUrl, initialPrompt = '', active: open = tr
                             <Redo2 className="size-4" />
                         </button>
                         <div className="flex items-center gap-1">
-                            <button type="button" className="icon-btn" title={"缩小"} disabled={!image || !viewport.canZoomOut} aria-label={"缩小"} onClick={viewport.zoomOut}>
+                            <button type="button" className="icon-btn" title={"缩小"} disabled={!image || !canZoomOut} aria-label={"缩小"} onClick={zoomOut}>
                                 <ZoomOut className="size-4" />
                             </button>
-                            <button type="button" className="min-w-14 text-center text-xs font-semibold tabular-nums opacity-70" onClick={viewport.resetZoom}>
-                                {Math.round(viewport.zoom * 100)}%
+                            <button type="button" className="min-w-14 text-center text-xs font-semibold tabular-nums opacity-70" onClick={resetZoom}>
+                                {Math.round(zoom * 100)}%
                             </button>
-                            <button type="button" className="icon-btn" title={"放大"} disabled={!image || !viewport.canZoomIn} aria-label={"放大"} onClick={viewport.zoomIn}>
+                            <button type="button" className="icon-btn" title={"放大"} disabled={!image || !canZoomIn} aria-label={"放大"} onClick={zoomIn}>
                                 <ZoomIn className="size-4" />
                             </button>
                         </div>

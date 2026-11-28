@@ -1,9 +1,8 @@
-# draw.cqyxcy.cn 当前项目源码包
+# 图绘 TUHUI Studio 历史源码归档说明
 
 打包时间：2026-10-26 06:45:54 UTC。
 
-源码来源：`/root/draw-local-new-20261013/project`。
-线上 app/worker 镜像：`ai-drawing-platform:model-output-options-20261025`。
+线上历史镜像标识：`ai-drawing-platform:model-output-options-20261025`。
 打包前已将工作目录中的 601 个前后端构建文件与线上 app 容器逐一比较，全部 SHA-256 一致；线上额外保留的旧版静态资源不属于本源码包。
 
 包含前后端源码、测试、依赖清单和锁文件、Prisma 数据库结构与迁移、静态素材及许可证、Docker/Compose 配置、部署脚本、环境变量示例和文档。

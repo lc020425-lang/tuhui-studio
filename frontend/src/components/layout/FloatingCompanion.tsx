@@ -29,6 +29,15 @@ export function FloatingCompanion({ onOpen, compact = false }: { onOpen?: () => 
   const [ready, setReady] = useState(false);
   const [revision, setRevision] = useState(0);
   const key = getUserScopedStorageKey('tuhui:dafeiyu:v1', userId);
+  const sessionKey = `${token || ''}:${userId || ''}:${allowed ? '1' : '0'}:${key || ''}:${revision}`;
+  const [prevSessionKey, setPrevSessionKey] = useState(sessionKey);
+  if (sessionKey !== prevSessionKey) {
+    setPrevSessionKey(sessionKey);
+    setLoadError(false);
+    setReady(false);
+    setOpened(false);
+    setCompanionName('大肥鱼');
+  }
 
   useEffect(() => {
     if (!token || !userId || !allowed || !key) return;
@@ -38,10 +47,6 @@ export function FloatingCompanion({ onOpen, compact = false }: { onOpen?: () => 
     let observer: MutationObserver | undefined;
     let observerFrame = 0;
     const visibilityKey = key + ':visible';
-    setLoadError(false);
-    setReady(false);
-    setOpened(false);
-    setCompanionName('大肥鱼');
     const loadPet = () => void import('../../vendor/dafeiyu/embed').then(({ mount }) => {
       if (disposed) return;
       const inset = () => {

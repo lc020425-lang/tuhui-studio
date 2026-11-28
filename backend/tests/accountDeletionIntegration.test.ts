@@ -3,10 +3,37 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+type TestRow = {
+  id: string;
+  ownerId?: string;
+  createdById?: string;
+  revision?: number;
+  archivedAt?: Date | null;
+  [key: string]: unknown;
+};
+
+type TestDelegate = {
+  create: (args: unknown) => Promise<TestRow>;
+  findMany: (args: unknown) => Promise<TestRow[]>;
+  findUnique: (args: unknown) => Promise<TestRow | null>;
+  delete: (args: unknown) => Promise<TestRow>;
+};
+
+type TestDb = {
+  user: TestDelegate;
+  commercePlatform: TestDelegate;
+  productProject: TestDelegate;
+  creationScheme: TestDelegate;
+  generatedImage: TestDelegate;
+  siteConfig: TestDelegate;
+  $transaction: (work: (tx: TestDb) => Promise<unknown>, options?: unknown) => Promise<unknown>;
+  $disconnect: () => Promise<void>;
+};
+
 const fixture = vi.hoisted(() => ({
-  db: undefined as any,
+  db: undefined as TestDb | undefined,
   failUserDelete: undefined as Error | undefined,
-  transactionOptions: [] as any[],
+  transactionOptions: [] as unknown[],
   remove: vi.fn(),
 }));
 
@@ -17,13 +44,13 @@ vi.mock('../src/utils/prisma', () => ({
     get(_target, property) {
       if (!fixture.db) throw new Error('Account deletion fixture is not initialized');
       if (property === '$transaction') {
-        return (work: (tx: any) => Promise<unknown>, options: any) => {
+        return (work: (tx: TestDb) => Promise<unknown>, options: unknown) => {
           fixture.transactionOptions.push(options);
-          return fixture.db.$transaction((tx: any) => work(new Proxy(tx, {
+          return fixture.db!.$transaction((tx: TestDb) => work(new Proxy(tx, {
             get(target, key) {
               if (key === 'user') return new Proxy(target.user, {
                 get(users, operation) {
-                  if (operation === 'delete') return (args: any) => {
+                  if (operation === 'delete') return (args: unknown) => {
                     if (fixture.failUserDelete) throw fixture.failUserDelete;
                     return users.delete(args);
                   };
@@ -51,16 +78,16 @@ vi.mock('../src/services/videoStorage', () => ({
 const directory = process.env.PROJECT_INTEGRATION_DIR;
 
 describe.skipIf(!directory)('account deletion with real isolated SQLite foreign keys and transactions', () => {
-  let db: any;
-  let deleteAccount: (userId: string, transferToUserId?: string) => Promise<any>;
-  let AccountTransferRequiredError: any;
-  let source: any;
-  let recipient: any;
-  let other: any;
-  let inactive: any;
-  let projects: any[];
-  let schemes: any[];
-  let images: any[];
+  let db: TestDb;
+  let deleteAccount: (userId: string, transferToUserId?: string) => Promise<unknown>;
+  let AccountTransferRequiredError: new (...args: never[]) => Error;
+  let source: TestRow;
+  let recipient: TestRow;
+  let other: TestRow;
+  let inactive: TestRow;
+  let projects: TestRow[];
+  let schemes: TestRow[];
+  let images: TestRow[];
 
   beforeAll(async () => {
     const require = createRequire(import.meta.url);
@@ -69,11 +96,11 @@ describe.skipIf(!directory)('account deletion with real isolated SQLite foreign 
     fixtureEntry(root, 'client');
     const database = fixtureEntry(root, 'platform-integration.db');
     const { PrismaClient } = require(path.join(root, 'client'));
-    db = new PrismaClient({ datasources: { db: { url: `file:${database.replaceAll('\\', '/')}` } } });
+    db = new PrismaClient({ datasources: { db: { url: `file:${database.replaceAll('\\', '/')}` } } }) as TestDb;
     fixture.db = db;
     const service = await import('../src/services/accountDeletion');
     deleteAccount = service.deleteAccount;
-    AccountTransferRequiredError = (service as any).AccountTransferRequiredError;
+    AccountTransferRequiredError = (service as unknown as { AccountTransferRequiredError: new (...args: never[]) => Error }).AccountTransferRequiredError;
   });
 
   afterAll(async () => {
@@ -136,8 +163,8 @@ describe.skipIf(!directory)('account deletion with real isolated SQLite foreign 
   it('enforces real Restrict foreign keys and reports reference counts without a recipient', async () => {
     const before = await snapshot();
     await expect(db.user.delete({ where: { id: source.id } })).rejects.toMatchObject({ code: 'P2003' });
-    let failure: any;
-    try { await deleteAccount(source.id); } catch (error) { failure = error; }
+    let failure: (Error & { statusCode?: number; references?: unknown }) | undefined;
+    try { await deleteAccount(source.id); } catch (error) { failure = error as Error & { statusCode?: number; references?: unknown }; }
     expect(failure).toBeInstanceOf(AccountTransferRequiredError);
     expect(failure).toMatchObject({ statusCode: 409, references: { projects: 3, schemes: 3 } });
     expect(await snapshot()).toEqual(before);
@@ -155,7 +182,7 @@ describe.skipIf(!directory)('account deletion with real isolated SQLite foreign 
         expect(saved).toMatchObject({
           ownerId: original.ownerId === source.id ? recipient.id : original.ownerId,
           createdById: original.createdById === source.id ? recipient.id : original.createdById,
-          revision: original.revision + Number(affected),
+          revision: (original.revision ?? 0) + Number(affected),
           archivedAt: original.archivedAt,
         });
         if (!affected) expect(saved).toEqual(original);
@@ -170,11 +197,11 @@ describe.skipIf(!directory)('account deletion with real isolated SQLite foreign 
   it.each(['self', 'missing', 'inactive'] as const)('rejects %s recipient without modifying any account or reference', async kind => {
     const before = await snapshot();
     const targetId = kind === 'self' ? source.id : kind === 'missing' ? randomUUID() : inactive.id;
-    let failure: any;
-    try { await deleteAccount(source.id, targetId); } catch (error) { failure = error; }
+    let failure: (Error & { statusCode?: number }) | undefined;
+    try { await deleteAccount(source.id, targetId); } catch (error) { failure = error as Error & { statusCode?: number }; }
     expect(failure).toBeDefined();
-    expect(failure.statusCode).toBeGreaterThanOrEqual(400);
-    expect(failure.statusCode).toBeLessThan(500);
+    expect(failure?.statusCode).toBeGreaterThanOrEqual(400);
+    expect(failure?.statusCode).toBeLessThan(500);
     expect(await snapshot()).toEqual(before);
     expect(fixture.remove).not.toHaveBeenCalled();
   });

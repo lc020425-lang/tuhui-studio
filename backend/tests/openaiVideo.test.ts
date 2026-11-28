@@ -3,6 +3,7 @@ import { createOpenAIVideoPayload, parseOpenAIVideoTask } from '../src/services/
 import { modelSupportsVideoMode, videoProviderForProtocol } from '../src/modules/video/videoProvider.service';
 import { OpenAIVideoProvider } from '../src/services/openaiVideo';
 import { GrokVideoProvider } from '../src/services/grokVideo';
+import { GeminiOmniVideoProvider } from '../src/services/geminiOmniVideo';
 import { AgnesVideoProvider } from '../src/services/agnesVideo';
 import { VideoProviderError } from '../src/services/videoProviderError';
 import type { CreateVideoOptions } from '../src/services/agnesVideo';
@@ -19,16 +20,19 @@ const opts = (overrides: Partial<CreateVideoOptions> = {}): CreateVideoOptions =
 });
 
 describe('OpenAI / unified video protocol separation', () => {
-  it('builds clean payloads for Seedance and Wan without Grok-specific audio flags', () => {
-    const p1 = createOpenAIVideoPayload(opts({ duration: 10, generateAudio: true }));
+  it('builds full payloads for Seedance and Wan including audio, camera_fixed, and seed when specified', () => {
+    const p1 = createOpenAIVideoPayload(opts({ duration: 10, generateAudio: true, cameraFixed: true, seed: 42 }));
     expect(p1).toEqual({
       model: 'seedance-2.5-720p-pro',
       prompt: 'cinematic ocean waves',
       duration: 10,
       aspect_ratio: '16:9',
       resolution: '720p',
+      generate_audio: true,
+      camera_fixed: true,
+      seed: 42,
     });
-    expect(p1).not.toHaveProperty('generate_audio');
+    expect(createOpenAIVideoPayload(opts({ duration: 5 }))).not.toHaveProperty('generate_audio');
 
     expect(createOpenAIVideoPayload(opts({ model: 'seedance-2.5-480p-mini', width: 1920, height: 1080 }))).toMatchObject({
       resolution: '480p',
@@ -75,13 +79,17 @@ describe('OpenAI / unified video protocol separation', () => {
 
     expect(videoProviderForProtocol('openai-video', 'seedance-2.5-720p-pro')).toBeInstanceOf(OpenAIVideoProvider);
     expect(videoProviderForProtocol('grok-video', 'grok-imagine-video-1.5')).toBeInstanceOf(GrokVideoProvider);
+    expect(videoProviderForProtocol('gemini-video', 'gemini-omni-1.2-flash')).toBeInstanceOf(GeminiOmniVideoProvider);
     expect(videoProviderForProtocol('agnes-video', 'wan2.1')).toBeInstanceOf(AgnesVideoProvider);
 
     expect(modelSupportsVideoMode(caps, 'openai-video', 'seedance-2.5-720p-pro', 'first_last')).toBe(true);
     expect(modelSupportsVideoMode(caps, 'openai-video', 'seedance-2.5-720p-pro', 'reference')).toBe(true);
     expect(modelSupportsVideoMode(caps, 'openai-video', 'grok-imagine-video', 'edit')).toBe(false);
     expect(modelSupportsVideoMode(caps, 'grok-video', 'grok-imagine-video', 'edit')).toBe(true);
+    expect(modelSupportsVideoMode(caps, 'grok-video', 'grok-imagine-video', 'extend')).toBe(true);
     expect(modelSupportsVideoMode(caps, 'grok-video', 'grok-imagine-video-1.5', 'edit')).toBe(false);
+    expect(modelSupportsVideoMode(caps, 'gemini-video', 'gemini-omni-1.2-flash', 'edit')).toBe(true);
+    expect(modelSupportsVideoMode(caps, 'gemini-video', 'gemini-omni-1.2-flash', 'extend')).toBe(true);
     expect(modelSupportsVideoMode(agnesCaps, 'agnes-video', 'wan2.1', 'keyframes')).toBe(true);
     expect(modelSupportsVideoMode(agnesCaps, 'agnes-video', 'wan2.1', 'reference')).toBe(false);
   });

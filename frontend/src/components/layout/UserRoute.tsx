@@ -9,36 +9,33 @@ export function UserRoute() {
   const token = useUserStore(state => state.token);
   const permissions = useUserStore(state => state.permissions);
   const applyProfile = useUserStore(state => state.applyProfile);
-  const [loading, setLoading] = useState(Boolean(token));
   const [loadError, setLoadError] = useState<string | null>(null);
   const [validatedToken, setValidatedToken] = useState<string | null>(null);
+  const [settledKey, setSettledKey] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
+  const requestKey = token ? `${token}:${retryCount}` : '';
+  const loading = Boolean(token && settledKey !== requestKey);
 
   useEffect(() => {
-    if (!token) {
-      setLoading(false);
-      setLoadError(null);
-      setValidatedToken(null);
-      return;
-    }
+    if (!token) return;
     let disposed = false;
-    setLoading(true);
-    setLoadError(null);
-    setValidatedToken(null);
     const expectedToken = token;
+    const currentRequestKey = `${expectedToken}:${retryCount}`;
     getCurrentUser()
       .then(profile => {
         if (!disposed && applyProfile(expectedToken, profile)) {
+          setLoadError(null);
           setValidatedToken(expectedToken);
         }
       })
       .catch(error => {
         if (!disposed) {
+          setValidatedToken(null);
           setLoadError(error instanceof Error ? error.message : '无法读取账号权限，请稍后重试');
         }
       })
       .finally(() => {
-        if (!disposed) setLoading(false);
+        if (!disposed) setSettledKey(currentRequestKey);
       });
     return () => { disposed = true; };
   }, [applyProfile, retryCount, token]);

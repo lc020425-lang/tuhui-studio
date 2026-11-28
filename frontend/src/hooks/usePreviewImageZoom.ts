@@ -15,6 +15,16 @@ export function usePreviewImageZoom(open: boolean) {
   const [scale, setScale] = useState(1);
   const [position, setPosition] = useState<Point>({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
+  const [prevOpen, setPrevOpen] = useState(open);
+
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) {
+      setScale(1);
+      setPosition({ x: 0, y: 0 });
+      setDragging(false);
+    }
+  }
 
   const resetZoom = useCallback(() => {
     setScale(1);
@@ -24,8 +34,8 @@ export function usePreviewImageZoom(open: boolean) {
   }, []);
 
   useEffect(() => {
-    if (open) resetZoom();
-  }, [open, resetZoom]);
+    if (open) dragRef.current = null;
+  }, [open]);
 
   const zoomBy = useCallback((direction: 1 | -1) => {
     setScale(current => {

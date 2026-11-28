@@ -19,10 +19,21 @@ export async function queueVideoSubmission(data: Prisma.GeneratedVideoUncheckedC
   });
 }
 
-export async function claimVideoSubmission(id: string, userId: string, owner: string): Promise<boolean> {
+export async function claimVideoSubmission(
+  id: string,
+  userId: string,
+  owner: string,
+  options?: { leaseMs?: number; markInProgress?: boolean },
+): Promise<boolean> {
+  const leaseMs = options?.leaseMs ?? 5 * 60_000;
   const claimed = await withDatabaseRetry('Claim video submission', () => prisma.generatedVideo.updateMany({
     where: { id, userId, acceptanceState: 'not_submitted', status: 'queued' },
-    data: { acceptanceState: 'submitting', submissionOwner: owner, submissionLeaseUntil: new Date(Date.now() + 5 * 60_000) },
+    data: {
+      acceptanceState: 'submitting',
+      submissionOwner: owner,
+      submissionLeaseUntil: new Date(Date.now() + leaseMs),
+      ...(options?.markInProgress ? { status: 'in_progress', progress: 10 } : {}),
+    },
   }));
   return claimed.count === 1;
 }

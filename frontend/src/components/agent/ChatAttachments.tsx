@@ -17,21 +17,22 @@ export function ChatAttachmentCard({ attachment, onPreview }: { attachment: Chat
   const token = useUserStore(state => state.token);
   const userId = useUserStore(state => state.userId);
   const request = useMemo(() => createCompanionFetch(userId || '', token || ''), [userId, token]);
-  const [url, setUrl] = useState('');
-  const [error, setError] = useState('');
+  const [previewState, setPreviewState] = useState<{ id: string; url: string; error: string }>({ id: '', url: '', error: '' });
+  const [downloadError, setDownloadError] = useState('');
   const [downloading, setDownloading] = useState(false);
+  const url = previewState.id === attachment.id ? previewState.url : '';
+  const error = downloadError || (previewState.id === attachment.id ? previewState.error : '');
   useEffect(() => {
     const controller = new AbortController(); let objectUrl = '';
-    setUrl(''); setError('');
     if (attachment.kind === 'image') void attachmentBlob(attachment, request, true, controller.signal).then(blob => {
       if (controller.signal.aborted) return;
-      objectUrl = URL.createObjectURL(blob); setUrl(objectUrl);
-    }).catch(error => { if (!controller.signal.aborted) setError(error.message); });
+      objectUrl = URL.createObjectURL(blob); setPreviewState({ id: attachment.id, url: objectUrl, error: '' });
+    }).catch(err => { if (!controller.signal.aborted) setPreviewState({ id: attachment.id, url: '', error: err instanceof Error ? err.message : '预览加载失败' }); });
     return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [attachment.id, attachment.kind, request]);
+  }, [attachment, request]);
   const download = async () => {
-    setDownloading(true); setError('');
-    try { await downloadChatAttachment(attachment, request); } catch (error) { setError(error instanceof Error ? error.message : '下载失败'); } finally { setDownloading(false); }
+    setDownloading(true); setDownloadError('');
+    try { await downloadChatAttachment(attachment, request); } catch (err) { setDownloadError(err instanceof Error ? err.message : '下载失败'); } finally { setDownloading(false); }
   };
   return <div className="chat-attachment-card">
     {url ? <button type="button" className="chat-attachment-thumbnail" onClick={() => onPreview ? onPreview(url) : void download()} aria-label={'查看图片 ' + attachment.name}><img src={url} alt={attachment.name} /></button> : <FileText size={24} aria-hidden="true" />}

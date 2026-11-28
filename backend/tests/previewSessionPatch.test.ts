@@ -3,7 +3,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
 
-const moduleFixture = { exports: {} as any };
+const moduleFixture = { exports: {} as { applyPreviewSessionPatch: (session: Record<string, unknown>, patch: unknown) => void } };
 const script = readFileSync(path.join(__dirname, '../../scripts/chat-attachment-preview.cjs'), 'utf8');
 // This preview boundary test never loads compiled parsers, the database or a model.
 vm.runInNewContext(script, {

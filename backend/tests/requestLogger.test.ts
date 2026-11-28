@@ -62,7 +62,7 @@ describe('requestLogger route preservation', () => {
       path: '/api/videos',
       originalUrl: '/api/videos?retry=1',
       route: { path: '/' },
-    } as any);
+    } as unknown as Parameters<typeof formatRequestRoute>[0]);
     expect(route).toBe('/api/videos');
   });
 });

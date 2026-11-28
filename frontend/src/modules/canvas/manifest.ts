@@ -6,5 +6,5 @@ export const manifest: FeatureManifest = {
   access: { session: 'user', permission: 'canUseWorkspace' },
   layout: 'application',
   load: () => import('../../pages/InfiniteCanvasPage').then(module => ({ default: module.InfiniteCanvasPage })),
-  nav: { icon: Layers, group: 'core', order: 50, visibleWhen: 'canvas-enabled' },
+  nav: { icon: Layers, group: 'tools', order: 50, visibleWhen: 'canvas-enabled' },
 };

@@ -24,7 +24,7 @@
 
 | 项目 | 2026-10-25 接手时状态 |
 |---|---|
-| 当前源码 | E:/tuhui-draw/artifacts/draw-cqyxcy-migration-20261024 |
+| 当前源码 | 项目迁移工作目录（2026-10-24 基线） |
 | 当前运行入口 | http://127.0.0.1:3001，Docker Compose |
 | 服务 | app / worker / postgres / redis 健康；migrate 是一次性迁移门禁 |
 | Docker 数据库 | ai_drawing；1 个用户、1 个管理员、0 张生成图片、0 个视频、0 个供应商配置 |

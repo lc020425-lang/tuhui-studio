@@ -11,6 +11,7 @@ import { GenerationModelGroup, modelSupportsGenerationGroup } from '../../servic
 import { parseCapabilityVerification } from '../../services/languageCapabilities';
 import { imageAspectRatios, imageOutputOptions, ImageModelPresets, loadProviderImagePresets } from '../../services/imageModelPresets';
 import { applicationProfile } from '../../config/applicationEdition';
+import { configuredRegisterEmailDomain } from '../../utils/corporateEmail';
 
 function publicProvider(config: {
   provider: string;
@@ -98,7 +99,9 @@ export function registerPublicConfigRoutes(configRouter: Router): void {
         },
         select: { provider: true, displayName: true, models: true, capabilities: true, apiProtocol: true, capabilityVerification: true },
       });
-      const presets = await loadProviderImagePresets(configs.map(config => ({ provider: config.provider, models: parseModels(config.models) })));
+      const presets = group === 'image'
+        ? await loadProviderImagePresets(configs.map(config => ({ provider: config.provider, models: parseModels(config.models) })))
+        : new Map<string, ImageModelPresets>();
       const channelProviders = configs.flatMap(config => {
         const provider = publicProviderForGroup(config, group, presets.get(config.provider) || {});
         return provider ? [provider] : [];
@@ -130,6 +133,6 @@ export function registerPublicConfigRoutes(configRouter: Router): void {
     const site: Record<string, string> = Object.fromEntries(configs.map(config => [config.key, config.value]));
     if (site.default_provider === 'logical') { delete site.default_provider; delete site.default_model; }
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ...site, ...applicationProfile() });
+    res.json({ ...site, ...applicationProfile(), register_email_domain: configuredRegisterEmailDomain() });
   }));
 }

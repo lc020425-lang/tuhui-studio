@@ -6,5 +6,5 @@ export const manifest: FeatureManifest = {
   access: { session: 'user', permission: 'canUseWorkspace' },
   layout: 'application',
   load: () => import('../../pages/AgentPage').then(module => ({ default: module.AgentPage })),
-  nav: { icon: Bot, group: 'core', order: 20, mobileOrder: 20 },
+  nav: { icon: Bot, group: 'tools', order: 20, mobileOrder: 20 },
 };

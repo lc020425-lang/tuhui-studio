@@ -6,5 +6,5 @@ export const manifest: FeatureManifest = {
   access: { session: 'user', permission: 'canUseWorkspace' },
   layout: 'application',
   load: () => import('../../pages/VideoPage').then(module => ({ default: module.VideoPage })),
-  nav: { icon: Film, group: 'core', order: 40, mobileOrder: 40 },
+  nav: { icon: Film, group: 'tools', order: 40, mobileOrder: 40 },
 };

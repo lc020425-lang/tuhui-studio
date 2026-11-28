@@ -1,8 +1,9 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { UNSAFE_LocationContext } from 'react-router-dom';
+import { UNSAFE_LocationContext, UNSAFE_NavigationContext } from 'react-router-dom';
 import { PageToolbar } from '../components/layout/PageToolbar';
+import { formatCatalogError } from '../components/common/CatalogStatusAlert';
 import { VideoConfigPanel } from '../components/video/VideoConfigPanel';
 import { VideoStageAndHistory, type VideoMediaMetadata } from '../components/video/VideoStageAndHistory';
 import {
@@ -12,11 +13,16 @@ import {
   durationSecondsFromVideo,
   filterVideoProvidersByMode,
   initialVideoForm,
-  isGrokProtocolProvider,
+  isGeminiVideoProvider,
   maxDurationForModel,
+  maxReferencesForModel,
   maxResolutionForModel,
+  minDurationForModel,
   resolutionTierForSize,
   retainVideoProgress,
+  supportsAudioToggleForModel,
+  supportsCameraFixedForModel,
+  type VideoAspectRatio,
   type VideoFormState,
   type VideoResolutionTier,
 } from '../components/video/videoPresets';
@@ -34,7 +40,9 @@ import {
 } from '../api';
 import { subscribeProviderCatalogUpdates } from '../providerCatalogEvents';
 import { useUserStore } from '../store';
-import { takeAssetDraft } from '../services/assetHandoff';
+import { handOffAsset, takeAssetDraft } from '../services/assetHandoff';
+import { subscribeTrayInject } from '../services/assetTray';
+import { toReferenceDataUrl } from '../services/referenceImages';
 
 export async function fetchVideoGenerationUpdates(
   ids: string[],
@@ -58,13 +66,23 @@ function toAbsoluteMediaUrl(url: string): string {
   return url;
 }
 
+const RESOLUTION_RANK: Record<VideoResolutionTier, number> = {
+  '480p': 0,
+  '720p': 1,
+  '1080p': 2,
+  '4k': 3,
+};
+
 function VideoWorkspace() {
   const location = useContext(UNSAFE_LocationContext)?.location;
+  const navigation = useContext(UNSAFE_NavigationContext);
   const requestKey = useRef<{ signature: string; key: string } | null>(null);
   const sending = useRef(false);
   const [unknownSignature, setUnknownSignature] = useState('');
   const [submitWarning, setSubmitWarning] = useState('');
   const [providers, setProviders] = useState<PublicProvider[]>([]);
+  const [providersLoading, setProvidersLoading] = useState(true);
+  const [providersError, setProvidersError] = useState('');
   const [videos, setVideos] = useState<VideoGeneration[]>([]);
   const [form, setForm] = useState<VideoFormState>(initialVideoForm);
   const [selectedId, setSelectedId] = useState('');
@@ -95,7 +113,52 @@ function VideoWorkspace() {
     () => filterVideoProvidersByMode(providers, 'edit'),
     [providers],
   );
-  const selectedProvider = availableProviders.find(provider => provider.provider === form.provider);
+  const extendProviders = useMemo(
+    () => filterVideoProvidersByMode(providers, 'extend'),
+    [providers],
+  );
+  const effectiveForm = useMemo<VideoFormState>(() => {
+    const matchedProvider = availableProviders.find(item => item.provider === form.provider);
+    const activeProvider = matchedProvider?.models.includes(form.model) ? matchedProvider : availableProviders[0];
+    const resolvedProvider = activeProvider?.provider || '';
+    const resolvedModel = matchedProvider?.models.includes(form.model)
+      ? form.model
+      : activeProvider?.models[0] || '';
+    const next: VideoFormState =
+      resolvedProvider === form.provider && resolvedModel === form.model
+        ? form
+        : { ...form, provider: resolvedProvider, model: resolvedModel };
+    if (!next.model) return next;
+    const maxTier = maxResolutionForModel(next.model, next.mode, activeProvider);
+    const minDur = minDurationForModel(next.model, next.mode, activeProvider);
+    const maxDur = maxDurationForModel(next.model, next.mode, activeProvider);
+    const isGemini = isGeminiVideoProvider(activeProvider, next.model);
+    const currentTier = resolutionTierForSize(next.width, next.height);
+    const needsTierStepDown = RESOLUTION_RANK[currentTier] > RESOLUTION_RANK[maxTier];
+    const needsRatioClamp = isGemini && !['16:9', '9:16'].includes(next.aspectRatio);
+    const needsDurClamp = next.duration > maxDur || next.duration < minDur;
+    if (!needsTierStepDown && !needsRatioClamp && !needsDurClamp) return next;
+    const clamped: VideoFormState = { ...next };
+    const targetTier = needsTierStepDown ? maxTier : currentTier;
+    if (needsTierStepDown || needsRatioClamp) {
+      const targetRatio: VideoAspectRatio = needsRatioClamp
+        ? (clamped.height > clamped.width ? '9:16' : '16:9')
+        : clamped.aspectRatio;
+      const matchedSize =
+        VIDEO_SIZE_PRESETS[targetTier].find(s => s.ratio === targetRatio) || VIDEO_SIZE_PRESETS[targetTier][0];
+      clamped.width = matchedSize.width;
+      clamped.height = matchedSize.height;
+      clamped.resolution = targetTier;
+      clamped.aspectRatio = matchedSize.ratio;
+    }
+    if (needsDurClamp) {
+      const safeDur = Math.max(minDur, Math.min(maxDur, clamped.duration));
+      clamped.duration = safeDur;
+      clamped.numFrames = safeDur * 24 + 1;
+    }
+    return clamped;
+  }, [availableProviders, form]);
+  const selectedProvider = availableProviders.find(provider => provider.provider === effectiveForm.provider);
   const inherited = location?.state as {
     sourceTask?: { id: string; kind: string; safeParams?: { prompt?: string; width?: number; height?: number } };
     assetSource?: unknown;
@@ -116,7 +179,7 @@ function VideoWorkspace() {
     } else if (draft || task) {
       const params = draft || task?.safeParams;
       const tier: VideoResolutionTier = params?.width && params.height ? resolutionTierForSize(params.width, params.height) : '720p';
-      const safeTier: VideoResolutionTier = tier === '1080p' ? '720p' : tier;
+      const safeTier: VideoResolutionTier = tier === '1080p' || tier === '4k' ? '720p' : tier;
       const candidateSizes = VIDEO_SIZE_PRESETS[safeTier];
       const size =
         params?.width && params.height
@@ -127,29 +190,79 @@ function VideoWorkspace() {
                 : best,
             )
           : null;
-      setForm(previous => ({
-        ...previous,
-        prompt: params?.prompt || previous.prompt,
-        ...(size ? { width: size.width, height: size.height, aspectRatio: size.ratio, resolution: safeTier } : {}),
-        ...(draft ? { mode: 'image' } : {}),
-      }));
-      if (draft) {
-        setUploadingImages(current => new Set([...current, 'handoff']));
-        void uploadVideoImage({ image: draft.imageDataUrl, name: 'asset-reference' })
-          .then(image => {
-            if (requests.current.mounted) setForm(previous => ({ ...previous, sourceImageUrl: image.url }));
-          })
-          .catch(error => toast.error(error instanceof Error ? error.message : '参考图上传失败'))
-          .finally(() => {
-            if (requests.current.mounted) {
-              setUploadingImages(current => {
-                const next = new Set(current);
-                next.delete('handoff');
-                return next;
+      queueMicrotask(() => {
+        if (!requests.current.mounted) return;
+        setForm(previous => {
+          const nextPrompt = draft?.videoUrl && draft.videoMode === 'edit' ? '' : params?.prompt || previous.prompt;
+          return {
+            ...previous,
+            prompt: nextPrompt,
+            ...(size ? { width: size.width, height: size.height, aspectRatio: size.ratio, resolution: safeTier } : {}),
+            ...(draft
+              ? draft.videoUrl
+                ? {
+                    mode: draft.videoMode === 'edit' ? 'edit' : 'extend',
+                    sourceVideoUrl: toAbsoluteMediaUrl(draft.videoUrl),
+                    previousInteractionId: '',
+                  }
+                : draft.imageDataUrls && draft.imageDataUrls.length >= 2
+                  ? {
+                      mode: draft.videoMode === 'first_last' || draft.imageDataUrls.length === 2 ? 'first_last' : 'reference',
+                      keyframeUrls: draft.imageDataUrls.slice(0, 14).map(() => ''),
+                    }
+                  : { mode: 'image' }
+              : {}),
+          };
+        });
+        if (draft && !draft.videoUrl) {
+          const multiUrls = draft.imageDataUrls && draft.imageDataUrls.length >= 2 ? draft.imageDataUrls.slice(0, 14) : null;
+          if (multiUrls) {
+            setUploadingImages(current => new Set([...current, 'handoff']));
+            void Promise.all(
+              multiUrls.map((image, index) => uploadVideoImage({ image, name: `asset-reference-${index + 1}` })),
+            )
+              .then(hostedList => {
+                if (requests.current.mounted) {
+                  setForm(previous => ({
+                    ...previous,
+                    keyframeUrls: hostedList.map(item => item.url),
+                  }));
+                  toast.success(
+                    multiUrls.length === 2
+                      ? '已载入首尾帧图片，可直接生成平滑过渡视频'
+                      : `已载入 ${multiUrls.length} 张参考图，可直接生成多图一致性视频`,
+                  );
+                }
+              })
+              .catch(error => toast.error(error instanceof Error ? error.message : '多图参考上传失败'))
+              .finally(() => {
+                if (requests.current.mounted) {
+                  setUploadingImages(current => {
+                    const next = new Set(current);
+                    next.delete('handoff');
+                    return next;
+                  });
+                }
               });
-            }
-          });
-      }
+          } else if (draft.imageDataUrl) {
+            setUploadingImages(current => new Set([...current, 'handoff']));
+            void uploadVideoImage({ image: draft.imageDataUrl, name: 'asset-reference' })
+              .then(image => {
+                if (requests.current.mounted) setForm(previous => ({ ...previous, sourceImageUrl: image.url }));
+              })
+              .catch(error => toast.error(error instanceof Error ? error.message : '参考图上传失败'))
+              .finally(() => {
+                if (requests.current.mounted) {
+                  setUploadingImages(current => {
+                    const next = new Set(current);
+                    next.delete('handoff');
+                    return next;
+                  });
+                }
+              });
+          }
+        }
+      });
     }
   }, [location?.key, inherited?.sourceTask]);
 
@@ -157,14 +270,14 @@ function VideoWorkspace() {
   const matchingUnknown = videos.some(
     video =>
       video.acceptanceState === 'unknown_acceptance' &&
-      video.provider === form.provider &&
-      video.model === form.model &&
-      video.prompt.trim() === form.prompt.trim() &&
-      video.mode === form.mode &&
-      video.width === form.width &&
-      video.height === form.height &&
-      video.numFrames === form.numFrames &&
-      video.frameRate === form.frameRate,
+      video.provider === effectiveForm.provider &&
+      video.model === effectiveForm.model &&
+      video.prompt.trim() === effectiveForm.prompt.trim() &&
+      video.mode === effectiveForm.mode &&
+      video.width === effectiveForm.width &&
+      video.height === effectiveForm.height &&
+      video.numFrames === effectiveForm.numFrames &&
+      video.frameRate === effectiveForm.frameRate,
   );
 
   const loadVideos = useCallback(async () => {
@@ -184,25 +297,50 @@ function VideoWorkspace() {
     );
   }, []);
 
+  const reloadProviders = useCallback(async () => {
+    setProvidersLoading(true);
+    setProvidersError('');
+    try {
+      const list = await getVideoModelProviders();
+      if (!requests.current.mounted) return;
+      setProviders(list);
+      setProvidersError('');
+    } catch (error) {
+      if (!requests.current.mounted) return;
+      setProvidersError(formatCatalogError(error, '视频模型目录读取失败'));
+    } finally {
+      if (requests.current.mounted) setProvidersLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     let disposed = false;
     const state = requests.current;
     const request = ++state.list;
     const change = ++state.change;
-    Promise.all([getVideoModelProviders(), getVideoGenerations(30)])
-      .then(([providerList, videoList]) => {
+    void Promise.allSettled([getVideoModelProviders(), getVideoGenerations(30)])
+      .then(([providersRes, videosRes]) => {
         if (disposed) return;
-        setProviders(providerList);
-        if (state.list === request && state.change === change) {
-          setVideos(videoList.items);
-          setSelectedId(videoList.items[0]?.id || '');
+        if (providersRes.status === 'fulfilled') {
+          setProviders(providersRes.value);
+          setProvidersError('');
+        } else {
+          setProvidersError(formatCatalogError(providersRes.reason, '视频模型目录读取失败'));
+        }
+        if (videosRes.status === 'fulfilled') {
+          if (state.list === request && state.change === change) {
+            setVideos(videosRes.value.items);
+            setSelectedId(videosRes.value.items[0]?.id || '');
+          }
+        } else {
+          toast.error(formatCatalogError(videosRes.reason, '视频任务列表加载失败'));
         }
       })
-      .catch(error => {
-        if (!disposed) toast.error(error instanceof Error ? error.message : '视频模块加载失败');
-      })
       .finally(() => {
-        if (!disposed) setLoading(false);
+        if (!disposed) {
+          setProvidersLoading(false);
+          setLoading(false);
+        }
       });
     return () => {
       disposed = true;
@@ -212,55 +350,61 @@ function VideoWorkspace() {
   useEffect(
     () =>
       subscribeProviderCatalogUpdates(() => {
-        void getVideoModelProviders()
-          .then(setProviders)
-          .catch(() => undefined);
+        void reloadProviders();
+      }),
+    [reloadProviders],
+  );
+
+  useEffect(
+    () =>
+      subscribeTrayInject(injected => {
+        const videoItem = injected.find(item => item.kind === 'video');
+        const imageItems = injected.filter(item => item.kind === 'image');
+        if (!imageItems.length && videoItem) {
+          setForm(previous => ({
+            ...previous,
+            mode: 'extend',
+            sourceVideoUrl: toAbsoluteMediaUrl(videoItem.url),
+            previousInteractionId: '',
+            prompt: videoItem.prompt || previous.prompt,
+          }));
+          return;
+        }
+        if (!imageItems.length) return;
+        setUploadingImages(current => new Set([...current, 'tray-inject']));
+        void Promise.all(
+          imageItems.slice(0, 14).map(async (entry, idx) => {
+            const dataUrl = await toReferenceDataUrl(entry.url);
+            return uploadVideoImage({ image: dataUrl, name: `tray-ref-${idx + 1}.png` });
+          }),
+        )
+          .then(hosted => {
+            if (!requests.current.mounted) return;
+            const urls = hosted.map(item => item.url);
+            setForm(previous => ({
+              ...previous,
+              mode: urls.length === 1 ? 'image' : urls.length === 2 ? 'first_last' : 'reference',
+              ...(urls.length === 1 ? { sourceImageUrl: urls[0] } : { keyframeUrls: urls }),
+              prompt: previous.prompt || imageItems[0].prompt || '',
+            }));
+          })
+          .catch(error => toast.error(error instanceof Error ? error.message : '托盘素材上传失败'))
+          .finally(() => {
+            if (requests.current.mounted) {
+              setUploadingImages(current => {
+                const next = new Set(current);
+                next.delete('tray-inject');
+                return next;
+              });
+            }
+          });
       }),
     [],
   );
 
   useEffect(() => {
-    const provider = availableProviders.find(item => item.provider === form.provider);
-    if (provider?.models.includes(form.model)) return;
-    const fallback = availableProviders[0];
-    setForm(previous => ({
-      ...previous,
-      provider: fallback?.provider || '',
-      model: fallback?.models[0] || '',
-    }));
-  }, [availableProviders, form.model, form.provider]);
-
-  // Auto step-down resolution (1080p -> 720p / 480p) or clamp duration if user switches to a model/mode with lower caps
-  useEffect(() => {
-    if (!form.model) return;
-    const maxTier = maxResolutionForModel(form.model, form.mode);
-    const maxDur = maxDurationForModel(form.model);
-    const currentTier = resolutionTierForSize(form.width, form.height);
-    const rank = { '480p': 0, '720p': 1, '1080p': 2 } as const;
-    const needsTierStepDown = rank[currentTier] > rank[maxTier];
-    const needsDurClamp = form.duration > maxDur;
-    if (!needsTierStepDown && !needsDurClamp) return;
-    setForm(previous => {
-      const next = { ...previous };
-      if (needsTierStepDown) {
-        const matched =
-          VIDEO_SIZE_PRESETS[maxTier].find(s => s.ratio === previous.aspectRatio) || VIDEO_SIZE_PRESETS[maxTier][0];
-        next.width = matched.width;
-        next.height = matched.height;
-        next.resolution = maxTier;
-        next.aspectRatio = matched.ratio;
-      }
-      if (needsDurClamp) {
-        next.duration = maxDur;
-        next.numFrames = maxDur * 24 + 1;
-      }
-      return next;
-    });
-  }, [form.duration, form.height, form.mode, form.model, form.width]);
-
-  useEffect(() => {
-    if (requestKey.current && requestKey.current.signature !== JSON.stringify(form)) requestKey.current = null;
-  }, [form]);
+    if (requestKey.current && requestKey.current.signature !== JSON.stringify(effectiveForm)) requestKey.current = null;
+  }, [effectiveForm]);
 
   const activeVideoIds = JSON.stringify(
     videos.filter(video => ['queued', 'in_progress'].includes(video.status)).map(video => video.id),
@@ -317,13 +461,17 @@ function VideoWorkspace() {
   const selectMode = (mode: VideoGenerationMode) => {
     setForm(previous => {
       const next: VideoFormState = { ...previous, mode };
+      if (mode !== 'edit' && mode !== 'extend') {
+        next.previousInteractionId = '';
+      }
       if (mode === 'first_last') {
         const first = previous.keyframeUrls[0] || previous.sourceImageUrl || '';
         const second = previous.keyframeUrls[1] || '';
         next.keyframeUrls = [first, second];
       } else if (mode === 'reference') {
+        const maxRefs = maxReferencesForModel(selectedProvider, previous.model);
         const existing = previous.keyframeUrls.filter(Boolean);
-        next.keyframeUrls = existing.length > 0 ? existing.slice(0, 4) : [previous.sourceImageUrl || ''];
+        next.keyframeUrls = existing.length > 0 ? existing.slice(0, maxRefs) : [previous.sourceImageUrl || ''];
       } else if (mode === 'keyframes' && previous.keyframeUrls.length < 2) {
         next.keyframeUrls = [previous.keyframeUrls[0] || '', ''];
       }
@@ -397,6 +545,31 @@ function VideoWorkspace() {
     }));
   };
 
+  const applyQuickScene = (scene: { prompt: string; aspectRatio?: VideoAspectRatio; duration?: number }) => {
+    setForm(previous => {
+      const next = { ...previous, prompt: scene.prompt };
+      if (scene.aspectRatio) {
+        const tier = resolutionTierForSize(previous.width, previous.height);
+        const matched = VIDEO_SIZE_PRESETS[tier].find(s => s.ratio === scene.aspectRatio);
+        if (matched) {
+          next.width = matched.width;
+          next.height = matched.height;
+          next.aspectRatio = matched.ratio;
+          next.resolution = tier;
+        }
+      }
+      if (scene.duration) {
+        const minDur = minDurationForModel(previous.model, previous.mode, selectedProvider);
+        const maxDur = maxDurationForModel(previous.model, previous.mode, selectedProvider);
+        const clamped = Math.max(minDur, Math.min(maxDur, scene.duration));
+        next.duration = clamped;
+        next.numFrames = clamped * 24 + 1;
+      }
+      return next;
+    });
+    toast.success('已填入电商视频场景模板');
+  };
+
   const reuseVideo = (video: VideoGeneration) => {
     const tier = resolutionTierForSize(video.width, video.height);
     const ratio = aspectRatioForSize(video.width, video.height);
@@ -414,7 +587,8 @@ function VideoWorkspace() {
       prompt: video.prompt || '',
       negativePrompt: video.negativePrompt || '',
       sourceImageUrl: video.mode === 'image' ? video.sourceImageUrl || '' : previous.sourceImageUrl,
-      sourceVideoUrl: video.mode === 'edit' ? video.sourceImageUrl || '' : previous.sourceVideoUrl,
+      sourceVideoUrl: video.mode === 'edit' || video.mode === 'extend' ? video.sourceImageUrl || '' : previous.sourceVideoUrl,
+      previousInteractionId: '',
       keyframeUrls:
         video.keyframeUrls && video.keyframeUrls.length > 0
           ? video.keyframeUrls
@@ -437,21 +611,112 @@ function VideoWorkspace() {
   };
 
   const editCompletedVideo = (video: VideoGeneration) => {
-    const targetProvider = editProviders[0];
+    const geminiMatch = editProviders.find(
+      p => p.provider === video.provider && isGeminiVideoProvider(p, video.model),
+    );
+    const preferredGemini = editProviders.find(p => isGeminiVideoProvider(p, p.models[0] || ''));
+    const targetProvider = geminiMatch || preferredGemini || editProviders[0];
     if (!targetProvider) {
-      toast.error('当前未配置支持视频编辑的 grok-imagine-video 渠道');
+      toast.error('当前未配置支持视频编辑的 Gemini Omni 或 Grok 渠道');
       return;
     }
+    const targetModel = geminiMatch && targetProvider.models.includes(video.model)
+      ? video.model
+      : targetProvider.models[0];
+    const canReuseInteraction = Boolean(
+      geminiMatch && video.remoteTaskId && !video.remoteTaskId.startsWith('gemini-omni-'),
+    );
     const absoluteUrl = toAbsoluteMediaUrl(video.videoUrl);
     setForm(previous => ({
       ...previous,
       mode: 'edit',
       provider: targetProvider.provider,
-      model: targetProvider.models[0],
+      model: targetModel,
       sourceVideoUrl: absoluteUrl,
+      previousInteractionId: canReuseInteraction ? video.remoteTaskId : '',
       prompt: '',
     }));
-    toast.success('已载入源视频，请输入编辑指令');
+    toast.success(canReuseInteraction ? '已无损关联上一轮 Gemini 视频，请输入编辑指令' : '已载入源视频，请输入编辑指令');
+  };
+
+  const extendCompletedVideo = (video: VideoGeneration) => {
+    const geminiMatch = extendProviders.find(
+      p => p.provider === video.provider && isGeminiVideoProvider(p, video.model),
+    );
+    const preferredGemini = extendProviders.find(p => isGeminiVideoProvider(p, p.models[0] || ''));
+    const targetProvider = geminiMatch || preferredGemini || extendProviders[0];
+    if (!targetProvider) {
+      toast.error('当前未配置支持视频续写的渠道，可直接使用「尾帧续拍」');
+      return;
+    }
+    const targetModel = geminiMatch && targetProvider.models.includes(video.model)
+      ? video.model
+      : targetProvider.models[0];
+    const absoluteUrl = toAbsoluteMediaUrl(video.videoUrl);
+    setForm(previous => ({
+      ...previous,
+      mode: 'extend',
+      provider: targetProvider.provider,
+      model: targetModel,
+      sourceVideoUrl: absoluteUrl,
+      previousInteractionId: '',
+      duration: Math.max(3, Math.min(10, previous.duration || 5)),
+      prompt: '',
+    }));
+    toast.success('已载入源视频进入续写模式，请输入下一镜衔接描述');
+  };
+
+  const continueFromLastFrame = async (video: VideoGeneration, frameDataUrl: string) => {
+    setImageUploading('last-frame-continue', true);
+    try {
+      const hosted = await uploadVideoImage({ image: frameDataUrl, name: `last-frame-${video.id.slice(0, 8)}.jpg` });
+      if (!requests.current.mounted) return;
+      const tier = resolutionTierForSize(video.width, video.height);
+      const ratio = aspectRatioForSize(video.width, video.height);
+      const preset =
+        VIDEO_SIZE_PRESETS[tier].find(s => s.ratio === ratio) || VIDEO_SIZE_PRESETS[tier][0];
+      setForm(previous => ({
+        ...previous,
+        mode: 'image',
+        sourceImageUrl: hosted.url,
+        previousInteractionId: '',
+        width: preset.width,
+        height: preset.height,
+        resolution: tier,
+        aspectRatio: preset.ratio,
+        prompt: previous.prompt || video.prompt || '',
+      }));
+      toast.success('已截取尾帧并填入图生视频首帧，可无缝续拍下一镜');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '尾帧上传失败');
+    } finally {
+      setImageUploading('last-frame-continue', false);
+    }
+  };
+
+  const sendFrameToStudio = (
+    video: VideoGeneration,
+    frameDataUrl: string,
+    target: 'workspace' | 'gemini-studio',
+  ) => {
+    const owner = useUserStore.getState().userId;
+    if (!owner) {
+      toast.error('请先登录后再跨工坊发送素材');
+      return;
+    }
+    handOffAsset(owner, target, {
+      imageDataUrl: frameDataUrl,
+      prompt: video.prompt || '',
+      width: mediaInfo?.width || video.width,
+      height: mediaInfo?.height || video.height,
+    });
+    const path = target === 'workspace' ? '/workspace' : '/gemini-studio';
+    if (navigation?.navigator) {
+      navigation.navigator.push(path);
+    } else if (typeof window !== 'undefined') {
+      window.location.assign(path);
+    }
+    toast.success(target === 'workspace' ? '已将截帧送入 GPT 电商工坊' : '已将截帧送入 Gemini 创意工坊');
   };
 
   const handleDeleteVideo = async (video: VideoGeneration) => {
@@ -475,15 +740,18 @@ function VideoWorkspace() {
 
   const submit = async () => {
     if (sending.current) return;
-    if (matchingUnknown || unknownSignature === JSON.stringify(form)) {
+    const activeForm = effectiveForm;
+    if (matchingUnknown || unknownSignature === JSON.stringify(activeForm)) {
       setSubmitWarning('这次提交的受理结果待核对，不会重新发送。请刷新任务记录或联系管理员。');
       return;
     }
-    if (form.mode !== 'image' && !form.prompt.trim()) {
-      toast.error(form.mode === 'edit' ? '请输入视频编辑指令' : '请输入视频提示词');
+    if (activeForm.mode !== 'image' && !activeForm.prompt.trim()) {
+      toast.error(
+        activeForm.mode === 'edit' ? '请输入视频编辑指令' : activeForm.mode === 'extend' ? '请输入视频续写提示词' : '请输入视频提示词',
+      );
       return;
     }
-    if (!form.provider || !form.model) {
+    if (!activeForm.provider || !activeForm.model) {
       toast.error('管理员尚未启用可用的视频模型');
       return;
     }
@@ -491,67 +759,114 @@ function VideoWorkspace() {
       toast.error('请等待素材上传完成');
       return;
     }
-    if (form.mode === 'image' && !form.sourceImageUrl.trim()) {
+    if (activeForm.mode === 'image' && !activeForm.sourceImageUrl.trim()) {
       toast.error('请先上传首帧图片');
       return;
     }
-    if (form.mode === 'edit' && !form.sourceVideoUrl.trim()) {
-      toast.error('请先上传或粘贴待编辑的源视频');
+    if ((activeForm.mode === 'edit' || activeForm.mode === 'extend') && !activeForm.sourceVideoUrl.trim() && !activeForm.previousInteractionId.trim()) {
+      toast.error(activeForm.mode === 'extend' ? '请先上传或粘贴待续写的源视频' : '请先上传或粘贴待编辑的源视频');
       return;
     }
-    const cleanedUrls = form.keyframeUrls.map(url => url.trim()).filter(Boolean);
-    if (form.mode === 'first_last' && cleanedUrls.length !== 2) {
+    const cleanedUrls = activeForm.keyframeUrls.map(url => url.trim()).filter(Boolean);
+    if (activeForm.mode === 'first_last' && cleanedUrls.length !== 2) {
       toast.error('首尾帧模式需要上传首帧和尾帧两张图片');
       return;
     }
-    if (form.mode === 'reference' && cleanedUrls.length < 1) {
+    if (activeForm.mode === 'reference' && cleanedUrls.length < 1) {
       toast.error('多图参考模式请至少上传一张参考图片');
       return;
     }
-    if (form.mode === 'keyframes' && cleanedUrls.length < 2) {
+    if (activeForm.mode === 'keyframes' && cleanedUrls.length < 2) {
       toast.error('关键帧模式至少需要两张图片');
       return;
     }
 
-    const signature = JSON.stringify(form);
+    const signature = JSON.stringify(activeForm);
     if (requestKey.current?.signature !== signature) requestKey.current = { signature, key: crypto.randomUUID() };
+    const effectiveBatch = activeForm.mode === 'edit' || activeForm.mode === 'extend' ? 1 : Math.max(1, Math.min(4, activeForm.batchCount));
     sending.current = true;
     setSubmitting(true);
     setSubmitWarning('');
     requests.current.change += 1;
+
+    const supportsAudio = supportsAudioToggleForModel(selectedProvider, activeForm.model);
+    const supportsCameraFixed = supportsCameraFixedForModel(selectedProvider, activeForm.model);
+    const isGemini = isGeminiVideoProvider(selectedProvider, activeForm.model);
+    const basePayload = {
+      provider: activeForm.provider,
+      model: activeForm.model,
+      prompt: activeForm.prompt.trim(),
+      negativePrompt: activeForm.mode === 'edit' ? undefined : activeForm.negativePrompt.trim() || undefined,
+      mode: activeForm.mode,
+      sourceImageUrl: activeForm.mode === 'image' ? activeForm.sourceImageUrl.trim() : undefined,
+      sourceVideoUrl: activeForm.mode === 'edit' || activeForm.mode === 'extend' ? activeForm.sourceVideoUrl.trim() || undefined : undefined,
+      previousInteractionId:
+        isGemini && (activeForm.mode === 'edit' || activeForm.mode === 'extend') && activeForm.previousInteractionId.trim()
+          ? activeForm.previousInteractionId.trim()
+          : undefined,
+      stripAudio: isGemini && activeForm.mode === 'edit' && activeForm.stripAudio ? true : undefined,
+      keyframeUrls: ['first_last', 'reference', 'keyframes'].includes(activeForm.mode) ? cleanedUrls : undefined,
+      width: activeForm.width,
+      height: activeForm.height,
+      duration: activeForm.mode === 'edit' ? undefined : activeForm.duration,
+      aspectRatio: activeForm.mode === 'edit' || activeForm.mode === 'extend' ? undefined : activeForm.aspectRatio,
+      resolution: activeForm.mode === 'edit' && !isGemini ? undefined : activeForm.resolution,
+      generateAudio: supportsAudio && activeForm.mode !== 'edit' && activeForm.mode !== 'extend' ? activeForm.generateAudio : undefined,
+      cameraFixed: supportsCameraFixed && activeForm.cameraFixed && activeForm.mode !== 'edit' && activeForm.mode !== 'extend' ? true : undefined,
+      numFrames: activeForm.numFrames,
+      frameRate: activeForm.frameRate,
+      numInferenceSteps: activeForm.numInferenceSteps,
+      seed: activeForm.seed === '' ? undefined : Number(activeForm.seed),
+    };
+
     try {
-      const isGrok = isGrokProtocolProvider(selectedProvider, form.model);
-      const video = await createVideoGeneration({
-        requestKey: requestKey.current.key,
-        provider: form.provider,
-        model: form.model,
-        prompt: form.prompt.trim(),
-        negativePrompt: form.mode === 'edit' ? undefined : form.negativePrompt.trim() || undefined,
-        mode: form.mode,
-        sourceImageUrl: form.mode === 'image' ? form.sourceImageUrl.trim() : undefined,
-        sourceVideoUrl: form.mode === 'edit' ? form.sourceVideoUrl.trim() : undefined,
-        keyframeUrls: ['first_last', 'reference', 'keyframes'].includes(form.mode) ? cleanedUrls : undefined,
-        width: form.width,
-        height: form.height,
-        duration: form.mode === 'edit' ? undefined : form.duration,
-        aspectRatio: form.mode === 'edit' ? undefined : form.aspectRatio,
-        resolution: form.mode === 'edit' ? undefined : form.resolution,
-        generateAudio: isGrok && form.mode !== 'edit' ? form.generateAudio : undefined,
-        numFrames: form.numFrames,
-        frameRate: form.frameRate,
-        numInferenceSteps: form.numInferenceSteps,
-        seed: form.seed === '' ? undefined : Number(form.seed),
-      });
-      if (!requests.current.mounted) return;
-      requests.current.change += 1;
-      setVideos(current => [video, ...current.filter(item => item.id !== video.id)]);
-      setSelectedId(video.id);
-      if (video.acceptanceState === 'unknown_acceptance') {
-        setUnknownSignature(signature);
-        setSubmitWarning('供应商受理结果未知，任务已保留待核对，不会自动重发或退款。');
+      if (effectiveBatch === 1) {
+        const video = await createVideoGeneration({
+          requestKey: requestKey.current.key,
+          ...basePayload,
+        });
+        if (!requests.current.mounted) return;
+        requests.current.change += 1;
+        setVideos(current => [video, ...current.filter(item => item.id !== video.id)]);
+        setSelectedId(video.id);
+        if (video.acceptanceState === 'unknown_acceptance') {
+          setUnknownSignature(signature);
+          setSubmitWarning('供应商受理结果未知，任务已保留待核对，不会自动重发或退款。');
+        } else {
+          requestKey.current = null;
+          toast.success(
+            form.mode === 'edit' ? '视频编辑任务已提交' : form.mode === 'extend' ? '视频续写任务已提交' : '视频任务已提交',
+          );
+        }
       } else {
-        requestKey.current = null;
-        toast.success(form.mode === 'edit' ? '视频编辑任务已提交' : '视频任务已提交');
+        const baseKey = requestKey.current.key;
+        const results = await Promise.allSettled(
+          Array.from({ length: effectiveBatch }, (_item, idx) =>
+            createVideoGeneration({
+              ...basePayload,
+              requestKey: `${baseKey}-${idx + 1}`,
+              seed: basePayload.seed !== undefined ? basePayload.seed + idx : undefined,
+            }),
+          ),
+        );
+        if (!requests.current.mounted) return;
+        const created = results.flatMap(r => (r.status === 'fulfilled' ? [r.value] : []));
+        const failed = results.filter(r => r.status === 'rejected').length;
+        if (created.length > 0) {
+          requests.current.change += 1;
+          const createdIds = new Set(created.map(v => v.id));
+          setVideos(current => [...created, ...current.filter(item => !createdIds.has(item.id))]);
+          setSelectedId(created[0].id);
+          requestKey.current = null;
+          toast.success(
+            failed > 0
+              ? `已并发提交 ${created.length} 条视频任务（${failed} 条提交失败）`
+              : `已并发提交 ${created.length} 条视频任务`,
+          );
+        } else {
+          const firstRejected = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+          throw firstRejected?.reason || new Error('批量视频任务提交失败');
+        }
       }
     } catch (error) {
       if (!requests.current.mounted) return;
@@ -583,8 +898,9 @@ function VideoWorkspace() {
     submitting ||
     uploadingImages.size > 0 ||
     availableProviders.length === 0 ||
+    Boolean(providersError) ||
     matchingUnknown ||
-    unknownSignature === JSON.stringify(form);
+    unknownSignature === JSON.stringify(effectiveForm);
 
   return (
     <div className="video-studio">
@@ -605,9 +921,12 @@ function VideoWorkspace() {
       </PageToolbar>
 
       <VideoConfigPanel
-        form={form}
+        form={effectiveForm}
         modes={modes}
         availableProviders={availableProviders}
+        totalProviderCount={providers.length}
+        providersLoading={providersLoading}
+        providersError={providersError}
         selectedProvider={selectedProvider}
         hasAssetSource={Boolean(inherited?.assetSource)}
         submitting={submitting}
@@ -616,6 +935,7 @@ function VideoWorkspace() {
         submitWarning={submitWarning}
         matchingUnknown={matchingUnknown}
         submitDisabled={submitDisabled}
+        onRetryProviders={() => void reloadProviders()}
         onSelectMode={selectMode}
         onUpdateForm={updateForm}
         onSelectProvider={value => {
@@ -636,6 +956,7 @@ function VideoWorkspace() {
         onSelectResolutionTier={selectResolutionTier}
         onSelectSize={selectSize}
         onSelectDuration={selectDuration}
+        onApplyQuickScene={applyQuickScene}
         onSetImageUploading={setImageUploading}
         onSubmit={() => void submit()}
       />
@@ -646,11 +967,15 @@ function VideoWorkspace() {
         selectedVideo={selectedVideo}
         mediaInfo={mediaInfo}
         canEditVideo={editProviders.length > 0}
+        canExtendVideo={extendProviders.length > 0}
         deletingId={deletingId}
         onSelectVideo={setSelectedId}
         onLoadedMetadata={setMediaInfo}
         onReuseVideo={reuseVideo}
         onEditVideo={editCompletedVideo}
+        onExtendVideo={extendCompletedVideo}
+        onContinueFromLastFrame={continueFromLastFrame}
+        onSendFrameToStudio={sendFrameToStudio}
         onDeleteVideo={video => void handleDeleteVideo(video)}
       />
     </div>

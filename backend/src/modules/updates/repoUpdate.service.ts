@@ -143,7 +143,7 @@ class RepoUpdateService {
   private task: RepoUpdateTaskView | null = null;
 
   public getConfig(): RepoUpdateConfigView {
-    let defaultRepo = 'lc020425-lang/ai-drawing-platform';
+    let defaultRepo = 'lc020425-lang/tuhui-studio';
     try {
       defaultRepo = updateRepository();
     } catch {
@@ -175,7 +175,7 @@ class RepoUpdateService {
     const current = this.getConfig();
     const nextRepository = typeof patch.repository === 'string' ? patch.repository.trim() : current.repository;
     if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(nextRepository)) {
-      throw new Error('仓库格式无效，请使用 owner/repo 格式（如 lc020425-lang/ai-drawing-platform）');
+      throw new Error('仓库格式无效，请使用 owner/repo 格式（如 lc020425-lang/tuhui-studio）');
     }
     const nextBranch = typeof patch.branch === 'string' && patch.branch.trim() ? patch.branch.trim() : current.branch;
     if (!/^[A-Za-z0-9._/-]{1,80}$/.test(nextBranch) || nextBranch.includes('..') || nextBranch.startsWith('/') || nextBranch.endsWith('/')) {
@@ -209,7 +209,7 @@ class RepoUpdateService {
   }
 
   private async fetchGithubRelease(repository: string): Promise<Record<string, unknown> | null> {
-    let defaultRepo = 'lc020425-lang/ai-drawing-platform';
+    let defaultRepo = 'lc020425-lang/tuhui-studio';
     try {
       defaultRepo = updateRepository();
     } catch {

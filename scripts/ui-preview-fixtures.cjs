@@ -1,17 +1,37 @@
-// Read-only preview fixtures. These local examples never call a model or write application data.
+// Read-only preview fixtures + optional live NewAPI image-to-image gateway for Virtual Try-On testing.
+const crypto = require('node:crypto');
+const dns = require('node:dns');
 const http = require('node:http');
+const https = require('node:https');
+
+dns.setDefaultResultOrder('ipv4first');
+
+function normalizeOpenAIBaseUrl(raw) {
+  const t = String(raw || '').trim().replace(/\/+$/, '');
+  if (!t) return '';
+  return /\/v1$/i.test(t) ? t : `${t}/v1`;
+}
+
+const LIVE_IMAGE_BASE_URL = normalizeOpenAIBaseUrl(process.env.PREVIEW_IMAGE_BASE_URL || '');
+const LIVE_IMAGE_API_KEY = String(process.env.PREVIEW_IMAGE_API_KEY || '').trim();
+const LIVE_IMAGE_DEFAULT_MODEL = String(process.env.PREVIEW_IMAGE_MODEL || 'gpt-image-2').trim() || 'gpt-image-2';
+const HAS_LIVE_IMAGE_GATEWAY = Boolean(LIVE_IMAGE_BASE_URL && LIVE_IMAGE_API_KEY);
 
 const now = Date.now();
 const iso = offsetMinutes => new Date(now - offsetMinutes * 60_000).toISOString();
 const permissions = { canUseWorkspace: true, canUseProductTools: true, canUseProductSuite: true, canUseGallery: true, canUseSharedPresets: true };
 const quota = { used: 4, limit: 50, remaining: 46, site: { used: 12, limit: 100, remaining: 88 } };
 const profile = { id: 'migration-preview', username: 'preview', displayName: '界面预览', email: 'preview@example.test', createdAt: '2026-10-24', dailyGenerationQuota: 50, permissions, quota };
-const runtime = { active: 2, limit: 4, queued: 1, images: { active: 2, queued: 1 }, degraded: false, redis: 'ok', worker: 'ok', workers: 1 };
+const runtime = { active: 0, limit: 4, queued: 0, images: { active: 0, queued: 0 }, degraded: false, redis: 'ok', worker: 'ok', workers: 1 };
 const site = { site_name: '图绘', site_desc: '本地整合版', max_daily_gen: '100', max_ai_concurrency: '4', allow_public: 'true', announcement_enabled: 'true', announcement_title: '平台更新通知', announcement_content: '新版界面已上线：结果图更大、参数更紧凑。\n如遇问题可通过右上角「反馈」告诉我们。', announcement_revision: 'preview-1' };
-const imageModels = ['gpt-image-2', 'gemini-3-pro-image-preview-long-model-name', 'seedream-4.0'];
+const imageModels = HAS_LIVE_IMAGE_GATEWAY
+  ? Array.from(new Set([LIVE_IMAGE_DEFAULT_MODEL, 'gpt-image-2', 'gpt-image-2.5', 'gpt-image-1.5']))
+  : ['gpt-image-2', 'gemini-3-pro-image-preview-long-model-name', 'seedream-4.0'];
 const imageProvider = {
-  provider: 'custom-gateway', label: '团队图像渠道', models: imageModels,
-  aspectRatios: Object.fromEntries(imageModels.map(model => [model, ['1:1', '3:4', '4:3', '16:9', '9:16']])),
+  provider: HAS_LIVE_IMAGE_GATEWAY ? 'custom-newapi' : 'custom-gateway',
+  label: HAS_LIVE_IMAGE_GATEWAY ? '实时图像网关 (本地预览)' : '团队图像渠道',
+  models: imageModels,
+  aspectRatios: Object.fromEntries(imageModels.map(model => [model, ['3:4', '2:3', '1:1', '4:3', '16:9', '9:16']])),
   capabilities: Object.fromEntries(imageModels.map(model => [model, { textToImage: true, imageToImage: true, maskEditing: true, strength: false }])),
 };
 const videoProvider = { provider: 'agnes-video', label: 'Agnes 视频', models: ['agnes-video-1', 'grok-imagine-video'], capabilities: { 'agnes-video-1': { textToVideo: true, imageToVideo: true, keyframes: true }, 'grok-imagine-video': { textToVideo: true, imageToVideo: true, keyframes: false } } };
@@ -37,6 +57,157 @@ function sampleSvg(index) {
 <rect x="${cx - pw * 0.3}" y="${cy - ph * 0.08}" width="${pw * 0.6}" height="${ph * 0.12}" rx="6" fill="#fff" opacity=".22"/></svg>`;
 }
 const image = index => `/uploads/demo/${index}.svg`;
+
+// ── Real External Model-Design Catalog Loader (ai-pose-gallery.anhao.app) ──
+const EXTERNAL_LIB_BASE = process.env.MODEL_LIBRARY_SOURCE_URL || 'https://ai-pose-gallery.anhao.app';
+const ALLOWED_MEDIA_ORIGINS = new Set([
+  'https://ai-pose-gallery.anhao.app',
+  'https://ai-pose-gallery.pages.dev',
+  'https://ai-pose-depth-gallery.pages.dev',
+  'https://ai-costume-gallery.pages.dev',
+  'https://ai-costume-anime-gallery.pages.dev',
+  'https://ai-portrait-gallery.pages.dev',
+  'https://charadb-2fi.pages.dev',
+]);
+const SENSITIVE_POSE_SYSTEMS = new Set(['全身单人・性感系', '双人缠绵']);
+const SENSITIVE_COSTUME_CATEGORIES = new Set(['内衣・睡衣', '性感穿搭']);
+const ANGLE_ORDER = ['正面', '斜前', '侧面', '背面', '俯视', '仰视'];
+
+let extCache = null;
+let extLoading = null;
+
+function cleanRef(raw) {
+  if (!raw) return '';
+  const t = String(raw).trim();
+  return /^https?:\/\//i.test(t) ? t : t.replace(/^\/+/, '');
+}
+function mediaProxyUrl(ref) {
+  return ref ? `/api/model-design/external-media?ref=${encodeURIComponent(ref)}` : '';
+}
+function toDepthThumbRef(raw) {
+  if (!raw || /^https?:\/\//i.test(raw)) return '';
+  const c = raw.replace(/^\/+/, '');
+  if (c.startsWith('thumbs/depth/')) return c;
+  if (c.startsWith('thumbs/')) return 'thumbs/depth/' + c.slice('thumbs/'.length).replace(/\.(jpe?g|png)$/i, '.webp');
+  return '';
+}
+function toDepthImageRef(raw) {
+  if (!raw || /^https?:\/\//i.test(raw)) return '';
+  const c = raw.replace(/^\/+/, '');
+  if (c.startsWith('img/depth/')) return c;
+  if (c.startsWith('img/')) return 'img/depth/' + c.slice('img/'.length).replace(/\.(png|jpe?g)$/i, '.webp');
+  return '';
+}
+function countSortedFacets(values, limit = 60) {
+  const map = new Map();
+  for (const v of values) { if (v) map.set(v, (map.get(v) || 0) + 1); }
+  return [...map.entries()].map(([value, count]) => ({ value, count }))
+    .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value, 'zh-CN')).slice(0, limit);
+}
+function paginateList(items, page = 1, pageSize = 36) {
+  const safeSize = Math.min(Math.max(Number(pageSize) || 36, 1), 120);
+  const total = items.length;
+  const totalPages = Math.max(1, Math.ceil(total / safeSize));
+  const safePage = Math.min(Math.max(Number(page) || 1, 1), totalPages);
+  const start = (safePage - 1) * safeSize;
+  return { items: items.slice(start, start + safeSize), page: safePage, pageSize: safeSize, total, totalPages };
+}
+function matchesSearch(text, q) {
+  if (!q) return true;
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every(term => text.includes(term));
+}
+
+async function fetchCatalogJson(file) {
+  const res = await fetch(`${EXTERNAL_LIB_BASE}/data/${file}`, { signal: AbortSignal.timeout(12000) });
+  if (!res.ok) return null;
+  return res.json();
+}
+
+async function getExternalCatalog() {
+  if (extCache && Date.now() - extCache.loadedAt < 30 * 60_000) return extCache;
+  if (extLoading) return extLoading;
+  extLoading = (async () => {
+    try {
+      const [posesRaw, cGia, cShisei, cGiaAnime, cAnime, portraitsRaw] = await Promise.all([
+        fetchCatalogJson('pose-zh.json').catch(() => null),
+        fetchCatalogJson('costume-zh.json').catch(() => null),
+        fetchCatalogJson('costume-shisei-zh.json').catch(() => null),
+        fetchCatalogJson('costume-gia-anime-zh.json').catch(() => null),
+        fetchCatalogJson('costume-anime-zh.json').catch(() => null),
+        fetchCatalogJson('portrait-zh.json').catch(() => null),
+      ]);
+      const poses = Array.isArray(posesRaw) ? posesRaw.filter(i => i && i.id && i['原图']).map(item => {
+        const thumbRef = cleanRef(item['缩略图']);
+        const imageRef = cleanRef(item['原图'] || item['缩略图']);
+        const depthThumbRef = toDepthThumbRef(thumbRef);
+        const depthImageRef = toDepthImageRef(imageRef);
+        return {
+          id: item.id, source: 'external', system: item['体系'] || '全身单人・标准系', poseNumber: item['姿势编号'] || '',
+          category: item['分类'] || '其他', name: item['姿势名称'] || item.id, angle: item['角度'] || '正面',
+          promptHint: `${item['姿势名称'] || ''}（${item['角度'] || '正面'}）`.trim(),
+          isNsfw: SENSITIVE_POSE_SYSTEMS.has(item['体系'] || ''), hasDepth: Boolean(depthImageRef),
+          thumbUrl: mediaProxyUrl(thumbRef), imageUrl: mediaProxyUrl(imageRef),
+          depthThumbUrl: mediaProxyUrl(depthThumbRef), depthImageUrl: mediaProxyUrl(depthImageRef),
+          rawImageRef: imageRef, rawDepthRef: depthImageRef,
+          searchText: (item['检索'] || `${item.id} ${item['体系']} ${item['分类']} ${item['姿势名称']} ${item['角度']}`).toLowerCase(),
+        };
+      }) : [];
+
+      const normCostumes = (arr, defSrc, defPri) => Array.isArray(arr) ? arr.filter(i => i && i.id).map(item => {
+        const catalogSource = item.source || defSrc;
+        const primaryCategory = item['一级分类'] === '二次元' || defPri === '二次元' ? '二次元' : '现实';
+        const views = Array.isArray(item.views) && item.views.length ? item.views.map(v => {
+          const vt = cleanRef(v['缩略图']);
+          const vi = cleanRef(v['预览图'] || v['原图'] || v['缩略图']);
+          return { id: v.id, label: v.label, thumbUrl: mediaProxyUrl(vt), imageUrl: mediaProxyUrl(vi), rawImageRef: vi };
+        }) : undefined;
+        const thumbRef = cleanRef(item['缩略图']) || (views && views[0] ? cleanRef(item.views[0]['缩略图']) : '');
+        const imageRef = cleanRef(item['预览图'] || item['原图'] || item['缩略图']) || (views && views[0] ? views[0].rawImageRef : '');
+        const tags = Array.isArray(item['标签']) ? item['标签'] : [];
+        return {
+          id: item.id, source: 'external', catalogSource, primaryCategory, category: item['分类'] || '其他',
+          name: item['服装名称'] || item.id, tags, promptHint: (item['关键词'] || item['服装名称'] || '').trim(),
+          isNsfw: Boolean(item['敏感']) || SENSITIVE_COSTUME_CATEGORIES.has(item['分类'] || ''),
+          thumbUrl: mediaProxyUrl(thumbRef), imageUrl: mediaProxyUrl(imageRef), rawImageRef: imageRef,
+          ...(views ? { views } : {}),
+          searchText: (item['检索'] || `${item.id} ${item['分类']} ${item['服装名称']} ${tags.join(' ')} ${item['关键词'] || ''}`).toLowerCase(),
+        };
+      }).filter(i => i.thumbUrl || i.imageUrl) : [];
+
+      const costumes = [
+        ...normCostumes(cGia, 'gia', '现实'),
+        ...normCostumes(cShisei, 'shisei', '现实'),
+        ...normCostumes(cGiaAnime, 'gia-anime', '二次元'),
+        ...normCostumes(cAnime, 'charadb', '二次元'),
+      ];
+
+      const portraits = Array.isArray(portraitsRaw) ? portraitsRaw.filter(i => i && i.id && i['原图']).map(item => {
+        const thumbRef = cleanRef(item['缩略图'] || item['原图']);
+        const imageRef = cleanRef(item['原图'] || item['缩略图']);
+        return {
+          id: item.id, source: 'external', zone: item['分区'] || '正脸参考', hairLength: item['发长'] || '中发',
+          hairstyle: item['发型名称'] || '标准款', title: item['标题'] || `${item['发长'] || ''}・${item['发型名称'] || item.id}`,
+          promptHint: `${item['发长'] || ''}${item['发型名称'] ? `，${item['发型名称']}` : ''}${item['分区'] ? `，${item['分区']}` : ''}`.trim(),
+          featured: Boolean(item['精选']), popular: Boolean(item['热门']), isNsfw: false,
+          width: Number(item['宽']) || 0, height: Number(item['高']) || 0,
+          thumbUrl: mediaProxyUrl(thumbRef), imageUrl: mediaProxyUrl(imageRef), rawImageRef: imageRef,
+          searchText: (item['检索'] || `${item.id} ${item['分区']} ${item['发长']} ${item['发型名称']} ${item['标题']}`).toLowerCase(),
+        };
+      }) : [];
+
+      if (poses.length || costumes.length || portraits.length) {
+        extCache = { loadedAt: Date.now(), poses, costumes, portraits, ok: true };
+        return extCache;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      extLoading = null;
+    }
+  })();
+  return extLoading;
+}
 
 const prompts = [
   '米白色磨砂保温杯放在原木桌面，清晨柔和侧光，背景浅米色，保留杯身 Logo，画面干净留白',
@@ -96,6 +267,37 @@ const users = ['alpha', 'designer', 'operator-long-name'].map((username, index) 
 }));
 const logs = Array.from({ length: 6 }, (_, index) => ({ id: 'l' + index, kind: index === 4 ? 'video' : 'image', prompt: prompts[index], provider: 'custom-gateway', providerLabel: '团队图像渠道', model: imageModels[index % 3], status: ['completed', 'failed', 'running', 'completed', 'completed', 'queued'][index], duration: 31000, createdAt: iso(index * 37), thumbnailUrl: index === 4 ? undefined : image(index), userId: 'u0', username: 'designer', userDisplayName: index % 2 ? '设计同事' : null, diagnostics: JSON.stringify({ timings: { request: 120, generate: 24300, download: 800 } }) }));
 
+const fallbackModelDesign = {
+  '/api/model-design/status': {
+    external: { enabled: true, mode: 'remote', sourceUrl: EXTERNAL_LIB_BASE, counts: { poses: 3254, costumes: 2538, portraits: 370 }, error: '' },
+    team: { counts: { portrait: 0, costume: 0, pose: 0, product: 1 } },
+  },
+  '/api/model-design/catalog/portraits': {
+    total: 4, page: 1, pageSize: 36, totalPages: 1, externalMode: 'remote', externalError: '',
+    facets: { zones: [{ value: '正脸参考', count: 4 }], hairLengths: [{ value: '短发', count: 2 }, { value: '中长发', count: 2 }], hairstyles: [{ value: '波波头', count: 2 }, { value: '法式微卷', count: 2 }] },
+    items: [
+      { id: 'ext:p1', source: 'external', number: '001', title: '短发 · 清爽商业款', zone: '正脸参考', hairLength: '短发', hairstyle: '波波头', popular: true, featured: false, isNsfw: false, promptHint: '清爽商业短发女模，柔和棚拍光', thumbUrl: image(2), imageUrl: image(2), rawImageRef: 'img/p1.webp' },
+      { id: 'ext:p2', source: 'external', number: '014', title: '中长发 · 都市通勤款', zone: '正脸参考', hairLength: '中长发', hairstyle: '法式微卷', popular: false, featured: true, isNsfw: false, promptHint: '都市通勤气质女模，自然光感', thumbUrl: image(4), imageUrl: image(4), rawImageRef: 'img/p2.webp' },
+    ],
+  },
+  '/api/model-design/catalog/costumes': {
+    total: 2, page: 1, pageSize: 36, totalPages: 1, externalMode: 'remote', externalError: '',
+    facets: { primaryCategories: [{ value: '现实', count: 2 }], catalogSources: [{ value: 'gia', count: 2 }], categories: [{ value: '通勤西装', count: 2 }], tags: [{ value: '极简', count: 2 }] },
+    items: [
+      { id: 'ext:c1', source: 'external', name: '法式米白粗花呢小香风外套', primaryCategory: '现实', catalogSource: 'gia', category: '通勤西装', tags: ['法式', '秋冬'], isNsfw: false, promptHint: 'cream tweed jacket ensemble', thumbUrl: image(2), imageUrl: image(2), rawImageRef: 'img/c1.webp' },
+    ],
+  },
+  '/api/model-design/catalog/poses': {
+    total: 1, page: 1, pageSize: 36, totalPages: 1, grouped: true, externalMode: 'remote', externalError: '',
+    facets: { systems: [{ value: '通用素体', count: 1 }], categories: [{ value: '站姿', count: 1 }], angles: [{ value: '正面', count: 1 }] },
+    items: [
+      { key: 'g-pose-1', name: '自然垂手微侧站姿', category: '站姿', system: '通用素体', poseNumber: 'P-012', variants: [
+        { id: 'pose-1a', source: 'external', groupKey: 'g-pose-1', name: '自然垂手微侧站姿', category: '站姿', system: '通用素体', angle: '正面', poseNumber: 'P-012', isNsfw: false, promptHint: '自然微侧商业站姿（正面）', thumbUrl: image(1), imageUrl: image(1), rawImageRef: 'img/pose1a.png', hasDepth: false },
+      ] },
+    ],
+  },
+};
+
 const fixtures = {
   '/api/companion/config': { mode: 'demo', message: '本地桌宠预览 · 不调用真实模型' },
   '/api/platforms/admin': { items: [{ id: 'p1', name: '演示电商平台', description: '平台管理界面示例', sortOrder: 1, isActive: true, rules: {}, rulesVersion: 1 }] },
@@ -119,63 +321,342 @@ const fixtures = {
   '/api/admin/feedback': { items: [{ id: 'f1', username: 'designer', content: '希望结果卡片能直接看到比例。', createdAt: iso(300) }] },
   '/api/prompt-library/sources': [], '/api/prompt-library/admin/sources': { sources: [{ id: 'src1', name: '社区提示词', url: 'https://example.test/prompts.json', homepage: 'https://example.test', enabled: true, custom: false }], fetchProxy: { enabled: false, prefix: 'https://ghfast.top/' } },
   '/api/config/admin/sub2api': { baseUrl: '', adminKey: '', adminKeyConfigured: false, userId: 1, models: [], catalog: [] },
-  '/api/model-design/status': {
-    external: { enabled: true, mode: 'remote', sourceUrl: 'https://ai-pose-gallery.anhao.app', counts: { poses: 3254, costumes: 2538, portraits: 370 }, lastError: '' },
-    team: { counts: { portrait: 2, costume: 2, pose: 1, product: 2 } },
-  },
-  '/api/model-design/catalog/portraits': {
-    total: 4, page: 1, pageSize: 36, totalPages: 1, externalMode: 'remote', externalError: '',
-    facets: { zones: [{ value: '正脸参考', count: 3 }, { value: '自有模特', count: 1 }], hairLengths: [{ value: '短发', count: 2 }, { value: '中长发', count: 2 }], hairstyles: [{ value: '波波头', count: 2 }, { value: '法式微卷', count: 2 }] },
-    items: [
-      { id: 'team:pt1', source: 'team', assetId: 'pt1', number: 'T-01', title: '品牌签约女模 · 清冷高级感', zone: '自有模特', hairLength: '中长发', hairstyle: '法式微卷', popular: true, featured: true, isNsfw: false, promptHint: '清冷高级感亚洲女模，自然裸妆', thumbUrl: image(1), imageUrl: image(1) },
-      { id: 'ext:p1', source: 'external', number: '001', title: '短发 · 清爽商业款', zone: '正脸参考', hairLength: '短发', hairstyle: '波波头', popular: true, featured: false, isNsfw: false, promptHint: '清爽商业短发女模，柔和棚拍光', thumbUrl: image(2), imageUrl: image(2), rawImageRef: 'img/p1.webp' },
-      { id: 'ext:p2', source: 'external', number: '014', title: '中长发 · 都市通勤款', zone: '正脸参考', hairLength: '中长发', hairstyle: '法式微卷', popular: false, featured: true, isNsfw: false, promptHint: '都市通勤气质女模，自然光感', thumbUrl: image(4), imageUrl: image(4), rawImageRef: 'img/p2.webp' },
-      { id: 'ext:p3', source: 'external', number: '028', title: '短发 · 少年感运动款', zone: '正脸参考', hairLength: '短发', hairstyle: '层次短发', popular: false, featured: false, isNsfw: false, promptHint: '清爽运动感模特', thumbUrl: image(6), imageUrl: image(6), rawImageRef: 'img/p3.webp' },
-    ],
-  },
-  '/api/model-design/catalog/costumes': {
-    total: 4, page: 1, pageSize: 36, totalPages: 1, externalMode: 'remote', externalError: '',
-    facets: { primaryCategories: [{ value: '现实', count: 3 }, { value: '二次元', count: 1 }], catalogSources: [{ value: 'realistic', count: 2 }, { value: 'shisei', count: 1 }, { value: 'team', count: 1 }], categories: [{ value: '通勤西装', count: 2 }, { value: '针织连衣裙', count: 1 }, { value: '明制汉服', count: 1 }], tags: [{ value: '秋冬', count: 2 }, { value: '极简', count: 2 }, { value: '高级灰', count: 1 }] },
-    items: [
-      { id: 'team:cs1', source: 'team', assetId: 'cs1', name: '26秋冬羊毛廓形大衣套装', primaryCategory: '现实', catalogSource: 'team', category: '通勤西装', tags: ['秋冬', '极简', '高级灰'], isNsfw: false, promptHint: '米灰色双面羊绒廓形大衣配高领针织衫', thumbUrl: image(0), imageUrl: image(0) },
-      { id: 'ext:c1', source: 'external', name: '法式米白粗花呢小香风外套', primaryCategory: '现实', catalogSource: 'realistic', category: '通勤西装', tags: ['法式', '秋冬'], isNsfw: false, promptHint: 'cream tweed jacket ensemble', thumbUrl: image(2), imageUrl: image(2), rawImageRef: 'img/c1.webp' },
-      { id: 'ext:c2', source: 'external', name: '明 · 立领对襟长衫配马面裙', primaryCategory: '现实', catalogSource: 'shisei', category: '明制汉服', tags: ['国风', '织金'], isNsfw: false, promptHint: 'Ming dynasty mamianqun ensemble', thumbUrl: image(4), imageUrl: image(4), rawImageRef: 'img/c2-front.webp', views: [{ id: 'front', label: '正面', thumbUrl: image(4), imageUrl: image(4), rawImageRef: 'img/c2-front.webp' }, { id: 'back', label: '背面', thumbUrl: image(6), imageUrl: image(6), rawImageRef: 'img/c2-back.webp' }] },
-      { id: 'ext:c3', source: 'external', name: '极简亚麻无袖修身长裙', primaryCategory: '现实', catalogSource: 'realistic', category: '针织连衣裙', tags: ['极简', '春夏'], isNsfw: false, promptHint: 'minimalist linen maxi dress', thumbUrl: image(1), imageUrl: image(1), rawImageRef: 'img/c3.webp' },
-    ],
-  },
-  '/api/model-design/catalog/poses': {
-    total: 3, page: 1, pageSize: 36, totalPages: 1, grouped: true, externalMode: 'remote', externalError: '',
-    facets: { systems: [{ value: '通用素体', count: 2 }, { value: '电商手持', count: 1 }], categories: [{ value: '站姿', count: 2 }, { value: '坐姿', count: 1 }], angles: [{ value: '正面', count: 3 }, { value: '斜前', count: 2 }] },
-    items: [
-      { key: 'g-pose-1', name: '自然垂手微侧站姿', category: '站姿', system: '通用素体', poseNumber: 'P-012', variants: [
-        { id: 'pose-1a', source: 'external', groupKey: 'g-pose-1', name: '自然垂手微侧站姿', category: '站姿', system: '通用素体', angle: '正面', poseNumber: 'P-012', isNsfw: false, promptHint: '自然微侧商业站姿（正面）', thumbUrl: image(1), imageUrl: image(1), rawImageRef: 'img/pose1a.png', hasDepth: true, depthThumbUrl: image(5), depthImageUrl: image(5), rawDepthRef: 'img/depth1a.webp' },
-        { id: 'pose-1b', source: 'external', groupKey: 'g-pose-1', name: '自然垂手微侧站姿', category: '站姿', system: '通用素体', angle: '斜前', poseNumber: 'P-012', isNsfw: false, promptHint: '自然微侧商业站姿（斜前45度）', thumbUrl: image(6), imageUrl: image(6), rawImageRef: 'img/pose1b.png', hasDepth: true, depthThumbUrl: image(7), depthImageUrl: image(7), rawDepthRef: 'img/depth1b.webp' },
-      ] },
-      { key: 'g-pose-2', name: '胸前轻托商品展示姿', category: '站姿', system: '电商手持', poseNumber: 'P-048', variants: [
-        { id: 'pose-2a', source: 'external', groupKey: 'g-pose-2', name: '胸前轻托商品展示姿', category: '站姿', system: '电商手持', angle: '正面', poseNumber: 'P-048', isNsfw: false, promptHint: '双手自然托举展示商品（正面）', thumbUrl: image(2), imageUrl: image(2), rawImageRef: 'img/pose2a.png', hasDepth: true, depthThumbUrl: image(3), depthImageUrl: image(3), rawDepthRef: 'img/depth2a.webp' },
-      ] },
-      { key: 'g-pose-3', name: '高脚凳松弛穿搭坐姿', category: '坐姿', system: '通用素体', poseNumber: 'P-105', variants: [
-        { id: 'pose-3a', source: 'external', groupKey: 'g-pose-3', name: '高脚凳松弛穿搭坐姿', category: '坐姿', system: '通用素体', angle: '斜前', poseNumber: 'P-105', isNsfw: false, promptHint: '高脚凳自然穿搭展示坐姿', thumbUrl: image(4), imageUrl: image(4), rawImageRef: 'img/pose3a.png', hasDepth: false },
-      ] },
-    ],
-  },
-  '/api/model-design/assets': {
-    items: [
-      { id: 'pt1', kind: 'portrait', scope: 'team', name: '品牌签约女模 · 清冷高级感', category: '签约模特', subCategory: '中长发', tags: ['女装', '高级感'], promptHint: '清冷高级感亚洲女模', isNsfw: false, hasDepth: false, width: 768, height: 1024, thumbUrl: image(1), imageUrl: image(1), userId: profile.id, ownerName: 'preview', isMine: true, createdAt: iso(120) },
-      { id: 'pr1', kind: 'product', scope: 'team', name: '米白磨砂随行保温杯 350ml', category: '水杯器具', subCategory: '', tags: ['爆款', '手持道具'], promptHint: '米白色磨砂不锈钢保温杯，杯身极简无字', isNsfw: false, hasDepth: false, width: 1024, height: 1024, thumbUrl: image(0), imageUrl: image(0), userId: profile.id, ownerName: 'preview', isMine: true, createdAt: iso(45) },
-    ],
-  },
+  '/api/model-design/assets': { items: [] },
 };
+
+// ── Real Reference Staging & Live NewAPI Image-to-Image Virtual Try-On ──────
+const stagedRefs = new Map();
+const previewTryOnJobs = new Map();
+
+function prunePreviewStores() {
+  if (stagedRefs.size > 80) {
+    const oldest = [...stagedRefs.keys()].slice(0, stagedRefs.size - 60);
+    for (const k of oldest) stagedRefs.delete(k);
+  }
+  if (previewTryOnJobs.size > 60) {
+    const oldest = [...previewTryOnJobs.keys()].slice(0, previewTryOnJobs.size - 40);
+    for (const k of oldest) previewTryOnJobs.delete(k);
+  }
+}
+
+function detectMimeAndExt(bytes, declared) {
+  const ct = String(declared || '').split(';')[0].trim().toLowerCase();
+  if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    return { mime: 'image/png', ext: 'png' };
+  }
+  if (bytes.length >= 12 && bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP') {
+    return { mime: 'image/webp', ext: 'webp' };
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { mime: 'image/jpeg', ext: 'jpg' };
+  }
+  if (ct === 'image/png') return { mime: 'image/png', ext: 'png' };
+  if (ct === 'image/webp') return { mime: 'image/webp', ext: 'webp' };
+  return { mime: 'image/jpeg', ext: 'jpg' };
+}
+
+function downloadRemoteImageIPv4(targetUrl, redirectCount = 0) {
+  return new Promise((resolve, reject) => {
+    if (redirectCount > 5) {
+      reject(new Error('图片重定向次数过多'));
+      return;
+    }
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(targetUrl);
+    } catch {
+      reject(new Error('无效的图片地址'));
+      return;
+    }
+    const client = parsedUrl.protocol === 'https:' ? https : http;
+    const req = client.get(parsedUrl, {
+      family: 4,
+      timeout: 35_000,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        Accept: 'image/webp,image/png,image/jpeg,image/*,*/*;q=0.8',
+      },
+    }, res => {
+      const code = res.statusCode || 0;
+      if ([301, 302, 303, 307, 308].includes(code) && res.headers.location) {
+        res.resume();
+        const nextUrl = new URL(res.headers.location, parsedUrl).toString();
+        resolve(downloadRemoteImageIPv4(nextUrl, redirectCount + 1));
+        return;
+      }
+      if (code < 200 || code >= 300) {
+        res.resume();
+        reject(new Error(`拉取上游成片返回 HTTP ${code}`));
+        return;
+      }
+      const chunks = [];
+      let total = 0;
+      res.on('data', chunk => {
+        total += chunk.length;
+        if (total > 25 * 1024 * 1024) {
+          req.destroy(new Error('上游返回图片超过 25MB'));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on('end', () => {
+        const bytes = Buffer.concat(chunks);
+        const { mime } = detectMimeAndExt(bytes, res.headers['content-type']);
+        resolve({ bytes, mime });
+      });
+      res.on('error', reject);
+    });
+    req.on('timeout', () => req.destroy(new Error('拉取上游成片连接超时')));
+    req.on('error', reject);
+  });
+}
+function resolveGptImageSize(aspectRatio) {
+  if (aspectRatio === '1:1') return '1024x1024';
+  if (aspectRatio === '4:3' || aspectRatio === '3:2' || aspectRatio === '16:9') return '1536x1024';
+  return '1024x1536';
+}
+
+function extractImageFromOpenAIPayload(payload) {
+  if (Array.isArray(payload)) {
+    for (const item of payload) {
+      const found = extractImageFromOpenAIPayload(item);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (!payload || typeof payload !== 'object') return null;
+  const candidates = [
+    ...(Array.isArray(payload.data) ? payload.data : []),
+    ...(Array.isArray(payload.images) ? payload.images : []),
+    ...(Array.isArray(payload.output) ? payload.output : []),
+  ];
+  if (payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data)) candidates.push(payload.data);
+  if (payload.b64_json || payload.b64 || payload.base64 || payload.url) candidates.push(payload);
+  for (const c of candidates) {
+    if (!c || typeof c !== 'object') continue;
+    const b64 = c.b64_json || c.b64 || c.base64 || (c.type === 'image_generation_call' ? c.result : null);
+    if (typeof b64 === 'string' && b64.trim()) {
+      const clean = b64.replace(/^data:image\/[a-z+]+;base64,/i, '').replace(/[\r\n\s]/g, '');
+      const bytes = Buffer.from(clean, 'base64');
+      if (bytes.length > 0) {
+        const { mime } = detectMimeAndExt(bytes, c.mime_type || c.mimeType);
+        return { bytes, mime };
+      }
+    }
+    if (typeof c.url === 'string' && /^https?:\/\//i.test(c.url.trim())) {
+      return { remoteUrl: c.url.trim() };
+    }
+  }
+  return null;
+}
+
+async function sendUpstreamImageEdit(values, refs, fieldName) {
+  const form = new FormData();
+  for (const [k, v] of Object.entries(values)) {
+    if (v !== undefined && v !== null && v !== '') form.set(k, String(v));
+  }
+  if (refs.length === 1 && fieldName === 'image') {
+    form.set('image', new Blob([refs[0].bytes], { type: refs[0].mime }), `ref-1.${refs[0].ext}`);
+  } else {
+    refs.forEach((ref, idx) => {
+      form.append(fieldName, new Blob([ref.bytes], { type: ref.mime }), `ref-${idx + 1}.${ref.ext}`);
+    });
+  }
+  return fetch(`${LIVE_IMAGE_BASE_URL}/images/edits`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${LIVE_IMAGE_API_KEY}`,
+      Accept: 'application/json',
+    },
+    body: form,
+    signal: AbortSignal.timeout(240_000),
+  });
+}
+
+async function runLiveImageTryOnJob(jobId, body) {
+  const job = previewTryOnJobs.get(jobId);
+  if (!job) return;
+  if (!HAS_LIVE_IMAGE_GATEWAY) {
+    job.status = 'failed';
+    job.error = '本地预览尚未配置 PREVIEW_IMAGE_API_KEY / PREVIEW_IMAGE_BASE_URL';
+    return;
+  }
+
+  const refIds = Array.isArray(body.referenceIds) ? body.referenceIds : [];
+  const refs = refIds.map(id => stagedRefs.get(id)).filter(Boolean);
+  if (refIds.length > 0 && refs.length !== refIds.length) {
+    job.status = 'failed';
+    job.error = '部分参考图缓存已过期，请重新点击服装试穿';
+    return;
+  }
+
+  const model = String(body.model || LIVE_IMAGE_DEFAULT_MODEL).trim() || LIVE_IMAGE_DEFAULT_MODEL;
+  const prompt = String(body.prompt || '').trim()
+    + (body.negPrompt ? `\n\n严禁出现：${String(body.negPrompt).trim()}` : '');
+  const size = resolveGptImageSize(body.aspectRatio);
+  const quality = body.resolution === '1k' ? 'medium' : 'high';
+  const values = { model, prompt, n: 1, size, quality };
+
+  try {
+    job.phase = 'generate';
+    job.phaseStartedAt = Date.now();
+    let response;
+    if (refs.length > 0) {
+      response = await sendUpstreamImageEdit(values, refs, 'image');
+      if (!response.ok && response.status === 400 && refs.length > 1) {
+        const errPreview = (await response.clone().text().catch(() => '')).slice(0, 300);
+        if (/image\[\]|array|multiple|field/i.test(errPreview)) {
+          response = await sendUpstreamImageEdit(values, refs, 'image[]');
+        }
+      }
+    } else {
+      response = await fetch(`${LIVE_IMAGE_BASE_URL}/images/generations`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${LIVE_IMAGE_API_KEY}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(values),
+        signal: AbortSignal.timeout(240_000),
+      });
+    }
+
+    const ct = (response.headers.get('content-type') || '').toLowerCase();
+    const rawBuf = Buffer.from(await response.arrayBuffer());
+    if (!response.ok) {
+      const errText = rawBuf.toString('utf8').replace(/\s+/g, ' ').trim().slice(0, 260);
+      throw new Error(`上游生图接口返回 HTTP ${response.status}${errText ? `：${errText}` : ''}`);
+    }
+
+    let finalBytes = null;
+    let finalMime = 'image/png';
+    if (/^image\/(?:png|jpeg|webp)/i.test(ct) && rawBuf.length > 0) {
+      finalBytes = rawBuf;
+      finalMime = detectMimeAndExt(rawBuf, ct).mime;
+    } else {
+      const text = rawBuf.toString('utf8');
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        const events = text.split(/\r?\n/)
+          .map(l => l.trim())
+          .filter(l => l.startsWith('data:'))
+          .map(l => l.slice(5).trim())
+          .filter(l => l && l !== '[DONE]')
+          .map(l => { try { return JSON.parse(l); } catch { return null; } })
+          .filter(Boolean);
+        parsed = events;
+      }
+      const extracted = extractImageFromOpenAIPayload(parsed);
+      if (!extracted) {
+        throw new Error('上游未返回可解析的图像数据');
+      }
+      if (extracted.bytes) {
+        finalBytes = extracted.bytes;
+        finalMime = extracted.mime;
+      } else if (extracted.remoteUrl) {
+        job.phase = 'download';
+        job.phaseStartedAt = Date.now();
+        try {
+          const dl = await downloadRemoteImageIPv4(extracted.remoteUrl);
+          finalBytes = dl.bytes;
+          finalMime = dl.mime;
+        } catch (dlErr) {
+          console.warn('[preview-tryon] IPv4 proxy download fallback to direct URL:', dlErr instanceof Error ? dlErr.message : dlErr);
+          job.imageUrl = extracted.remoteUrl;
+          job.duration = Date.now() - job.createdAt;
+          job.phase = null;
+          job.status = 'completed';
+          return;
+        }
+      }
+    }
+
+    if (!finalBytes || !finalBytes.length) {
+      throw new Error('生成的图像内容为空');
+    }
+    job.bytes = finalBytes;
+    job.mime = finalMime;
+    job.imageUrl = `/api/preview-generated/${encodeURIComponent(jobId)}`;
+    job.duration = Date.now() - job.createdAt;
+    job.phase = null;
+    job.status = 'completed';
+  } catch (err) {
+    job.phase = null;
+    job.status = 'failed';
+    job.error = err instanceof Error ? err.message : '调用实时试穿接口失败';
+    console.error('[preview-tryon]', jobId, job.error);
+  }
+}
+
+function readRequestBody(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', chunk => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        req.destroy();
+        reject(new Error('请求体超出大小限制'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
 
 const server = http.createServer(async (req, res) => {
   if (await handleChatPreview(req, res, agentSessions, agentDetail)) return;
   const url = new URL(req.url, 'http://localhost');
   const path = url.pathname;
+  if (path.startsWith('/api/preview-generated/') && req.method === 'GET') {
+    const jobId = decodeURIComponent(path.slice('/api/preview-generated/'.length));
+    const job = previewTryOnJobs.get(jobId);
+    if (!job || !job.bytes) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': job.mime || 'image/png',
+      'Cache-Control': 'private, max-age=3600',
+    }).end(job.bytes);
+    return;
+  }
+
   if (path.startsWith('/uploads/demo/')) {
     const index = Number(path.match(/(\d+)\.svg$/)?.[1] || 0);
     res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' }).end(sampleSvg(index));
     return;
   }
+
+  // Proxy real external reference media same-origin for <img> & Canvas stitching
+  if (path === '/api/model-design/external-media' && req.method === 'GET') {
+    const ref = (url.searchParams.get('ref') || '').trim();
+    if (!ref || ref.includes('..')) { res.writeHead(400).end(); return; }
+    let targetUrl = '';
+    if (/^https?:\/\//i.test(ref)) {
+      try {
+        const u = new URL(ref);
+        if (!ALLOWED_MEDIA_ORIGINS.has(u.origin)) { res.writeHead(403).end(); return; }
+        targetUrl = u.toString();
+      } catch { res.writeHead(400).end(); return; }
+    } else {
+      targetUrl = `${EXTERNAL_LIB_BASE}/${ref.replace(/^\/+/, '')}`;
+    }
+    try {
+      const upstream = await fetch(targetUrl, { signal: AbortSignal.timeout(15000) });
+      if (!upstream.ok) { res.writeHead(404).end(); return; }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      const ct = upstream.headers.get('content-type') || 'image/webp';
+      res.writeHead(200, { 'Content-Type': ct, 'Cache-Control': 'public, max-age=86400' }).end(buf);
+    } catch { res.writeHead(502).end(); }
+    return;
+  }
+
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Cache-Control', 'no-store');
   if (path === '/api/companion/chat' && req.method === 'POST') {
@@ -195,6 +676,184 @@ const server = http.createServer(async (req, res) => {
     });
     return;
   }
+
+  // Real External Model-Design Catalog Endpoints
+  if (path.startsWith('/api/model-design/') && req.method === 'GET' && path !== '/api/model-design/assets') {
+    const ext = await getExternalCatalog();
+    if (!ext) {
+      res.end(JSON.stringify(fallbackModelDesign[path] ?? {}));
+      return;
+    }
+    const sfw = url.searchParams.get('sfw') !== 'false';
+    const source = url.searchParams.get('source') || 'all';
+    const q = (url.searchParams.get('q') || '').trim();
+    const page = Number(url.searchParams.get('page') || 1);
+    const pageSize = Number(url.searchParams.get('pageSize') || 36);
+
+    if (path === '/api/model-design/status') {
+      res.end(JSON.stringify({
+        external: { enabled: true, mode: 'remote', sourceUrl: EXTERNAL_LIB_BASE, localMounted: false, error: '', counts: { poses: ext.poses.length, costumes: ext.costumes.length, portraits: ext.portraits.length } },
+        team: { counts: { portrait: 0, costume: 0, pose: 0, product: 0 } },
+      }));
+      return;
+    }
+    if (path === '/api/model-design/catalog/costumes') {
+      const all = (source === 'team' ? [] : ext.costumes).filter(i => !sfw || !i.isNsfw);
+      const pri = url.searchParams.get('primaryCategory') || '';
+      const catSrc = url.searchParams.get('catalogSource') || '';
+      const cat = url.searchParams.get('category') || '';
+      const tag = url.searchParams.get('tag') || '';
+      const priScoped = pri ? all.filter(i => i.primaryCategory === pri) : all;
+      const srcScoped = catSrc ? priScoped.filter(i => i.catalogSource === catSrc) : priScoped;
+      const facets = {
+        primaryCategories: countSortedFacets(all.map(i => i.primaryCategory)),
+        catalogSources: countSortedFacets(all.map(i => i.catalogSource)),
+        categories: countSortedFacets(srcScoped.map(i => i.category)),
+        tags: countSortedFacets(srcScoped.flatMap(i => i.tags), 36),
+      };
+      const filtered = srcScoped.filter(i => (!cat || i.category === cat) && (!tag || i.tags.includes(tag)) && matchesSearch(i.searchText, q));
+      res.end(JSON.stringify({ ...paginateList(filtered, page, pageSize), facets, externalMode: 'remote', externalError: '' }));
+      return;
+    }
+    if (path === '/api/model-design/catalog/portraits') {
+      const all = (source === 'team' ? [] : ext.portraits).filter(i => !sfw || !i.isNsfw);
+      const zone = url.searchParams.get('category') || '';
+      const hairLen = url.searchParams.get('subCategory') || '';
+      const hairstyle = url.searchParams.get('tag') || '';
+      const featured = url.searchParams.get('featured') === 'true';
+      const popular = url.searchParams.get('popular') === 'true';
+      const facets = {
+        zones: countSortedFacets(all.map(i => i.zone)),
+        hairLengths: countSortedFacets(all.map(i => i.hairLength)),
+        hairstyles: countSortedFacets(all.map(i => i.hairstyle), 60),
+      };
+      const filtered = all.filter(i => (!zone || i.zone === zone) && (!hairLen || i.hairLength === hairLen) && (!hairstyle || i.hairstyle === hairstyle) && (!featured || i.featured) && (!popular || i.popular) && matchesSearch(i.searchText, q));
+      res.end(JSON.stringify({ ...paginateList(filtered, page, pageSize), facets, externalMode: 'remote', externalError: '' }));
+      return;
+    }
+    if (path === '/api/model-design/catalog/poses') {
+      const all = (source === 'team' ? [] : ext.poses).filter(i => !sfw || !i.isNsfw);
+      const sys = url.searchParams.get('subCategory') || '';
+      const cat = url.searchParams.get('category') || '';
+      const angle = url.searchParams.get('angle') || '';
+      const grouped = url.searchParams.get('grouped') !== 'false';
+      const facets = {
+        systems: countSortedFacets(all.map(i => i.system)),
+        categories: countSortedFacets(all.map(i => i.category)),
+        angles: countSortedFacets(all.map(i => i.angle)),
+      };
+      const filtered = all.filter(i => (!sys || i.system === sys) && (!cat || i.category === cat) && (!angle || i.angle === angle) && matchesSearch(i.searchText, q));
+      if (grouped) {
+        const gMap = new Map();
+        for (const item of filtered) {
+          const k = `${item.system}::${item.poseNumber || item.name}`;
+          const list = gMap.get(k) || [];
+          list.push(item);
+          gMap.set(k, list);
+        }
+        const groupsList = [...gMap.entries()].map(([key, list]) => {
+          list.sort((a, b) => (ANGLE_ORDER.indexOf(a.angle) === -1 ? 99 : ANGLE_ORDER.indexOf(a.angle)) - (ANGLE_ORDER.indexOf(b.angle) === -1 ? 99 : ANGLE_ORDER.indexOf(b.angle)));
+          const lead = list[0];
+          return { key, source: lead.source, system: lead.system, poseNumber: lead.poseNumber, category: lead.category, name: lead.name, isNsfw: lead.isNsfw, variants: list };
+        });
+        res.end(JSON.stringify({ ...paginateList(groupsList, page, pageSize), grouped: true, facets, externalMode: 'remote', externalError: '' }));
+        return;
+      }
+      res.end(JSON.stringify({ ...paginateList(filtered, page, pageSize), grouped: false, facets, externalMode: 'remote', externalError: '' }));
+      return;
+    }
+  }
+
+  if (req.method === 'POST' && (path === '/api/generate/references' || path === '/api/workspace/references')) {
+    try {
+      const raw = await readRequestBody(req, 16 * 1024 * 1024);
+      const parsed = JSON.parse(raw || '{}');
+      const dataUri = String(parsed.image || '');
+      const comma = dataUri.indexOf(',');
+      const head = comma > 0 ? dataUri.slice(0, comma) : '';
+      if (!/^data:image\/(?:png|jpe?g|webp);base64$/i.test(head)) {
+        res.writeHead(400).end(JSON.stringify({ error: '不支持的参考图编码格式' }));
+        return;
+      }
+      const bytes = Buffer.from(dataUri.slice(comma + 1), 'base64');
+      if (!bytes.length) {
+        res.writeHead(400).end(JSON.stringify({ error: '参考图内容为空' }));
+        return;
+      }
+      const { mime, ext } = detectMimeAndExt(bytes, head.slice(5).split(';')[0]);
+      prunePreviewStores();
+      const id = crypto.randomUUID();
+      stagedRefs.set(id, { bytes, mime, ext, createdAt: Date.now() });
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id }));
+    } catch (err) {
+      res.writeHead(400).end(JSON.stringify({ error: err instanceof Error ? err.message : '上传参考图失败' }));
+    }
+    return;
+  }
+  if (req.method === 'POST' && path === '/api/model-design/stage-reference') {
+    try {
+      const raw = await readRequestBody(req, 64 * 1024);
+      const parsed = JSON.parse(raw || '{}');
+      const ref = String(parsed.externalRef || '').trim();
+      if (!ref || ref.includes('..')) {
+        res.writeHead(400).end(JSON.stringify({ error: '缺少有效的服装参考图路径' }));
+        return;
+      }
+      let targetUrl = '';
+      if (/^https?:\/\//i.test(ref)) {
+        const u = new URL(ref);
+        if (!ALLOWED_MEDIA_ORIGINS.has(u.origin)) {
+          res.writeHead(403).end(JSON.stringify({ error: '不允许的外部图片源' }));
+          return;
+        }
+        targetUrl = u.toString();
+      } else {
+        targetUrl = `${EXTERNAL_LIB_BASE}/${ref.replace(/^\/+/, '')}`;
+      }
+      const upstream = await fetch(targetUrl, { signal: AbortSignal.timeout(20_000) });
+      if (!upstream.ok) {
+        res.writeHead(502).end(JSON.stringify({ error: `拉取外部服装参考图失败（HTTP ${upstream.status}）` }));
+        return;
+      }
+      const bytes = Buffer.from(await upstream.arrayBuffer());
+      const { mime, ext } = detectMimeAndExt(bytes, upstream.headers.get('content-type'));
+      prunePreviewStores();
+      const id = crypto.randomUUID();
+      stagedRefs.set(id, { bytes, mime, ext, createdAt: Date.now() });
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id }));
+    } catch (err) {
+      res.writeHead(502).end(JSON.stringify({ error: err instanceof Error ? err.message : '准备服装参考图失败' }));
+    }
+    return;
+  }
+  if (req.method === 'POST' && (path === '/api/generate' || path.startsWith('/api/generate/'))) {
+    if (path.includes('/keep')) {
+      req.resume();
+      req.on('end', () => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true })));
+      return;
+    }
+    try {
+      const raw = await readRequestBody(req, 512 * 1024);
+      const body = JSON.parse(raw || '{}');
+      prunePreviewStores();
+      const id = crypto.randomUUID();
+      const nowTs = Date.now();
+      previewTryOnJobs.set(id, {
+        id,
+        status: 'running',
+        phase: 'request',
+        phaseStartedAt: nowTs,
+        createdAt: nowTs,
+        imageUrl: '',
+        error: '',
+      });
+      void runLiveImageTryOnJob(id, body);
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id, status: 'running', pending: true }));
+    } catch (err) {
+      res.writeHead(400).end(JSON.stringify({ error: err instanceof Error ? err.message : '提交试穿请求失败' }));
+    }
+    return;
+  }
   if (req.method !== 'GET') { res.writeHead(503).end(JSON.stringify({ error: '此页面使用演示数据，尚未连接真实生成服务。' })); return; }
   if (path === '/api/gallery/folders' || path === '/api/gallery' || path === '/api/gallery/groups') {
     const search = url.searchParams.get('search') || '';
@@ -212,7 +871,7 @@ const server = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ folders: [...byOwner.values()].sort((a, b) => a.ownerName.localeCompare(b.ownerName, 'zh-CN')), total: visible.length }));
     } else if (path === '/api/gallery/groups') {
       const ids = new Set(visible.map(item => item.id));
-      res.end(JSON.stringify(groups.map(group => { const images = group.images.filter(item => ids.has(item.id)); return { ...group, images, cover: images[0], imageCount: images.length }; }).filter(group => group.imageCount)));
+      res.end(JSON.stringify(groups.map(group => { const images = group.images.filter(item => ids.has(item.id)); return { ...group, images, imagesCount: images.length, imageCount: images.length }; }).filter(group => group.imageCount)));
     } else {
       const items = visible.filter(item => !item.galleryGroupId);
       const start = url.searchParams.get('cursor') ? items.findIndex(item => item.id === url.searchParams.get('cursor')) + 1 : 0;
@@ -224,7 +883,42 @@ const server = http.createServer(async (req, res) => {
   }
   if (/^\/api\/agent\/sessions\/[^/]+$/.test(path)) { res.end(JSON.stringify(agentDetail(path.split('/').pop()))); return; }
   if (path.startsWith('/api/agent/sessions/') && path.endsWith('/events')) { res.writeHead(204).end(); return; }
-  if (path.startsWith('/api/generate/status/')) { res.end(JSON.stringify({ id: path.split('/').pop(), status: 'running', phase: 'generate', phaseStartedAt: Date.now() - 12_000, expectedMs: 40_000, imageUrl: '' })); return; }
+  if (path.startsWith('/api/generate/status/')) {
+    const jobId = decodeURIComponent(path.split('/').pop() || '');
+    const job = previewTryOnJobs.get(jobId);
+    if (job) {
+      if (job.status === 'completed') {
+        res.end(JSON.stringify({
+          id: jobId,
+          status: 'completed',
+          phase: null,
+          duration: job.duration || (Date.now() - job.createdAt),
+          imageUrl: job.imageUrl,
+          thumbnailUrl: job.imageUrl,
+        }));
+      } else if (job.status === 'failed') {
+        res.end(JSON.stringify({
+          id: jobId,
+          status: 'failed',
+          phase: null,
+          error: job.error || '试穿生成失败',
+          publicError: job.error || '试穿生成失败',
+        }));
+      } else {
+        res.end(JSON.stringify({
+          id: jobId,
+          status: 'running',
+          phase: job.phase || 'generate',
+          phaseStartedAt: job.phaseStartedAt || job.createdAt,
+          expectedMs: 22_000,
+          imageUrl: '',
+        }));
+      }
+      return;
+    }
+    res.end(JSON.stringify({ id: jobId, status: 'failed', error: '试穿任务不存在或已过期', publicError: '试穿任务不存在或已过期' }));
+    return;
+  }
   res.end(JSON.stringify(fixtures[path] ?? {}));
 });
 const port = Number(process.env.PREVIEW_PORT || 4319);

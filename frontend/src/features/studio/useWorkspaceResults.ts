@@ -79,10 +79,10 @@ export function useWorkspaceResults(userId: string | null) {
                 error: waited <= 120_000 ? undefined : '本次生成耗时较长，可离开页面，稍后查看',
               });
             }
-          } catch (error: any) {
+          } catch (error: unknown) {
             if (!current()) return;
             failuresById.set(generationId, (failuresById.get(generationId) ?? 0) + 1);
-            const status = error?.response?.status;
+            const status = (error as { response?: { status?: number } })?.response?.status;
             updateTaskResult(task.id, generationId, { error: status === 404
               ? generationId.startsWith('pending-') ? '正在使用原幂等键确认提交结果，请勿重复提交' : '暂未找到任务，结果待确认，请勿重复提交'
               : status === 401 || status === 403

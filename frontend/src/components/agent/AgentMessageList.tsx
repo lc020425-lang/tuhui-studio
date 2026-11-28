@@ -1,8 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
-import { Images, ArrowUpRight, GitBranch, PencilLine, RotateCcw } from 'lucide-react';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { Film, Images, ArrowUpRight, GitBranch, LoaderCircle, PencilLine, RotateCcw } from 'lucide-react';
+import { UNSAFE_NavigationContext, useInRouterContext } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import type { AgentBranchMode, AgentChatMessage, SourceRecord } from '../../api/agent';
 import { ChatAttachmentCard } from './ChatAttachments';
 import { agentFileLinks } from '../../services/agentResources';
+import { handOffAsset } from '../../services/assetHandoff';
+import { toReferenceDataUrl } from '../../services/referenceImages';
+import { useUserStore } from '../../store';
 import { AgentMessageEditor } from './AgentMessageEditor';
 import type { AgentComposerDraft } from '../../store/agentStore';
 
@@ -19,7 +24,12 @@ interface AgentMessageListProps {
   onCancelEdit?: () => void;
   onSubmitEdit?: (messageId: string, draft: AgentComposerDraft) => Promise<void>;
 }
-export const AGENT_EXAMPLES = ['帮我出一张白底产品图，主体是陶瓷杯', '给这款保温杯做三张不同场景的种草图', '把这些描述换成更专业的英文出图提示词'];
+export const AGENT_EXAMPLES = [
+  '帮我出一张白底产品图，主体是陶瓷杯',
+  '给这款保温杯做三张不同场景的种草图',
+  '把这些描述换成更专业的英文出图提示词',
+  '帮我为这款黑金香水策划 6 秒微距开箱视频分镜并先出一张首帧图',
+];
 const SOURCE_LABELS: Record<SourceRecord['type'], string> = { provider_search: '供应商检索', provider_summary: '供应商公开摘要', application_search: '应用检索', text_link: '正文链接 · 非检索证据' };
 function safeSourceUrl(value: string): boolean {
   try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && ![...url.searchParams.keys()].some(key => /token|secret|key|signature|credential|authorization/i.test(key)); }
@@ -56,12 +66,59 @@ function ReplyContent({ message, streaming }: { message: AgentChatMessage; strea
   </>;
 }
 function RecoveryButtons({ message, onRecover, onEdit, disabled }: { message: AgentChatMessage; onRecover?: AgentMessageListProps['onRecover']; onEdit?: AgentMessageListProps['onEdit']; disabled: boolean }) {
+  const inRouter = useInRouterContext();
+  const navigation = useContext(UNSAFE_NavigationContext);
+  const [sendingVideo, setSendingVideo] = useState(false);
+
   if ((!onRecover && !onEdit) || message.status === 'pending' || message.status === 'streaming' || message.id.startsWith('local-')) return null;
+
+  const completedImages = message.images.filter(img => img.status === 'completed' && img.imageUrl);
+  const canSendToVideo =
+    inRouter
+    && message.role === 'assistant'
+    && message.status === 'completed'
+    && (Boolean(message.content.trim()) || completedImages.length > 0);
+
+  const sendReplyToVideoStudio = async () => {
+    const owner = useUserStore.getState().userId;
+    if (!owner || sendingVideo) return;
+    setSendingVideo(true);
+    try {
+      const dataUrls = completedImages.length
+        ? await Promise.all(completedImages.slice(0, 2).map(img => toReferenceDataUrl(img.imageUrl!)))
+        : [];
+      const cleanedPrompt = splitSourceFooter(message.content).body.trim().slice(0, 1200);
+      handOffAsset(owner, 'video', {
+        imageDataUrl: dataUrls[0] || '',
+        ...(dataUrls.length ? { imageDataUrls: dataUrls } : {}),
+        ...(dataUrls.length === 1 ? { videoMode: 'image' as const } : dataUrls.length >= 2 ? { videoMode: 'first_last' as const } : {}),
+        prompt: cleanedPrompt,
+      });
+      navigation?.navigator.push('/video', { assetSource: { prompt: cleanedPrompt } });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '准备视频导播素材失败');
+    } finally {
+      setSendingVideo(false);
+    }
+  };
+
   return <div className="agent-message-actions" aria-label={message.role === 'user' ? '用户消息操作' : '回复操作'}>
     {message.role === 'user' && <button type="button" className="agent-message-action" aria-label="编辑消息" title="编辑消息" disabled={disabled} onClick={() => onEdit ? onEdit(message.id) : onRecover?.(message.id, 'edit')}><PencilLine size={15} aria-hidden="true" /></button>}
     {message.role === 'assistant' && onRecover && <>
       {['failed', 'cancelled'].includes(message.status) && <button type="button" className="agent-message-action" aria-label="重试" title="重试" disabled={disabled} onClick={() => onRecover(message.id, 'retry')}><RotateCcw size={15} aria-hidden="true" /></button>}
       <button type="button" className="agent-message-action" aria-label="从此处分支" title="从此处分支" disabled={disabled} onClick={() => onRecover(message.id, 'continue')}><GitBranch size={15} aria-hidden="true" /></button>
+      {canSendToVideo && (
+        <button
+          type="button"
+          className="agent-message-action"
+          aria-label="转入视频导播台"
+          title="将本轮策划文案与成图一键送入 AI 视频导播台"
+          disabled={disabled || sendingVideo}
+          onClick={() => void sendReplyToVideoStudio()}
+        >
+          {sendingVideo ? <LoaderCircle size={15} className="animate-spin" aria-hidden="true" /> : <Film size={15} aria-hidden="true" />}
+        </button>
+      )}
     </>}
   </div>;
 }

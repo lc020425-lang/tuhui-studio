@@ -13,20 +13,21 @@ type Props = {
 /** Inserts the team's compact rules into the editable prompt, including local canvas models. */
 export function TeamSkillPicker({ workspace, prompt, onChange, hasReference, disabled = false }: Props) {
   const [skills, setSkills] = useState<AgentSkillSummary[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [settledKey, setSettledKey] = useState('');
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState('');
   const id = useId();
+  const requestKey = `${workspace}:${reload}`;
+  const loading = settledKey !== requestKey;
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true); setError('');
-    getAgentSkills(workspace).then(items => { if (!cancelled) setSkills(items); })
+    getAgentSkills(workspace).then(items => { if (!cancelled) { setSkills(items); setError(''); } })
       .catch(() => { if (!cancelled) setError('团队 Skill 加载失败'); })
-      .finally(() => { if (!cancelled) setLoading(false); });
+      .finally(() => { if (!cancelled) setSettledKey(requestKey); });
     return () => { cancelled = true; };
-  }, [workspace, reload]);
+  }, [workspace, requestKey]);
 
   const apply = (skillId: string) => {
     const skill = skills.find(item => item.id === skillId);

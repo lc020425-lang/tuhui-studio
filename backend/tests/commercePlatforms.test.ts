@@ -3,8 +3,8 @@ import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/middleware/auth', () => ({
-  authMiddleware: (req: any, res: any, next: any) => req.headers['x-test-role'] === 'admin' ? next() : res.status(401).json({ error: 'Unauthorized' }),
-  userAuthMiddleware: (req: any, res: any, next: any) => req.headers['x-test-role'] === 'member' ? next() : res.status(401).json({ error: 'Unauthorized' }),
+  authMiddleware: (req: express.Request, res: express.Response, next: express.NextFunction) => req.headers['x-test-role'] === 'admin' ? next() : res.status(401).json({ error: 'Unauthorized' }),
+  userAuthMiddleware: (req: express.Request, res: express.Response, next: express.NextFunction) => req.headers['x-test-role'] === 'member' ? next() : res.status(401).json({ error: 'Unauthorized' }),
 }));
 import { createCommercePlatformsRouter, PlatformRecord } from '../src/routes/commercePlatforms';
 
@@ -14,7 +14,7 @@ const repository = { list: vi.fn(), create: vi.fn(), update: vi.fn() };
 const app = express();
 app.use(express.json());
 app.use('/platforms', createCommercePlatformsRouter(repository));
-app.use((error: any, _req: any, res: any, _next: any) => res.status(error.statusCode || 500).json({ error: error.message }));
+app.use((error: Error & { statusCode?: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) => res.status(error.statusCode || 500).json({ error: error.message }));
 
 beforeEach(() => {
   vi.resetAllMocks();

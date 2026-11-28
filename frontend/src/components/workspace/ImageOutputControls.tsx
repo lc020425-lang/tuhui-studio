@@ -44,7 +44,11 @@ export function ImageFormatControls({ block = false }: { block?: boolean }) {
   const activeTaskId = useGenerateStore(state => state.activeTaskId);
   const setParams = useGenerateStore(state => state.setParams);
   const [invalidDraft, setInvalidDraft] = useState<string | null>(null);
-  useEffect(() => { setInvalidDraft(null); }, [activeTaskId]);
+  const [prevTaskId, setPrevTaskId] = useState(activeTaskId);
+  if (activeTaskId !== prevTaskId) {
+    setPrevTaskId(activeTaskId);
+    setInvalidDraft(null);
+  }
 
   const compressionVisible = outputFormat === 'jpeg' || outputFormat === 'webp';
   const changeFormat = (value: string) => {

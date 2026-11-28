@@ -4,7 +4,7 @@ export type CompressionOptions = {
   format: 'auto' | 'image/jpeg' | 'image/png' | 'image/webp';
 };
 
-export const COMPRESSION_MAX_EDGES = [0, 2560, 1920, 1280, 1024, 640] as const;
+export const COMPRESSION_MAX_EDGES = [0, 2560, 1920, 1600, 1280, 1200, 1024, 800, 640] as const;
 export const DEFAULT_COMPRESSION_OPTIONS: CompressionOptions = { quality: 80, maxEdge: 0, format: 'auto' };
 
 export type CompressedImage = {

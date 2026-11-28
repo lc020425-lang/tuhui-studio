@@ -1,6 +1,7 @@
 import { useChatAttachments } from '../hooks/useChatAttachments';
 import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import { FolderOpen, MessageSquare, PencilLine, PanelLeft, PanelRightClose, Plus, Settings2, Trash2, X } from 'lucide-react';
 import { Dialog } from '../components/common/Dialog';
 import type { AgentBranchMode } from '../api/agent';
@@ -13,6 +14,8 @@ import { AgentMessageList, AGENT_EXAMPLES } from '../components/agent/AgentMessa
 import { AgentFileSpace } from '../components/agent/AgentFileSpace';
 import { ModuleDrawer } from '../components/common/ModuleDrawer';
 import { agentFileLinks } from '../services/agentResources';
+import { subscribeTrayInject } from '../services/assetTray';
+import { toReferenceDataUrl } from '../services/referenceImages';
 import { useAgentStore, type AgentComposerDraft } from '../store/agentStore';
 
 /**
@@ -75,7 +78,7 @@ export function AgentPage() {
   const draftKey = activeSessionId || 'new';
   const draft = drafts[draftKey];
   const text = draft?.content || '';
-  const recoveryAttachments = draft?.attachments || [];
+  const recoveryAttachments = useMemo(() => draft?.attachments ?? [], [draft?.attachments]);
   const setText = (content: string) => setDraft(activeSessionId, { ...draft, content, attachments: recoveryAttachments });
   const currentIdentity = useRef(identity);
   useLayoutEffect(() => { currentIdentity.current = identity; }, [identity]);
@@ -88,8 +91,17 @@ export function AgentPage() {
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const [filesOpen, setFilesOpen] = useState(false);
   const [resourceMessageId, setResourceMessageId] = useState<string | null>(null);
+  const [prevActiveSessionId, setPrevActiveSessionId] = useState(activeSessionId);
   const [narrow, setNarrow] = useState(() => !window.matchMedia?.('(min-width: 1024px)').matches);
   const filesOpenedForSession = useRef<string | null>(null);
+  if (activeSessionId !== prevActiveSessionId) {
+    setPrevActiveSessionId(activeSessionId);
+    setFilesOpen(false);
+    setModelSettingsOpen(false);
+    setPreviewUrl(null);
+    setResourceMessageId(null);
+    setTitleDraft(null);
+  }
   const resourceCount = useMemo(() => messages.reduce((sum, message) => sum + message.images.length + agentFileLinks(message).length + (message.attachments?.length || 0), 0), [messages]);
   const emptyConversation = messages.length === 0 && !detailLoading;
 
@@ -121,17 +133,12 @@ export function AgentPage() {
     return () => query.removeEventListener('change', update);
   }, []);
   useEffect(() => {
-    setFilesOpen(false);
-    setModelSettingsOpen(false);
-    setPreviewUrl(null);
-    setResourceMessageId(null);
-    setTitleDraft(null);
     filesOpenedForSession.current = null;
   }, [activeSessionId]);
   useEffect(() => {
     if (!narrow && session?.id === activeSessionId && resourceCount > 0 && filesOpenedForSession.current !== activeSessionId) {
       filesOpenedForSession.current = activeSessionId;
-      setFilesOpen(true);
+      queueMicrotask(() => setFilesOpen(true));
     }
   }, [activeSessionId, session?.id, narrow, resourceCount]);
   useEffect(() => {
@@ -142,7 +149,12 @@ export function AgentPage() {
     if (!source?.messageId || detailLoading) return;
     const element = document.getElementById('agent-message-' + source.messageId);
     element?.scrollIntoView?.({ block: 'center' });
-    if (messages.some(message => message.id === source.messageId && message.images.length)) { setResourceMessageId(source.messageId); setFilesOpen(true); }
+    if (messages.some(message => message.id === source.messageId && message.images.length)) {
+      queueMicrotask(() => {
+        setResourceMessageId(source.messageId!);
+        setFilesOpen(true);
+      });
+    }
   }, [location.key, location.state, detailLoading, messages]);
   const revealFiles = (messageId?: string) => {
     setSessionsOpen(false);
@@ -160,6 +172,32 @@ export function AgentPage() {
 
   useEffect(() => observeSession(activeSessionId), [activeSessionId, observeSession]);
   useEffect(() => () => detach(), [detach]);
+
+  useEffect(
+    () =>
+      subscribeTrayInject(injected => {
+        const imgs = injected.filter(item => item.kind === 'image');
+        if (!imgs.length) return;
+        void (async () => {
+          try {
+            const files = await Promise.all(
+              imgs.slice(0, 4).map(async (entry, idx) => {
+                const dataUrl = await toReferenceDataUrl(entry.url);
+                const res = await fetch(dataUrl);
+                const blob = await res.blob();
+                const ext = blob.type === 'image/webp' ? 'webp' : blob.type === 'image/jpeg' ? 'jpg' : 'png';
+                return new File([blob], `tray-ref-${idx + 1}.${ext}`, { type: blob.type || 'image/png' });
+              }),
+            );
+            attachments.add(files);
+            toast.success(`已将 ${files.length} 张托盘素材作为对话附件上传`);
+          } catch (err) {
+            toast.error(err instanceof Error ? err.message : '托盘素材转附件失败');
+          }
+        })();
+      }),
+    [attachments],
+  );
 
   const openSessionAndClose = useCallback((id: string) => {
     if (id !== activeSessionId) {
@@ -407,7 +445,7 @@ export function AgentPage() {
             onStop={() => void stop()}
           />
         </footer>
-        {emptyConversation && !modelsMissing && <div className="agent-examples" aria-label="示例问题">{AGENT_EXAMPLES.map((example, index) => <button key={example} type="button" className="agent-example" onClick={() => setText(example)}><MessageSquare size={14} /><span>{['白底产品图', '场景种草图', '优化提示词'][index]}</span></button>)}</div>}
+        {emptyConversation && !modelsMissing && <div className="agent-examples" aria-label="示例问题">{AGENT_EXAMPLES.map((example, index) => <button key={example} type="button" className="agent-example" onClick={() => setText(example)}><MessageSquare size={14} /><span>{['白底产品图', '场景种草图', '优化提示词', '视频分镜策划'][index] || '创意灵感'}</span></button>)}</div>}
       </section>
 
       {filesOpen && !narrow && <aside id="agent-files" className="agent-files" aria-label="文件空间" onKeyDown={event => { if (event.key === 'Escape' && !previewUrl) setFilesOpen(false); }}>

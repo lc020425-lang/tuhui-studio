@@ -7,11 +7,11 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('../src/utils/prisma', () => {
   const tx = { generatedImage: { findUnique: mocks.findUnique, updateMany: mocks.updateMany }, imageChatTurn: { updateMany: mocks.chatUpdate } };
-  return { prisma: { ...tx, generatedImage: { ...tx.generatedImage, findMany: mocks.findMany }, $transaction: (fn: any) => fn(tx) } };
+  return { prisma: { ...tx, generatedImage: { ...tx.generatedImage, findMany: mocks.findMany }, $transaction: <T>(fn: (client: typeof tx) => T) => fn(tx) } };
 });
 vi.mock('../src/utils/databaseRetry', () => ({
-  withSerializedDatabaseWrite: (_label: string, fn: any) => fn(),
-  withDatabaseRetry: (_label: string, fn: any) => fn(),
+  withSerializedDatabaseWrite: <T>(_label: string, fn: () => T) => fn(),
+  withDatabaseRetry: <T>(_label: string, fn: () => T) => fn(),
   isTransientDatabaseError: () => false,
 }));
 vi.mock('../src/utils/logger', () => ({ logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
@@ -52,7 +52,7 @@ describe('image failure compensation', () => {
   it('refunds the global slot of a retained task after its owner account was deleted, exactly once', async () => {
     const retained = { status: 'running', userId: null, provider: 'test-provider', createdAt };
     mocks.findUnique.mockImplementation(async () => retained);
-    mocks.updateMany.mockImplementation(async ({ data }: any) => {
+    mocks.updateMany.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
       Object.assign(retained, data);
       return { count: 1 };
     });
@@ -73,12 +73,12 @@ describe('image failure compensation', () => {
     expect(mocks.failure).not.toHaveBeenCalled();
   });
   it('fences reconciliation against an attempt claimed after its queue snapshot', async () => {
-    mocks.updateMany.mockImplementation(async ({ where }: any) => ({ count: where.attempts === 3 ? 0 : 1 }));
+    mocks.updateMany.mockImplementation(async ({ where }: { where: { attempts?: number } }) => ({ count: where.attempts === 3 ? 0 : 1 }));
     expect(await failGeneration('test-task', 'reconciliation', {}, { expectedAttempts: 3 })).toBe(false);
     expect(mocks.release).not.toHaveBeenCalled();
   });
   it('never refunds an in-flight attempt after an ambiguous producer timeout', async () => {
-    mocks.updateMany.mockImplementation(async ({ where }: any) => ({ count: where.status === 'pending' && where.attempts === 0 ? 0 : 1 }));
+    mocks.updateMany.mockImplementation(async ({ where }: { where: { status?: string; attempts?: number } }) => ({ count: where.status === 'pending' && where.attempts === 0 ? 0 : 1 }));
     expect(await failGeneration('test-task', 'enqueue timeout', {}, { onlyUnstarted: true })).toBe(false);
     expect(mocks.release).not.toHaveBeenCalled();
   });

@@ -1,0 +1,807 @@
+/*
+ * 图绘 TUHUI · Optical Studio 2.0 视觉质感与交互增强层
+ * 融合 Capture One 暗房色准退让、Linear 1px 微高光表面阶梯、Midjourney/Krea 跨工坊托盘与 Runway 胶片轨道体验。
+ * 严格派生自现有语义令牌（--bg*, --fg*, --line*, --accent*），零硬编码破坏主题契约。
+ */
+
+:root {
+  --optical-glass-bg: color-mix(in srgb, var(--bg-panel) 84%, transparent);
+  --optical-glass-strong: color-mix(in srgb, var(--bg-panel) 93%, transparent);
+  --optical-specular: inset 0 1px 0 rgb(255 255 255 / 0.72);
+  --optical-float-shadow: 0 18px 42px -12px rgb(15 23 42 / 0.14), 0 4px 12px -2px rgb(15 23 42 / 0.06);
+}
+
+:root[data-color-mode='dark'] {
+  --optical-glass-bg: color-mix(in srgb, var(--bg-panel) 78%, transparent);
+  --optical-glass-strong: color-mix(in srgb, var(--bg-panel) 90%, transparent);
+  --optical-specular: inset 0 1px 0 rgb(255 255 255 / 0.065);
+  --optical-float-shadow: 0 22px 50px -12px rgb(0 0 0 / 0.58), 0 4px 14px -2px rgb(0 0 0 / 0.35);
+}
+
+/* ── Subtle Surface Craft & Specular Hairlines ───────────────────────────── */
+:root[data-color-mode='dark'] :is(.card, .panel, .result-card, .video-card, .video-showcase-card, .studio-overview, .studio-hero-card) {
+  box-shadow: var(--optical-specular), var(--card-shadow);
+}
+
+.app-topbar {
+  background: var(--optical-glass-strong);
+  backdrop-filter: blur(14px) saturate(140%);
+}
+
+/* ── Collapsible Magnetic Icon Rail (Ctrl+B) ─────────────────────────────── */
+.app-sidebar {
+  transition: width 200ms var(--ease-out-strong);
+}
+
+.sidebar-rail-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-subtle);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease, border-color var(--motion-fast) ease;
+}
+
+.sidebar-rail-toggle:hover {
+  border-color: var(--line);
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+@media (min-width: 768px) {
+  .app-shell.is-rail-collapsed .app-sidebar {
+    width: 64px;
+  }
+
+  .app-shell.is-rail-collapsed .sidebar-brand {
+    justify-content: center;
+    padding: 0 6px;
+    gap: 4px;
+  }
+
+  .app-shell.is-rail-collapsed .sidebar-brand-name,
+  .app-shell.is-rail-collapsed .sidebar-brand-meta {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+
+  .app-shell.is-rail-collapsed .nav-group-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+
+  .app-shell.is-rail-collapsed .nav-group + .nav-group {
+    padding-top: 8px;
+    border-top: 1px solid var(--line-subtle);
+  }
+
+  .app-shell.is-rail-collapsed .nav-item {
+    justify-content: center;
+    padding: 0;
+    height: 40px;
+    border-radius: 11px;
+  }
+
+  .app-shell.is-rail-collapsed .nav-item > span,
+  .app-shell.is-rail-collapsed .nav-item > .nav-item-trailing {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+
+  .app-shell.is-rail-collapsed .nav-item[data-rail-label]:hover::after {
+    content: attr(data-rail-label);
+    position: fixed;
+    left: 72px;
+    z-index: 120;
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--bg-panel);
+    color: var(--fg);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    box-shadow: var(--optical-float-shadow);
+    pointer-events: none;
+  }
+
+  .app-shell.is-rail-collapsed .sidebar-appearance {
+    flex-direction: column;
+    gap: 6px;
+    align-items: center;
+  }
+}
+
+/* ── Topbar Command Trigger & Tray Pill ──────────────────────────────────── */
+.topbar-cmd-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-inset);
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) ease, color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+
+.topbar-cmd-trigger:hover {
+  border-color: var(--line-strong);
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.optical-kbd {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--bg-panel);
+  color: var(--fg-subtle);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.topbar-tray-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-panel);
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+
+.topbar-tray-btn:hover {
+  border-color: var(--line-strong);
+  color: var(--fg);
+}
+
+.topbar-tray-btn.is-active,
+.topbar-tray-btn.has-items {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line));
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+/* ── App Body Split with Persistent Right Asset Tray ─────────────────────── */
+.app-body-row {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.app-body-row > .app-content {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.optical-tray {
+  width: 256px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+  background: var(--optical-glass-strong);
+  backdrop-filter: blur(16px);
+  box-shadow: var(--optical-specular);
+  animation: ui-fade-in 150ms ease;
+}
+
+@media (max-width: 900px) {
+  .optical-tray {
+    position: fixed;
+    top: var(--topbar-height);
+    right: 0;
+    bottom: 0;
+    z-index: 75;
+    box-shadow: var(--optical-float-shadow);
+  }
+}
+
+.optical-tray-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 44px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.optical-tray-badge-icon {
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.optical-tray-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line-subtle);
+  color: var(--fg-subtle);
+  font-size: 11px;
+}
+
+.optical-tray-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px 18px;
+  text-align: center;
+}
+
+.optical-tray-empty-icon {
+  display: inline-flex;
+  width: 40px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg-inset);
+  color: var(--accent-text);
+}
+
+.optical-tray-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 8px;
+}
+
+.optical-tray-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg-panel);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) ease, transform var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
+}
+
+.optical-tray-card:hover {
+  border-color: var(--line-strong);
+  transform: translateY(-1px);
+}
+
+.optical-tray-card.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.optical-tray-thumb {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  background: var(--bg-inset);
+  overflow: hidden;
+}
+
+.optical-tray-thumb img,
+.optical-tray-thumb video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.optical-tray-order {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgb(12 15 22 / 0.65);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  backdrop-filter: blur(4px);
+}
+
+.optical-tray-order.is-on {
+  background: var(--accent);
+}
+
+.optical-tray-origin {
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgb(12 15 22 / 0.66);
+  color: #e2e8f0;
+  font-size: 9.5px;
+  backdrop-filter: blur(4px);
+}
+
+.optical-tray-remove {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(12 15 22 / 0.66);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity var(--motion-fast) ease;
+}
+
+.optical-tray-card:hover .optical-tray-remove {
+  opacity: 1;
+}
+
+.optical-tray-caption {
+  margin: 0;
+  padding: 5px 6px;
+  font-size: 10.5px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.optical-tray-actions {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg-inset) 50%, var(--bg-panel));
+}
+
+/* ── Global Spotlight Command Palette (Ctrl+K) ───────────────────────────── */
+.optical-cmd-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 10vh 16px 24px;
+  background: rgb(10 12 18 / 0.52);
+  backdrop-filter: blur(6px);
+  animation: ui-fade-in 120ms ease;
+}
+
+.optical-cmd-modal {
+  width: 100%;
+  max-width: 580px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--bg-panel);
+  box-shadow: var(--optical-specular), var(--optical-float-shadow);
+  overflow: hidden;
+}
+
+.optical-cmd-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.optical-cmd-input {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-size: 14px;
+  outline: none;
+}
+
+.optical-cmd-list {
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.optical-cmd-group-title {
+  padding: 8px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-subtle);
+  letter-spacing: 0.03em;
+}
+
+.optical-cmd-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 100ms ease;
+}
+
+.optical-cmd-item.is-active {
+  border-color: color-mix(in srgb, var(--accent) 26%, var(--line));
+  background: var(--accent-soft);
+}
+
+.optical-cmd-icon {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-inset);
+  color: var(--accent-text);
+}
+
+.optical-cmd-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--line-subtle);
+  background: var(--bg-inset);
+  color: var(--fg-subtle);
+  font-size: 11px;
+}
+
+/* ── 3-Mode Optical Backdrop Inspector (Checkerboard / White / Darkroom) ─── */
+.optical-backdrop-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--bg-inset);
+}
+
+.optical-backdrop-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-subtle);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
+}
+
+.optical-backdrop-pill:hover {
+  color: var(--fg);
+}
+
+.optical-backdrop-pill.is-active {
+  background: var(--bg-panel);
+  color: var(--fg);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.08);
+}
+
+[data-backdrop='checker'] :is(.result-media, .gs-result-media-wrap, .mask-edit-result-preview, .md-result-stage) {
+  background-color: #f8fafc;
+  background-image:
+    linear-gradient(45deg, #cbd5e1 25%, transparent 25%),
+    linear-gradient(-45deg, #cbd5e1 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #cbd5e1 75%),
+    linear-gradient(-45deg, transparent 75%, #cbd5e1 75%);
+  background-size: 18px 18px;
+  background-position: 0 0, 0 9px, 9px -9px, -9px 0;
+}
+
+:root[data-color-mode='dark'] [data-backdrop='checker'] :is(.result-media, .gs-result-media-wrap, .mask-edit-result-preview, .md-result-stage) {
+  background-color: #161922;
+  background-image:
+    linear-gradient(45deg, #262b38 25%, transparent 25%),
+    linear-gradient(-45deg, #262b38 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #262b38 75%),
+    linear-gradient(-45deg, transparent 75%, #262b38 75%);
+}
+
+[data-backdrop='white'] :is(.result-media, .gs-result-media-wrap, .mask-edit-result-preview, .md-result-stage) {
+  background: #ffffff !important;
+}
+
+[data-backdrop='darkroom'] :is(.result-media, .gs-result-media-wrap, .mask-edit-result-preview, .md-result-stage) {
+  background: radial-gradient(circle at 50% 38%, #1a1f2e, #090b10) !important;
+}
+
+/* ── Optical Polaroid Developing Shimmer & Crisp Reveal ──────────────────── */
+@keyframes optical-prism-sweep {
+  0% { background-position: -180% 0; }
+  100% { background-position: 180% 0; }
+}
+
+@keyframes optical-polaroid-reveal {
+  0% { filter: blur(6px) saturate(0.85); transform: scale(1.012); }
+  100% { filter: blur(0) saturate(1); transform: scale(1); }
+}
+
+.result-card.is-pending .result-media::before,
+.gs-turn-progress::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 20%,
+    color-mix(in srgb, var(--accent) 13%, transparent) 48%,
+    color-mix(in srgb, var(--fg) 7%, transparent) 54%,
+    transparent 80%
+  );
+  background-size: 220% 100%;
+  animation: optical-prism-sweep 2.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.gs-turn-progress {
+  position: relative;
+  overflow: hidden;
+}
+
+.result-card.is-completed .result-open img,
+.gs-result-image {
+  animation: optical-polaroid-reveal 360ms var(--ease-out) both;
+}
+
+/* ── Collapsible Product Studio Form & Quick Ratio Pills ─────────────────── */
+.product-studio.is-wide-canvas {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.product-studio.is-wide-canvas > .product-form {
+  display: none;
+}
+
+.optical-ratio-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.optical-ratio-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--bg-inset);
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+
+.optical-ratio-pill:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  color: var(--fg);
+}
+
+.optical-ratio-pill.is-active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.optical-ratio-frame {
+  display: inline-block;
+  border: 1.4px solid currentColor;
+  border-radius: 2px;
+  opacity: 0.8;
+}
+
+/* ── Runway / Luma Style Multi-Shot Video Filmstrip Reel ─────────────────── */
+.video-filmstrip-wrap {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 12px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--bg-panel);
+  box-shadow: var(--optical-specular), var(--card-shadow);
+}
+
+.video-filmstrip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.video-filmstrip-track {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.video-filmstrip-shot {
+  position: relative;
+  width: 168px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--bg-inset);
+  overflow: hidden;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) ease, transform var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
+}
+
+.video-filmstrip-shot:hover {
+  border-color: var(--line-strong);
+  transform: translateY(-1px);
+}
+
+.video-filmstrip-shot.is-active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.video-filmstrip-thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #0b0d12;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #94a3b8;
+  overflow: hidden;
+}
+
+.video-filmstrip-thumb video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.video-filmstrip-idx {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgb(10 12 18 / 0.72);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.video-filmstrip-dur {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgb(10 12 18 / 0.72);
+  color: #e2e8f0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.video-filmstrip-meta {
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.video-filmstrip-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.video-filmstrip-sub {
+  font-size: 10.5px;
+  color: var(--fg-subtle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.video-filmstrip-next {
+  width: 132px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 10px;
+  border-radius: 11px;
+  border: 1.5px dashed var(--line-strong);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) ease, color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+
+.video-filmstrip-next:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}

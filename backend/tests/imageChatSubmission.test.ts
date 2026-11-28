@@ -11,7 +11,7 @@ vi.mock('../src/utils/prisma', () => {
     imageChatSession: { findFirst: mocks.session, update: mocks.sessionUpdate, updateMany: mocks.sessionTitle },
     imageChatTurn: { findFirst: mocks.parent, create: mocks.create, findUnique: mocks.turn, updateMany: mocks.fail, delete: mocks.remove },
   };
-  return { prisma: { ...tx, apiConfig: { findMany: mocks.configs }, generatedImage: { findFirst: mocks.existing }, $transaction: (action: any) => action(tx) } };
+  return { prisma: { ...tx, apiConfig: { findMany: mocks.configs }, generatedImage: { findFirst: mocks.existing }, $transaction: <T>(action: (client: typeof tx) => T) => action(tx) } };
 });
 vi.mock('../src/utils/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 

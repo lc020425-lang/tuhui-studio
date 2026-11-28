@@ -23,10 +23,16 @@ export function useImageEditorViewport(image: ImageSize | null, open: boolean) {
         setViewportElement(node);
     }, []);
 
+    const zoomResetKey = open ? `${image?.width || 0}x${image?.height || 0}` : '';
+    const [prevZoomResetKey, setPrevZoomResetKey] = useState(zoomResetKey);
+    if (zoomResetKey !== prevZoomResetKey) {
+        setPrevZoomResetKey(zoomResetKey);
+        if (open) setZoom(minZoom);
+    }
+
     useEffect(() => {
         if (!open) return;
         zoomAnchorRef.current = null;
-        setZoom(minZoom);
     }, [open, image?.width, image?.height]);
 
     useEffect(() => {

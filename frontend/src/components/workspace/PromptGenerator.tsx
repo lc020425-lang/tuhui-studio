@@ -64,7 +64,8 @@ export function PromptGenerator({ productImage, onApply, onRequestProductImage }
   const [textModels, setTextModels] = useState<string[]>([]);
   const [textModelLabels, setTextModelLabels] = useState<Record<string, string>>({});
   const [textModel, setTextModel] = useState('');
-  const [textModelsLoading, setTextModelsLoading] = useState(false);
+  const [textModelsSettled, setTextModelsSettled] = useState(false);
+  const textModelsLoading = open && !textModelsSettled && textModels.length === 0;
   const [copied, setCopied] = useState(false);
   const [referenceImage, setReferenceImage] = useState('');
   const [visionResult, setVisionResult] = useState<Img2ImgPromptResult | null>(null);
@@ -135,7 +136,6 @@ export function PromptGenerator({ productImage, onApply, onRequestProductImage }
   useEffect(() => {
     if (!open || textModels.length > 0) return;
     let active = true;
-    setTextModelsLoading(true);
     getTextPromptModels()
       .then(data => {
         if (!active) return;
@@ -147,7 +147,7 @@ export function PromptGenerator({ productImage, onApply, onRequestProductImage }
         if (active) toast.error('加载文本模型失败，请联系管理员检查配置');
       })
       .finally(() => {
-        if (active) setTextModelsLoading(false);
+        if (active) setTextModelsSettled(true);
       });
     return () => { active = false; };
   }, [open, textModels.length]);
