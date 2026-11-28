@@ -12,12 +12,14 @@ describe('release deployment files', () => {
     for (const service of ['app', 'worker', 'migrate']) {
       expect(base.services[service].environment.APP_EDITION).toBe('${APP_EDITION:-team}');
       expect(base.services[service].environment.TEAM_NAME).toBe('${TEAM_NAME:-}');
+      expect(base.services[service].environment.REGISTER_EMAIL_DOMAIN).toBe('${REGISTER_EMAIL_DOMAIN:-}');
       expect(base.services[service].environment.ADMIN_USERNAME).toBe('${ADMIN_USERNAME:-admin}');
     }
     for (const template of ['.env.example', 'backend/.env.example', 'deployment/runtime.env.example']) {
       const config = dotenv.parse(readFileSync(path.join(root, template)));
       expect(config.APP_EDITION).toBe('team');
       expect(config.TEAM_NAME).toBe('');
+      expect(config.REGISTER_EMAIL_DOMAIN).toBe('');
     }
     const historical = parse(readFileSync(path.join(root, 'deployment/compose.yaml'), 'utf8'), { merge: true });
     for (const service of ['app', 'worker', 'migrate']) expect(historical.services[service].env_file).toBe('runtime.env');

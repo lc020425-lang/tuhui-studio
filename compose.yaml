@@ -4,6 +4,7 @@ x-backend-environment: &backend-environment
   NODE_ENV: production
   APP_EDITION: ${APP_EDITION:-team}
   TEAM_NAME: ${TEAM_NAME:-}
+  REGISTER_EMAIL_DOMAIN: ${REGISTER_EMAIL_DOMAIN:-}
   TZ: ${APP_TIMEZONE:-Asia/Shanghai}
   BACKEND_HOST: 0.0.0.0
   PORT: 3001
