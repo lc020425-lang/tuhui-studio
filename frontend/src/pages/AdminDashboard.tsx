@@ -204,7 +204,7 @@ export function AdminDashboard({ embedded = false }: { embedded?: boolean }) {
       <div className="admin-content">
         {visited.has('operations') && <div className="admin-tab-view" data-admin-tab="operations" hidden={tab !== 'operations'}><OperationsTab active={tab === 'operations'} currentVersion={currentVersionLabel} onPendingApprovalsCountChange={setPendingApprovalCount} onOpenAccounts={() => setTab('accounts')} /></div>}
         {visited.has('providers') && <div className="admin-tab-view" data-admin-tab="providers" hidden={tab !== 'providers'}><ProvidersTab /></div>}
-        {visited.has('accounts') && <div className="admin-tab-view" data-admin-tab="accounts" hidden={tab !== 'accounts'}><AccountsTab active={tab === 'accounts'} onPendingApprovalsCountChange={setPendingApprovalCount} /></div>}
+        {visited.has('accounts') && <div className="admin-tab-view" data-admin-tab="accounts" hidden={tab !== 'accounts'}><AccountsTab active={tab === 'accounts'} registerAutoApprove={site.config.register_auto_approve === 'true'} onSiteSaved={() => void site.reload()} onPendingApprovalsCountChange={setPendingApprovalCount} /></div>}
         {visited.has('logs') && <div className="admin-tab-view" data-admin-tab="logs" hidden={tab !== 'logs'}><LogsTab active={tab === 'logs'} view={logsSubView} onViewChange={nextView => {
           const next = new URLSearchParams(searchParams);
           next.set('tab', nextView === 'monitor' ? 'monitor' : 'logs');

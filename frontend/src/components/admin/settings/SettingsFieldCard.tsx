@@ -26,6 +26,7 @@ export const ALLOWED_SITE_CONFIG_KEYS = [
   'infinite_canvas_url',
   'model_library_enabled',
   'model_library_source_url',
+  'register_auto_approve',
   'global_system_prompt',
 ] as const;
 

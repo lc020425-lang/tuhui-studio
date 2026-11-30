@@ -33,6 +33,7 @@ const SITE_CONFIG_KEYS = new Set([
   'image_upscale_enabled', 'image_retention_hours', 'log_retention_hours',
   'infinite_canvas_enabled', 'infinite_canvas_url',
   'model_library_enabled', 'model_library_source_url',
+  'register_auto_approve',
   'global_system_prompt',
 ]);
 
@@ -167,7 +168,7 @@ export function validateSiteConfigPatch(input: unknown): boolean {
   if ('product_understanding_enabled' in value && !['true', 'false'].includes(String(value.product_understanding_enabled))) {
     throw new Error('product_understanding_enabled must be true or false');
   }
-  for (const boolKey of ['image_upscale_enabled', 'infinite_canvas_enabled', 'model_library_enabled'] as const) {
+  for (const boolKey of ['image_upscale_enabled', 'infinite_canvas_enabled', 'model_library_enabled', 'register_auto_approve'] as const) {
     if (boolKey in value && !['true', 'false'].includes(String(value[boolKey]))) {
       throw new Error(`${boolKey} must be true or false`);
     }

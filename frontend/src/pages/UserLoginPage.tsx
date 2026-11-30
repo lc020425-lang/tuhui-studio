@@ -133,6 +133,7 @@ export function UserLoginPage() {
   const redirect = safeLoginRedirect(requestedRedirect, Boolean(adminToken), permissions, canvasEnabled);
   const siteName = platformName(site.config.site_name);
   const registerEmailDomain = normalizeRegisterDomain(site.config.register_email_domain);
+  const registerAutoApprove = site.config.register_auto_approve === 'true';
   const isPersonal = site.profile?.edition === 'personal';
   const effectiveMode = isPersonal ? 'login' : authMode;
   const normalizedPreviewPrefix = stripRegisterDomain(regPrefix, registerEmailDomain).trim().toLowerCase();
@@ -246,12 +247,29 @@ export function UserLoginPage() {
       const result = await userRegister(registerAccountInput, regPassword, regConfirmPassword);
       if (!isCurrent()) return;
       setLoading(false);
-      setPendingApprovalAccount(result.username);
-      setUsername(result.username);
-      setPassword('');
       setRegPrefix('');
       setRegPassword('');
       setRegConfirmPassword('');
+      if (!result.pendingApproval && result.token) {
+        setPendingApprovalAccount('');
+        setHelloUser(result.username);
+        setPendingToken(result.token);
+        setAuth(result.token, result.username);
+        clearAdminAuth();
+        toast.success(`注册成功，已自动开通并分配每日 ${result.dailyGenerationQuota ?? 50} 次额度`);
+        return;
+      }
+      if (!result.pendingApproval) {
+        setPendingApprovalAccount('');
+        setUsername(result.username);
+        setPassword('');
+        setAuthMode('login');
+        toast.success(result.message || '注册成功，请直接登录');
+        return;
+      }
+      setPendingApprovalAccount(result.username);
+      setUsername(result.username);
+      setPassword('');
       setAuthMode('login');
       toast.success('注册申请已提交，请等待管理员审核');
     } catch (err) {
@@ -418,13 +436,21 @@ export function UserLoginPage() {
 
           <div className="login-form-header">
             <h1 className="login-form-title">
-              {effectiveMode === 'register' ? '申请创作工作台账号' : '登录创作工作台'}
+              {effectiveMode === 'register'
+                ? registerAutoApprove ? '快速注册创作工作台账号' : '申请创作工作台账号'
+                : '登录创作工作台'}
             </h1>
             <p className="login-form-subtitle">
               {isPersonal
                 ? '使用站点拥有者账户登录个人创作工作台'
                 : effectiveMode === 'register'
-                  ? '填写企业邮箱前缀与密码提交申请，管理员同意并分配额度后即可使用'
+                  ? registerAutoApprove
+                    ? registerEmailDomain
+                      ? `填写邮箱前缀与密码即可快速注册，免审核自动开通并赠送每日 50 次额度`
+                      : '填写邮箱地址与密码即可快速注册，免审核自动开通并赠送每日 50 次额度'
+                    : registerEmailDomain
+                      ? '填写邮箱前缀与密码提交申请，管理员同意并分配额度后即可使用'
+                      : '填写邮箱地址与密码提交申请，管理员同意并分配额度后即可使用'
                   : '输入账户凭据，继续你的电商视觉创作任务'}
             </p>
           </div>
@@ -707,11 +733,11 @@ export function UserLoginPage() {
                 {loading ? (
                   <>
                     <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />
-                    <span>正在提交申请</span>
+                    <span>{registerAutoApprove ? '正在注册并开通' : '正在提交申请'}</span>
                   </>
                 ) : (
                   <>
-                    <span>提交注册申请</span>
+                    <span>{registerAutoApprove ? '立即注册并登录' : '提交注册申请'}</span>
                     <ArrowRight size={15} className="login-submit-arrow" aria-hidden="true" />
                   </>
                 )}
@@ -738,10 +764,14 @@ export function UserLoginPage() {
               </div>
               <p className="login-plane-subhint">
                 {effectiveMode === 'register'
-                  ? registerEmailDomain
-                    ? `提交「前缀${registerEmailDomain}」账号申请后，需管理员同意并分配额度后方可使用。`
-                    : '提交邮箱账号申请后，需管理员同意并分配额度后方可使用。'
-                  : '新注册账号需经管理员审核同意并分配额度后使用；重置密码请联系管理员。'}
+                  ? registerAutoApprove
+                    ? '当前已开启快速注册：提交后免审核自动开通账号，并默认分配每日 50 次生成额度。'
+                    : registerEmailDomain
+                      ? `提交「前缀${registerEmailDomain}」账号申请后，需管理员同意并分配额度后方可使用。`
+                      : '提交邮箱账号申请后，需管理员同意并分配额度后方可使用。'
+                  : registerAutoApprove
+                    ? '支持自助快速注册（免审核，默认 50 次/日额度）；重置密码请联系管理员。'
+                    : '新注册账号需经管理员审核同意并分配额度后使用；重置密码请联系管理员。'}
               </p>
             </div>
           )}

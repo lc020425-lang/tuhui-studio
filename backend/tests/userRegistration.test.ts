@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   adminFindUnique: vi.fn(),
+  siteConfigFindUnique: vi.fn(),
   userFindUnique: vi.fn(),
   userFindMany: vi.fn(),
   userCount: vi.fn(),
@@ -19,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../src/utils/prisma', () => ({
   prisma: {
     admin: { findUnique: mocks.adminFindUnique },
+    siteConfig: { findUnique: mocks.siteConfigFindUnique },
     user: {
       findUnique: mocks.userFindUnique,
       findMany: mocks.userFindMany,
@@ -43,8 +45,9 @@ vi.mock('../src/middleware/rateLimits', () => ({
   userRegisterRateLimit: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 
-import { configuredRegisterEmailDomain, userAuthRouter } from '../src/routes/userAuth';
+import { AUTO_APPROVE_DEFAULT_QUOTA, configuredRegisterEmailDomain, userAuthRouter } from '../src/routes/userAuth';
 import { registerAccountRoutes } from '../src/modules/admin/accounts.http';
+import { validateSiteConfigPatch } from '../src/modules/admin/siteConfig.service';
 import { authMiddleware } from '../src/middleware/auth';
 import { errorHandler } from '../src/middleware/errorHandler';
 import { reserveGenerationSlot } from '../src/services/generationQuota';
@@ -128,6 +131,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   users = [];
   admins = [{ id: adminId, username: 'admin', password: 'hashed-admin-password', tokenVersion: 1 }];
+  mocks.siteConfigFindUnique.mockResolvedValue(null);
 
   mocks.adminFindUnique.mockImplementation(async ({ where }: { where: { id?: string; username?: string } }) => (
     admins.find(admin => (where.id ? admin.id === where.id : admin.username === where.username)) ?? null
@@ -524,5 +528,51 @@ describe('POST /api/user-auth/register, admin approval, and quota-gated usage', 
       email: 'zhaoliu@example.com',
       displayName: 'zhaoliu',
     });
+  });
+
+  it('auto-approves self-registration with 50 daily quota and issues session token when register_auto_approve is enabled', async () => {
+    mocks.siteConfigFindUnique.mockResolvedValue({ value: 'true' });
+
+    const res = await dispatch(userAuthRouter, 'POST', '/register', {
+      email: 'FastUser@Example.com',
+      password: 'QuickPass#2026',
+      confirmPassword: 'QuickPass#2026',
+    });
+
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({
+      pendingApproval: false,
+      autoApproved: true,
+      dailyGenerationQuota: AUTO_APPROVE_DEFAULT_QUOTA,
+      username: 'fastuser@example.com',
+      isAdmin: false,
+    });
+    expect(typeof res.body.token).toBe('string');
+    const decoded = jwt.verify(String(res.body.token), mocks.secret) as { userId: string; tokenVersion: number; tokenType: string };
+    expect(decoded).toMatchObject({
+      userId: users[0].id,
+      tokenVersion: 0,
+      tokenType: 'user',
+    });
+    expect(users[0]).toMatchObject({
+      username: 'fastuser@example.com',
+      approvalStatus: 'approved',
+      isActive: true,
+      dailyGenerationQuota: 50,
+    });
+
+    // Can immediately log in without admin approval
+    const loginRes = await dispatch(userAuthRouter, 'POST', '/login', {
+      username: 'fastuser@example.com',
+      password: 'QuickPass#2026',
+    });
+    expect(loginRes.status).toBe(200);
+    expect(typeof loginRes.body.token).toBe('string');
+  });
+
+  it('validates register_auto_approve site config boolean values', () => {
+    expect(validateSiteConfigPatch({ register_auto_approve: 'true' })).toBe(true);
+    expect(validateSiteConfigPatch({ register_auto_approve: 'false' })).toBe(true);
+    expect(() => validateSiteConfigPatch({ register_auto_approve: 'yes' })).toThrow('register_auto_approve must be true or false');
   });
 });

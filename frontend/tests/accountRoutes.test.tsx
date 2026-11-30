@@ -441,6 +441,58 @@ describe('real-router account redirects', () => {
     });
   });
 
+  it('signs in immediately when register_auto_approve is enabled with 50 default daily quota', async () => {
+    adapter.mockImplementation(config => {
+      if ((config.url || '').includes('/config/site')) {
+        return Promise.resolve({
+          config,
+          headers: {},
+          status: 200,
+          statusText: 'OK',
+          data: {
+            app_edition: 'team',
+            edition_label: '团队版',
+            team_name: '我的团队',
+            register_email_domain: '',
+            register_auto_approve: 'true',
+          },
+        });
+      }
+      if ((config.url || '').includes('/user-auth/register')) {
+        return Promise.resolve({
+          config,
+          headers: {},
+          status: 201,
+          statusText: 'Created',
+          data: {
+            pendingApproval: false,
+            autoApproved: true,
+            dailyGenerationQuota: 50,
+            token: 'auto-approved-token',
+            username: 'quick@example.org',
+            isAdmin: false,
+            message: '注册成功，已自动开通账号并分配每日 50 次生成额度',
+          },
+        });
+      }
+      return Promise.resolve({ config, headers: {}, status: 200, statusText: 'OK', data: {} });
+    });
+
+    routerAt('/login');
+    await screen.findByRole('button', { name: '立即注册' });
+    fireEvent.click(screen.getByRole('button', { name: '立即注册' }));
+
+    expect(screen.getByRole('button', { name: '立即注册并登录' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('邮箱账号'), { target: { value: 'quick@example.org' } });
+    fireEvent.change(screen.getByLabelText('设置密码'), { target: { value: 'QuickPass#2026' } });
+    fireEvent.change(screen.getByLabelText('确认密码'), { target: { value: 'QuickPass#2026' } });
+    fireEvent.submit(screen.getByRole('button', { name: '立即注册并登录' }).closest('form')!);
+
+    await waitFor(() => expect(useUserStore.getState().token).toBe('auto-approved-token'));
+    expect(useUserStore.getState().username).toBe('quick@example.org');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
   it('hides self-registration controls when the instance is in personal edition', async () => {
     adapter.mockImplementation(config => Promise.resolve({
       config,

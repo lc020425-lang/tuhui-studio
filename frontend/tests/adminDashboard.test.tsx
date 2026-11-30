@@ -7,7 +7,7 @@ import type { AccountUsagePage, ModelUsageResponse } from '../src/api';
 const api = vi.hoisted(() => ({
   accounts: vi.fn(), models: vi.fn(), logs: vi.fn(), monitorSnapshot: vi.fn(), skills: vi.fn(),
   dashboard: vi.fn(), trends: vi.fn(),
-  site: vi.fn(), publicSite: vi.fn(), storage: vi.fn(), proxy: vi.fn(), removeUser: vi.fn(), deletionOptions: vi.fn(), createUser: vi.fn(), saveUser: vi.fn(), savePermissions: vi.fn(), resetPassword: vi.fn(), note: vi.fn(),
+  site: vi.fn(), saveSite: vi.fn(), publicSite: vi.fn(), storage: vi.fn(), proxy: vi.fn(), removeUser: vi.fn(), deletionOptions: vi.fn(), createUser: vi.fn(), saveUser: vi.fn(), savePermissions: vi.fn(), resetPassword: vi.fn(), note: vi.fn(),
   providers: vi.fn(), language: vi.fn(), catalog: vi.fn(), sub2api: vi.fn(), prompts: vi.fn(),
   experience: vi.fn(), feedback: vi.fn(), groups: vi.fn(), createGroup: vi.fn(), deleteGroup: vi.fn(),
   approveUser: vi.fn(), rejectUser: vi.fn(),
@@ -16,7 +16,7 @@ const api = vi.hoisted(() => ({
 vi.mock('../src/api', async original => ({
   ...await original<typeof ActualApi>(),
   getAccountUsage: api.accounts, getModelUsageRankings: api.models, getLogs: api.logs, getRealtimeMonitorSnapshot: api.monitorSnapshot,
-  getAdminAgentSkills: api.skills, getSiteConfig: api.site, getStorageInfo: api.storage,
+  getAdminAgentSkills: api.skills, getSiteConfig: api.site, updateSiteConfig: api.saveSite, getStorageInfo: api.storage,
   getPublicSiteConfig: api.publicSite,
   getOutboundProxy: api.proxy, deleteManagedUser: api.removeUser, getManagedUserDeletionOptions: api.deletionOptions,
   createManagedUser: api.createUser, updateManagedUser: api.saveUser, resetManagedUserPassword: api.resetPassword,
@@ -134,7 +134,8 @@ describe('real admin tab request lifecycle', () => {
     api.logs.mockReset().mockResolvedValue({ items: [], page: 1, total: 0, totalPages: 1 });
     api.monitorSnapshot.mockReset().mockResolvedValue({ updated_at: '12:00:00', diagnostic_groups: [], active: [], recent: [], slow: [] });
     api.skills.mockReset().mockResolvedValue({ skills: [] });
-    api.site.mockReset().mockResolvedValue({ site_name: 'Test site' });
+    api.site.mockReset().mockResolvedValue({ site_name: 'Test site', register_auto_approve: 'false' });
+    api.saveSite.mockReset().mockResolvedValue({ success: true });
     api.publicSite.mockReset().mockResolvedValue({ app_edition: 'team', team_name: '测试团队' });
     useAdminStore.setState({ username: 'owner' });
     api.storage.mockReset().mockResolvedValue({ uploadDir: '/images', videoUploadDir: '/videos' });
@@ -849,5 +850,16 @@ describe('real admin tab request lifecycle', () => {
     expect(reviewBtn.closest('[role="status"]')).toHaveTextContent('2 个新注册账号等待管理员审核并分配额度');
     fireEvent.click(reviewBtn);
     await waitFor(() => expect(router.state.location.search).toContain('tab=accounts'));
+  });
+
+  it('toggles instant auto-approve 50-quota quick registration directly from accounts tab', async () => {
+    mount('accounts', 'today');
+    const toggle = await screen.findByRole('checkbox', { name: '免审核快速注册（默认分配 50 张每日额度）' }) as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+
+    fireEvent.click(toggle);
+    await waitFor(() => expect(api.saveSite).toHaveBeenCalledWith({ register_auto_approve: 'true' }));
+    await waitFor(() => expect(toggle.checked).toBe(true));
+    expect(api.success).toHaveBeenCalledWith(expect.stringContaining('50'));
   });
 });

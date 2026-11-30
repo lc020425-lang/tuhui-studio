@@ -22,6 +22,7 @@ import {
   updateManagedUser,
   updateManagedUserNote,
   updateManagedUserPermissions,
+  updateSiteConfig,
 } from '../../api';
 import { DateRangePicker } from './DateRangePicker';
 import { adminError, RequestFeedback, useAdminRequest } from './adminRequests';
@@ -46,9 +47,13 @@ import {
 
 export function AccountsTab({
   active,
+  registerAutoApprove: registerAutoApproveProp = false,
+  onSiteSaved,
   onPendingApprovalsCountChange,
 }: {
   active: boolean;
+  registerAutoApprove?: boolean;
+  onSiteSaved?: () => void;
   onPendingApprovalsCountChange?: (count: number) => void;
 }) {
   const profile = useApplicationProfile();
@@ -87,6 +92,11 @@ export function AccountsTab({
   const [resetPassword, setResetPassword] = useState('');
   const [resetPasswordConfirm, setResetPasswordConfirm] = useState('');
   const [approvalQuotas, setApprovalQuotas] = useState<Record<string, string>>({});
+  const [registerAutoApproveOverride, setRegisterAutoApproveOverride] = useState<{ base: boolean; value: boolean } | null>(null);
+  const [registerPolicySaving, setRegisterPolicySaving] = useState(false);
+  const registerAutoApprove = registerAutoApproveOverride && registerAutoApproveOverride.base === registerAutoApproveProp
+    ? registerAutoApproveOverride.value
+    : registerAutoApproveProp;
 
   const accountsRequest = useAdminRequest('账户消耗加载失败');
   const modelsRequest = useAdminRequest('模型使用数据加载失败');
@@ -154,6 +164,25 @@ export function AccountsTab({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
+
+  const toggleRegisterAutoApprove = async (nextEnabled: boolean) => {
+    if (personal || registerPolicySaving) return;
+    setRegisterPolicySaving(true);
+    try {
+      await updateSiteConfig({ register_auto_approve: String(nextEnabled) });
+      setRegisterAutoApproveOverride({ base: registerAutoApproveProp, value: nextEnabled });
+      onSiteSaved?.();
+      toast.success(
+        nextEnabled
+          ? '已开启免审核快速注册（新用户自动获得每日 50 张额度）'
+          : '已恢复人工审核模式（新用户需管理员审核并分配额度）',
+      );
+    } catch (error) {
+      toast.error(adminError(error));
+    } finally {
+      setRegisterPolicySaving(false);
+    }
+  };
 
   const updateAccountEdit = (item: Account, patch: Partial<AccountEdit>) => {
     dirtyAccountIds.current.add(item.id);
@@ -688,6 +717,42 @@ export function AccountsTab({
       <RequestFeedback request={accountsRequest} label="账户管理" onRetry={retryAccounts} />
       {!transferDialog && !deleteConfirmation && (
         <RequestFeedback request={mutation} label="账户操作" onRetry={mutationRetry} />
+      )}
+
+      {!personal && (
+        <section
+          aria-label="自助注册策略"
+          className="card flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--line)] px-4 py-3 text-xs"
+        >
+          <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5">
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--accent)]"
+              checked={registerAutoApprove}
+              disabled={registerPolicySaving}
+              aria-label="免审核快速注册（默认分配 50 张每日额度）"
+              onChange={event => void toggleRegisterAutoApprove(event.target.checked)}
+            />
+            <span className="min-w-0">
+              <strong className="block text-[13px] font-semibold text-[var(--fg)]">
+                免审核快速注册（自动开通并分配每日 50 张额度）
+              </strong>
+              <span className="mt-0.5 block text-[11.5px] leading-5 text-[var(--fg-subtle)]">
+                勾选后，新用户提交注册无需管理员审批，立即激活账号并默认获得 50 次/日生成额度；取消勾选则恢复人工审核。
+              </span>
+            </span>
+          </label>
+          <span
+            className={
+              'shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium '
+              + (registerAutoApprove
+                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                : 'bg-[var(--bg-subtle)] text-[var(--fg-muted)]')
+            }
+          >
+            {registerPolicySaving ? '保存中…' : registerAutoApprove ? '已开启 · 50张/日' : '当前需人工审核'}
+          </span>
+        </section>
       )}
 
       {!personal && pendingApprovals.length > 0 && (

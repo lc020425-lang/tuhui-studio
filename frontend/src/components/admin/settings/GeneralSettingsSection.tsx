@@ -46,6 +46,27 @@ export function GeneralSettingsSection({
                 options={{ placeholder: '例如：从 SKU 到合规成品图的电商产品图创作工作台' }}
               />
             </div>
+
+            {profile?.edition !== 'personal' && (
+              <div className="settings-check-item rounded-xl border border-[var(--line)] bg-[var(--theme-panel-muted)] px-3.5 py-2.5">
+                <label className="flex w-full cursor-pointer items-center justify-between gap-3 text-xs font-medium text-[var(--fg)]">
+                  <span className="min-w-0">
+                    <span className="block font-semibold text-[var(--fg)]">
+                      免审核快速注册（自动开通并默认分配 50 张/日额度）
+                    </span>
+                    <span className="mt-0.5 block text-[11px] font-normal leading-4 text-[var(--fg-subtle)]">
+                      勾选并保存后，新用户自主注册无需管理员审批，提交即自动开通并获得每日 50 次生成额度；取消勾选则恢复人工审核。
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    aria-label="免审核快速注册（默认分配 50 张每日额度）"
+                    checked={config.register_auto_approve === 'true'}
+                    onChange={event => onUpdate({ register_auto_approve: String(event.target.checked) })}
+                  />
+                </label>
+              </div>
+            )}
           </section>
 
           <section className="card space-y-4 rounded-2xl p-5">

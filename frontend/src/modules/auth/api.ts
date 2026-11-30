@@ -18,8 +18,12 @@ export const userLogin = (username: string, password: string) =>
   api.post<UserSession>('/user-auth/login', { username, password }).then(r => r.data);
 
 export interface UserRegistrationResult {
-  pendingApproval: true;
+  pendingApproval: boolean;
+  autoApproved?: boolean;
+  dailyGenerationQuota?: number;
+  token?: string;
   username: string;
+  isAdmin?: boolean;
   message: string;
 }
 

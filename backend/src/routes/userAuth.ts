@@ -25,6 +25,7 @@ import {
 } from '../utils/corporateEmail';
 
 export { configuredRegisterEmailDomain };
+export const AUTO_APPROVE_DEFAULT_QUOTA = 50;
 export const userAuthRouter = Router();
 
 const usernameValidation = body('username')
@@ -224,10 +225,12 @@ userAuthRouter.post(
       throw new HttpError(400, resolved.error);
     }
     const { username, displayName } = resolved;
-    const [existingUser, reservedAdmin] = await Promise.all([
-      prisma.user.findUnique({ where: { username }, select: { id: true, approvalStatus: true, isActive: true, dailyGenerationQuota: true } }),
+    const [existingUser, reservedAdmin, autoApproveConfig] = await Promise.all([
+      prisma.user.findUnique({ where: { username }, select: { id: true, approvalStatus: true, isActive: true, dailyGenerationQuota: true, tokenVersion: true } }),
       prisma.admin.findUnique({ where: { username }, select: { id: true } }),
+      prisma.siteConfig.findUnique({ where: { key: 'register_auto_approve' }, select: { value: true } }),
     ]);
+    const autoApprove = autoApproveConfig?.value === 'true';
     if (reservedAdmin) {
       throw new HttpError(409, '该邮箱账号已被注册，请更换邮箱或直接登录');
     }
@@ -245,15 +248,27 @@ userAuthRouter.post(
           displayName,
           email: username,
           password: passwordHash,
-          approvalStatus: 'pending',
-          isActive: false,
-          dailyGenerationQuota: 0,
+          approvalStatus: autoApprove ? 'approved' : 'pending',
+          isActive: autoApprove,
+          dailyGenerationQuota: autoApprove ? AUTO_APPROVE_DEFAULT_QUOTA : 0,
           imageExecution: 'server',
           tokenVersion: { increment: 1 },
         },
       });
       if (resubmitted.count !== 1) {
         throw new HttpError(409, '该邮箱账号状态已变化，请刷新后重试');
+      }
+      if (autoApprove) {
+        res.status(201).json({
+          pendingApproval: false,
+          autoApproved: true,
+          dailyGenerationQuota: AUTO_APPROVE_DEFAULT_QUOTA,
+          token: createUserToken({ id: existingUser.id, tokenVersion: existingUser.tokenVersion + 1 }),
+          username,
+          isAdmin: false,
+          message: `注册成功，已自动开通账号并分配每日 ${AUTO_APPROVE_DEFAULT_QUOTA} 次生成额度`,
+        });
+        return;
       }
       res.status(201).json({
         pendingApproval: true,
@@ -270,12 +285,14 @@ userAuthRouter.post(
         displayName,
         password: passwordHash,
         imageExecution: 'server',
-        approvalStatus: 'pending',
-        isActive: false,
-        dailyGenerationQuota: 0,
+        approvalStatus: autoApprove ? 'approved' : 'pending',
+        isActive: autoApprove,
+        dailyGenerationQuota: autoApprove ? AUTO_APPROVE_DEFAULT_QUOTA : 0,
       },
       select: {
+        id: true,
         username: true,
+        tokenVersion: true,
       },
     }).catch(error => {
       if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
@@ -283,6 +300,18 @@ userAuthRouter.post(
       }
       throw error;
     });
+    if (autoApprove) {
+      res.status(201).json({
+        pendingApproval: false,
+        autoApproved: true,
+        dailyGenerationQuota: AUTO_APPROVE_DEFAULT_QUOTA,
+        token: createUserToken(created),
+        username: created.username,
+        isAdmin: false,
+        message: `注册成功，已自动开通账号并分配每日 ${AUTO_APPROVE_DEFAULT_QUOTA} 次生成额度`,
+      });
+      return;
+    }
     res.status(201).json({
       pendingApproval: true,
       username: created.username,

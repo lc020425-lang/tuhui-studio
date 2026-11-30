@@ -125,6 +125,7 @@ export function registerPublicConfigRoutes(configRouter: Router): void {
             'announcement_revision',
             'infinite_canvas_enabled',
             'infinite_canvas_url',
+            'register_auto_approve',
           ],
         },
       },
