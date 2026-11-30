@@ -1,5 +1,11 @@
 const EMAIL_PREFIX_PATTERN = /^[a-z0-9](?:[a-z0-9_.-]{0,46}[a-z0-9])?$/;
-const EMAIL_DOMAIN_PATTERN = /^@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const EMAIL_DOMAIN_LABEL_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+function isValidEmailDomainWithAt(domainWithAt: string): boolean {
+  if (!domainWithAt.startsWith('@') || domainWithAt.length < 4 || domainWithAt.length > 254) return false;
+  const labels = domainWithAt.slice(1).split('.');
+  return labels.length >= 2 && labels.every(label => EMAIL_DOMAIN_LABEL_PATTERN.test(label));
+}
 
 /**
  * Optional email domain restriction for self-registration (e.g. `@example.com` or `example.com`).
@@ -9,7 +15,7 @@ export function configuredRegisterEmailDomain(): string {
   const raw = (process.env.REGISTER_EMAIL_DOMAIN || process.env.ALLOWED_REGISTER_EMAIL_DOMAIN || '').trim().toLowerCase();
   if (!raw) return '';
   const normalized = raw.startsWith('@') ? raw : `@${raw}`;
-  return EMAIL_DOMAIN_PATTERN.test(normalized) ? normalized : '';
+  return isValidEmailDomainWithAt(normalized) ? normalized : '';
 }
 
 export function normalizeCorporateEmailPrefix(raw: string, domain = configuredRegisterEmailDomain()): string {
@@ -30,7 +36,7 @@ export function isValidStandardEmail(email: string): boolean {
   if (atIndex <= 0 || atIndex !== normalized.lastIndexOf('@')) return false;
   const local = normalized.slice(0, atIndex);
   const domain = normalized.slice(atIndex);
-  return isValidCorporateEmailPrefix(local) && EMAIL_DOMAIN_PATTERN.test(domain);
+  return isValidCorporateEmailPrefix(local) && isValidEmailDomainWithAt(domain);
 }
 
 export function isValidEmailUsername(username: string): boolean {

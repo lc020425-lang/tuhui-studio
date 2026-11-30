@@ -1,8 +1,8 @@
 {
   "rules_commit": "16b9e6d45f10649f6a531ec4838ed9924372c3bc",
-  "reviewed_at": "2026-11-25",
+  "reviewed_at": "2026-11-30",
   "review_policy": "Exact rule/path/location, entire-source SHA-256 and supporting-source/test guards; no wildcard or severity exclusions.",
-  "original_findings": 87,
+  "original_findings": 112,
   "eliminated_findings": [
     1,
     2,
@@ -26,17 +26,40 @@
           "sha256": "c8863f7530a65bf87daad48b17d45d4c75b30ece7ada119c3ae6c70405bf92f1"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         3
+      ]
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
+      "path": "backend/src/modules/admin/siteConfig.service.ts",
+      "start_line": 52,
+      "end_line": 52,
+      "source_sha256": "2f78f9e0af1b6ab0b176d1546ebb7b0c4a953002a4f5d7b71b9bdeb823d5efce",
+      "reason": "isForbiddenStorageDirectory 仅在管理员配置校验阶段对 upload_dir / video_upload_dir 执行只读路径归一化，用于阻断系统目录、后端代码目录与前端构建目录，不执行任何文件读写。",
+      "guards": [
+        {
+          "path": "backend/src/modules/admin/router.ts",
+          "sha256": "c798ff44487e8c6b02b0eb67afa7387059f905e088514823c233a11593d5e1f7"
+        },
+        {
+          "path": "backend/src/middleware/auth.ts",
+          "sha256": "b3ea9c70b4db8606efe3f4cfcd49e76f2bd43d398f00c43359524bf076b1bc46"
+        },
+        {
+          "path": "backend/tests/accountRegression.test.ts",
+          "sha256": "4fc07701b18dacb9400b303e619a399a495832361653ed45cb20a0b68e41d7bf"
+        }
       ],
       "classification": "false_positive"
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/modules/admin/siteConfig.service.ts",
-      "start_line": 328,
-      "end_line": 328,
-      "source_sha256": "625d2b04aecb3e697a982311b05c2cac61f5646d49bc3c93f40e224de37f204f",
+      "start_line": 329,
+      "end_line": 329,
+      "source_sha256": "2f78f9e0af1b6ab0b176d1546ebb7b0c4a953002a4f5d7b71b9bdeb823d5efce",
       "reason": "模块化拆分自 backend/src/routes/admin.ts：backend/src/modules/admin/router.ts 在挂载时统一前置 authMiddleware，SITE_CONFIG_KEYS、WEB_SEARCH_KEYS 与 secretConfigs 白名单限定配置键，存储根目录仅由已鉴权管理员显式配置，普通用户无法访问。",
       "guards": [
         {
@@ -49,20 +72,63 @@
         },
         {
           "path": "backend/tests/accountRegression.test.ts",
-          "sha256": "c8202cf07f2c411552dabec1fe6d57e98fa20dd29b9cbbe3eaaba864826711b2"
+          "sha256": "4fc07701b18dacb9400b303e619a399a495832361653ed45cb20a0b68e41d7bf"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         7
+      ]
+    },
+    {
+      "rule_id": "javascript.express.security.audit.xss.direct-response-write",
+      "path": "backend/src/modules/model-design/router.ts",
+      "start_line": 84,
+      "end_line": 84,
+      "source_sha256": "9ba774c7b453eea64257a168b7e9acb14d3346a7de008fa4999eabe5d0dd6b7f",
+      "reason": "该路由仅在 verifyExternalMediaSignature 完成 24h HMAC-SHA256 签名与过期校验后运行；fetchExternalMediaBytes 严格限定相对路径与 .png/.jpg/.jpeg/.webp 扩展名，并对响应字节做 PNG/JPEG/WEBP 二进制魔数校验，拒绝 HTML/SVG 等可执行文本。响应同时显式设置固定图像 Content-Type、X-Content-Type-Options: nosniff 与 Content-Security-Policy: default-src 'none'; sandbox，不会将用户可控文本渲染为 HTML。",
+      "guards": [
+        {
+          "path": "backend/src/modules/model-design/externalLibrary.service.ts",
+          "sha256": "a4562efe540959950373e3907a36e2ccca62604294ac3874278e9679a8eec74c"
+        },
+        {
+          "path": "backend/src/modules/model-design/mediaSign.ts",
+          "sha256": "1998fa74a5c3f21579aa622c5fd234db3e698f51ef6cf8c142d5c547f962aea5"
+        },
+        {
+          "path": "backend/tests/modelDesign.test.ts",
+          "sha256": "b787bee8a318fdce7aef9d4ba3691e9ac2d413451313c6c3a9eb87358cb6cabf"
+        }
       ],
-      "classification": "design_constraint"
+      "classification": "false_positive",
+      "audit_ids": []
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
+      "path": "backend/src/modules/video/router.ts",
+      "start_line": 102,
+      "end_line": 102,
+      "source_sha256": "5fb12766ec45ad8b8a17e578a1e0c7c7090ee2b9962d22d6626dfae50658c96c",
+      "reason": "saveLocalSourceAsset 仅把服务端 randomUUID() 与魔数/白名单校验产生的扩展名拼成文件名并写入 getVideoUploadDirectory()/sources 目录，不接受任何客户端路径片段。",
+      "guards": [
+        {
+          "path": "backend/src/services/videoStorage.ts",
+          "sha256": "0b3a1f6e0a99d265e9ad3b5311019d4f815baaa690aff74e2cdab4f87a4821a5"
+        },
+        {
+          "path": "backend/tests/videoStorageSecurity.test.ts",
+          "sha256": "0db79d38e5da6ed0a0ded60e15f9124066c487ac15f0db16734ce2b7ebeda097"
+        }
+      ],
+      "classification": "false_positive"
     },
     {
       "rule_id": "javascript.lang.security.audit.incomplete-sanitization",
       "path": "backend/src/services/agnesVideo.ts",
-      "start_line": 115,
-      "end_line": 115,
-      "source_sha256": "08ea447c311eee08f6f4e582870f838cd850626b7c6a457860945915c467068d",
+      "start_line": 123,
+      "end_line": 123,
+      "source_sha256": "7e2b3cc66f3f37cae7fda966eccc7dac7c5164b67a2d55a56b6f376b0169912b",
       "reason": "该 replace 仅把供应商百分比字符串交给 parseFloat，结果经 Number.isFinite 及 0..100 截断成为数值；不用于文件路径、HTML、SQL 或权限判定，并非依赖一次字符替换实施安全净化。",
       "guards": [
         {
@@ -71,13 +137,13 @@
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "8065c0ffb417e450e9c7df1db8a7b329a37010fe75e15110595033b0c9cbc904"
+          "sha256": "7e3b9b9aa0def8a56fb662e75877e4f04de12b8bd013d23d518b9029626a1b44"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         9
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.detect-child-process",
@@ -97,25 +163,25 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "d7bef6f63c06557b53b088ba4d1275aea86855acf6aaf47f9e5c915b07ce31cd"
+          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "b756e02346a1c2de729e3e716c2eeedf48b2611ef6692590d235681022ba114f"
+          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
+          "sha256": "397de8dd5fedef4fecd46c41c363e547762d0250e73d248b7afdded51dbdfabd"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
           "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         10
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -135,25 +201,25 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "d7bef6f63c06557b53b088ba4d1275aea86855acf6aaf47f9e5c915b07ce31cd"
+          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "b756e02346a1c2de729e3e716c2eeedf48b2611ef6692590d235681022ba114f"
+          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
+          "sha256": "397de8dd5fedef4fecd46c41c363e547762d0250e73d248b7afdded51dbdfabd"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
           "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         11
-      ],
-      "classification": "design_constraint"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -173,26 +239,26 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "d7bef6f63c06557b53b088ba4d1275aea86855acf6aaf47f9e5c915b07ce31cd"
+          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "b756e02346a1c2de729e3e716c2eeedf48b2611ef6692590d235681022ba114f"
+          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
+          "sha256": "397de8dd5fedef4fecd46c41c363e547762d0250e73d248b7afdded51dbdfabd"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
           "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         12,
         13
-      ],
-      "classification": "design_constraint"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -212,25 +278,25 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "d7bef6f63c06557b53b088ba4d1275aea86855acf6aaf47f9e5c915b07ce31cd"
+          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "b756e02346a1c2de729e3e716c2eeedf48b2611ef6692590d235681022ba114f"
+          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
+          "sha256": "397de8dd5fedef4fecd46c41c363e547762d0250e73d248b7afdded51dbdfabd"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
           "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         14
-      ],
-      "classification": "design_constraint"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -250,25 +316,25 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "d7bef6f63c06557b53b088ba4d1275aea86855acf6aaf47f9e5c915b07ce31cd"
+          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "b756e02346a1c2de729e3e716c2eeedf48b2611ef6692590d235681022ba114f"
+          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
+          "sha256": "397de8dd5fedef4fecd46c41c363e547762d0250e73d248b7afdded51dbdfabd"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
           "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         15
-      ],
-      "classification": "design_constraint"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -288,25 +354,25 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "d7bef6f63c06557b53b088ba4d1275aea86855acf6aaf47f9e5c915b07ce31cd"
+          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "b756e02346a1c2de729e3e716c2eeedf48b2611ef6692590d235681022ba114f"
+          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
+          "sha256": "397de8dd5fedef4fecd46c41c363e547762d0250e73d248b7afdded51dbdfabd"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
           "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         16
-      ],
-      "classification": "design_constraint"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -326,25 +392,25 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "d7bef6f63c06557b53b088ba4d1275aea86855acf6aaf47f9e5c915b07ce31cd"
+          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "b756e02346a1c2de729e3e716c2eeedf48b2611ef6692590d235681022ba114f"
+          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
+          "sha256": "397de8dd5fedef4fecd46c41c363e547762d0250e73d248b7afdded51dbdfabd"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
           "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         17
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -364,25 +430,25 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "d7bef6f63c06557b53b088ba4d1275aea86855acf6aaf47f9e5c915b07ce31cd"
+          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "b756e02346a1c2de729e3e716c2eeedf48b2611ef6692590d235681022ba114f"
+          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
+          "sha256": "397de8dd5fedef4fecd46c41c363e547762d0250e73d248b7afdded51dbdfabd"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
           "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         18
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -402,25 +468,25 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "d7bef6f63c06557b53b088ba4d1275aea86855acf6aaf47f9e5c915b07ce31cd"
+          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "b756e02346a1c2de729e3e716c2eeedf48b2611ef6692590d235681022ba114f"
+          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
+          "sha256": "397de8dd5fedef4fecd46c41c363e547762d0250e73d248b7afdded51dbdfabd"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
           "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         19
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -440,26 +506,26 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "d7bef6f63c06557b53b088ba4d1275aea86855acf6aaf47f9e5c915b07ce31cd"
+          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "b756e02346a1c2de729e3e716c2eeedf48b2611ef6692590d235681022ba114f"
+          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
+          "sha256": "397de8dd5fedef4fecd46c41c363e547762d0250e73d248b7afdded51dbdfabd"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
           "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         20,
         21
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -479,25 +545,25 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "d7bef6f63c06557b53b088ba4d1275aea86855acf6aaf47f9e5c915b07ce31cd"
+          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "b756e02346a1c2de729e3e716c2eeedf48b2611ef6692590d235681022ba114f"
+          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
+          "sha256": "397de8dd5fedef4fecd46c41c363e547762d0250e73d248b7afdded51dbdfabd"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
           "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         22
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -517,25 +583,25 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "d7bef6f63c06557b53b088ba4d1275aea86855acf6aaf47f9e5c915b07ce31cd"
+          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "b756e02346a1c2de729e3e716c2eeedf48b2611ef6692590d235681022ba114f"
+          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
+          "sha256": "397de8dd5fedef4fecd46c41c363e547762d0250e73d248b7afdded51dbdfabd"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
           "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         23
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -555,25 +621,25 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "d7bef6f63c06557b53b088ba4d1275aea86855acf6aaf47f9e5c915b07ce31cd"
+          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "b756e02346a1c2de729e3e716c2eeedf48b2611ef6692590d235681022ba114f"
+          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
+          "sha256": "397de8dd5fedef4fecd46c41c363e547762d0250e73d248b7afdded51dbdfabd"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
           "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         24
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -593,25 +659,25 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "d7bef6f63c06557b53b088ba4d1275aea86855acf6aaf47f9e5c915b07ce31cd"
+          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "b756e02346a1c2de729e3e716c2eeedf48b2611ef6692590d235681022ba114f"
+          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
+          "sha256": "397de8dd5fedef4fecd46c41c363e547762d0250e73d248b7afdded51dbdfabd"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
           "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         25
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -631,25 +697,25 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "d7bef6f63c06557b53b088ba4d1275aea86855acf6aaf47f9e5c915b07ce31cd"
+          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "b756e02346a1c2de729e3e716c2eeedf48b2611ef6692590d235681022ba114f"
+          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
+          "sha256": "397de8dd5fedef4fecd46c41c363e547762d0250e73d248b7afdded51dbdfabd"
         },
         {
           "path": "backend/tests/integration/architecture-runtime.cjs",
           "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         26
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.detect-non-literal-fs-filename",
@@ -665,17 +731,17 @@
         },
         {
           "path": "scripts/release-metadata.cjs",
-          "sha256": "901498875265de35a4a37a50be8d9055f7ec52453e20f92c4931fac116f31d4f"
+          "sha256": "e005679829e9c12942530b34cfca00ced4322d105ca4176309ef06d691290260"
         },
         {
           "path": "backend/tests/releaseMetadata.test.ts",
-          "sha256": "1f9a305ba43574c6acc6a672aed866e98994d073173e3757872243b5a3e6fe2a"
+          "sha256": "ea1fe02b3d0fe267fdd721b51a57e615c0aead0c1a014a68dcb23cf3d6a62e4c"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         27
-      ],
-      "classification": "design_constraint"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -691,35 +757,133 @@
         },
         {
           "path": "scripts/release-metadata.cjs",
-          "sha256": "901498875265de35a4a37a50be8d9055f7ec52453e20f92c4931fac116f31d4f"
+          "sha256": "e005679829e9c12942530b34cfca00ced4322d105ca4176309ef06d691290260"
         },
         {
           "path": "backend/tests/releaseMetadata.test.ts",
-          "sha256": "1f9a305ba43574c6acc6a672aed866e98994d073173e3757872243b5a3e6fe2a"
+          "sha256": "ea1fe02b3d0fe267fdd721b51a57e615c0aead0c1a014a68dcb23cf3d6a62e4c"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         28
+      ]
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
+      "path": "backend/src/services/geminiOmniVideo.ts",
+      "start_line": 159,
+      "end_line": 159,
+      "source_sha256": "e77c3596a404e2a3d4d164b7d62f97f5bf28dc7006f106b39483033238ef5769",
+      "reason": "resolveLocalVideoAssetPath 先以 isValidVideoSourceFilename / LOCAL_COMPLETED_VIDEO_PATTERN 严格白名单校验单段文件名，再通过 path.resolve 与 startsWith(root + path.sep) 强制目录 containment 边界。",
+      "guards": [
+        {
+          "path": "backend/src/services/videoStorage.ts",
+          "sha256": "0b3a1f6e0a99d265e9ad3b5311019d4f815baaa690aff74e2cdab4f87a4821a5"
+        },
+        {
+          "path": "backend/tests/geminiOmniVideo.test.ts",
+          "sha256": "adee097b1698c70cff46a5c50108e4b4aec2f85126e31278e819344112c23486"
+        }
       ],
-      "classification": "design_constraint"
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
+      "path": "backend/src/services/geminiOmniVideo.ts",
+      "start_line": 168,
+      "end_line": 168,
+      "source_sha256": "e77c3596a404e2a3d4d164b7d62f97f5bf28dc7006f106b39483033238ef5769",
+      "reason": "resolveLocalVideoAssetPath 先以 isValidVideoSourceFilename / LOCAL_COMPLETED_VIDEO_PATTERN 严格白名单校验单段文件名，再通过 path.resolve 与 startsWith(root + path.sep) 强制目录 containment 边界。",
+      "guards": [
+        {
+          "path": "backend/src/services/videoStorage.ts",
+          "sha256": "0b3a1f6e0a99d265e9ad3b5311019d4f815baaa690aff74e2cdab4f87a4821a5"
+        },
+        {
+          "path": "backend/tests/geminiOmniVideo.test.ts",
+          "sha256": "adee097b1698c70cff46a5c50108e4b4aec2f85126e31278e819344112c23486"
+        }
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.lang.security.html-in-template-string",
+      "path": "backend/src/services/geminiOmniVideo.ts",
+      "start_line": 371,
+      "end_line": 371,
+      "source_sha256": "e77c3596a404e2a3d4d164b7d62f97f5bf28dc7006f106b39483033238ef5769",
+      "reason": "模板字符串中的 <FIRST_FRAME>、<LAST_FRAME>、<IMAGE_REF_n>、<VIDEO_0>@Video1 是 Gemini Omni Interactions API JSON 请求体里的模型提示词标记，不输出为浏览器 HTML。",
+      "guards": [
+        {
+          "path": "backend/tests/geminiOmniVideo.test.ts",
+          "sha256": "adee097b1698c70cff46a5c50108e4b4aec2f85126e31278e819344112c23486"
+        }
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.lang.security.html-in-template-string",
+      "path": "backend/src/services/geminiOmniVideo.ts",
+      "start_line": 381,
+      "end_line": 381,
+      "source_sha256": "e77c3596a404e2a3d4d164b7d62f97f5bf28dc7006f106b39483033238ef5769",
+      "reason": "模板字符串中的 <FIRST_FRAME>、<LAST_FRAME>、<IMAGE_REF_n>、<VIDEO_0>@Video1 是 Gemini Omni Interactions API JSON 请求体里的模型提示词标记，不输出为浏览器 HTML。",
+      "guards": [
+        {
+          "path": "backend/tests/geminiOmniVideo.test.ts",
+          "sha256": "adee097b1698c70cff46a5c50108e4b4aec2f85126e31278e819344112c23486"
+        }
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.lang.security.html-in-template-string",
+      "path": "backend/src/services/geminiOmniVideo.ts",
+      "start_line": 393,
+      "end_line": 393,
+      "source_sha256": "e77c3596a404e2a3d4d164b7d62f97f5bf28dc7006f106b39483033238ef5769",
+      "reason": "模板字符串中的 <FIRST_FRAME>、<LAST_FRAME>、<IMAGE_REF_n>、<VIDEO_0>@Video1 是 Gemini Omni Interactions API JSON 请求体里的模型提示词标记，不输出为浏览器 HTML。",
+      "guards": [
+        {
+          "path": "backend/tests/geminiOmniVideo.test.ts",
+          "sha256": "adee097b1698c70cff46a5c50108e4b4aec2f85126e31278e819344112c23486"
+        }
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.lang.security.html-in-template-string",
+      "path": "backend/src/services/geminiOmniVideo.ts",
+      "start_line": 418,
+      "end_line": 418,
+      "source_sha256": "e77c3596a404e2a3d4d164b7d62f97f5bf28dc7006f106b39483033238ef5769",
+      "reason": "模板字符串中的 <FIRST_FRAME>、<LAST_FRAME>、<IMAGE_REF_n>、<VIDEO_0>@Video1 是 Gemini Omni Interactions API JSON 请求体里的模型提示词标记，不输出为浏览器 HTML。",
+      "guards": [
+        {
+          "path": "backend/tests/geminiOmniVideo.test.ts",
+          "sha256": "adee097b1698c70cff46a5c50108e4b4aec2f85126e31278e819344112c23486"
+        }
+      ],
+      "classification": "false_positive"
     },
     {
       "rule_id": "javascript.lang.security.audit.incomplete-sanitization",
       "path": "backend/src/services/grokVideo.ts",
-      "start_line": 123,
-      "end_line": 123,
-      "source_sha256": "fc05b99f7d37bd50d63d9aa2f1e5b8d9e0b530e6e75eebf5addb85729e3b7f80",
+      "start_line": 143,
+      "end_line": 143,
+      "source_sha256": "94c908894ed18026591271f246831c7015f2a28dc52881c47ae4b8afe6c09674",
       "reason": "供应商进度仅经 parseFloat、Number.isFinite 和 0..100 数值截断后显示，不进入 HTML/命令/路径；百分号替换不是安全净化边界。本次分辨率修改只在两个固定档位间映射。",
       "guards": [
         {
           "path": "backend/tests/grokVideo.test.ts",
-          "sha256": "a462c3d76b934f485955faa6a55dba5dea102aeeaf715d24ec0856df8b0845b7"
+          "sha256": "456d0731411ef3b835873ab7a84037f523a1708a89eb59960b5a9ec1e5ef7909"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         29
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -746,10 +910,10 @@
           "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         30
-      ],
-      "classification": "design_constraint"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -776,10 +940,10 @@
           "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         31
-      ],
-      "classification": "design_constraint"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -806,10 +970,10 @@
           "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         99
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -836,10 +1000,10 @@
           "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         99
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -866,10 +1030,10 @@
           "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         35
-      ],
-      "classification": "design_constraint"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -896,10 +1060,10 @@
           "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         100
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -926,10 +1090,10 @@
           "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         100
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -956,10 +1120,10 @@
           "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         101
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -986,10 +1150,10 @@
           "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         101
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -1016,10 +1180,10 @@
           "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         102
-      ],
-      "classification": "design_constraint"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -1046,10 +1210,10 @@
           "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         41
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -1076,10 +1240,10 @@
           "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         103
-      ],
-      "classification": "design_constraint"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -1098,11 +1262,11 @@
           "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         42,
         43
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -1121,11 +1285,11 @@
           "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         44,
         45
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -1144,10 +1308,10 @@
           "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         46
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -1166,8 +1330,27 @@
           "sha256": "3e1e38d543a01b7af807a63307d4515ad7de85dcd69b71d9391a73eb419325f9"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         47
+      ]
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
+      "path": "backend/src/services/videoDirector.ts",
+      "start_line": 192,
+      "end_line": 192,
+      "source_sha256": "3df585d1998464c37dc017bfc46545d5dffd4427679ee7b7f4d7048d59d3add9",
+      "reason": "仅读取本地 videos/sources/ 目录内通过 isValidVideoSourceFilename 与图片后缀白名单校验的文件，并在 path.resolve 后以 startsWith(sourcesRoot + path.sep) 严格阻断路径穿越。",
+      "guards": [
+        {
+          "path": "backend/src/services/videoStorage.ts",
+          "sha256": "0b3a1f6e0a99d265e9ad3b5311019d4f815baaa690aff74e2cdab4f87a4821a5"
+        },
+        {
+          "path": "backend/tests/videoDirector.test.ts",
+          "sha256": "9a4c43f33e874fddf46c99d629f4d4368704f2b09cad910f064545f7341533dc"
+        }
       ],
       "classification": "false_positive"
     },
@@ -1193,13 +1376,13 @@
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "8065c0ffb417e450e9c7df1db8a7b329a37010fe75e15110595033b0c9cbc904"
+          "sha256": "7e3b9b9aa0def8a56fb662e75877e4f04de12b8bd013d23d518b9029626a1b44"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         48
-      ],
-      "classification": "design_constraint"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -1223,13 +1406,13 @@
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "8065c0ffb417e450e9c7df1db8a7b329a37010fe75e15110595033b0c9cbc904"
+          "sha256": "7e3b9b9aa0def8a56fb662e75877e4f04de12b8bd013d23d518b9029626a1b44"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         49
-      ],
-      "classification": "design_constraint"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -1253,14 +1436,14 @@
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "8065c0ffb417e450e9c7df1db8a7b329a37010fe75e15110595033b0c9cbc904"
+          "sha256": "7e3b9b9aa0def8a56fb662e75877e4f04de12b8bd013d23d518b9029626a1b44"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         51,
         52
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -1284,14 +1467,14 @@
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "8065c0ffb417e450e9c7df1db8a7b329a37010fe75e15110595033b0c9cbc904"
+          "sha256": "7e3b9b9aa0def8a56fb662e75877e4f04de12b8bd013d23d518b9029626a1b44"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         51,
         52
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -1315,13 +1498,13 @@
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "8065c0ffb417e450e9c7df1db8a7b329a37010fe75e15110595033b0c9cbc904"
+          "sha256": "7e3b9b9aa0def8a56fb662e75877e4f04de12b8bd013d23d518b9029626a1b44"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         53
-      ],
-      "classification": "design_constraint"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -1345,13 +1528,13 @@
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "8065c0ffb417e450e9c7df1db8a7b329a37010fe75e15110595033b0c9cbc904"
+          "sha256": "7e3b9b9aa0def8a56fb662e75877e4f04de12b8bd013d23d518b9029626a1b44"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         54
-      ],
-      "classification": "design_constraint"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
@@ -1375,24 +1558,39 @@
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "8065c0ffb417e450e9c7df1db8a7b329a37010fe75e15110595033b0c9cbc904"
+          "sha256": "7e3b9b9aa0def8a56fb662e75877e4f04de12b8bd013d23d518b9029626a1b44"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         55
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.jsonwebtoken.security.hardcoded-jwt-secret",
       "path": "backend/tests/applicationEdition.test.ts",
       "start_line": 16,
       "end_line": 16,
-      "source_sha256": "236728c5c4b979291775c678096a936cc8f26c88f198c055d5a92e9facd55efb",
+      "source_sha256": "7277043f867088874bb2e4ed9f17bf7a10e6775237d9617a8fe63361a49fb9ed",
       "reason": "JWT 密钥是明确命名的合成测试 fixture，仅在本测试 beforeEach 临时注入 JWT_SECRET；Prisma 身份数据也由 vi.mock 提供，令牌不代表生产凭据或真实账号会话。",
       "guards": [],
+      "classification": "false_positive",
       "audit_ids": [
         56
+      ]
+    },
+    {
+      "rule_id": "javascript.lang.security.html-in-template-string",
+      "path": "backend/tests/bugfixAuditRegressions.test.ts",
+      "start_line": 102,
+      "end_line": 102,
+      "source_sha256": "3f75182ed8dce2c30ef2ca8201d5133931fb9d47866ebc37a00d807aa95e81f0",
+      "reason": "单元测试构造的超大 DOCX XML 内存上限测试 fixture，不参与任何 HTML 渲染或生产响应。",
+      "guards": [
+        {
+          "path": "backend/src/services/chatAttachments.ts",
+          "sha256": "7bebdb583c33b9dea53c4c43f7ac33551c304f2ef4f53db2a2c80842de06e16b"
+        }
       ],
       "classification": "false_positive"
     },
@@ -1404,17 +1602,17 @@
       "source_sha256": "785fbb2ab63e45a07db37a651ce5f89f1503c9880ce6a13334ccdaa3ab827f1d",
       "reason": "模板仅生成本地端到端模拟上游的 SVG，再转为 PNG；颜色来自固定数组、seed 来自进程内计数器，没有外部 HTML 或脚本文本进入模板，也不是生产 HTML 响应。",
       "guards": [],
+      "classification": "false_positive",
       "audit_ids": [
         57
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.jsonwebtoken.security.hardcoded-jwt-secret",
       "path": "backend/tests/imageModelPresets.test.ts",
       "start_line": 108,
       "end_line": 108,
-      "source_sha256": "34611d05e0cdda0595d2ef091eaf66ba176b3e83f9e2f3fed30deddd1e5665b8",
+      "source_sha256": "e717919b0987ab26042bb1d1b3974df0c99076557ff14ca40cee2a82e91d535b",
       "reason": "这些 JWT 签名只属于离线 router fixture，使用明确固定的测试 secret，真实 prisma/auth 环境已 mock 或由隔离 runner 提供；用于测试有效/无效鉴权和配置边界，不是应用生产签名密钥，也不读取真实 .env。",
       "guards": [
         {
@@ -1426,17 +1624,17 @@
           "sha256": "b3ea9c70b4db8606efe3f4cfcd49e76f2bd43d398f00c43359524bf076b1bc46"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         59
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.jsonwebtoken.security.hardcoded-jwt-secret",
       "path": "backend/tests/imageModelPresets.test.ts",
-      "start_line": 546,
-      "end_line": 546,
-      "source_sha256": "34611d05e0cdda0595d2ef091eaf66ba176b3e83f9e2f3fed30deddd1e5665b8",
+      "start_line": 592,
+      "end_line": 592,
+      "source_sha256": "e717919b0987ab26042bb1d1b3974df0c99076557ff14ca40cee2a82e91d535b",
       "reason": "这些 JWT 签名只属于离线 router fixture，使用明确固定的测试 secret，真实 prisma/auth 环境已 mock 或由隔离 runner 提供；用于测试有效/无效鉴权和配置边界，不是应用生产签名密钥，也不读取真实 .env。",
       "guards": [
         {
@@ -1448,17 +1646,17 @@
           "sha256": "b3ea9c70b4db8606efe3f4cfcd49e76f2bd43d398f00c43359524bf076b1bc46"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         61
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.jsonwebtoken.security.hardcoded-jwt-secret",
       "path": "backend/tests/imageModelPresets.test.ts",
-      "start_line": 547,
-      "end_line": 547,
-      "source_sha256": "34611d05e0cdda0595d2ef091eaf66ba176b3e83f9e2f3fed30deddd1e5665b8",
+      "start_line": 593,
+      "end_line": 593,
+      "source_sha256": "e717919b0987ab26042bb1d1b3974df0c99076557ff14ca40cee2a82e91d535b",
       "reason": "这些 JWT 签名只属于离线 router fixture，使用明确固定的测试 secret，真实 prisma/auth 环境已 mock 或由隔离 runner 提供；用于测试有效/无效鉴权和配置边界，不是应用生产签名密钥，也不读取真实 .env。",
       "guards": [
         {
@@ -1470,8 +1668,143 @@
           "sha256": "b3ea9c70b4db8606efe3f4cfcd49e76f2bd43d398f00c43359524bf076b1bc46"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         61
+      ]
+    },
+    {
+      "rule_id": "javascript.lang.security.html-in-template-string",
+      "path": "backend/tests/imageStorageResolution.test.ts",
+      "start_line": 24,
+      "end_line": 24,
+      "source_sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1",
+      "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
+      "guards": [
+        {
+          "path": "backend/src/services/imageStorage.ts",
+          "sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624"
+        }
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.lang.security.html-in-template-string",
+      "path": "backend/tests/imageStorageResolution.test.ts",
+      "start_line": 27,
+      "end_line": 27,
+      "source_sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1",
+      "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
+      "guards": [
+        {
+          "path": "backend/src/services/imageStorage.ts",
+          "sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624"
+        }
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.lang.security.html-in-template-string",
+      "path": "backend/tests/imageStorageResolution.test.ts",
+      "start_line": 30,
+      "end_line": 30,
+      "source_sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1",
+      "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
+      "guards": [
+        {
+          "path": "backend/src/services/imageStorage.ts",
+          "sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624"
+        }
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.lang.security.html-in-template-string",
+      "path": "backend/tests/imageStorageResolution.test.ts",
+      "start_line": 31,
+      "end_line": 31,
+      "source_sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1",
+      "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
+      "guards": [
+        {
+          "path": "backend/src/services/imageStorage.ts",
+          "sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624"
+        }
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.lang.security.html-in-template-string",
+      "path": "backend/tests/imageStorageResolution.test.ts",
+      "start_line": 33,
+      "end_line": 33,
+      "source_sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1",
+      "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
+      "guards": [
+        {
+          "path": "backend/src/services/imageStorage.ts",
+          "sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624"
+        }
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.lang.security.html-in-template-string",
+      "path": "backend/tests/imageStorageResolution.test.ts",
+      "start_line": 34,
+      "end_line": 34,
+      "source_sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1",
+      "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
+      "guards": [
+        {
+          "path": "backend/src/services/imageStorage.ts",
+          "sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624"
+        }
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.lang.security.html-in-template-string",
+      "path": "backend/tests/imageStorageResolution.test.ts",
+      "start_line": 35,
+      "end_line": 35,
+      "source_sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1",
+      "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
+      "guards": [
+        {
+          "path": "backend/src/services/imageStorage.ts",
+          "sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624"
+        }
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.lang.security.html-in-template-string",
+      "path": "backend/tests/imageStorageResolution.test.ts",
+      "start_line": 36,
+      "end_line": 36,
+      "source_sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1",
+      "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
+      "guards": [
+        {
+          "path": "backend/src/services/imageStorage.ts",
+          "sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624"
+        }
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.lang.security.html-in-template-string",
+      "path": "backend/tests/imageStorageResolution.test.ts",
+      "start_line": 37,
+      "end_line": 37,
+      "source_sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1",
+      "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
+      "guards": [
+        {
+          "path": "backend/src/services/imageStorage.ts",
+          "sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624"
+        }
       ],
       "classification": "false_positive"
     },
@@ -1482,7 +1815,6 @@
       "end_line": 152,
       "source_sha256": "64474ab134fd09d9edb043d6f7b198ff2cb81ce7d0b7823aeed7b722ff0ac9dd",
       "reason": "仅独立验收脚本启动的本地 Express fixture，绑定 loopback，路由使用显式 Authorization Bearer token，不使用会被浏览器自动附带的 cookie；脚本断言未认证和跨账号分支拒绝。生产应用的鉴权/来源限制独立在 app 和 middleware 中执行。",
-      "classification": "false_positive",
       "guards": [
         {
           "path": "backend/tests/integration/verification-environment.cjs",
@@ -1492,7 +1824,8 @@
           "path": "backend/src/middleware/auth.ts",
           "sha256": "b3ea9c70b4db8606efe3f4cfcd49e76f2bd43d398f00c43359524bf076b1bc46"
         }
-      ]
+      ],
+      "classification": "false_positive"
     },
     {
       "rule_id": "javascript.express.security.audit.express-check-csurf-middleware-usage",
@@ -1511,10 +1844,10 @@
           "sha256": "b3ea9c70b4db8606efe3f4cfcd49e76f2bd43d398f00c43359524bf076b1bc46"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         62
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.express.security.audit.express-check-csurf-middleware-usage",
@@ -1551,23 +1884,23 @@
       "source_sha256": "6b2978291afc163a8f9e5055674ab34cefa525e767843b5b42d34a7f802994e5",
       "reason": "it.each 中的 post/get 是固定源码字面量，仅用于选择 Supertest 测试客户端方法；不接受外部动态方法名，也不执行用户代码。",
       "guards": [],
+      "classification": "false_positive",
       "audit_ids": [
         63
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/tests/queueReliability.test.ts",
       "start_line": 237,
       "end_line": 237,
-      "source_sha256": "7025dc4fb92dc58733a91afde135ee4a576f908d38b1af41d8619bd060150e5b",
+      "source_sha256": "7cbb31bad93032b93a1daaf22d73e6e1556a172b92691d25d1003340a5f0107d",
       "reason": "本行将本测试源码固定的queue/services/scripts文件列表映射为__dirname下../src路径，随后交TypeScript createProgram执行noEmit诊断；不是拼接tsconfig路径的调用。file不来自HTTP、环境变量或客户端文件名，没有任意文件写入，完整源码哈希同时绑定固定数组与只读诊断用途。",
       "guards": [],
+      "classification": "false_positive",
       "audit_ids": [
         64
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.unsafe-dynamic-method",
@@ -1589,11 +1922,26 @@
       "path": "backend/tests/updatesRoutes.test.ts",
       "start_line": 43,
       "end_line": 43,
-      "source_sha256": "e9cd973c73bad7eba3e92203622a0cd7e07edd71e1526a6acfe37c02f3c8d48e",
+      "source_sha256": "d5ed3b63c798c2f5676ea59df2fc5e317fc79a4154f712a8a1daf87284cf442f",
       "reason": "method 仅来自 it.each(['get', 'post']) 的固定字面量，URL 也是固定管理员更新路由；该调用只驱动 Supertest 并验证 mock 更新器，不接收业务请求、用户输入或环境值作为方法名。",
       "guards": [],
+      "classification": "false_positive",
       "audit_ids": [
         65
+      ]
+    },
+    {
+      "rule_id": "javascript.lang.security.html-in-template-string",
+      "path": "frontend/src/components/video/VideoConfigPanel.tsx",
+      "start_line": 850,
+      "end_line": 850,
+      "source_sha256": "55b1292aaa7adf927fa7fb0c2870f326c8c2b0f9094be7c81a97fe6fa9331187",
+      "reason": "React JSX 文本节点中的提示文案仅向用户说明提示词标记 <IMAGE_REF_0>，由 React 自动做文本转义，未使用 dangerouslySetInnerHTML。",
+      "guards": [
+        {
+          "path": "frontend/tests/videoFullCapabilities.test.tsx",
+          "sha256": "7aaa9ae043caa22f2bde07ed0e9da9a524ae6e441e2d53015564c9cdbbbfc109"
+        }
       ],
       "classification": "false_positive"
     },
@@ -1622,10 +1970,10 @@
           "sha256": "554a370bfad0bac6506224a0f54ff0d308018930fae5adb93934ed4a1f483d63"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         69
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
@@ -1652,10 +2000,10 @@
           "sha256": "554a370bfad0bac6506224a0f54ff0d308018930fae5adb93934ed4a1f483d63"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         70
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
@@ -1682,10 +2030,10 @@
           "sha256": "554a370bfad0bac6506224a0f54ff0d308018930fae5adb93934ed4a1f483d63"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         71
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
@@ -1712,10 +2060,10 @@
           "sha256": "554a370bfad0bac6506224a0f54ff0d308018930fae5adb93934ed4a1f483d63"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         72
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
@@ -1742,10 +2090,10 @@
           "sha256": "554a370bfad0bac6506224a0f54ff0d308018930fae5adb93934ed4a1f483d63"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         73
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
@@ -1772,10 +2120,10 @@
           "sha256": "554a370bfad0bac6506224a0f54ff0d308018930fae5adb93934ed4a1f483d63"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         74
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
@@ -1802,10 +2150,10 @@
           "sha256": "cdef07d59cc047f36aed4c21b4fa17b86894b4327903f9e85515a37a1cc32592"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         104
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
@@ -1832,10 +2180,10 @@
           "sha256": "cdef07d59cc047f36aed4c21b4fa17b86894b4327903f9e85515a37a1cc32592"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         105
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.html-in-template-string",
@@ -1844,7 +2192,6 @@
       "end_line": 399,
       "source_sha256": "7c34359ef6ff09eccd60c6615b2663c7a51a14d1a4bc1248c3714ff273e24e62",
       "reason": "已重新检查本次完整模板及全部 innerHTML：模板只插入本地 CSS、icons.ts 中固定图标和 CHAT_ATTACHMENT_ACCEPT/HELP 静态常量。自定义名称、用户消息和附件名称通过 textContent/表单 value/DOM API 更新；图标按钮只使用固定 refresh/close/stop/send 和常量尺寸。此次命名/紧凑排版不会把名称或模型输出变成 HTML。",
-      "classification": "false_positive",
       "guards": [
         {
           "path": "frontend/src/vendor/dafeiyu/icons.ts",
@@ -1862,6 +2209,127 @@
           "path": "frontend/tests/companionWidget.test.ts",
           "sha256": "cdef07d59cc047f36aed4c21b4fa17b86894b4327903f9e85515a37a1cc32592"
         }
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.browser.security.insecure-document-method",
+      "path": "frontend/src/vendor/dafeiyu/widget.ts",
+      "start_line": 480,
+      "end_line": 480,
+      "source_sha256": "7c34359ef6ff09eccd60c6615b2663c7a51a14d1a4bc1248c3714ff273e24e62",
+      "reason": "角色快捷动作与 Dock 按钮的 innerHTML 仅写入 icons.ts 中的静态白名单 SVG 常量（icon(spec.icon, 13) + 固定空 <span></span>），所有角色文本标签与标题均通过 textContent / setAttribute 写入，不拼接任何用户输入或远端数据。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "0d1019547803b92bf48846e1bade713f90c5e2190250cef47926f526643c0c07"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "cdef07d59cc047f36aed4c21b4fa17b86894b4327903f9e85515a37a1cc32592"
+        }
+      ],
+      "classification": "false_positive",
+      "audit_ids": [
+        106
+      ]
+    },
+    {
+      "rule_id": "javascript.browser.security.insecure-innerhtml",
+      "path": "frontend/src/vendor/dafeiyu/widget.ts",
+      "start_line": 480,
+      "end_line": 480,
+      "source_sha256": "7c34359ef6ff09eccd60c6615b2663c7a51a14d1a4bc1248c3714ff273e24e62",
+      "reason": "角色快捷动作与 Dock 按钮的 innerHTML 仅写入 icons.ts 中的静态白名单 SVG 常量（icon(spec.icon, 13) + 固定空 <span></span>），所有角色文本标签与标题均通过 textContent / setAttribute 写入，不拼接任何用户输入或远端数据。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "0d1019547803b92bf48846e1bade713f90c5e2190250cef47926f526643c0c07"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "cdef07d59cc047f36aed4c21b4fa17b86894b4327903f9e85515a37a1cc32592"
+        }
+      ],
+      "classification": "false_positive",
+      "audit_ids": [
+        107
+      ]
+    },
+    {
+      "rule_id": "javascript.browser.security.insecure-document-method",
+      "path": "frontend/src/vendor/dafeiyu/widget.ts",
+      "start_line": 499,
+      "end_line": 499,
+      "source_sha256": "7c34359ef6ff09eccd60c6615b2663c7a51a14d1a4bc1248c3714ff273e24e62",
+      "reason": "角色快捷动作与 Dock 按钮的 innerHTML 仅写入 icons.ts 中的静态白名单 SVG 常量（icon(spec.icon, 13) + 固定空 <span></span>），所有角色文本标签与标题均通过 textContent / setAttribute 写入，不拼接任何用户输入或远端数据。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "0d1019547803b92bf48846e1bade713f90c5e2190250cef47926f526643c0c07"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "cdef07d59cc047f36aed4c21b4fa17b86894b4327903f9e85515a37a1cc32592"
+        }
+      ],
+      "classification": "false_positive",
+      "audit_ids": [
+        108
+      ]
+    },
+    {
+      "rule_id": "javascript.browser.security.insecure-innerhtml",
+      "path": "frontend/src/vendor/dafeiyu/widget.ts",
+      "start_line": 499,
+      "end_line": 499,
+      "source_sha256": "7c34359ef6ff09eccd60c6615b2663c7a51a14d1a4bc1248c3714ff273e24e62",
+      "reason": "角色快捷动作与 Dock 按钮的 innerHTML 仅写入 icons.ts 中的静态白名单 SVG 常量（icon(spec.icon, 13) + 固定空 <span></span>），所有角色文本标签与标题均通过 textContent / setAttribute 写入，不拼接任何用户输入或远端数据。",
+      "guards": [
+        {
+          "path": "frontend/src/vendor/dafeiyu/icons.ts",
+          "sha256": "0d1019547803b92bf48846e1bade713f90c5e2190250cef47926f526643c0c07"
+        },
+        {
+          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
+          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+        },
+        {
+          "path": "frontend/src/services/chatAttachments.ts",
+          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+        },
+        {
+          "path": "frontend/tests/companionWidget.test.ts",
+          "sha256": "cdef07d59cc047f36aed4c21b4fa17b86894b4327903f9e85515a37a1cc32592"
+        }
+      ],
+      "classification": "false_positive",
+      "audit_ids": [
+        109
       ]
     },
     {
@@ -1889,10 +2357,10 @@
           "sha256": "cdef07d59cc047f36aed4c21b4fa17b86894b4327903f9e85515a37a1cc32592"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         81
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
@@ -1919,10 +2387,10 @@
           "sha256": "cdef07d59cc047f36aed4c21b4fa17b86894b4327903f9e85515a37a1cc32592"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         82
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
@@ -1949,10 +2417,10 @@
           "sha256": "cdef07d59cc047f36aed4c21b4fa17b86894b4327903f9e85515a37a1cc32592"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         81
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
@@ -1979,10 +2447,10 @@
           "sha256": "cdef07d59cc047f36aed4c21b4fa17b86894b4327903f9e85515a37a1cc32592"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         82
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.browser.security.insecure-document-method",
@@ -2009,10 +2477,10 @@
           "sha256": "cdef07d59cc047f36aed4c21b4fa17b86894b4327903f9e85515a37a1cc32592"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         81
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.browser.security.insecure-innerhtml",
@@ -2039,10 +2507,10 @@
           "sha256": "cdef07d59cc047f36aed4c21b4fa17b86894b4327903f9e85515a37a1cc32592"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         82
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.detect-non-literal-regexp",
@@ -2052,10 +2520,10 @@
       "source_sha256": "afe65627070038eab162abd124d79cb53bc12b7e6d5b551e84086edd7985c6b8",
       "reason": "RegExp的name仅由同一文件两个调用点传入固定PORT和FRONTEND_PORT，HTTP或环境变量的值均不进入正则模式，不存在用户选择正则的链路。该配置仅在serve且DEV_READ_BACKEND_ENV明确为true时解析本地开发配置，build不读取后端环境文件；审查只核源码，未读取环境文件。",
       "guards": [],
+      "classification": "false_positive",
       "audit_ids": [
         83
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.audit.detect-non-literal-require",
@@ -2071,17 +2539,17 @@
         },
         {
           "path": "backend/src/services/mediaRetention.ts",
-          "sha256": "f277c79dfe85946d502823fd135f992f4fcf41f73a583ab7849bf9ac37a3e56f"
+          "sha256": "6b387ea811c3d709b55eacf06f1342d0a25745c7bca30a97b68a339e4818595a"
         },
         {
           "path": "backend/src/services/imageArtifacts.ts",
           "sha256": "0c549c0f8802d17c9347eb16d5c4009d2a5c76b9e4be125f7f3b9ff1302f8bab"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         84
-      ],
-      "classification": "design_constraint"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.html-in-template-string",
@@ -2093,70 +2561,85 @@
       "guards": [
         {
           "path": "scripts/preview-dev.cjs",
-          "sha256": "adfcd9b06e1644c609ccf8a1d8405380fc706189e1226f49eb5ab2eb98210632"
+          "sha256": "714b7213ed91fda4c0ae0a5ef16b8c090041941b730171f557925a51fbbca09c"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         85
-      ],
-      "classification": "false_positive"
+      ]
     },
     {
       "rule_id": "javascript.lang.security.html-in-template-string",
       "path": "scripts/ui-preview-fixtures.cjs",
-      "start_line": 28,
-      "end_line": 28,
-      "source_sha256": "c742efc12e37475d4508e03f95d495a203fac38a59d1d61e370e7d0a1db69a28",
-      "reason": "sampleSvg 的插值来自固定调色板和数字几何计算，颜色值没有用户文字、文件名或 HTTP 文本来源；生成结果是本地预览 SVG fixture。",
-      "guards": [],
-      "audit_ids": [
-        86
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.lang.security.html-in-template-string",
-      "path": "scripts/ui-preview-fixtures.cjs",
-      "start_line": 30,
-      "end_line": 30,
-      "source_sha256": "c742efc12e37475d4508e03f95d495a203fac38a59d1d61e370e7d0a1db69a28",
-      "reason": "sampleSvg 的插值来自固定调色板和数字几何计算，颜色值没有用户文字、文件名或 HTTP 文本来源；生成结果是本地预览 SVG fixture。",
-      "guards": [],
-      "audit_ids": [
-        87
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.lang.security.html-in-template-string",
-      "path": "scripts/ui-preview-fixtures.cjs",
-      "start_line": 31,
-      "end_line": 31,
-      "source_sha256": "c742efc12e37475d4508e03f95d495a203fac38a59d1d61e370e7d0a1db69a28",
-      "reason": "sampleSvg 的插值来自固定调色板和数字几何计算，颜色值没有用户文字、文件名或 HTTP 文本来源；生成结果是本地预览 SVG fixture。",
-      "guards": [],
-      "audit_ids": [
-        88
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.lang.security.html-in-template-string",
-      "path": "scripts/ui-preview-fixtures.cjs",
-      "start_line": 32,
-      "end_line": 37,
-      "source_sha256": "c742efc12e37475d4508e03f95d495a203fac38a59d1d61e370e7d0a1db69a28",
+      "start_line": 48,
+      "end_line": 48,
+      "source_sha256": "525d115ad77132b73acdd8611aae6d6a7c607adbea001319eef598af140b4123",
       "reason": "sampleSvg 的宽高、渐变、几何坐标和 shape 均由固定数组及数值运算产生，没有用户可控 HTML 属性或脚本；服务仅用于本地回环地址预览。",
       "guards": [
         {
           "path": "scripts/preview-dev.cjs",
-          "sha256": "adfcd9b06e1644c609ccf8a1d8405380fc706189e1226f49eb5ab2eb98210632"
+          "sha256": "714b7213ed91fda4c0ae0a5ef16b8c090041941b730171f557925a51fbbca09c"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
         89
+      ]
+    },
+    {
+      "rule_id": "javascript.lang.security.html-in-template-string",
+      "path": "scripts/ui-preview-fixtures.cjs",
+      "start_line": 50,
+      "end_line": 50,
+      "source_sha256": "525d115ad77132b73acdd8611aae6d6a7c607adbea001319eef598af140b4123",
+      "reason": "sampleSvg 的宽高、渐变、几何坐标和 shape 均由固定数组及数值运算产生，没有用户可控 HTML 属性或脚本；服务仅用于本地回环地址预览。",
+      "guards": [
+        {
+          "path": "scripts/preview-dev.cjs",
+          "sha256": "714b7213ed91fda4c0ae0a5ef16b8c090041941b730171f557925a51fbbca09c"
+        }
       ],
-      "classification": "false_positive"
+      "classification": "false_positive",
+      "audit_ids": [
+        89
+      ]
+    },
+    {
+      "rule_id": "javascript.lang.security.html-in-template-string",
+      "path": "scripts/ui-preview-fixtures.cjs",
+      "start_line": 51,
+      "end_line": 51,
+      "source_sha256": "525d115ad77132b73acdd8611aae6d6a7c607adbea001319eef598af140b4123",
+      "reason": "sampleSvg 的宽高、渐变、几何坐标和 shape 均由固定数组及数值运算产生，没有用户可控 HTML 属性或脚本；服务仅用于本地回环地址预览。",
+      "guards": [
+        {
+          "path": "scripts/preview-dev.cjs",
+          "sha256": "714b7213ed91fda4c0ae0a5ef16b8c090041941b730171f557925a51fbbca09c"
+        }
+      ],
+      "classification": "false_positive",
+      "audit_ids": [
+        89
+      ]
+    },
+    {
+      "rule_id": "javascript.lang.security.html-in-template-string",
+      "path": "scripts/ui-preview-fixtures.cjs",
+      "start_line": 52,
+      "end_line": 57,
+      "source_sha256": "525d115ad77132b73acdd8611aae6d6a7c607adbea001319eef598af140b4123",
+      "reason": "sampleSvg 的宽高、渐变、几何坐标和 shape 均由固定数组及数值运算产生，没有用户可控 HTML 属性或脚本；服务仅用于本地回环地址预览。",
+      "guards": [
+        {
+          "path": "scripts/preview-dev.cjs",
+          "sha256": "714b7213ed91fda4c0ae0a5ef16b8c090041941b730171f557925a51fbbca09c"
+        }
+      ],
+      "classification": "false_positive",
+      "audit_ids": [
+        89
+      ]
     },
     {
       "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
@@ -2175,32 +2658,10 @@
           "sha256": "ffcabe8e01161fdd728df0abae39190f293224b174bb1835ef7ae250f9d37933"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         91
-      ],
-      "classification": "design_constraint"
-    },
-    {
-      "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
-      "path": "security/run_semgrep.py",
-      "start_line": 284,
-      "end_line": 285,
-      "source_sha256": "a2290149da345d8bab12ddf11a84130e3c823ea873ef6288d26cbf31ae7f34c0",
-      "reason": "执行入口是本地操作者选择的 scanner 可执行文件，argv 是固定 scan/version 参数和临时规则目录，subprocess 不开启 shell；SEMGREP_APP_TOKEN 从扫描环境删除。规则归档固定提交并校验 SHA-256，命令有 30/600 秒上限；本次只补写超时的部分诊断日志，不扩大执行输入或改变失败门槛。",
-      "guards": [
-        {
-          "path": "security/test_run_semgrep.py",
-          "sha256": "6b8e33972b4524aa7df3b49285c87e92421fe649da5e753d13bc2d35e55ef075"
-        },
-        {
-          "path": "security/semgrep-lock.json",
-          "sha256": "ffcabe8e01161fdd728df0abae39190f293224b174bb1835ef7ae250f9d37933"
-        }
-      ],
-      "audit_ids": [
-        92
-      ],
-      "classification": "design_constraint"
+      ]
     },
     {
       "rule_id": "python.lang.security.audit.dangerous-subprocess-use-tainted-env-args",
@@ -2219,10 +2680,32 @@
           "sha256": "ffcabe8e01161fdd728df0abae39190f293224b174bb1835ef7ae250f9d37933"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         93
+      ]
+    },
+    {
+      "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
+      "path": "security/run_semgrep.py",
+      "start_line": 284,
+      "end_line": 285,
+      "source_sha256": "a2290149da345d8bab12ddf11a84130e3c823ea873ef6288d26cbf31ae7f34c0",
+      "reason": "执行入口是本地操作者选择的 scanner 可执行文件，argv 是固定 scan/version 参数和临时规则目录，subprocess 不开启 shell；SEMGREP_APP_TOKEN 从扫描环境删除。规则归档固定提交并校验 SHA-256，命令有 30/600 秒上限；本次只补写超时的部分诊断日志，不扩大执行输入或改变失败门槛。",
+      "guards": [
+        {
+          "path": "security/test_run_semgrep.py",
+          "sha256": "6b8e33972b4524aa7df3b49285c87e92421fe649da5e753d13bc2d35e55ef075"
+        },
+        {
+          "path": "security/semgrep-lock.json",
+          "sha256": "ffcabe8e01161fdd728df0abae39190f293224b174bb1835ef7ae250f9d37933"
+        }
       ],
-      "classification": "design_constraint"
+      "classification": "design_constraint",
+      "audit_ids": [
+        92
+      ]
     },
     {
       "rule_id": "python.lang.security.audit.insecure-file-permissions",
@@ -2238,7 +2721,7 @@
         },
         {
           "path": "updater/test_daemon.py",
-          "sha256": "fb495ffdb3d5fed04f3d8267f5388b375cab816d54184c96ff22301b2385a7a7"
+          "sha256": "0c2823ff1c7f10ba75b724b3842687eafe40be1098e6840cb54dde5d288d64ab"
         },
         {
           "path": "updater/test_permissions.py",
@@ -2249,17 +2732,17 @@
           "sha256": "6b8c5027497825cf969871ae70eaa2c5a0514c5e58b783e320d7ed158a98d6da"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
         94
-      ],
-      "classification": "design_constraint"
+      ]
     },
     {
       "rule_id": "python.lang.security.audit.insecure-file-permissions",
       "path": "updater/install.py",
       "start_line": 57,
       "end_line": 57,
-      "source_sha256": "835f7a1621c52546f829d3f14e13c4e9e6be7f8b841dd4a82e59369f8fc78f2d",
+      "source_sha256": "f3db88f7d954342f8ce857accf46d0001a025d70f873a231a65a22d25ab307ac",
       "reason": "The 0755 mode applies only to three fixed root-owned updater source executables after protected-path validation. Configuration and token files keep their restrictive modes, and installation parents are validated against replacement/writable paths. Permission regression tests bind the installer and protected-path checks.",
       "guards": [
         {
@@ -2275,136 +2758,22 @@
           "sha256": "5e7df375cb39993a831ff3d9d13fc05a71a0c5bed18e369d5a92e5c6cf59cc0a"
         }
       ],
+      "classification": "fixed",
       "audit_ids": [
         95
-      ],
-      "classification": "fixed"
-    },
-    {
-      "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
-      "path": "updater/smoke_docker.py",
-      "start_line": 122,
-      "end_line": 122,
-      "source_sha256": "b082e1f3eb946bb9729b53f751ab2fbc9ed294f42730ee226cdfa264d73637c7",
-      "reason": "The smoke program is a Linux-root-only disposable fixture. Docker is resolved from a fixed trusted executable path; commands are argv arrays without a shell; root, project, revision, image identities and network are generated or validated by the fixture. The restore command reads the just-created sealed fixture backup and pins a dedicated read-only media mount, fixture DB and local image. Cleanup validates this exact fixture before deleting its containers, volumes and image tags.",
-      "guards": [
-        {
-          "path": ".github/workflows/quality.yml",
-          "sha256": "d42058b796c5c3ecfaaefb213def095c35e6bd1c456a7af63cfc71a42bc51a4f"
-        },
-        {
-          "path": "updater/daemon.py",
-          "sha256": "8e5e4d079b692ac29d16b8f9731046560fa243fdd8cb510aa96f5dc8abe92b33"
-        },
-        {
-          "path": "updater/security.py",
-          "sha256": "11803d660aabff3211137f8c852d655f0d5eb71074bdc6eb62889b41ed8a8495"
-        },
-        {
-          "path": "updater/test_daemon.py",
-          "sha256": "fb495ffdb3d5fed04f3d8267f5388b375cab816d54184c96ff22301b2385a7a7"
-        },
-        {
-          "path": "updater/test_permissions.py",
-          "sha256": "5e7df375cb39993a831ff3d9d13fc05a71a0c5bed18e369d5a92e5c6cf59cc0a"
-        },
-        {
-          "path": "updater/test_smoke_docker.py",
-          "sha256": "6b8c5027497825cf969871ae70eaa2c5a0514c5e58b783e320d7ed158a98d6da"
-        }
-      ],
-      "audit_ids": [
-        96
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
-      "path": "updater/smoke_docker.py",
-      "start_line": 156,
-      "end_line": 156,
-      "source_sha256": "b082e1f3eb946bb9729b53f751ab2fbc9ed294f42730ee226cdfa264d73637c7",
-      "reason": "The smoke program is a Linux-root-only disposable fixture. Docker is resolved from a fixed trusted executable path; commands are argv arrays without a shell; root, project, revision, image identities and network are generated or validated by the fixture. The restore command reads the just-created sealed fixture backup and pins a dedicated read-only media mount, fixture DB and local image. Cleanup validates this exact fixture before deleting its containers, volumes and image tags.",
-      "guards": [
-        {
-          "path": ".github/workflows/quality.yml",
-          "sha256": "d42058b796c5c3ecfaaefb213def095c35e6bd1c456a7af63cfc71a42bc51a4f"
-        },
-        {
-          "path": "updater/daemon.py",
-          "sha256": "8e5e4d079b692ac29d16b8f9731046560fa243fdd8cb510aa96f5dc8abe92b33"
-        },
-        {
-          "path": "updater/security.py",
-          "sha256": "11803d660aabff3211137f8c852d655f0d5eb71074bdc6eb62889b41ed8a8495"
-        },
-        {
-          "path": "updater/test_daemon.py",
-          "sha256": "fb495ffdb3d5fed04f3d8267f5388b375cab816d54184c96ff22301b2385a7a7"
-        },
-        {
-          "path": "updater/test_permissions.py",
-          "sha256": "5e7df375cb39993a831ff3d9d13fc05a71a0c5bed18e369d5a92e5c6cf59cc0a"
-        },
-        {
-          "path": "updater/test_smoke_docker.py",
-          "sha256": "6b8c5027497825cf969871ae70eaa2c5a0514c5e58b783e320d7ed158a98d6da"
-        }
-      ],
-      "audit_ids": [
-        97
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "python.lang.security.audit.insecure-file-permissions",
-      "path": "updater/smoke_docker.py",
-      "start_line": 291,
-      "end_line": 291,
-      "source_sha256": "b082e1f3eb946bb9729b53f751ab2fbc9ed294f42730ee226cdfa264d73637c7",
-      "reason": "The fixed 0660 path in the disposable smoke fixture is the updater Unix socket, owned by root and its dedicated application group. Its containing run directory is root:group 0750, the host service checks the machine token, and the smoke denies an invalid token before the authorized update. Group permission is necessary for socket connect and does not grant general data-file access.",
-      "guards": [
-        {
-          "path": ".github/workflows/quality.yml",
-          "sha256": "d42058b796c5c3ecfaaefb213def095c35e6bd1c456a7af63cfc71a42bc51a4f"
-        },
-        {
-          "path": "updater/daemon.py",
-          "sha256": "8e5e4d079b692ac29d16b8f9731046560fa243fdd8cb510aa96f5dc8abe92b33"
-        },
-        {
-          "path": "updater/security.py",
-          "sha256": "11803d660aabff3211137f8c852d655f0d5eb71074bdc6eb62889b41ed8a8495"
-        },
-        {
-          "path": "updater/test_daemon.py",
-          "sha256": "fb495ffdb3d5fed04f3d8267f5388b375cab816d54184c96ff22301b2385a7a7"
-        },
-        {
-          "path": "updater/test_permissions.py",
-          "sha256": "5e7df375cb39993a831ff3d9d13fc05a71a0c5bed18e369d5a92e5c6cf59cc0a"
-        },
-        {
-          "path": "updater/test_smoke_docker.py",
-          "sha256": "6b8c5027497825cf969871ae70eaa2c5a0514c5e58b783e320d7ed158a98d6da"
-        }
-      ],
-      "audit_ids": [
-        98
-      ],
-      "classification": "design_constraint"
+      ]
     },
     {
       "rule_id": "python.lang.security.audit.insecure-file-permissions",
       "path": "updater/smoke_docker.py",
       "start_line": 73,
       "end_line": 73,
-      "source_sha256": "b082e1f3eb946bb9729b53f751ab2fbc9ed294f42730ee226cdfa264d73637c7",
+      "source_sha256": "07018c3bbf477e2bacde31857f92f1977d1fab8f0e3ce636f325cd47ebf76f5f",
       "reason": "This Linux-root-only Docker fixture extracts a checksum-verified media archive below a fresh private directory and accepts only regular files and directories. It assigns directories to root:app-group with 0750 and files with 0640 so only the non-root verifier in the app group can inspect the read-only restored fixture. Regression tests cover deeply nested permissions and reject links without following them; production paths are never used.",
       "guards": [
         {
           "path": "updater/smoke_docker.py",
-          "sha256": "b082e1f3eb946bb9729b53f751ab2fbc9ed294f42730ee226cdfa264d73637c7"
+          "sha256": "07018c3bbf477e2bacde31857f92f1977d1fab8f0e3ce636f325cd47ebf76f5f"
         },
         {
           "path": "updater/test_smoke_docker.py",
@@ -2415,233 +2784,122 @@
           "sha256": "11803d660aabff3211137f8c852d655f0d5eb71074bdc6eb62889b41ed8a8495"
         }
       ],
-      "audit_ids": [],
-      "classification": "design_constraint"
+      "classification": "design_constraint",
+      "audit_ids": []
     },
     {
-      "rule_id": "javascript.express.security.audit.xss.direct-response-write",
-      "path": "backend/src/modules/model-design/router.ts",
-      "start_line": 84,
-      "end_line": 84,
-      "source_sha256": "9ba774c7b453eea64257a168b7e9acb14d3346a7de008fa4999eabe5d0dd6b7f",
-      "reason": "该路由仅在 verifyExternalMediaSignature 完成 24h HMAC-SHA256 签名与过期校验后运行；fetchExternalMediaBytes 严格限定相对路径与 .png/.jpg/.jpeg/.webp 扩展名，并对响应字节做 PNG/JPEG/WEBP 二进制魔数校验，拒绝 HTML/SVG 等可执行文本。响应同时显式设置固定图像 Content-Type、X-Content-Type-Options: nosniff 与 Content-Security-Policy: default-src 'none'; sandbox，不会将用户可控文本渲染为 HTML。",
+      "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
+      "path": "updater/smoke_docker.py",
+      "start_line": 122,
+      "end_line": 122,
+      "source_sha256": "07018c3bbf477e2bacde31857f92f1977d1fab8f0e3ce636f325cd47ebf76f5f",
+      "reason": "The smoke program is a Linux-root-only disposable fixture. Docker is resolved from a fixed trusted executable path; commands are argv arrays without a shell; root, project, revision, image identities and network are generated or validated by the fixture. The restore command reads the just-created sealed fixture backup and pins a dedicated read-only media mount, fixture DB and local image. Cleanup validates this exact fixture before deleting its containers, volumes and image tags.",
       "guards": [
         {
-          "path": "backend/src/modules/model-design/externalLibrary.service.ts",
-          "sha256": "a4562efe540959950373e3907a36e2ccca62604294ac3874278e9679a8eec74c"
+          "path": ".github/workflows/quality.yml",
+          "sha256": "7e350d5fce17e05d07ba839f0f15fea95c0f6e60ec32c6cadaab87fc99e34263"
         },
         {
-          "path": "backend/src/modules/model-design/mediaSign.ts",
-          "sha256": "1998fa74a5c3f21579aa622c5fd234db3e698f51ef6cf8c142d5c547f962aea5"
+          "path": "updater/daemon.py",
+          "sha256": "8e5e4d079b692ac29d16b8f9731046560fa243fdd8cb510aa96f5dc8abe92b33"
         },
         {
-          "path": "backend/tests/modelDesign.test.ts",
-          "sha256": "b787bee8a318fdce7aef9d4ba3691e9ac2d413451313c6c3a9eb87358cb6cabf"
+          "path": "updater/security.py",
+          "sha256": "11803d660aabff3211137f8c852d655f0d5eb71074bdc6eb62889b41ed8a8495"
+        },
+        {
+          "path": "updater/test_daemon.py",
+          "sha256": "0c2823ff1c7f10ba75b724b3842687eafe40be1098e6840cb54dde5d288d64ab"
+        },
+        {
+          "path": "updater/test_permissions.py",
+          "sha256": "5e7df375cb39993a831ff3d9d13fc05a71a0c5bed18e369d5a92e5c6cf59cc0a"
+        },
+        {
+          "path": "updater/test_smoke_docker.py",
+          "sha256": "6b8c5027497825cf969871ae70eaa2c5a0514c5e58b783e320d7ed158a98d6da"
         }
       ],
-      "audit_ids": [],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.browser.security.insecure-document-method",
-      "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 480,
-      "end_line": 480,
-      "source_sha256": "7c34359ef6ff09eccd60c6615b2663c7a51a14d1a4bc1248c3714ff273e24e62",
-      "reason": "角色快捷动作与 Dock 按钮的 innerHTML 仅写入 icons.ts 中的静态白名单 SVG 常量（icon(spec.icon, 13) + 固定空 <span></span>），所有角色文本标签与标题均通过 textContent / setAttribute 写入，不拼接任何用户输入或远端数据。",
-      "guards": [
-        {
-          "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "0d1019547803b92bf48846e1bade713f90c5e2190250cef47926f526643c0c07"
-        },
-        {
-          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
-          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
-        },
-        {
-          "path": "frontend/src/services/chatAttachments.ts",
-          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
-        },
-        {
-          "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "cdef07d59cc047f36aed4c21b4fa17b86894b4327903f9e85515a37a1cc32592"
-        }
-      ],
+      "classification": "false_positive",
       "audit_ids": [
-        106
-      ],
-      "classification": "false_positive"
+        96
+      ]
     },
     {
-      "rule_id": "javascript.browser.security.insecure-innerhtml",
-      "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 480,
-      "end_line": 480,
-      "source_sha256": "7c34359ef6ff09eccd60c6615b2663c7a51a14d1a4bc1248c3714ff273e24e62",
-      "reason": "角色快捷动作与 Dock 按钮的 innerHTML 仅写入 icons.ts 中的静态白名单 SVG 常量（icon(spec.icon, 13) + 固定空 <span></span>），所有角色文本标签与标题均通过 textContent / setAttribute 写入，不拼接任何用户输入或远端数据。",
+      "rule_id": "python.lang.security.audit.dangerous-subprocess-use-audit",
+      "path": "updater/smoke_docker.py",
+      "start_line": 156,
+      "end_line": 156,
+      "source_sha256": "07018c3bbf477e2bacde31857f92f1977d1fab8f0e3ce636f325cd47ebf76f5f",
+      "reason": "The smoke program is a Linux-root-only disposable fixture. Docker is resolved from a fixed trusted executable path; commands are argv arrays without a shell; root, project, revision, image identities and network are generated or validated by the fixture. The restore command reads the just-created sealed fixture backup and pins a dedicated read-only media mount, fixture DB and local image. Cleanup validates this exact fixture before deleting its containers, volumes and image tags.",
       "guards": [
         {
-          "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "0d1019547803b92bf48846e1bade713f90c5e2190250cef47926f526643c0c07"
+          "path": ".github/workflows/quality.yml",
+          "sha256": "7e350d5fce17e05d07ba839f0f15fea95c0f6e60ec32c6cadaab87fc99e34263"
         },
         {
-          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
-          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+          "path": "updater/daemon.py",
+          "sha256": "8e5e4d079b692ac29d16b8f9731046560fa243fdd8cb510aa96f5dc8abe92b33"
         },
         {
-          "path": "frontend/src/services/chatAttachments.ts",
-          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+          "path": "updater/security.py",
+          "sha256": "11803d660aabff3211137f8c852d655f0d5eb71074bdc6eb62889b41ed8a8495"
         },
         {
-          "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "cdef07d59cc047f36aed4c21b4fa17b86894b4327903f9e85515a37a1cc32592"
+          "path": "updater/test_daemon.py",
+          "sha256": "0c2823ff1c7f10ba75b724b3842687eafe40be1098e6840cb54dde5d288d64ab"
+        },
+        {
+          "path": "updater/test_permissions.py",
+          "sha256": "5e7df375cb39993a831ff3d9d13fc05a71a0c5bed18e369d5a92e5c6cf59cc0a"
+        },
+        {
+          "path": "updater/test_smoke_docker.py",
+          "sha256": "6b8c5027497825cf969871ae70eaa2c5a0514c5e58b783e320d7ed158a98d6da"
         }
       ],
+      "classification": "false_positive",
       "audit_ids": [
-        107
-      ],
-      "classification": "false_positive"
+        97
+      ]
     },
     {
-      "rule_id": "javascript.browser.security.insecure-document-method",
-      "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 499,
-      "end_line": 499,
-      "source_sha256": "7c34359ef6ff09eccd60c6615b2663c7a51a14d1a4bc1248c3714ff273e24e62",
-      "reason": "角色快捷动作与 Dock 按钮的 innerHTML 仅写入 icons.ts 中的静态白名单 SVG 常量（icon(spec.icon, 13) + 固定空 <span></span>），所有角色文本标签与标题均通过 textContent / setAttribute 写入，不拼接任何用户输入或远端数据。",
+      "rule_id": "python.lang.security.audit.insecure-file-permissions",
+      "path": "updater/smoke_docker.py",
+      "start_line": 291,
+      "end_line": 291,
+      "source_sha256": "07018c3bbf477e2bacde31857f92f1977d1fab8f0e3ce636f325cd47ebf76f5f",
+      "reason": "The fixed 0660 path in the disposable smoke fixture is the updater Unix socket, owned by root and its dedicated application group. Its containing run directory is root:group 0750, the host service checks the machine token, and the smoke denies an invalid token before the authorized update. Group permission is necessary for socket connect and does not grant general data-file access.",
       "guards": [
         {
-          "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "0d1019547803b92bf48846e1bade713f90c5e2190250cef47926f526643c0c07"
+          "path": ".github/workflows/quality.yml",
+          "sha256": "7e350d5fce17e05d07ba839f0f15fea95c0f6e60ec32c6cadaab87fc99e34263"
         },
         {
-          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
-          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
+          "path": "updater/daemon.py",
+          "sha256": "8e5e4d079b692ac29d16b8f9731046560fa243fdd8cb510aa96f5dc8abe92b33"
         },
         {
-          "path": "frontend/src/services/chatAttachments.ts",
-          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
+          "path": "updater/security.py",
+          "sha256": "11803d660aabff3211137f8c852d655f0d5eb71074bdc6eb62889b41ed8a8495"
         },
         {
-          "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "cdef07d59cc047f36aed4c21b4fa17b86894b4327903f9e85515a37a1cc32592"
+          "path": "updater/test_daemon.py",
+          "sha256": "0c2823ff1c7f10ba75b724b3842687eafe40be1098e6840cb54dde5d288d64ab"
+        },
+        {
+          "path": "updater/test_permissions.py",
+          "sha256": "5e7df375cb39993a831ff3d9d13fc05a71a0c5bed18e369d5a92e5c6cf59cc0a"
+        },
+        {
+          "path": "updater/test_smoke_docker.py",
+          "sha256": "6b8c5027497825cf969871ae70eaa2c5a0514c5e58b783e320d7ed158a98d6da"
         }
       ],
+      "classification": "design_constraint",
       "audit_ids": [
-        108
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.browser.security.insecure-innerhtml",
-      "path": "frontend/src/vendor/dafeiyu/widget.ts",
-      "start_line": 499,
-      "end_line": 499,
-      "source_sha256": "7c34359ef6ff09eccd60c6615b2663c7a51a14d1a4bc1248c3714ff273e24e62",
-      "reason": "角色快捷动作与 Dock 按钮的 innerHTML 仅写入 icons.ts 中的静态白名单 SVG 常量（icon(spec.icon, 13) + 固定空 <span></span>），所有角色文本标签与标题均通过 textContent / setAttribute 写入，不拼接任何用户输入或远端数据。",
-      "guards": [
-        {
-          "path": "frontend/src/vendor/dafeiyu/icons.ts",
-          "sha256": "0d1019547803b92bf48846e1bade713f90c5e2190250cef47926f526643c0c07"
-        },
-        {
-          "path": "frontend/src/vendor/dafeiyu/attachments.ts",
-          "sha256": "86af1f9ef8a41f71fa8993aa03b0ec87100b35765d4136ced5bb3ffcfcb1fb5f"
-        },
-        {
-          "path": "frontend/src/services/chatAttachments.ts",
-          "sha256": "415e3143843136facf0501964473f7bc4ee8c3701e87b484ed3cf3499f729091"
-        },
-        {
-          "path": "frontend/tests/companionWidget.test.ts",
-          "sha256": "cdef07d59cc047f36aed4c21b4fa17b86894b4327903f9e85515a37a1cc32592"
-        }
-      ],
-      "audit_ids": [
-        109
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
-      "path": "backend/src/modules/admin/siteConfig.service.ts",
-      "start_line": 51,
-      "end_line": 51,
-      "source_sha256": "625d2b04aecb3e697a982311b05c2cac61f5646d49bc3c93f40e224de37f204f",
-      "reason": "isForbiddenStorageDirectory 仅在管理员配置校验阶段对 upload_dir / video_upload_dir 执行只读路径归一化，用于阻断系统目录、后端代码目录与前端构建目录，不执行任何文件读写。",
-      "guards": [
-        {
-          "path": "backend/src/modules/admin/router.ts",
-          "sha256": "c798ff44487e8c6b02b0eb67afa7387059f905e088514823c233a11593d5e1f7"
-        },
-        {
-          "path": "backend/src/middleware/auth.ts",
-          "sha256": "b3ea9c70b4db8606efe3f4cfcd49e76f2bd43d398f00c43359524bf076b1bc46"
-        },
-        {
-          "path": "backend/tests/accountRegression.test.ts",
-          "sha256": "c8202cf07f2c411552dabec1fe6d57e98fa20dd29b9cbbe3eaaba864826711b2"
-        }
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
-      "path": "backend/src/modules/admin/siteConfig.service.ts",
-      "start_line": 79,
-      "end_line": 79,
-      "source_sha256": "625d2b04aecb3e697a982311b05c2cac61f5646d49bc3c93f40e224de37f204f",
-      "reason": "frontendDistDir 来自运维环境变量 FRONTEND_DIST_DIR，此处仅做只读路径归一化以防止管理员把上传目录误指向前端静态构建目录，不执行任何文件读写。",
-      "guards": [
-        {
-          "path": "backend/src/modules/admin/router.ts",
-          "sha256": "c798ff44487e8c6b02b0eb67afa7387059f905e088514823c233a11593d5e1f7"
-        },
-        {
-          "path": "backend/src/middleware/auth.ts",
-          "sha256": "b3ea9c70b4db8606efe3f4cfcd49e76f2bd43d398f00c43359524bf076b1bc46"
-        },
-        {
-          "path": "backend/tests/accountRegression.test.ts",
-          "sha256": "c8202cf07f2c411552dabec1fe6d57e98fa20dd29b9cbbe3eaaba864826711b2"
-        }
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.lang.security.detect-child-process",
-      "path": "backend/src/services/aicatImageEngine.ts",
-      "start_line": 103,
-      "end_line": 103,
-      "source_sha256": "c8863f7530a65bf87daad48b17d45d4c75b30ece7ada119c3ae6c70405bf92f1",
-      "reason": "Windows 平台超时/取消清理子进程树：固定命令名 taskkill、固定标志 /T /F /PID 且未开启 shell，PID 来自本进程刚拉起的受控本地 Python 子进程，不接收任何用户可控参数。",
-      "guards": [
-        {
-          "path": "backend/tests/aicatImageEngineSecurity.test.ts",
-          "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
-        },
-        {
-          "path": "backend/python/test_image_to_image_dual_security.py",
-          "sha256": "599f01d535246b974c0a3b81ecbf55f7051c84749f853c6666a5a8595ff27395"
-        },
-        {
-          "path": "backend/src/services/generation.ts",
-          "sha256": "d7bef6f63c06557b53b088ba4d1275aea86855acf6aaf47f9e5c915b07ce31cd"
-        },
-        {
-          "path": "backend/src/services/generationRunner.ts",
-          "sha256": "b756e02346a1c2de729e3e716c2eeedf48b2611ef6692590d235681022ba114f"
-        },
-        {
-          "path": "backend/src/services/workspaceReferences.ts",
-          "sha256": "e9db58905f06a168cdcad95f652603c0fe9040d8277a838b7bedffd5a77b32c1"
-        },
-        {
-          "path": "backend/tests/integration/architecture-runtime.cjs",
-          "sha256": "c4c1bfbe26f055a526daa6bad36577f459f91c4dee8df88222cfebb0ab21ad22"
-        }
-      ],
-      "classification": "false_positive"
+        98
+      ]
     }
   ]
 }
