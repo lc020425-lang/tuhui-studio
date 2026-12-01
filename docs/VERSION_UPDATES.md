@@ -7,7 +7,7 @@
 | 信息 | 来源 |
 | --- | --- |
 | 当前版本 | 镜像中 `/app/release.json`，由构建过程生成 |
-| 版本号 | 根目录 [`VERSION`](../VERSION)，当前为 `1.5.0` |
+| 版本号 | 根目录 [`VERSION`](../VERSION)，当前为 `1.5.1` |
 | 版本检测 | `UPDATE_GITHUB_REPOSITORY` 指定的 GitHub Releases，默认 `lc020425-lang/tuhui-studio` |
 | 可安装目标 | 正式 Release 的 `tuhui-release.json`，包含本仓库镜像的不可变摘要 |
 | 可回退目标 | 此宿主更新器持久记录的上一版本，包含其镜像与数据兼容信息 |
