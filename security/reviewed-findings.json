@@ -1,6 +1,6 @@
 {
   "rules_commit": "16b9e6d45f10649f6a531ec4838ed9924372c3bc",
-  "reviewed_at": "2026-11-30",
+  "reviewed_at": "2026-12-01",
   "review_policy": "Exact rule/path/location, entire-source SHA-256 and supporting-source/test guards; no wildcard or severity exclusions.",
   "original_findings": 112,
   "eliminated_findings": [
@@ -167,7 +167,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
+          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -205,7 +205,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
+          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -243,7 +243,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
+          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -282,7 +282,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
+          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -320,7 +320,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
+          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -358,7 +358,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
+          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -396,7 +396,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
+          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -434,7 +434,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
+          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -472,7 +472,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
+          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -510,7 +510,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
+          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -549,7 +549,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
+          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -587,7 +587,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
+          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -625,7 +625,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
+          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -663,7 +663,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
+          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -701,7 +701,7 @@
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "cef1e4b101052621da12777c2ae8c3677f980cded0ea83d45992bb219ab4aac1"
+          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -888,9 +888,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 57,
-      "end_line": 57,
-      "source_sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624",
+      "start_line": 66,
+      "end_line": 66,
+      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -907,7 +907,7 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
+          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
         }
       ],
       "classification": "design_constraint",
@@ -918,9 +918,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 67,
-      "end_line": 67,
-      "source_sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624",
+      "start_line": 76,
+      "end_line": 76,
+      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -937,7 +937,7 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
+          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
         }
       ],
       "classification": "design_constraint",
@@ -948,9 +948,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 87,
-      "end_line": 87,
-      "source_sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624",
+      "start_line": 96,
+      "end_line": 96,
+      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -967,7 +967,7 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
+          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
         }
       ],
       "classification": "false_positive",
@@ -978,9 +978,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 88,
-      "end_line": 88,
-      "source_sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624",
+      "start_line": 97,
+      "end_line": 97,
+      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -997,7 +997,7 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
+          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
         }
       ],
       "classification": "false_positive",
@@ -1008,9 +1008,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 117,
-      "end_line": 117,
-      "source_sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624",
+      "start_line": 126,
+      "end_line": 126,
+      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1027,7 +1027,7 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
+          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
         }
       ],
       "classification": "design_constraint",
@@ -1038,9 +1038,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 420,
-      "end_line": 420,
-      "source_sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624",
+      "start_line": 429,
+      "end_line": 429,
+      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1057,7 +1057,7 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
+          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
         }
       ],
       "classification": "false_positive",
@@ -1068,9 +1068,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 421,
-      "end_line": 421,
-      "source_sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624",
+      "start_line": 430,
+      "end_line": 430,
+      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1087,7 +1087,7 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
+          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
         }
       ],
       "classification": "false_positive",
@@ -1098,9 +1098,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 481,
-      "end_line": 481,
-      "source_sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624",
+      "start_line": 512,
+      "end_line": 512,
+      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1117,7 +1117,7 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
+          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
         }
       ],
       "classification": "false_positive",
@@ -1128,9 +1128,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 482,
-      "end_line": 482,
-      "source_sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624",
+      "start_line": 513,
+      "end_line": 513,
+      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1147,7 +1147,7 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
+          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
         }
       ],
       "classification": "false_positive",
@@ -1158,9 +1158,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 543,
-      "end_line": 543,
-      "source_sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624",
+      "start_line": 601,
+      "end_line": 601,
+      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1177,7 +1177,7 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
+          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
         }
       ],
       "classification": "design_constraint",
@@ -1188,9 +1188,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 568,
-      "end_line": 568,
-      "source_sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624",
+      "start_line": 626,
+      "end_line": 626,
+      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1207,7 +1207,7 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
+          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
         }
       ],
       "classification": "false_positive",
@@ -1218,9 +1218,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 593,
-      "end_line": 593,
-      "source_sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624",
+      "start_line": 651,
+      "end_line": 651,
+      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1237,7 +1237,7 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1"
+          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
         }
       ],
       "classification": "design_constraint",
@@ -1676,14 +1676,14 @@
     {
       "rule_id": "javascript.lang.security.html-in-template-string",
       "path": "backend/tests/imageStorageResolution.test.ts",
-      "start_line": 24,
-      "end_line": 24,
-      "source_sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1",
+      "start_line": 25,
+      "end_line": 25,
+      "source_sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4",
       "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
       "guards": [
         {
           "path": "backend/src/services/imageStorage.ts",
-          "sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624"
+          "sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902"
         }
       ],
       "classification": "false_positive"
@@ -1691,29 +1691,14 @@
     {
       "rule_id": "javascript.lang.security.html-in-template-string",
       "path": "backend/tests/imageStorageResolution.test.ts",
-      "start_line": 27,
-      "end_line": 27,
-      "source_sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1",
+      "start_line": 28,
+      "end_line": 28,
+      "source_sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4",
       "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
       "guards": [
         {
           "path": "backend/src/services/imageStorage.ts",
-          "sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624"
-        }
-      ],
-      "classification": "false_positive"
-    },
-    {
-      "rule_id": "javascript.lang.security.html-in-template-string",
-      "path": "backend/tests/imageStorageResolution.test.ts",
-      "start_line": 30,
-      "end_line": 30,
-      "source_sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1",
-      "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
-      "guards": [
-        {
-          "path": "backend/src/services/imageStorage.ts",
-          "sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624"
+          "sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902"
         }
       ],
       "classification": "false_positive"
@@ -1723,12 +1708,12 @@
       "path": "backend/tests/imageStorageResolution.test.ts",
       "start_line": 31,
       "end_line": 31,
-      "source_sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1",
+      "source_sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4",
       "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
       "guards": [
         {
           "path": "backend/src/services/imageStorage.ts",
-          "sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624"
+          "sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902"
         }
       ],
       "classification": "false_positive"
@@ -1736,14 +1721,14 @@
     {
       "rule_id": "javascript.lang.security.html-in-template-string",
       "path": "backend/tests/imageStorageResolution.test.ts",
-      "start_line": 33,
-      "end_line": 33,
-      "source_sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1",
+      "start_line": 32,
+      "end_line": 32,
+      "source_sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4",
       "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
       "guards": [
         {
           "path": "backend/src/services/imageStorage.ts",
-          "sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624"
+          "sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902"
         }
       ],
       "classification": "false_positive"
@@ -1753,12 +1738,12 @@
       "path": "backend/tests/imageStorageResolution.test.ts",
       "start_line": 34,
       "end_line": 34,
-      "source_sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1",
+      "source_sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4",
       "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
       "guards": [
         {
           "path": "backend/src/services/imageStorage.ts",
-          "sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624"
+          "sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902"
         }
       ],
       "classification": "false_positive"
@@ -1768,12 +1753,12 @@
       "path": "backend/tests/imageStorageResolution.test.ts",
       "start_line": 35,
       "end_line": 35,
-      "source_sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1",
+      "source_sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4",
       "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
       "guards": [
         {
           "path": "backend/src/services/imageStorage.ts",
-          "sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624"
+          "sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902"
         }
       ],
       "classification": "false_positive"
@@ -1783,12 +1768,12 @@
       "path": "backend/tests/imageStorageResolution.test.ts",
       "start_line": 36,
       "end_line": 36,
-      "source_sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1",
+      "source_sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4",
       "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
       "guards": [
         {
           "path": "backend/src/services/imageStorage.ts",
-          "sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624"
+          "sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902"
         }
       ],
       "classification": "false_positive"
@@ -1798,12 +1783,27 @@
       "path": "backend/tests/imageStorageResolution.test.ts",
       "start_line": 37,
       "end_line": 37,
-      "source_sha256": "a9688379ca53b9824902dbc6e67d73c09d858ac6909786dd600eafafb07cc4a1",
+      "source_sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4",
       "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
       "guards": [
         {
           "path": "backend/src/services/imageStorage.ts",
-          "sha256": "1042808a6f84e8e548b139ae2bba1c606ba7b64b35b32edb86f322e7b8a3a624"
+          "sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902"
+        }
+      ],
+      "classification": "false_positive"
+    },
+    {
+      "rule_id": "javascript.lang.security.html-in-template-string",
+      "path": "backend/tests/imageStorageResolution.test.ts",
+      "start_line": 38,
+      "end_line": 38,
+      "source_sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4",
+      "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
+      "guards": [
+        {
+          "path": "backend/src/services/imageStorage.ts",
+          "sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902"
         }
       ],
       "classification": "false_positive"
