@@ -569,13 +569,25 @@ describe('Custom OpenAI Chat aspect ratio handling', () => {
     const provider = new CustomOpenAICompatibleProvider(chatCapabilities, 'openai-chat');
     for (const [prompt, dims] of [
       ['生成海报英文版，尺寸1:1', { width: 2048, height: 2048 }],
+      ['海报 1:1', { width: 2048, height: 2048 }],
       ['生成海报英文版，1比1构图', { width: 2048, height: 2048 }],
+      ['双11 11:11 促销海报 1:1', { width: 2048, height: 2048 }],
       ['a clean product photo', {}],
     ] as const) {
       mockFetch(chatResponse);
       await provider.generate({ model: 'gpt-image-2', prompt, ...dims }, credentials);
       const body = JSON.parse(String(vi.mocked(fetch).mock.calls[0]?.[1]?.body));
       expect(body.messages[0].content).toBe(prompt);
+    }
+  });
+
+  it('appends the aspect-ratio hint when digits like 11:11 or 11:10 only contain 1:1 as a substring', async () => {
+    const provider = new CustomOpenAICompatibleProvider(chatCapabilities, 'openai-chat');
+    for (const prompt of ['双11 11:11 促销海报', '限时抢购 11:10 开售', '满21比10立减']) {
+      mockFetch(chatResponse);
+      await provider.generate({ model: 'gpt-image-2', prompt, width: 2048, height: 2048 }, credentials);
+      const body = JSON.parse(String(vi.mocked(fetch).mock.calls[0]?.[1]?.body));
+      expect(body.messages[0].content).toBe(`${prompt}\nAspect ratio: 1:1.`);
     }
   });
 });

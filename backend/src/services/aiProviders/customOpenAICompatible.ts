@@ -346,6 +346,22 @@ function chatAspectRatio(options: GenerateOptions): string | null {
   return `${roundedW / divisor}:${roundedH / divisor}`;
 }
 
+function isDigitChar(char: string | undefined): boolean {
+  return char !== undefined && ((char >= '0' && char <= '9') || (char >= '０' && char <= '９'));
+}
+
+function containsStandaloneRatioToken(text: string, token: string): boolean {
+  if (!token) return false;
+  let index = text.indexOf(token);
+  while (index !== -1) {
+    const before = index > 0 ? text[index - 1] : undefined;
+    const after = index + token.length < text.length ? text[index + token.length] : undefined;
+    if (!isDigitChar(before) && !isDigitChar(after)) return true;
+    index = text.indexOf(token, index + 1);
+  }
+  return false;
+}
+
 /**
  * `/v1/chat/completions` has no standard top-level `size` or `aspect_ratio` field
  * (strict relays reject unknown keys with HTTP 400). When explicit dimensions are
@@ -356,10 +372,11 @@ function promptWithChatAspectRatio(options: GenerateOptions): string {
   const ratio = chatAspectRatio(options);
   if (!ratio) return base;
   const normalized = base.toLowerCase();
+  const normalizedRatio = ratio.toLowerCase();
   if (
-    normalized.includes(ratio.toLowerCase())
-    || normalized.includes(ratio.replace(':', '：').toLowerCase())
-    || normalized.includes(ratio.replace(':', '比').toLowerCase())
+    containsStandaloneRatioToken(normalized, normalizedRatio)
+    || containsStandaloneRatioToken(normalized, normalizedRatio.replace(':', '：'))
+    || containsStandaloneRatioToken(normalized, normalizedRatio.replace(':', '比'))
   ) {
     return base;
   }
