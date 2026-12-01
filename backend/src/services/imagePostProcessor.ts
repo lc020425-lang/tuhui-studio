@@ -1,5 +1,7 @@
 import sharp from 'sharp';
 
+export type AspectMismatchMode = 'preserve' | 'contain' | 'cover';
+
 export interface ImagePostProcessOptions {
   /** Requested target width (e.g., 1024, 1536, 2048, 2880). */
   targetWidth?: number;
@@ -12,19 +14,20 @@ export interface ImagePostProcessOptions {
   /** Whether to Lanczos3 upscale when the upstream image is smaller than targetWidth/targetHeight. */
   upscaleIfSmaller?: boolean;
   /**
-   * Whether to enforce exact targetWidth x targetHeight output (including downscaling
-   * oversized results and normalizing wrong aspect ratios). Defaults to true whenever
-   * target dimensions are provided unless upscaleIfSmaller was explicitly set to false
-   * without enforceTargetDimensions.
+   * Whether to align output dimensions against targetWidth x targetHeight (including
+   * proportional upscaling of smaller results and downscaling oversized same-ratio results).
+   * Defaults to `upscaleIfSmaller !== false` when omitted.
    */
   enforceTargetDimensions?: boolean;
   /**
    * How to resolve upstream aspect-ratio mismatches (>1% error):
-   * - 'contain' (default): isotropic Lanczos3 scale + centered pad (#ffffff or transparent),
-   *   preventing both product stretching and subject cropping.
-   * - 'cover': isotropic scale + center crop to fill canvas.
+   * - 'preserve' (default): preserve the upstream aspect ratio with zero padding or cropping;
+   *   when enlargement is enabled and the source is smaller than target bounds, scale
+   *   proportionally with Lanczos3 to fit within targetWidth x targetHeight.
+   * - 'contain' (opt-in): isotropic Lanczos3 scale + centered pad (#ffffff or transparent).
+   * - 'cover' (opt-in): isotropic scale + center crop to fill canvas.
    */
-  aspectMismatchMode?: 'contain' | 'cover';
+  aspectMismatchMode?: AspectMismatchMode;
   /** Maximum allowed single edge (defaults to 4096). */
   maxDimension?: number;
 }
@@ -41,6 +44,39 @@ export interface ImagePostProcessResult {
   resized: boolean;
   padded: boolean;
   formatConverted: boolean;
+}
+
+export interface StoredImageMetadata {
+  originalWidth: number | null;
+  originalHeight: number | null;
+  outputWidth: number | null;
+  outputHeight: number | null;
+  upscaled: boolean;
+  resized: boolean;
+  padded: boolean;
+  formatConverted: boolean;
+  outputFormat: string | null;
+}
+
+const STORED_IMAGE_METADATA = Symbol.for('tuhui.imageStorage.metadata');
+
+/**
+ * Attaches non-enumerable post-processing diagnostics to a StoredImage object
+ * without changing its enumerable shape or JSON serialization.
+ */
+export function attachStoredImageMetadata<T extends object>(target: T, metadata: StoredImageMetadata): T {
+  Object.defineProperty(target, STORED_IMAGE_METADATA, {
+    value: metadata,
+    enumerable: false,
+    configurable: false,
+    writable: false,
+  });
+  return target;
+}
+
+export function readStoredImageMetadata(target: unknown): StoredImageMetadata | undefined {
+  if (!target || typeof target !== 'object') return undefined;
+  return (target as { [STORED_IMAGE_METADATA]?: StoredImageMetadata })[STORED_IMAGE_METADATA];
 }
 
 const INPUT_PIXEL_LIMIT = 100_000_000;
@@ -68,9 +104,9 @@ function planTargetResize(
   targetH?: number,
   options: {
     allowEnlargement: boolean;
-    aspectMismatchMode: 'contain' | 'cover';
+    aspectMismatchMode: AspectMismatchMode;
     maxDim: number;
-  } = { allowEnlargement: true, aspectMismatchMode: 'contain', maxDim: DEFAULT_MAX_DIMENSION },
+  } = { allowEnlargement: true, aspectMismatchMode: 'preserve', maxDim: DEFAULT_MAX_DIMENSION },
 ): ResizePlan | null {
   if (!targetW || !targetH || targetW <= 0 || targetH <= 0) return null;
   const clampedW = Math.min(options.maxDim, Math.max(1, Math.round(targetW)));
@@ -94,9 +130,26 @@ function planTargetResize(
     };
   }
 
-  // Upstream returned a different aspect ratio (>1% error).
-  // When pixel enlargement is explicitly disabled and the source fits entirely inside
-  // the target box, pad onto a target-ratio canvas at 1x scale without enlarging pixels.
+  // Default: preserve the upstream aspect ratio cleanly without letterbox/pillarbox
+  // padding or cropping. Scale proportionally within target bounds only when smaller
+  // and enlargement is enabled.
+  if (options.aspectMismatchMode === 'preserve') {
+    if (containScale <= 1 || !options.allowEnlargement) return null;
+    const scaledW = Math.min(clampedW, Math.max(1, Math.round(srcW * containScale)));
+    const scaledH = Math.min(clampedH, Math.max(1, Math.round(srcH * containScale)));
+    if (scaledW === srcW && scaledH === srcH) return null;
+    return {
+      width: scaledW,
+      height: scaledH,
+      fit: 'fill',
+      upscaled: true,
+      padded: false,
+    };
+  }
+
+  // Explicit opt-in ('contain' or 'cover'): force the target aspect ratio.
+  // When pixel enlargement is disabled and the source fits inside the target box,
+  // pad onto a target-ratio canvas at 1x scale without enlarging pixels.
   if (containScale > 1 && !options.allowEnlargement) {
     const padW = Math.min(options.maxDim, Math.max(srcW, Math.round(srcH * targetRatio)));
     const padH = Math.min(options.maxDim, Math.max(srcH, Math.round(srcW / targetRatio)));
@@ -122,10 +175,14 @@ function planTargetResize(
 /**
  * Unified post-processing pipeline:
  * 1. Normalizes EXIF orientation before computing visual dimensions.
- * 2. Enforces exact requested dimensions when enabled:
+ * 2. Aligns output dimensions when enabled:
  *    - Same aspect ratio (<=1% grid tolerance): proportional Lanczos3 upscale or downscale.
- *    - Mismatched aspect ratio (>1%): isotropic Lanczos3 contain-pad (#ffffff for opaque /
- *      JPEG, transparent for non-opaque alpha PNG/WebP) so products are never stretched or cropped.
+ *    - Mismatched aspect ratio (>1%):
+ *      - 'preserve' (default): keeps upstream aspect ratio without padding or cropping,
+ *        proportionally scaling smaller images up to fit within target bounds when allowed.
+ *      - 'contain' (opt-in): isotropic Lanczos3 contain-pad (#ffffff for opaque / JPEG,
+ *        transparent for non-opaque alpha PNG/WebP).
+ *      - 'cover' (opt-in): isotropic Lanczos3 center crop.
  * 3. Enforces requested `outputFormat` (`png` / `jpeg` / `webp`), flattening alpha
  *    onto white (`#ffffff`) before JPEG encoding so transparent regions never turn black.
  */
@@ -157,7 +214,7 @@ export async function postProcessGeneratedImage(
     enforceTarget && originalWidth && originalHeight
       ? planTargetResize(originalWidth, originalHeight, options.targetWidth, options.targetHeight, {
           allowEnlargement,
-          aspectMismatchMode: options.aspectMismatchMode ?? 'contain',
+          aspectMismatchMode: options.aspectMismatchMode ?? 'preserve',
           maxDim: maxDimension,
         })
       : null;

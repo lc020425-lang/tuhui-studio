@@ -7,14 +7,22 @@ import { isIP } from 'net';
 import http, { IncomingMessage } from 'http';
 import https from 'https';
 import { randomUUID } from 'crypto';
-import sharp from 'sharp';
+import sharp, { type OutputInfo } from 'sharp';
 import { environment } from '../config/environment';
 import { logger } from '../utils/logger';
 import { isBlockedIpAddress } from '../utils/safeRemoteUrl';
 import { getGlobalOutboundProxyUrl, isLoopbackUrl, outboundFetch } from './aiProviders/proxyFetch';
 import { GenerateResult } from './aiProviders/types';
 import { storedImageMaxDimension } from './imageDimensions';
-import { postProcessGeneratedImage } from './imagePostProcessor';
+import {
+  type AspectMismatchMode,
+  attachStoredImageMetadata,
+  postProcessGeneratedImage,
+  readStoredImageMetadata,
+  type StoredImageMetadata,
+} from './imagePostProcessor';
+
+export { readStoredImageMetadata as getStoredImageMetadata, type StoredImageMetadata };
 
 const ALLOWED_IMAGE_FORMATS = new Set(['png', 'jpeg', 'webp']);
 const ORIGINAL_EXTENSIONS: Record<string, string> = { png: 'png', jpeg: 'jpg', webp: 'webp' };
@@ -38,6 +46,7 @@ export interface SaveImageOptions {
   outputFormat?: 'png' | 'jpeg' | 'webp';
   outputCompression?: number;
   upscale?: boolean;
+  aspectMismatchMode?: AspectMismatchMode;
   proxyUrl?: string | null;
 }
 
@@ -437,7 +446,15 @@ export class LocalImageStorage implements ImageStorage {
       throw new Error('Generated image format is not supported');
     }
 
-    // 按请求尺寸保留（最大 4096px，至少沿用 2048px 上限）；worker 显式启用目标尺寸对齐时，精确收敛到 width×height。
+    const initialSwapsAxes = typeof metadata.orientation === 'number' && metadata.orientation >= 5 && metadata.orientation <= 8;
+    const originalWidth = initialSwapsAxes ? (metadata.height ?? null) : (metadata.width ?? null);
+    const originalHeight = initialSwapsAxes ? (metadata.width ?? null) : (metadata.height ?? null);
+    let upscaled = false;
+    let resized = false;
+    let padded = false;
+    let formatConverted = false;
+
+    // 按请求尺寸保留（最大 4096px，至少沿用 2048px 上限）；仅在显式开启放大或显式指定异形处理模式时才执行目标尺寸后处理，默认保持上游比例不补白边。
     const maxDimension = storedImageMaxDimension(requestedSize?.width, requestedSize?.height);
     const wantsFormatConversion = Boolean(
       !requestedSize?.limitFileSize
@@ -445,14 +462,23 @@ export class LocalImageStorage implements ImageStorage {
       && requestedSize?.outputFormat
       && (requestedSize.outputFormat !== metadata.format || typeof requestedSize.outputCompression === 'number'),
     );
-    const wantsTargetDimensions = Boolean(
+    const explicitAspectEnforcement =
+      requestedSize?.aspectMismatchMode === 'contain'
+      || requestedSize?.aspectMismatchMode === 'cover';
+    const wantsUpscale = Boolean(
       !requestedSize?.limitFileSize
       && !requestedSize?.preserveOriginal
-      && typeof requestedSize?.upscale === 'boolean'
+      && requestedSize?.upscale === true
       && requestedSize.width
       && requestedSize.height,
     );
-    const wantsUpscale = Boolean(wantsTargetDimensions && requestedSize?.upscale === true);
+    const wantsTargetDimensions = Boolean(
+      !requestedSize?.limitFileSize
+      && !requestedSize?.preserveOriginal
+      && requestedSize?.width
+      && requestedSize?.height
+      && (wantsUpscale || explicitAspectEnforcement),
+    );
     if (wantsFormatConversion || wantsTargetDimensions) {
       const processed = await postProcessGeneratedImage(input, `image/${metadata.format}`, {
         targetWidth: requestedSize?.width,
@@ -461,9 +487,14 @@ export class LocalImageStorage implements ImageStorage {
         outputCompression: requestedSize?.outputCompression,
         upscaleIfSmaller: wantsUpscale,
         enforceTargetDimensions: wantsTargetDimensions,
+        aspectMismatchMode: requestedSize?.aspectMismatchMode ?? 'preserve',
         maxDimension,
       });
       input = processed.buffer;
+      upscaled = processed.upscaled;
+      resized = processed.resized;
+      padded = processed.padded;
+      formatConverted = processed.formatConverted;
       metadata = await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' }).metadata();
     }
     // Re-encoding a result that already fits only costs time and quality, so keep the provider's bytes.
@@ -483,31 +514,45 @@ export class LocalImageStorage implements ImageStorage {
     const token = randomUUID();
     const temporaryOriginal = `${originalPath}.${token}.tmp`;
     const temporaryThumbnail = `${thumbnailPath}.${token}.tmp`;
+    let outputWidth: number | null = metadata.width ?? originalWidth;
+    let outputHeight: number | null = metadata.height ?? originalHeight;
+    let outputFormat: string | null = metadata.format ?? null;
 
     try {
       if (requestedSize?.limitFileSize) {
-        let encoded: Buffer | undefined;
+        let encoded: { data: Buffer; info: OutputInfo } | undefined;
         // PNG keeps transparency; opaque images use JPEG. Resize only after compression cannot meet the cap.
         for (let dimension = maxDimension; dimension >= 256 && !encoded; dimension = Math.floor(dimension * 0.8)) {
           for (const quality of transparent ? [90] : [92, 85, 75, 65]) {
             const image = sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' })
               .rotate()
               .resize({ width: dimension, height: dimension, fit: 'inside', withoutEnlargement: true });
-            const candidate = await (transparent ? image.png({ compressionLevel: 6 }) : image.jpeg({ quality })).toBuffer();
-            if (candidate.length < LIMITED_IMAGE_MAX_BYTES) { encoded = candidate; break; }
+            const candidate = await (transparent ? image.png({ compressionLevel: 6 }) : image.jpeg({ quality }))
+              .toBuffer({ resolveWithObject: true });
+            if (candidate.data.length < LIMITED_IMAGE_MAX_BYTES) { encoded = candidate; break; }
           }
         }
         if (!encoded) throw new Error('Unable to compress generated image below 5MB');
-        await fs.writeFile(temporaryOriginal, encoded);
+        await fs.writeFile(temporaryOriginal, encoded.data);
+        outputWidth = encoded.info.width ?? outputWidth;
+        outputHeight = encoded.info.height ?? outputHeight;
+        outputFormat = encoded.info.format ?? (transparent ? 'png' : 'jpeg');
+        resized = resized || outputWidth !== originalWidth || outputHeight !== originalHeight;
+        formatConverted = formatConverted || outputFormat !== metadata.format;
       } else if (keepOriginal) {
         await fs.writeFile(temporaryOriginal, input);
       } else {
-        await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' })
+        const writtenInfo = await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' })
           .rotate()
           .resize({ width: maxDimension, height: maxDimension, fit: 'inside', withoutEnlargement: true })
           // No effort/quality/colours options: sharp treats any of them as a request for a 256-colour palette.
           .png({ compressionLevel: 6 })
           .toFile(temporaryOriginal);
+        outputWidth = writtenInfo.width ?? outputWidth;
+        outputHeight = writtenInfo.height ?? outputHeight;
+        outputFormat = 'png';
+        resized = resized || outputWidth !== originalWidth || outputHeight !== originalHeight;
+        formatConverted = formatConverted || outputFormat !== metadata.format;
       }
       // Decode the in-memory input: libvips can keep a file it read open, which blocks the rename on Windows.
       await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' })
@@ -527,10 +572,23 @@ export class LocalImageStorage implements ImageStorage {
       throw error;
     }
 
-    return {
-      imageUrl: `${PUBLIC_PREFIX}${originalName}`,
-      thumbnailUrl: `${PUBLIC_PREFIX}thumbnails/${thumbnailName}`,
-    };
+    return attachStoredImageMetadata(
+      {
+        imageUrl: `${PUBLIC_PREFIX}${originalName}`,
+        thumbnailUrl: `${PUBLIC_PREFIX}thumbnails/${thumbnailName}`,
+      },
+      {
+        originalWidth,
+        originalHeight,
+        outputWidth,
+        outputHeight,
+        upscaled,
+        resized,
+        padded,
+        formatConverted,
+        outputFormat,
+      },
+    );
   }
 
   async saveStudyReference(id: string, source: string): Promise<string | null> {

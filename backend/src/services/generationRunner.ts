@@ -28,6 +28,7 @@ import {
 } from './aiProviders';
 import { isGptImageModel } from './aiProviders/customOpenAICompatible';
 import { getImageStorage, getUploadDirectory, StoredImage } from './imageStorage';
+import { readStoredImageMetadata } from './imagePostProcessor';
 import { recordGenerationSuccess } from './usageStats';
 import { localDayBounds } from './generationQuota';
 import type { GenerationJobData } from '../queue/generationQueue';
@@ -700,6 +701,7 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
           ...(request.chatTurnId || request.mask ? { preserveOriginal: true } : {}),
           ...(resolved.proxyUrl ? { proxyUrl: resolved.proxyUrl } : {}),
         });
+    const storedMeta = readStoredImageMetadata(stored);
     let modelParts: string | undefined;
     let actualDimensions: { width: number; height: number } | null = null;
     if (chatSessionId) {
@@ -731,6 +733,17 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
       ...(result.usage ? { usage: result.usage } : {}),
       ...(actualDimensions ? { outputWidth: actualDimensions.width, outputHeight: actualDimensions.height } : {}),
     } : undefined;
+    const storedDiagnostics = storedMeta
+      ? {
+          original_width: storedMeta.originalWidth,
+          original_height: storedMeta.originalHeight,
+          output_width: storedMeta.outputWidth,
+          output_height: storedMeta.outputHeight,
+          upscaled: storedMeta.upscaled,
+          padded: storedMeta.padded,
+          ...(storedMeta.outputFormat ? { output_format: storedMeta.outputFormat } : {}),
+        }
+      : {};
 
     await withDatabaseRetry('Persist completed generation', () => (
       prisma.$transaction(async tx => {
@@ -746,10 +759,17 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
             imageUrl: stored!.imageUrl,
             thumbnailUrl: stored!.thumbnailUrl,
             duration: result.duration,
-            ...(guidedEdit ? { width: guidedEdit.width, height: guidedEdit.height } : actualDimensions ? { width: actualDimensions.width, height: actualDimensions.height } : {}),
+            ...(guidedEdit
+              ? { width: guidedEdit.width, height: guidedEdit.height }
+              : actualDimensions
+                ? { width: actualDimensions.width, height: actualDimensions.height }
+                : storedMeta?.outputWidth && storedMeta?.outputHeight
+                  ? { width: storedMeta.outputWidth, height: storedMeta.outputHeight }
+                  : {}),
             diagnostics: JSON.stringify({
               ...(result.diagnostics || {}),
               ...progress,
+              ...storedDiagnostics,
               ...(actualDimensions ? { output_width: actualDimensions.width, output_height: actualDimensions.height } : {}),
             }),
             completedAt: new Date(),
@@ -798,7 +818,10 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
       timings: progress.timings,
     });
     const timingText = (['request', 'generate', 'download'] as const).map(key => `${key}=${progress.timings?.[key] ?? '-'}`).join(',');
-    logger.info(`Generation completed [${resolved.providerName}] id=${record.id} duration=${result.duration}ms ${timingText}`);
+    const dimensionText = storedMeta?.outputWidth && storedMeta?.outputHeight
+      ? ` size=${storedMeta.originalWidth ?? '?'}x${storedMeta.originalHeight ?? '?'}->${storedMeta.outputWidth}x${storedMeta.outputHeight} upscaled=${storedMeta.upscaled} padded=${storedMeta.padded}`
+      : '';
+    logger.info(`Generation completed [${resolved.providerName}] id=${record.id} duration=${result.duration}ms ${timingText}${dimensionText}`);
     if (resolved.logicalModel) {
       const { recordChannelSuccess } = await import('./modelRouting');
       await recordChannelSuccess(resolved.providerName, resolved.model);

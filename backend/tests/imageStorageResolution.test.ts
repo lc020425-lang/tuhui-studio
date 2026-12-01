@@ -6,7 +6,8 @@ import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/utils/logger', () => ({ logger: { warn: vi.fn() } }));
-import { LocalImageStorage, setUploadDirectory } from '../src/services/imageStorage';
+import { getStoredImageMetadata, LocalImageStorage, setUploadDirectory } from '../src/services/imageStorage';
+import { postProcessGeneratedImage } from '../src/services/imagePostProcessor';
 import { readStoredImageBase64, storedImageBytes } from '../src/services/imageChatHistory';
 
 async function createGeometricTestImage(
@@ -230,23 +231,57 @@ describe('generation resolution storage', () => {
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 
-  describe('fixed-size worker output enforcement without stretching or cropping', () => {
+  describe('aspect-ratio-preserving worker output post-processing without white borders or cropping', () => {
     it.each([
       {
-        label: 'minimal repro #1: landscape 1536x1024 upstream normalized to square 1024x1024',
+        label: 'prod repro #1: portrait 1024x1120 (ar≈0.914) upstream for 2048x2048 target scales proportionally to 1872x2048 without white bars',
+        inputW: 1024,
+        inputH: 1120,
+        targetW: 2048,
+        targetH: 2048,
+        expectedW: 1872,
+        expectedH: 2048,
+        expectedUpscaled: true,
+      },
+      {
+        label: 'prod repro #2: portrait 936x1024 (ar≈0.914) upstream for 2048x2048 target scales proportionally to 1872x2048 without white bars',
+        inputW: 936,
+        inputH: 1024,
+        targetW: 2048,
+        targetH: 2048,
+        expectedW: 1872,
+        expectedH: 2048,
+        expectedUpscaled: true,
+      },
+      {
+        label: 'same-ratio 1024x1024 upstream upscales cleanly to 2048x2048 without padding',
+        inputW: 1024,
+        inputH: 1024,
+        targetW: 2048,
+        targetH: 2048,
+        expectedW: 2048,
+        expectedH: 2048,
+        expectedUpscaled: true,
+      },
+      {
+        label: 'landscape 1536x1024 upstream for square 1024x1024 target preserves 1536x1024 without white bars',
         inputW: 1536,
         inputH: 1024,
         targetW: 1024,
         targetH: 1024,
-        expectPadding: true,
+        expectedW: 1536,
+        expectedH: 1024,
+        expectedUpscaled: false,
       },
       {
-        label: 'minimal repro #2: small square 512x512 upstream normalized to landscape 1536x1024',
+        label: 'small square 512x512 upstream for landscape 1536x1024 target scales proportionally to 1024x1024 without white bars',
         inputW: 512,
         inputH: 512,
         targetW: 1536,
         targetH: 1024,
-        expectPadding: true,
+        expectedW: 1024,
+        expectedH: 1024,
+        expectedUpscaled: true,
       },
       {
         label: 'control #3: matching-ratio 768x512 upstream upscaled to 1536x1024',
@@ -254,7 +289,9 @@ describe('generation resolution storage', () => {
         inputH: 512,
         targetW: 1536,
         targetH: 1024,
-        expectPadding: false,
+        expectedW: 1536,
+        expectedH: 1024,
+        expectedUpscaled: true,
       },
       {
         label: 'control #4: matching-ratio 512x768 upstream upscaled to 1024x1536',
@@ -262,71 +299,151 @@ describe('generation resolution storage', () => {
         inputH: 768,
         targetW: 1024,
         targetH: 1536,
-        expectPadding: false,
+        expectedW: 1024,
+        expectedH: 1536,
+        expectedUpscaled: true,
       },
       {
-        label: 'online case: portrait 768x1024 target receiving 1774x887 horizontal upstream',
+        label: 'online case: portrait 768x1024 target receiving 1774x887 horizontal upstream preserves 1774x887 without white bars',
         inputW: 1774,
         inputH: 887,
         targetW: 768,
         targetH: 1024,
-        expectPadding: true,
+        expectedW: 1774,
+        expectedH: 887,
+        expectedUpscaled: false,
       },
       {
-        label: 'online case: portrait 768x1024 target receiving same-ratio oversized 1086x1448 upstream',
+        label: 'online case: portrait 768x1024 target receiving same-ratio oversized 1086x1448 upstream downscales cleanly',
         inputW: 1086,
         inputH: 1448,
         targetW: 768,
         targetH: 1024,
-        expectPadding: false,
+        expectedW: 768,
+        expectedH: 1024,
+        expectedUpscaled: false,
       },
       {
-        label: 'online case: portrait 1536x2048 target receiving square 1536x1536 upstream',
+        label: 'online case: portrait 1536x2048 target receiving square 1536x1536 upstream preserves 1536x1536 without white bars',
         inputW: 1536,
         inputH: 1536,
         targetW: 1536,
         targetH: 2048,
-        expectPadding: true,
+        expectedW: 1536,
+        expectedH: 1536,
+        expectedUpscaled: false,
       },
       {
-        label: 'near-ratio 2:3 (1024x1536) upstream to 3:4 (1536x2048) target must contain-pad instead of stretching',
+        label: 'near-ratio 2:3 (1024x1536) upstream to 3:4 (1536x2048) target scales proportionally to 1365x2048 without stretching or white bars',
         inputW: 1024,
         inputH: 1536,
         targetW: 1536,
         targetH: 2048,
-        expectPadding: true,
+        expectedW: 1365,
+        expectedH: 2048,
+        expectedUpscaled: true,
       },
-    ])('$label', async ({ inputW, inputH, targetW, targetH, expectPadding }) => {
-      const root = await mkdtemp(path.join(tmpdir(), 'drawing-fixed-size-'));
+    ])('$label', async ({ inputW, inputH, targetW, targetH, expectedW, expectedH, expectedUpscaled }) => {
+      const root = await mkdtemp(path.join(tmpdir(), 'drawing-preserve-ratio-'));
       try {
         const input = await createGeometricTestImage(inputW, inputH, 'png');
         const storage = new LocalImageStorage(root);
         const saved = await storage.save(
-          'fixed-case',
+          'preserve-case',
           { imageUrl: `data:image/png;base64,${input.toString('base64')}`, duration: 0 },
           { width: targetW, height: targetH, upscale: true },
         );
+        const processedMeta = getStoredImageMetadata(saved);
         const diskPath = path.join(root, path.basename(saved.imageUrl));
         const outputBytes = await readFile(diskPath);
         const inspected = await inspectGeometricOutput(outputBytes);
 
-        expect([inspected.width, inspected.height]).toEqual([targetW, targetH]);
+        expect([inspected.width, inspected.height]).toEqual([expectedW, expectedH]);
         expect(inspected.circleDistortion).toBeLessThan(0.02);
         expect(inspected.topBorderPixels).toBeGreaterThan(0);
         expect(inspected.bottomBorderPixels).toBeGreaterThan(0);
         expect(inspected.leftBorderPixels).toBeGreaterThan(0);
         expect(inspected.rightBorderPixels).toBeGreaterThan(0);
-        if (expectPadding) {
-          expect(inspected.padWhitePixels).toBeGreaterThan(0);
-        } else {
-          expect(inspected.padWhitePixels).toBe(0);
-        }
+        expect(inspected.padWhitePixels).toBe(0);
+        expect(processedMeta).toMatchObject({
+          originalWidth: inputW,
+          originalHeight: inputH,
+          outputWidth: expectedW,
+          outputHeight: expectedH,
+          upscaled: expectedUpscaled,
+          padded: false,
+        });
       } finally {
         await rm(root, { recursive: true, force: true });
       }
     });
 
-    it('preserves priority order: preserveOriginal, limitFileSize, and omitted target dimensions override fixed-size normalization', async () => {
+    it('preserves original dimensions without resizing or white padding when upscale is false', async () => {
+      const root = await mkdtemp(path.join(tmpdir(), 'drawing-no-upscale-'));
+      try {
+        const storage = new LocalImageStorage(root);
+        for (const [label, inputW, inputH] of [
+          ['portrait-1024x1120', 1024, 1120],
+          ['portrait-936x1024', 936, 1024],
+          ['square-1024x1024', 1024, 1024],
+        ] as const) {
+          const input = await createGeometricTestImage(inputW, inputH, 'png');
+          const saved = await storage.save(
+            label,
+            { imageUrl: `data:image/png;base64,${input.toString('base64')}`, duration: 0 },
+            { width: 2048, height: 2048, upscale: false },
+          );
+          const processedMeta = getStoredImageMetadata(saved);
+          const outputBytes = await readFile(path.join(root, path.basename(saved.imageUrl)));
+          expect(outputBytes.equals(input)).toBe(true);
+          const inspected = await inspectGeometricOutput(outputBytes);
+          expect([inspected.width, inspected.height]).toEqual([inputW, inputH]);
+          expect(inspected.padWhitePixels).toBe(0);
+          expect(processedMeta).toMatchObject({
+            originalWidth: inputW,
+            originalHeight: inputH,
+            outputWidth: inputW,
+            outputHeight: inputH,
+            upscaled: false,
+            resized: false,
+            padded: false,
+          });
+        }
+
+        // Format conversion with upscale: false converts format only without enlarging or white-padding
+        const portraitPng = await createGeometricTestImage(1024, 1120, 'png');
+        const savedJpeg = await storage.save(
+          'format-only-no-upscale',
+          { imageUrl: `data:image/png;base64,${portraitPng.toString('base64')}`, duration: 0 },
+          {
+            width: 2048,
+            height: 2048,
+            upscale: false,
+            outputFormat: 'jpeg',
+          },
+        );
+        const jpegMeta = getStoredImageMetadata(savedJpeg);
+        const jpegBytes = await readFile(path.join(root, path.basename(savedJpeg.imageUrl)));
+        const inspectedJpeg = await inspectGeometricOutput(jpegBytes);
+        expect([inspectedJpeg.width, inspectedJpeg.height]).toEqual([1024, 1120]);
+        expect(inspectedJpeg.padWhitePixels).toBe(0);
+        expect(jpegMeta).toMatchObject({
+          originalWidth: 1024,
+          originalHeight: 1120,
+          outputWidth: 1024,
+          outputHeight: 1120,
+          upscaled: false,
+          resized: false,
+          padded: false,
+          formatConverted: true,
+          outputFormat: 'jpeg',
+        });
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+
+    it('preserves priority order: preserveOriginal, limitFileSize, and omitted target dimensions override post-processing', async () => {
       const root = await mkdtemp(path.join(tmpdir(), 'drawing-priority-order-'));
       try {
         const storage = new LocalImageStorage(root);
@@ -344,7 +461,7 @@ describe('generation resolution storage', () => {
         const preservedMeta = await sharp(preservedBytes).metadata();
         expect([preservedMeta.width, preservedMeta.height]).toEqual([1536, 1024]);
 
-        // 2. limitFileSize (<5MB cap) wins over fixed-size padding and keeps source aspect ratio
+        // 2. limitFileSize (<5MB cap) wins over target sizing and keeps source aspect ratio
         const limited = await storage.save(
           'priority-limit',
           { imageUrl: dataUrl, duration: 0 },
@@ -368,7 +485,7 @@ describe('generation resolution storage', () => {
       }
     });
 
-    it('preserves alpha transparency when contain-padding PNG/WebP and flattens onto white for JPEG', async () => {
+    it('still supports explicit opt-in aspectMismatchMode contain and cover when requested by callers', async () => {
       const root = await mkdtemp(path.join(tmpdir(), 'drawing-alpha-pad-'));
       try {
         const storage = new LocalImageStorage(root);
@@ -380,29 +497,48 @@ describe('generation resolution storage', () => {
         const transparentSquare = await sharp(Buffer.from(svg)).png().toBuffer();
         const dataUrl = `data:image/png;base64,${transparentSquare.toString('base64')}`;
 
+        // Default mode preserves aspect ratio without padding
+        const defaultResult = await postProcessGeneratedImage(transparentSquare, 'image/png', {
+          targetWidth: 1536,
+          targetHeight: 1024,
+          upscaleIfSmaller: true,
+        });
+        expect([defaultResult.outputWidth, defaultResult.outputHeight]).toEqual([1024, 1024]);
+        expect(defaultResult.padded).toBe(false);
+        expect(defaultResult.upscaled).toBe(true);
+
+        // Explicit opt-in contain preserves alpha transparency on PNG/WebP and flattens onto white for JPEG
         const savedPng = await storage.save(
           'alpha-png',
           { imageUrl: dataUrl, duration: 0 },
-          { width: 1536, height: 1024, upscale: true },
+          { width: 1536, height: 1024, upscale: true, aspectMismatchMode: 'contain' },
         );
         const pngOut = await readFile(path.join(root, path.basename(savedPng.imageUrl)));
         const pngRaw = await sharp(pngOut).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
         expect([pngRaw.info.width, pngRaw.info.height]).toEqual([1536, 1024]);
-        // Top-left padded pixel remains fully transparent
         expect(pngRaw.data[3]).toBe(0);
 
         const savedJpeg = await storage.save(
           'alpha-jpg',
           { imageUrl: dataUrl, duration: 0 },
-          { width: 1536, height: 1024, upscale: true, outputFormat: 'jpeg' },
+          { width: 1536, height: 1024, upscale: true, outputFormat: 'jpeg', aspectMismatchMode: 'contain' },
         );
         const jpgOut = await readFile(path.join(root, path.basename(savedJpeg.imageUrl)));
         const jpgRaw = await sharp(jpgOut).raw().toBuffer({ resolveWithObject: true });
         expect([jpgRaw.info.width, jpgRaw.info.height]).toEqual([1536, 1024]);
-        // Top-left padded pixel flattened onto white (#ffffff)
         expect(jpgRaw.data[0]).toBeGreaterThan(245);
         expect(jpgRaw.data[1]).toBeGreaterThan(245);
         expect(jpgRaw.data[2]).toBeGreaterThan(245);
+
+        // Explicit opt-in cover center-crops to exact canvas dimensions with padded=false
+        const coverResult = await postProcessGeneratedImage(transparentSquare, 'image/png', {
+          targetWidth: 1536,
+          targetHeight: 1024,
+          upscaleIfSmaller: true,
+          aspectMismatchMode: 'cover',
+        });
+        expect([coverResult.outputWidth, coverResult.outputHeight]).toEqual([1536, 1024]);
+        expect(coverResult.padded).toBe(false);
       } finally {
         await rm(root, { recursive: true, force: true });
       }
