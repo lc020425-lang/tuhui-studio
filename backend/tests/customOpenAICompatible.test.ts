@@ -219,12 +219,79 @@ describe('Custom OpenAI images Grok base64 request', () => {
     expect((mask as Blob).type).toBe('image/png');
   });
 
-  it.each([[1024, 1024], [2048, 2048], [4096, 4096], [1792, 1024], [1024, 1792], [1568, 672], [2352, 1008]])('forwards %sx%s for generation and editing', async (width, height) => {
+  it.each([
+    [1024, 1024, '1024x1024'],
+    [2048, 2048, '1024x1024'],
+    [2880, 2880, '1024x1024'],
+    [4096, 4096, '1024x1024'],
+    [1536, 1024, '1536x1024'],
+    [1536, 864, '1536x1024'],
+    [2048, 1152, '1536x1024'],
+    [1792, 1024, '1536x1024'],
+    [1568, 672, '1536x1024'],
+    [1024, 1536, '1024x1536'],
+    [864, 1536, '1024x1536'],
+    [1152, 2048, '1024x1536'],
+    [1024, 1792, '1024x1536'],
+    [768, 1024, '1024x1536'],
+  ])('normalizes gpt-image-2 target %sx%s to OpenAI-standard %s for generation and editing', async (width, height, expectedSize) => {
     for (const editing of [false, true]) {
       mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=', mime_type: 'image/png' }] }));
       const provider = new CustomOpenAICompatibleProvider(grokCapabilities, 'openai-images');
       await provider.generate({
         model: 'gpt-image-2', prompt: 'a cat', width, height,
+        ...(editing ? { sourceImages: [sourceImage, sourceImage] } : {}),
+      }, credentials);
+      const body = vi.mocked(fetch).mock.calls[0]?.[1]?.body;
+      expect(editing ? (body as FormData).get('size') : JSON.parse(String(body)).size).toBe(expectedSize);
+    }
+  });
+
+  it.each([
+    'gpt-image-1',
+    'gpt-image-1.5',
+    'gpt-image-2',
+    'gpt-image-2.5',
+    'gpt-image-2.6-flare',
+    'chatgpt-image-latest',
+    'openai/gpt-image-2',
+    'openai/gpt-image-1.5',
+  ])('normalizes 2K 2048x2048 to 1024x1024 for %s on /images/generations and /images/edits', async model => {
+    for (const editing of [false, true]) {
+      mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=', mime_type: 'image/png' }] }));
+      const provider = new CustomOpenAICompatibleProvider(
+        { [model]: { textToImage: true, imageToImage: true, strength: false } },
+        'openai-images',
+      );
+      await provider.generate({
+        model,
+        prompt: 'a product poster',
+        width: 2048,
+        height: 2048,
+        ...(editing ? { sourceImage } : {}),
+      }, credentials);
+      const body = vi.mocked(fetch).mock.calls[0]?.[1]?.body;
+      expect(editing ? (body as FormData).get('size') : JSON.parse(String(body)).size).toBe('1024x1024');
+    }
+  });
+
+  it.each([
+    ['flux-pro', 2048, 2048],
+    ['flux-pro', 2352, 1008],
+    ['seedream-4', 2880, 2880],
+    ['seedream-4', 1568, 672],
+    ['dall-e-3', 1792, 1024],
+    ['dall-e-3', 1024, 1792],
+    ['grok-imagine-image-quality', 2048, 2048],
+  ])('preserves raw %s target %sx%s verbatim for non-gpt-image custom models', async (model, width, height) => {
+    for (const editing of [false, true]) {
+      mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=', mime_type: 'image/png' }] }));
+      const provider = new CustomOpenAICompatibleProvider(
+        { [model]: { textToImage: true, imageToImage: true, strength: false } },
+        'openai-images',
+      );
+      await provider.generate({
+        model, prompt: 'a cat', width, height,
         ...(editing ? { sourceImage } : {}),
       }, credentials);
       const body = vi.mocked(fetch).mock.calls[0]?.[1]?.body;
@@ -453,5 +520,62 @@ describe('paid image request resubmission policy', () => {
     await vi.advanceTimersByTimeAsync(17_000);
     expect(await outcome).toMatchObject({ diagnostics: { status_code: 429, retryable: true } });
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('Custom OpenAI Chat aspect ratio handling', () => {
+  const chatCapabilities = { 'gpt-image-2': { textToImage: true, imageToImage: true, strength: false } };
+  const chatResponse = JSON.stringify({
+    choices: [{ message: { content: 'data:image/png;base64,aW1hZ2U=' } }],
+  });
+
+  it('appends a minimal aspect-ratio hint without adding non-standard top-level JSON keys', async () => {
+    mockFetch(chatResponse);
+    const provider = new CustomOpenAICompatibleProvider(chatCapabilities, 'openai-chat');
+    await provider.generate({
+      model: 'gpt-image-2',
+      prompt: '将原图一结合图二产品，生成海报英文版，文字精简',
+      width: 2048,
+      height: 2048,
+      sourceImages: [sourceImage, sourceImage],
+    }, credentials);
+
+    const body = JSON.parse(String(vi.mocked(fetch).mock.calls[0]?.[1]?.body));
+    expect(body).not.toHaveProperty('size');
+    expect(body).not.toHaveProperty('aspect_ratio');
+    expect(body).not.toHaveProperty('width');
+    expect(body).not.toHaveProperty('height');
+    expect(body.messages[0].content[0]).toEqual({
+      type: 'text',
+      text: '将原图一结合图二产品，生成海报英文版，文字精简\nAspect ratio: 1:1.',
+    });
+    expect(body.messages[0].content).toHaveLength(3);
+  });
+
+  it.each([
+    [2048, 1152, '16:9'],
+    [1360, 2048, '2:3'],
+    [1824, 2288, '4:5'],
+    [1200, 500, '12:5'],
+  ])('maps %sx%s to aspect ratio %s in chat completions prompt', async (width, height, expectedRatio) => {
+    mockFetch(chatResponse);
+    const provider = new CustomOpenAICompatibleProvider(chatCapabilities, 'openai-chat');
+    await provider.generate({ model: 'gpt-image-2', prompt: 'product hero shot', width, height }, credentials);
+    const body = JSON.parse(String(vi.mocked(fetch).mock.calls[0]?.[1]?.body));
+    expect(body.messages[0].content).toBe(`product hero shot\nAspect ratio: ${expectedRatio}.`);
+  });
+
+  it('does not duplicate an aspect ratio already present in the prompt or append one when dimensions are omitted', async () => {
+    const provider = new CustomOpenAICompatibleProvider(chatCapabilities, 'openai-chat');
+    for (const [prompt, dims] of [
+      ['生成海报英文版，尺寸1:1', { width: 2048, height: 2048 }],
+      ['生成海报英文版，1比1构图', { width: 2048, height: 2048 }],
+      ['a clean product photo', {}],
+    ] as const) {
+      mockFetch(chatResponse);
+      await provider.generate({ model: 'gpt-image-2', prompt, ...dims }, credentials);
+      const body = JSON.parse(String(vi.mocked(fetch).mock.calls[0]?.[1]?.body));
+      expect(body.messages[0].content).toBe(prompt);
+    }
   });
 });

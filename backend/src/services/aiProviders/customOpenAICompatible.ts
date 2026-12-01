@@ -118,15 +118,22 @@ function imageQuality(options: GenerateOptions): string | undefined {
   return quality;
 }
 
-/** gpt-image-2 / gpt-image-2.5 / gpt-image-2.6 / chatgpt-image-latest share the OpenAI Images generation contract. */
-export function isGptImageModel(model: string | undefined): boolean {
+/** Strips optional vendor namespace prefixes (e.g. `openai/gpt-image-2` -> `gpt-image-2`). */
+function normalizeGptImageModelName(model: string | undefined): string {
   const normalized = (model || '').trim().toLowerCase();
+  const slashIndex = normalized.lastIndexOf('/');
+  return slashIndex >= 0 ? normalized.slice(slashIndex + 1) : normalized;
+}
+
+/** gpt-image-1 / 1.5 / 2 / 2.5 / 2.6 / chatgpt-image-latest (including prefixed aliases) share the OpenAI Images contract. */
+export function isGptImageModel(model: string | undefined): boolean {
+  const normalized = normalizeGptImageModelName(model);
   return /^gpt-image(?:-|$)/.test(normalized) || normalized === 'chatgpt-image-latest';
 }
 
 /** gpt-image-2.5 and 2.6+ (including flare/sunburst variants) accept the extended quality enum. */
 function supportsExtendedGptImageQuality(model: string | undefined): boolean {
-  return /^gpt-image-2\.[5-9](?:-|$)/.test((model || '').trim().toLowerCase());
+  return /^gpt-image-2\.[5-9](?:-|$)/.test(normalizeGptImageModelName(model));
 }
 
 const GPT_IMAGE_QUALITIES = ['auto', 'low', 'medium', 'high'];
@@ -155,7 +162,7 @@ export async function validateGptImageOptions(options: GenerateOptions): Promise
     throw new Error(`提示词不能超过 ${MAX_GPT_IMAGE_PROMPT_LENGTH} 个字符`);
   }
 
-  const size = imageSize(options);
+  const size = rawImageSize(options);
   if (size !== 'auto' && !IMAGE_SIZE_PATTERN.test(size)) {
     throw new Error(`尺寸格式不合法（${size}），必须是 auto 或 宽x高`);
   }
@@ -263,8 +270,100 @@ function gptImageOutputValues(options: GenerateOptions): Record<string, string |
   };
 }
 
-function imageSize(options: GenerateOptions): string {
+function rawImageSize(options: GenerateOptions): string {
   return `${options.width || 1024}x${options.height || 1024}`;
+}
+
+/**
+ * OpenAI's gpt-image family only supports `1024x1024`, `1536x1024`, and `1024x1536`
+ * on `/images/generations` and `/images/edits` (matching built-in `OpenAIProvider`).
+ * Higher preset dimensions such as `2048x2048` (2K) are ignored by compatible relays
+ * and fall back to unintended aspect ratios.
+ */
+export function normalizeGptImageSize(width?: number, height?: number): '1024x1024' | '1536x1024' | '1024x1536' {
+  const w = width || 1024;
+  const h = height || 1024;
+  if (w > h) return '1536x1024';
+  if (h > w) return '1024x1536';
+  return '1024x1024';
+}
+
+function imageSize(options: GenerateOptions): string {
+  if (isGptImageModel(options.model)) {
+    return normalizeGptImageSize(options.width, options.height);
+  }
+  return rawImageSize(options);
+}
+
+const CHAT_STANDARD_ASPECT_RATIOS = [
+  ['1:1', 1],
+  ['4:5', 4 / 5],
+  ['5:4', 5 / 4],
+  ['3:4', 3 / 4],
+  ['4:3', 4 / 3],
+  ['2:3', 2 / 3],
+  ['3:2', 3 / 2],
+  ['9:16', 9 / 16],
+  ['16:9', 16 / 9],
+  ['21:9', 21 / 9],
+] as const;
+
+function greatestCommonDivisor(a: number, b: number): number {
+  let x = Math.abs(Math.trunc(a));
+  let y = Math.abs(Math.trunc(b));
+  while (y !== 0) {
+    const next = x % y;
+    x = y;
+    y = next;
+  }
+  return x || 1;
+}
+
+function chatAspectRatio(options: GenerateOptions): string | null {
+  const explicit = options.aspectRatio?.trim();
+  if (explicit) return explicit;
+  const { width, height } = options;
+  if (
+    typeof width !== 'number'
+    || typeof height !== 'number'
+    || !Number.isFinite(width)
+    || !Number.isFinite(height)
+    || width <= 0
+    || height <= 0
+  ) {
+    return null;
+  }
+  const target = width / height;
+  const closest = CHAT_STANDARD_ASPECT_RATIOS.reduce((best, item) => (
+    Math.abs(Math.log(target / item[1])) < Math.abs(Math.log(target / best[1])) ? item : best
+  ));
+  if (Math.abs(target - closest[1]) / Math.max(target, closest[1]) <= 0.02) {
+    return closest[0];
+  }
+  const roundedW = Math.max(1, Math.round(width));
+  const roundedH = Math.max(1, Math.round(height));
+  const divisor = greatestCommonDivisor(roundedW, roundedH);
+  return `${roundedW / divisor}:${roundedH / divisor}`;
+}
+
+/**
+ * `/v1/chat/completions` has no standard top-level `size` or `aspect_ratio` field
+ * (strict relays reject unknown keys with HTTP 400). When explicit dimensions are
+ * requested, append a minimal aspect-ratio hint unless the prompt already states it.
+ */
+function promptWithChatAspectRatio(options: GenerateOptions): string {
+  const base = promptWithStyle(options);
+  const ratio = chatAspectRatio(options);
+  if (!ratio) return base;
+  const normalized = base.toLowerCase();
+  if (
+    normalized.includes(ratio.toLowerCase())
+    || normalized.includes(ratio.replace(':', '：').toLowerCase())
+    || normalized.includes(ratio.replace(':', '比').toLowerCase())
+  ) {
+    return base;
+  }
+  return `${base}\nAspect ratio: ${ratio}.`;
 }
 
 /** Grok 成功时默认回 xAI 外链；本机常连不上，必须要 base64 才能落盘。 */
@@ -842,7 +941,7 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
     credentials: ProviderCredentials,
   ): Promise<GenerateResult> {
     const startedAt = Date.now();
-    const prompt = promptWithStyle(options);
+    const prompt = promptWithChatAspectRatio(options);
     const references = options.sourceImages?.length
       ? options.sourceImages.slice(0, 16)
       : options.sourceImage

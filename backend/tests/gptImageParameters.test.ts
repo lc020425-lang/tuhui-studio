@@ -2,6 +2,8 @@ import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CustomOpenAICompatibleProvider,
+  isGptImageModel,
+  normalizeGptImageSize,
   openAIImageRequestValues,
   validateGptImageOptions,
 } from '../src/services/aiProviders/customOpenAICompatible';
@@ -206,6 +208,50 @@ describe('gpt-image 请求参数', () => {
     await expect(validateGptImageOptions({
       model: 'gpt-image-2', prompt: 'a cat', width: 1024, height: 1024,
     })).resolves.toBeUndefined();
+    await expect(validateGptImageOptions({
+      model: 'gpt-image-2', prompt: 'a cat', width: 2048, height: 2048,
+    })).resolves.toBeUndefined();
+  });
+
+  it('identifies gpt-image variants including vendor-prefixed aliases and normalizes sizes', async () => {
+    for (const model of [
+      'gpt-image-1',
+      'gpt-image-1.5',
+      'gpt-image-2',
+      'gpt-image-2.5',
+      'gpt-image-2.6-flare',
+      'chatgpt-image-latest',
+      'openai/gpt-image-2',
+      'OPENAI/GPT-IMAGE-2.5',
+    ]) {
+      expect(isGptImageModel(model)).toBe(true);
+    }
+    for (const model of ['flux-pro', 'seedream-4', 'dall-e-3', 'gpt-4o-image', 'openai/']) {
+      expect(isGptImageModel(model)).toBe(false);
+    }
+
+    expect(normalizeGptImageSize(2048, 2048)).toBe('1024x1024');
+    expect(normalizeGptImageSize(2048, 1152)).toBe('1536x1024');
+    expect(normalizeGptImageSize(1536, 1024)).toBe('1536x1024');
+    expect(normalizeGptImageSize(1152, 2048)).toBe('1024x1536');
+    expect(normalizeGptImageSize(1024, 1536)).toBe('1024x1536');
+
+    expect(openAIImageRequestValues({
+      model: 'openai/gpt-image-2',
+      prompt: 'studio poster',
+      width: 2048,
+      height: 2048,
+      quality: 'standard',
+      outputFormat: 'png',
+    })).toMatchObject({
+      model: 'openai/gpt-image-2',
+      size: '1024x1024',
+      quality: 'medium',
+      output_format: 'png',
+    });
+
+    await expect(validateGptImageOptions({ model: 'openai/gpt-image-2.5', prompt: 'a cat', quality: 'xhigh' })).resolves.toBeUndefined();
+    await expect(validateGptImageOptions({ model: 'openai/gpt-image-2', prompt: 'a cat', quality: 'xhigh' })).rejects.toThrow(/不支持画质 xhigh/);
   });
 
   it('rejects a mask whose size differs from the reference image', async () => {
