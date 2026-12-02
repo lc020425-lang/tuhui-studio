@@ -21,7 +21,15 @@ import {
 } from '../middleware/auth';
 import { withDatabaseRetry } from '../utils/databaseRetry';
 import { setImagesKept } from '../services/imageLifecycle';
-import { aspectRatioError, customAspectRatioError, isCustomImageAspectRatio, isImageAspectRatio } from '../services/imageModelPresets';
+import {
+  aspectRatioError,
+  customAspectRatioError,
+  IMAGE_ASPECT_RATIOS,
+  IMAGE_SCALE_SIZES,
+  isCustomImageAspectRatio,
+  isImageAspectRatio,
+  resolveImageModelPreset,
+} from '../services/imageModelPresets';
 
 import { stageReference } from '../services/workspaceReferences';
 import { videoImageUploadRateLimit } from '../middleware/rateLimits';
@@ -31,8 +39,23 @@ export const generateRouter = Router();
 // 注意：/api/generate 的 JSON body 上限(20MB)在 app.ts 里单独挂载，
 // 以容纳图生图的 base64 图片；其余路由仍受全局 64kb 限制。
 
-const ALLOWED_SIZES = new Set(['256x256', '512x512', '1024x1024', '1024x1280', '768x1024', '1024x1536', '1024x1792', '1024x768', '1536x1024', '1792x1024', '2048x2048', '4096x4096']);
+const LEGACY_ALLOWED_SIZES = [
+  '256x256', '512x512', '1024x1024', '1024x1280', '768x1024', '1024x1536',
+  '1024x1792', '1024x768', '1536x1024', '1792x1024', '2048x2048', '4096x4096',
+];
+const ALLOWED_SIZES = new Set<string>([
+  ...LEGACY_ALLOWED_SIZES,
+  ...Object.values(IMAGE_SCALE_SIZES).flatMap(scale => Object.values(scale).map(size => `${size.width}x${size.height}`)),
+  ...IMAGE_ASPECT_RATIOS.map(ratio => {
+    const size = resolveImageModelPreset('custom', 'default', ratio, {});
+    return `${size.width}x${size.height}`;
+  }),
+]);
 const isConfiguredProviderIdentifier = (value: string) => isSupportedProvider(value) || isCustomProviderName(value);
+
+function positiveIntOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null;
+}
 
 function sanitizePublicStatusError(value: string): string {
   return value
@@ -46,6 +69,15 @@ function publicGenerationDiagnostics(value: string | undefined, attempts = 0) {
     errorType: null,
     statusCode: null,
     retryable: false,
+    upscaled: false,
+    cropped: false,
+    padded: false,
+    requestedWidth: null as number | null,
+    requestedHeight: null as number | null,
+    originalWidth: null as number | null,
+    originalHeight: null as number | null,
+    outputWidth: null as number | null,
+    outputHeight: null as number | null,
     phase: null as 'request' | 'generate' | 'download' | null,
     attempt: attempts > 0 ? attempts : null,
     timings: null as Record<string, number> | null,
@@ -65,6 +97,14 @@ function publicGenerationDiagnostics(value: string | undefined, attempts = 0) {
       statusCode: typeof diagnostics.status_code === 'number' ? diagnostics.status_code : null,
       retryable: diagnostics.retryable === true,
       upscaled: diagnostics.upscaled === true,
+      cropped: diagnostics.cropped === true,
+      padded: diagnostics.padded === true,
+      requestedWidth: positiveIntOrNull(diagnostics.requested_width),
+      requestedHeight: positiveIntOrNull(diagnostics.requested_height),
+      originalWidth: positiveIntOrNull(diagnostics.original_width),
+      originalHeight: positiveIntOrNull(diagnostics.original_height),
+      outputWidth: positiveIntOrNull(diagnostics.output_width),
+      outputHeight: positiveIntOrNull(diagnostics.output_height),
       phase: progress.phase ?? null,
       attempt: progress.attempt ?? empty.attempt,
       timings: progress.timings ?? null,
@@ -209,13 +249,20 @@ generateRouter.post(
     .optional()
     .isIn(['workspace', 'model-design']).withMessage('action must be workspace or model-design'),
   body().custom((_value, { req }) => {
-    if (req.body.aspectRatio !== undefined || req.body.customAspectRatio !== undefined) return true;
+    if (
+      req.body.aspectRatio !== undefined
+      || req.body.customAspectRatio !== undefined
+      || (req.body.width === undefined && req.body.height === undefined)
+    ) {
+      return true;
+    }
     const width = req.body.width ?? 1024;
     const height = req.body.height ?? 1024;
     return ALLOWED_SIZES.has(`${width}x${height}`);
   }).withMessage('width and height combination is not supported'),
   handleValidationErrors,
   asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    const hasRatio = req.body.aspectRatio !== undefined || req.body.customAspectRatio !== undefined;
     const request: GenerateImageRequest = {
       ...(req.body.referenceIds ? {referenceIds:req.body.referenceIds} : {}),
       prompt:      req.body.prompt,
@@ -226,8 +273,8 @@ generateRouter.post(
       customAspectRatio: req.body.customAspectRatio,
       style:       typeof req.body.style === 'string' && req.body.style.trim() ? req.body.style.trim() : 'default',
       productCategory: req.body.productCategory,
-      width:       req.body.width  ?? 1024,
-      height:      req.body.height ?? 1024,
+      ...(hasRatio || req.body.width === undefined ? {} : { width: req.body.width }),
+      ...(hasRatio || req.body.height === undefined ? {} : { height: req.body.height }),
       quality:     req.body.quality,
       outputFormat: req.body.outputFormat,
       outputCompression: req.body.outputCompression,
@@ -309,11 +356,22 @@ generateRouter.get(
       ? expectedGenerationMs({ provider, model, width, height, execution: status.execution })
       : undefined;
     const diag = publicGenerationDiagnostics(diagnostics, attempts);
+    const { outputWidth, outputHeight, ...publicDiag } = diag;
+    const resolvedWidth = outputWidth ?? positiveIntOrNull(width);
+    const resolvedHeight = outputHeight ?? positiveIntOrNull(height);
+    const requestedWidth = publicDiag.requestedWidth
+      ?? (status.status === 'pending' || status.status === 'running' ? positiveIntOrNull(width) : null);
+    const requestedHeight = publicDiag.requestedHeight
+      ?? (status.status === 'pending' || status.status === 'running' ? positiveIntOrNull(height) : null);
     res.json({
       ...status,
-      ...diag,
+      ...publicDiag,
+      width: resolvedWidth,
+      height: resolvedHeight,
+      requestedWidth,
+      requestedHeight,
       error: status.error
-        ? (('publicError' in diag && diag.publicError) || sanitizePublicStatusError(status.error))
+        ? (('publicError' in publicDiag && publicDiag.publicError) || sanitizePublicStatusError(status.error))
         : status.error,
       imageUrl: imageUrlForAccess(image),
       // A small preview the page can show at once while the full-size original loads.

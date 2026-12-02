@@ -16,9 +16,9 @@ import { generationProgressFromDiagnostics, resolveGenerationSeed, resolveImageP
 import * as generationQueue from '../queue/generationQueue';
 import { assertGenerationAvailable, enqueueGenerationJob, GENERATION_JOB_SCHEMA_VERSION } from '../queue/generationQueue';
 import { isLogicalProvider } from './logicalProvider';
-import { IMAGE_SCALES, validateLegacyImageOutputChoices, resolveUserImageModelPreset, ImageAspectRatio, aspectRatioError, customAspectRatioError, isCustomImageAspectRatio, isImageAspectRatio, loadImageModelPresets } from './imageModelPresets';
+import { IMAGE_SCALES, imageAspectRatios, validateLegacyImageOutputChoices, resolveUserImageModelPreset, ImageAspectRatio, aspectRatioError, customAspectRatioError, isCustomImageAspectRatio, isImageAspectRatio, loadImageModelPresets } from './imageModelPresets';
 
-export interface GenerateImageRequest extends Omit<GenerationTaskRequest, 'width' | 'height' | 'quality'> {
+export interface GenerateImageRequest extends Omit<GenerationTaskRequest, 'width' | 'height' | 'quality' | 'aspectRatio'> {
   aspectRatio?: ImageAspectRatio;
   customAspectRatio?: string;
   width?: number;
@@ -277,9 +277,11 @@ export async function generateImage(
     const presets = await loadImageModelPresets(route.providerName);
     const configured = presets[route.model];
     const resolution = request.resolution ?? configured?.resolution;
+    const effectiveAspectRatio = customAspectRatio ?? aspectRatio ?? imageAspectRatios(route.providerName, route.model, presets)[0];
     const preset = resolveUserImageModelPreset(route.providerName, route.model, aspectRatio, customAspectRatio, presets, { resolution: request.resolution, quality: request.quality });
     const next = {
       ...preset,
+      ...(effectiveAspectRatio ? { aspectRatio: effectiveAspectRatio } : {}),
       ...(resolution ? { resolution } : {}),
       ...(request.quality !== undefined || configured?.applyQuality ? { qualityOverride: true } : {}),
       ...(request.quality !== undefined || configured?.qualities?.length ? { qualityPassthrough: true } : {}),
@@ -314,6 +316,8 @@ export async function generateImage(
   const storageDir = getUploadDirectory();
   const taskRequest: GenerationTaskRequest = {
     ...effective,
+    requestedWidth: effective.width,
+    requestedHeight: effective.height,
     action,
     provider: resolved.providerName,
     model: resolved.model,

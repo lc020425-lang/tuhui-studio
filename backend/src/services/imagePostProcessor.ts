@@ -15,17 +15,18 @@ export interface ImagePostProcessOptions {
   upscaleIfSmaller?: boolean;
   /**
    * Whether to align output dimensions against targetWidth x targetHeight (including
-   * proportional upscaling of smaller results and downscaling oversized same-ratio results).
-   * Defaults to `upscaleIfSmaller !== false` when omitted.
+   * upscaling of smaller results, downscaling oversized results, and resolving aspect mismatches).
+   * Defaults to `Boolean(targetWidth && targetHeight)` when omitted.
    */
   enforceTargetDimensions?: boolean;
   /**
    * How to resolve upstream aspect-ratio mismatches (>1% error):
-   * - 'preserve' (default): preserve the upstream aspect ratio with zero padding or cropping;
+   * - 'cover' (default): full-bleed isotropic Lanczos3 scale + centered crop to deliver exact
+   *   target aspect ratio / dimensions with zero white borders.
+   * - 'preserve' (opt-in): preserve the upstream aspect ratio with zero padding or cropping;
    *   when enlargement is enabled and the source is smaller than target bounds, scale
    *   proportionally with Lanczos3 to fit within targetWidth x targetHeight.
    * - 'contain' (opt-in): isotropic Lanczos3 scale + centered pad (#ffffff or transparent).
-   * - 'cover' (opt-in): isotropic scale + center crop to fill canvas.
    */
   aspectMismatchMode?: AspectMismatchMode;
   /** Maximum allowed single edge (defaults to 4096). */
@@ -42,6 +43,7 @@ export interface ImagePostProcessResult {
   outputHeight: number | null;
   upscaled: boolean;
   resized: boolean;
+  cropped: boolean;
   padded: boolean;
   formatConverted: boolean;
 }
@@ -53,6 +55,7 @@ export interface StoredImageMetadata {
   outputHeight: number | null;
   upscaled: boolean;
   resized: boolean;
+  cropped: boolean;
   padded: boolean;
   formatConverted: boolean;
   outputFormat: string | null;
@@ -94,6 +97,7 @@ interface ResizePlan {
   height: number;
   fit: 'fill' | 'contain' | 'cover';
   upscaled: boolean;
+  cropped: boolean;
   padded: boolean;
 }
 
@@ -106,7 +110,7 @@ function planTargetResize(
     allowEnlargement: boolean;
     aspectMismatchMode: AspectMismatchMode;
     maxDim: number;
-  } = { allowEnlargement: true, aspectMismatchMode: 'preserve', maxDim: DEFAULT_MAX_DIMENSION },
+  } = { allowEnlargement: true, aspectMismatchMode: 'cover', maxDim: DEFAULT_MAX_DIMENSION },
 ): ResizePlan | null {
   if (!targetW || !targetH || targetW <= 0 || targetH <= 0) return null;
   const clampedW = Math.min(options.maxDim, Math.max(1, Math.round(targetW)));
@@ -120,19 +124,20 @@ function planTargetResize(
   const containScale = Math.min(clampedW / srcW, clampedH / srcH);
 
   if (sameRatio) {
-    if (containScale > 1 && !options.allowEnlargement) return null;
+    const maxScale = Math.max(clampedW / srcW, clampedH / srcH);
+    if (maxScale > 1 && !options.allowEnlargement) return null;
     return {
       width: clampedW,
       height: clampedH,
       fit: 'fill',
-      upscaled: containScale > 1,
+      upscaled: maxScale > 1,
+      cropped: false,
       padded: false,
     };
   }
 
-  // Default: preserve the upstream aspect ratio cleanly without letterbox/pillarbox
-  // padding or cropping. Scale proportionally within target bounds only when smaller
-  // and enlargement is enabled.
+  // Explicit opt-in 'preserve': keep upstream aspect ratio cleanly without padding or cropping.
+  // Scale proportionally within target bounds only when smaller and enlargement is enabled.
   if (options.aspectMismatchMode === 'preserve') {
     if (containScale <= 1 || !options.allowEnlargement) return null;
     const scaledW = Math.min(clampedW, Math.max(1, Math.round(srcW * containScale)));
@@ -143,11 +148,42 @@ function planTargetResize(
       height: scaledH,
       fit: 'fill',
       upscaled: true,
+      cropped: false,
       padded: false,
     };
   }
 
-  // Explicit opt-in ('contain' or 'cover'): force the target aspect ratio.
+  // Default 'cover': full-bleed isotropic scale + centered crop with zero white borders.
+  // When enlargement is disabled, fit to the largest inscribed target-ratio box inside (srcW, srcH)
+  // unless that box is already >= (clampedW, clampedH), in which case downscale to exact target.
+  if (options.aspectMismatchMode === 'cover') {
+    let outW = clampedW;
+    let outH = clampedH;
+    if (!options.allowEnlargement) {
+      const inscribedW = srcRatio > targetRatio
+        ? Math.min(srcW, Math.max(1, Math.round(srcH * targetRatio)))
+        : srcW;
+      const inscribedH = srcRatio > targetRatio
+        ? srcH
+        : Math.min(srcH, Math.max(1, Math.round(srcW / targetRatio)));
+      if (inscribedW < clampedW || inscribedH < clampedH) {
+        outW = Math.min(options.maxDim, inscribedW);
+        outH = Math.min(options.maxDim, inscribedH);
+      }
+    }
+    if (outW === srcW && outH === srcH) return null;
+    const coverScale = Math.max(outW / srcW, outH / srcH);
+    return {
+      width: outW,
+      height: outH,
+      fit: 'cover',
+      upscaled: coverScale > 1,
+      cropped: true,
+      padded: false,
+    };
+  }
+
+  // Explicit opt-in 'contain': force target aspect ratio with centered padding.
   // When pixel enlargement is disabled and the source fits inside the target box,
   // pad onto a target-ratio canvas at 1x scale without enlarging pixels.
   if (containScale > 1 && !options.allowEnlargement) {
@@ -157,18 +193,20 @@ function planTargetResize(
     return {
       width: padW,
       height: padH,
-      fit: options.aspectMismatchMode,
+      fit: 'contain',
       upscaled: false,
-      padded: options.aspectMismatchMode === 'contain',
+      cropped: false,
+      padded: true,
     };
   }
 
   return {
     width: clampedW,
     height: clampedH,
-    fit: options.aspectMismatchMode,
+    fit: 'contain',
     upscaled: containScale > 1,
-    padded: options.aspectMismatchMode === 'contain',
+    cropped: false,
+    padded: true,
   };
 }
 
@@ -178,11 +216,11 @@ function planTargetResize(
  * 2. Aligns output dimensions when enabled:
  *    - Same aspect ratio (<=1% grid tolerance): proportional Lanczos3 upscale or downscale.
  *    - Mismatched aspect ratio (>1%):
- *      - 'preserve' (default): keeps upstream aspect ratio without padding or cropping,
+ *      - 'cover' (default): full-bleed isotropic Lanczos3 center crop with zero white borders.
+ *      - 'preserve' (opt-in): keeps upstream aspect ratio without padding or cropping,
  *        proportionally scaling smaller images up to fit within target bounds when allowed.
  *      - 'contain' (opt-in): isotropic Lanczos3 contain-pad (#ffffff for opaque / JPEG,
  *        transparent for non-opaque alpha PNG/WebP).
- *      - 'cover' (opt-in): isotropic Lanczos3 center crop.
  * 3. Enforces requested `outputFormat` (`png` / `jpeg` / `webp`), flattening alpha
  *    onto white (`#ffffff`) before JPEG encoding so transparent regions never turn black.
  */
@@ -200,21 +238,27 @@ export async function postProcessGeneratedImage(
   const originalHeight = swapsAxes ? rawWidth : rawHeight;
 
   const currentFormat: 'png' | 'jpeg' | 'webp' =
-    sourceMimeType === 'image/png' || metadata.format === 'png'
+    metadata.format === 'png'
       ? 'png'
-      : sourceMimeType === 'image/webp' || metadata.format === 'webp'
+      : metadata.format === 'webp'
         ? 'webp'
-        : 'jpeg';
+        : metadata.format === 'jpeg'
+          ? 'jpeg'
+          : sourceMimeType === 'image/png'
+            ? 'png'
+            : sourceMimeType === 'image/webp'
+              ? 'webp'
+              : 'jpeg';
   const targetFormat: 'png' | 'jpeg' | 'webp' = options.outputFormat || currentFormat;
   const formatConverted = targetFormat !== currentFormat;
 
   const allowEnlargement = options.upscaleIfSmaller !== false;
-  const enforceTarget = options.enforceTargetDimensions ?? allowEnlargement;
+  const enforceTarget = options.enforceTargetDimensions ?? Boolean(options.targetWidth && options.targetHeight);
   const resizePlan =
     enforceTarget && originalWidth && originalHeight
       ? planTargetResize(originalWidth, originalHeight, options.targetWidth, options.targetHeight, {
           allowEnlargement,
-          aspectMismatchMode: options.aspectMismatchMode ?? 'preserve',
+          aspectMismatchMode: options.aspectMismatchMode ?? 'cover',
           maxDim: maxDimension,
         })
       : null;
@@ -240,6 +284,7 @@ export async function postProcessGeneratedImage(
       outputHeight: originalHeight,
       upscaled: false,
       resized: false,
+      cropped: false,
       padded: false,
       formatConverted: false,
     };
@@ -249,6 +294,7 @@ export async function postProcessGeneratedImage(
 
   let upscaled = false;
   let resized = false;
+  let cropped = false;
   let padded = false;
   if (resizePlan) {
     if (resizePlan.fit === 'contain') {
@@ -275,6 +321,7 @@ export async function postProcessGeneratedImage(
     }
     upscaled = resizePlan.upscaled;
     resized = true;
+    cropped = resizePlan.cropped;
     padded = resizePlan.padded;
   } else if (needsDownscale) {
     pipeline = pipeline.resize(maxDimension, maxDimension, {
@@ -305,13 +352,14 @@ export async function postProcessGeneratedImage(
     outputHeight: info.height ?? originalHeight,
     upscaled,
     resized,
+    cropped,
     padded,
     formatConverted,
   };
 }
 
 /**
- * Ensures an inpaint mask PNG has the exact pixel dimensions of the source image.
+ * Ensures an inpaint mask PNG has the exact pixel dimensions of the EXIF-oriented source image.
  * Mirrors chatgpt2api's `_composite_mask` behavior so minor dimension differences
  * from client canvas scaling never cause upstream 400 errors.
  */
@@ -329,12 +377,20 @@ export async function alignMaskBufferToSource(
   if (!maskMeta.width || !maskMeta.height) {
     throw new Error('mask must be a valid PNG image');
   }
-  if (sourceMeta.width === maskMeta.width && sourceMeta.height === maskMeta.height) {
+  const sourceSwapsAxes = typeof sourceMeta.orientation === 'number' && sourceMeta.orientation >= 5 && sourceMeta.orientation <= 8;
+  const targetWidth = sourceSwapsAxes ? sourceMeta.height : sourceMeta.width;
+  const targetHeight = sourceSwapsAxes ? sourceMeta.width : sourceMeta.height;
+  const maskSwapsAxes = typeof maskMeta.orientation === 'number' && maskMeta.orientation >= 5 && maskMeta.orientation <= 8;
+  const maskWidth = maskSwapsAxes ? maskMeta.height : maskMeta.width;
+  const maskHeight = maskSwapsAxes ? maskMeta.width : maskMeta.height;
+  const maskHasExif = typeof maskMeta.orientation === 'number' && maskMeta.orientation > 1;
+  if (targetWidth === maskWidth && targetHeight === maskHeight && !maskHasExif) {
     return maskBuffer;
   }
   return sharp(maskBuffer, { limitInputPixels: INPUT_PIXEL_LIMIT })
+    .rotate()
     .ensureAlpha()
-    .resize(sourceMeta.width, sourceMeta.height, {
+    .resize(targetWidth, targetHeight, {
       fit: 'fill',
       kernel: sharp.kernel.lanczos3,
     })

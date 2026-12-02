@@ -282,12 +282,12 @@ describe('guided mask editing through the worker', () => {
     expect(completion.data).toMatchObject({ width: 512, height: 512 });
   });
 
-  it('preserves full-bleed aspect ratio for an upstream horizontal 1774x887 img2img result without white bars through runGenerationAttempt', async () => {
+  it('enforces exact target 768x1024 via borderless cover for an upstream horizontal 1774x887 img2img result through runGenerationAttempt', async () => {
     const { mkdtemp, readFile, rm } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
     const path = await import('node:path');
     const actualStorage = await vi.importActual<typeof ActualImageStorage>('../src/services/imageStorage');
-    const root = await mkdtemp(path.join(tmpdir(), 'worker-e2e-preserve-1774x887-'));
+    const root = await mkdtemp(path.join(tmpdir(), 'worker-e2e-cover-1774x887-'));
     try {
       const realStorage = new actualStorage.LocalImageStorage(root);
       mocks.save.mockImplementation((id, res, opts) => realStorage.save(id, res, opts));
@@ -304,6 +304,9 @@ describe('guided mask editing through the worker', () => {
         ...JSON.parse(task.jobPayload),
         width: 768,
         height: 1024,
+        aspectRatio: '3:4',
+        requestedWidth: 768,
+        requestedHeight: 1024,
         sourceImage: `data:image/png;base64,${sourceRef.toString('base64')}`,
       };
       const portraitTask = { ...task, width: 768, height: 1024, storageDir: root, jobPayload: JSON.stringify(portraitPayload) };
@@ -318,20 +321,24 @@ describe('guided mask editing through the worker', () => {
       await runGenerationAttempt({ generationId: task.id, schemaVersion: 1 });
       const completion = mocks.imageUpdateMany.mock.calls.find(([update]) => update.data.status === 'completed')?.[0];
       expect(completion?.data.imageUrl).toMatch(/^\/uploads\/task-1-.*\.png$/);
-      expect(completion?.data).toMatchObject({ width: 1774, height: 887 });
+      expect(completion?.data).toMatchObject({ width: 768, height: 1024 });
       expect(JSON.parse(completion.data.diagnostics)).toMatchObject({
+        requested_width: 768,
+        requested_height: 1024,
+        requested_aspect_ratio: '3:4',
         original_width: 1774,
         original_height: 887,
-        output_width: 1774,
-        output_height: 887,
-        upscaled: false,
+        output_width: 768,
+        output_height: 1024,
+        upscaled: true,
+        cropped: true,
         padded: false,
       });
 
       const savedFile = path.join(root, path.basename(completion.data.imageUrl));
       const savedBytes = await readFile(savedFile);
       const { data, info } = await sharp(savedBytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-      expect([info.width, info.height]).toEqual([1774, 887]);
+      expect([info.width, info.height]).toEqual([768, 1024]);
 
       let minX = info.width; let maxX = -1; let minY = info.height; let maxY = -1;
       let whiteEdgePixels = 0;
@@ -357,7 +364,7 @@ describe('guided mask editing through the worker', () => {
     }
   });
 
-  it('proportionally upscales a portrait 1024x1120 gpt-image-2 output for 2048x2048 target to 1872x2048 with zero white borders and surfaces diagnostics', async () => {
+  it('center-crops and upscales a portrait 1024x1120 gpt-image-2 output for 2048x2048 target to exact 2048x2048 with zero white borders and surfaces diagnostics', async () => {
     const { mkdtemp, readFile, rm } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
     const path = await import('node:path');
@@ -374,6 +381,9 @@ describe('guided mask editing through the worker', () => {
         ...JSON.parse(task.jobPayload),
         width: 2048,
         height: 2048,
+        aspectRatio: '1:1',
+        requestedWidth: 2048,
+        requestedHeight: 2048,
       };
       const square2kTask = { ...task, width: 2048, height: 2048, storageDir: root, jobPayload: JSON.stringify(square2kPayload) };
       mocks.imageFind.mockImplementation(async ({ select }) => (
@@ -386,20 +396,24 @@ describe('guided mask editing through the worker', () => {
 
       await runGenerationAttempt({ generationId: task.id, schemaVersion: 1 });
       const completion = mocks.imageUpdateMany.mock.calls.find(([update]) => update.data.status === 'completed')?.[0];
-      expect(completion?.data).toMatchObject({ width: 1872, height: 2048 });
+      expect(completion?.data).toMatchObject({ width: 2048, height: 2048 });
       expect(JSON.parse(completion.data.diagnostics)).toMatchObject({
+        requested_width: 2048,
+        requested_height: 2048,
+        requested_aspect_ratio: '1:1',
         original_width: 1024,
         original_height: 1120,
-        output_width: 1872,
+        output_width: 2048,
         output_height: 2048,
         upscaled: true,
+        cropped: true,
         padded: false,
         output_format: 'png',
       });
 
       const savedBytes = await readFile(path.join(root, path.basename(completion.data.imageUrl)));
       const { data, info } = await sharp(savedBytes).raw().toBuffer({ resolveWithObject: true });
-      expect([info.width, info.height]).toEqual([1872, 2048]);
+      expect([info.width, info.height]).toEqual([2048, 2048]);
       // Left and right edge columns remain dark poster color, never solid white padding
       for (const x of [0, info.width - 1]) {
         const idx = (Math.floor(info.height / 2) * info.width + x) * info.channels;
@@ -412,7 +426,7 @@ describe('guided mask editing through the worker', () => {
     }
   });
 
-  it('keeps original upstream dimensions untouched without white padding when image_upscale_enabled is false', async () => {
+  it('crops mismatched 936x1024 to inscribed 936x936 without enlarging or white padding when image_upscale_enabled is false', async () => {
     const { mkdtemp, readFile, rm } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
     const path = await import('node:path');
@@ -430,6 +444,9 @@ describe('guided mask editing through the worker', () => {
         ...JSON.parse(task.jobPayload),
         width: 2048,
         height: 2048,
+        aspectRatio: '1:1',
+        requestedWidth: 2048,
+        requestedHeight: 2048,
       };
       const square2kTask = { ...task, width: 2048, height: 2048, storageDir: root, jobPayload: JSON.stringify(square2kPayload) };
       mocks.imageFind.mockImplementation(async ({ select }) => (
@@ -442,18 +459,23 @@ describe('guided mask editing through the worker', () => {
 
       await runGenerationAttempt({ generationId: task.id, schemaVersion: 1 });
       const completion = mocks.imageUpdateMany.mock.calls.find(([update]) => update.data.status === 'completed')?.[0];
-      expect(completion?.data).toMatchObject({ width: 936, height: 1024 });
+      expect(completion?.data).toMatchObject({ width: 936, height: 936 });
       expect(JSON.parse(completion.data.diagnostics)).toMatchObject({
+        requested_width: 2048,
+        requested_height: 2048,
+        requested_aspect_ratio: '1:1',
         original_width: 936,
         original_height: 1024,
         output_width: 936,
-        output_height: 1024,
+        output_height: 936,
         upscaled: false,
+        cropped: true,
         padded: false,
       });
 
       const savedBytes = await readFile(path.join(root, path.basename(completion.data.imageUrl)));
-      expect(savedBytes.equals(upstreamPoster)).toBe(true);
+      const savedMeta = await sharp(savedBytes).metadata();
+      expect([savedMeta.width, savedMeta.height]).toEqual([936, 936]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

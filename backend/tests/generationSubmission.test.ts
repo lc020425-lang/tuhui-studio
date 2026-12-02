@@ -98,6 +98,7 @@ vi.mock('../src/middleware/auth', () => ({
 vi.mock('../src/services/imageLifecycle', () => ({ setImagesKept: vi.fn() }));
 
 import { generateImage, GenerateImageRequest } from '../src/services/generation';
+import { resolveImageModelPreset } from '../src/services/imageModelPresets';
 import { HttpError } from '../src/utils/httpError';
 import { requestFingerprint } from '../src/services/requestFingerprint';
 const fixtureRequestHash = () => requestFingerprint({ ...request, negPrompt: request.negPrompt || '', style: request.style || 'default', width: request.width ?? 1024, height: request.height ?? 1024, limitFileSize: false, sourceImage: '', mask: '', action: 'workspace', execution: 'server' });
@@ -371,22 +372,30 @@ describe('generation submission', () => {
     expect(mocks.resolveGenerationSeed).not.toHaveBeenCalled();
   });
 
-  it('snapshots user quality with admin dimensions and safe strength before enqueue', async () => {
+  it('snapshots user quality with admin dimensions, semantic aspectRatio, and safe strength before enqueue', async () => {
     mocks.presetFind.mockResolvedValue({ value: JSON.stringify(configuredPreset) });
     await generateImage({ ...request, model: 'DEMO-IMAGE-1', aspectRatio: '16:9', width: 512, height: 512, quality: 'low', strength: 0.1, seed: 7, sourceImage: 'data:image/png;base64,YQ==' }, '', 'user-1');
     const data = mocks.create.mock.calls[0][0].data;
     expect(data).toMatchObject({ width: 2048, height: 1152, quality: 'low', model: 'demo-image-1' });
-    expect(JSON.parse(data.jobPayload)).toMatchObject({ width: 2048, height: 1152, quality: 'low', strength: 0.65, seed: 4242 });
-    expect(JSON.parse(data.jobPayload)).not.toHaveProperty('aspectRatio');
+    expect(JSON.parse(data.jobPayload)).toMatchObject({
+      width: 2048,
+      height: 1152,
+      aspectRatio: '16:9',
+      requestedWidth: 2048,
+      requestedHeight: 1152,
+      quality: 'low',
+      strength: 0.65,
+      seed: 4242,
+    });
     expect(mocks.resolveGenerationSeed).toHaveBeenCalledWith(undefined);
     expect(mocks.presetFind).toHaveBeenCalledWith({ where: { key: 'image_model_presets:custom-demo-provider' }, select: { value: true } });
     expect(mocks.enqueue.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.create.mock.invocationCallOrder[0]);
   });
 
   it.each([
-    { ratio: { aspectRatio: '16:9' as const }, width: 2048, height: 1152 },
-    { ratio: { customAspectRatio: '21:9' }, width: 2352, height: 1008 },
-  ])('replays the concrete snapshot on every worker retry even if presets change: $ratio', async ({ ratio, width, height }) => {
+    { ratio: { aspectRatio: '16:9' as const }, expectedAspectRatio: '16:9', width: 2048, height: 1152 },
+    { ratio: { customAspectRatio: '21:9' }, expectedAspectRatio: '21:9', width: 2352, height: 1008 },
+  ])('replays the concrete snapshot on every worker retry even if presets change: $ratio', async ({ ratio, expectedAspectRatio, width, height }) => {
     mocks.presetFind.mockResolvedValue({ value: JSON.stringify(configuredPreset) });
     const result = await generateImage({ ...request, quality: undefined, ...ratio, sourceImage: 'data:image/png;base64,YQ==' }, '', 'user-1');
     const record = mocks.create.mock.calls[0][0].data;
@@ -399,7 +408,7 @@ describe('generation submission', () => {
     await runGenerationAttempt({ generationId: result.id, schemaVersion: 1 });
     expect(mocks.generate).toHaveBeenCalledTimes(2);
     for (const [options] of mocks.generate.mock.calls) {
-      expect(options).toMatchObject({ width, height, quality: 'high', strength: 0.65, seed: 4242 });
+      expect(options).toMatchObject({ width, height, aspectRatio: expectedAspectRatio, quality: 'high', strength: 0.65, seed: 4242 });
     }
     // Output processing is live policy; generation tuning must remain the accepted snapshot.
     expect(mocks.presetFind).toHaveBeenCalledExactlyOnceWith({
@@ -408,12 +417,19 @@ describe('generation submission', () => {
     expect(mocks.save).toHaveBeenCalledWith(expect.any(String), expect.any(Object), { width, height, upscale: true });
   });
 
-  it.each([
-    ['1:1', 1024, 1024], ['16:9', 1792, 1024], ['9:16', 1024, 1792],
-  ] as const)('uses fallback tuning for %s without requiring legacy pixel parameters', async (aspectRatio, width, height) => {
+  it.each(['1:1', '16:9', '9:16'] as const)('uses fallback tuning for %s without requiring legacy pixel parameters', async aspectRatio => {
+    const expected = resolveImageModelPreset('custom-demo-provider', 'demo-image-1', aspectRatio, {});
     const { width: _width, height: _height, quality: _quality, ...ratioRequest } = request;
     await generateImage({ ...ratioRequest, aspectRatio, seed: 7 }, '', 'user-1');
-    expect(JSON.parse(mocks.create.mock.calls[0][0].data.jobPayload)).toMatchObject({ width, height, quality: 'medium', seed: 4242 });
+    expect(JSON.parse(mocks.create.mock.calls[0][0].data.jobPayload)).toMatchObject({
+      width: expected.width,
+      height: expected.height,
+      aspectRatio,
+      requestedWidth: expected.width,
+      requestedHeight: expected.height,
+      quality: 'medium',
+      seed: 4242,
+    });
   });
 
   it.each(['doubao', 'gemini', 'aicat'])('rejects native %s masks before quota reservation and task creation', async providerName => {
@@ -500,10 +516,64 @@ describe('generation submission', () => {
     const data = mocks.create.mock.calls[0][0].data;
     expect(data).toMatchObject({ width: 2352, height: 1008, quality: 'low' });
     const payload = JSON.parse(data.jobPayload);
-    expect(payload).toMatchObject({ width: 2352, height: 1008, quality: 'low', strength: 0.65, seed: 4242 });
-    expect(payload).not.toHaveProperty('aspectRatio');
+    expect(payload).toMatchObject({
+      width: 2352,
+      height: 1008,
+      aspectRatio: '21:9',
+      requestedWidth: 2352,
+      requestedHeight: 1008,
+      quality: 'low',
+      strength: 0.65,
+      seed: 4242,
+    });
     expect(payload).not.toHaveProperty('customAspectRatio');
     expect(mocks.resolveGenerationSeed).toHaveBeenCalledWith(undefined);
+  });
+
+  it('uses model preset defaults over HTTP when aspectRatio, width, and height are all omitted', async () => {
+    mocks.presetFind.mockResolvedValue({ value: JSON.stringify(configuredPreset) });
+    const { width: _width, height: _height, quality: _quality, ...minimalBody } = request;
+    const response = await dispatchGenerate(minimalBody);
+    expect(response.status).toBe(200);
+    const payload = JSON.parse(mocks.create.mock.calls[0][0].data.jobPayload);
+    expect(payload).toMatchObject({
+      width: 2048,
+      height: 1152,
+      aspectRatio: '16:9',
+      requestedWidth: 2048,
+      requestedHeight: 1152,
+      quality: 'high',
+    });
+  });
+
+  it('accepts valid 1k/2k/4k IMAGE_SCALE_SIZES pixel requests through HTTP ALLOWED_SIZES validation', async () => {
+    mocks.presetFind.mockResolvedValue({
+      value: JSON.stringify({
+        'demo-image-1': {
+          sizes: { '3:4': { width: 1536, height: 2048 }, '1:1': { width: 2880, height: 2880 } },
+          resolution: '2k',
+          resolutions: ['1k', '2k', '4k'],
+          quality: 'high',
+        },
+      }),
+    });
+    const res2k = await dispatchGenerate({ ...request, width: 1536, height: 2048, quality: 'high' });
+    expect(res2k.status).toBe(200);
+    expect(JSON.parse(mocks.create.mock.calls[0][0].data.jobPayload)).toMatchObject({
+      width: 1536,
+      height: 2048,
+      requestedWidth: 1536,
+      requestedHeight: 2048,
+    });
+
+    const res4k = await dispatchGenerate({ ...request, width: 2880, height: 2880, quality: 'high' });
+    expect(res4k.status).toBe(200);
+    expect(JSON.parse(mocks.create.mock.calls[1][0].data.jobPayload)).toMatchObject({
+      width: 2880,
+      height: 2880,
+      requestedWidth: 2880,
+      requestedHeight: 2880,
+    });
   });
 
   it('accepts a custom ratio without legacy dimensions and retains fallback tuning', async () => {

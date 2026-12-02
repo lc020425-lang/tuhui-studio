@@ -68,12 +68,25 @@ describe('chatgpt2api-inspired backend optimizations', () => {
     expect(rawPixels[2]).toBeGreaterThan(245);
   });
 
-  it('aligns mismatched mask dimensions to match the source image', async () => {
+  it('aligns mismatched mask dimensions to match the EXIF-oriented source image', async () => {
     const source = await sharp({ create: { width: 120, height: 80, channels: 4, background: '#336699' } }).png().toBuffer();
     const mask = await sharp({ create: { width: 60, height: 40, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 0 } } }).png().toBuffer();
     const aligned = await alignMaskBufferToSource(source, mask);
     const meta = await sharp(aligned).metadata();
     expect([meta.width, meta.height, meta.format]).toEqual([120, 80, 'png']);
+
+    // EXIF orientation 6 swaps raw 120x80 JPEG into visual 80x120
+    const exifSource = await sharp({ create: { width: 120, height: 80, channels: 3, background: '#336699' } })
+      .jpeg()
+      .withMetadata({ orientation: 6 })
+      .toBuffer();
+    const alignedExif = await alignMaskBufferToSource(exifSource, mask);
+    const exifMeta = await sharp(alignedExif).metadata();
+    expect([exifMeta.width, exifMeta.height, exifMeta.format]).toEqual([80, 120, 'png']);
+
+    const alreadyOrientedMask = await sharp({ create: { width: 80, height: 120, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 0 } } }).png().toBuffer();
+    const unchanged = await alignMaskBufferToSource(exifSource, alreadyOrientedMask);
+    expect(unchanged.equals(alreadyOrientedMask)).toBe(true);
   });
 
   it('extracts images from non-first candidates and Responses image_generation_call payloads, and forwards multi-image edits', async () => {

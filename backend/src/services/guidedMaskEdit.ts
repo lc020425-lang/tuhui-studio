@@ -105,10 +105,21 @@ export async function prepareGuidedMaskEdit(options: GenerateOptions): Promise<G
   const dimension = Math.max(options.width || 1024, options.height || 1024) >= 2048 ? 2048 : 1024;
   return {
     width, height,
-    options: { ...options, prompt, sourceImage: `data:image/jpeg;base64,${annotated.toString('base64')}`, mask: undefined, width: dimension, height: dimension },
+    options: {
+      ...options,
+      prompt,
+      sourceImage: `data:image/jpeg;base64,${annotated.toString('base64')}`,
+      sourceImages: undefined,
+      mask: undefined,
+      aspectRatio: '1:1',
+      resolution: dimension >= 2048 ? '2k' : '1k',
+      imageSize: dimension >= 2048 ? '2K' : '1K',
+      width: dimension,
+      height: dimension,
+    },
     async compose(generatedImage) {
       const generated = await sharp(generatedImage, INPUT_OPTIONS).rotate().toColourspace('srgb').ensureAlpha()
-        .resize(size, size, { fit: 'fill' }).raw().toBuffer();
+        .resize(size, size, { fit: 'cover', position: 'centre' }).raw().toBuffer();
       const output = Buffer.from(original);
       for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) {
         const weight = 1 - alpha[y * width + x] / 255;

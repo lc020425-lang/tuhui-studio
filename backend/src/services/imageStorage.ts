@@ -41,6 +41,7 @@ export interface StorageRemovalResult {
 export interface SaveImageOptions {
   width?: number;
   height?: number;
+  resolution?: '1k' | '2k' | '4k';
   limitFileSize?: boolean;
   preserveOriginal?: boolean;
   outputFormat?: 'png' | 'jpeg' | 'webp';
@@ -451,33 +452,31 @@ export class LocalImageStorage implements ImageStorage {
     const originalHeight = initialSwapsAxes ? (metadata.width ?? null) : (metadata.height ?? null);
     let upscaled = false;
     let resized = false;
+    let cropped = false;
     let padded = false;
     let formatConverted = false;
 
-    // 按请求尺寸保留（最大 4096px，至少沿用 2048px 上限）；仅在显式开启放大或显式指定异形处理模式时才执行目标尺寸后处理，默认保持上游比例不补白边。
-    const maxDimension = storedImageMaxDimension(requestedSize?.width, requestedSize?.height);
+    // 按请求尺寸保留（4K 或 >=2880px 时至少保留 4096px 上限）；除 preserveOriginal/limitFileSize 外，只要指定目标尺寸即以无白边 cover 模式对齐精确比例/尺寸。
+    const baseMaxDimension = storedImageMaxDimension(requestedSize?.width, requestedSize?.height);
+    const requestedEdge = Math.max(requestedSize?.width || 0, requestedSize?.height || 0);
+    const maxDimension = requestedSize?.resolution === '4k' || requestedEdge >= 2880
+      ? Math.max(4096, requestedEdge, baseMaxDimension)
+      : baseMaxDimension;
     const wantsFormatConversion = Boolean(
       !requestedSize?.limitFileSize
       && !requestedSize?.preserveOriginal
       && requestedSize?.outputFormat
       && (requestedSize.outputFormat !== metadata.format || typeof requestedSize.outputCompression === 'number'),
     );
-    const explicitAspectEnforcement =
-      requestedSize?.aspectMismatchMode === 'contain'
-      || requestedSize?.aspectMismatchMode === 'cover';
-    const wantsUpscale = Boolean(
-      !requestedSize?.limitFileSize
-      && !requestedSize?.preserveOriginal
-      && requestedSize?.upscale === true
-      && requestedSize.width
-      && requestedSize.height,
-    );
     const wantsTargetDimensions = Boolean(
       !requestedSize?.limitFileSize
       && !requestedSize?.preserveOriginal
       && requestedSize?.width
-      && requestedSize?.height
-      && (wantsUpscale || explicitAspectEnforcement),
+      && requestedSize?.height,
+    );
+    const wantsUpscale = Boolean(
+      wantsTargetDimensions
+      && requestedSize?.upscale === true,
     );
     if (wantsFormatConversion || wantsTargetDimensions) {
       const processed = await postProcessGeneratedImage(input, `image/${metadata.format}`, {
@@ -487,12 +486,13 @@ export class LocalImageStorage implements ImageStorage {
         outputCompression: requestedSize?.outputCompression,
         upscaleIfSmaller: wantsUpscale,
         enforceTargetDimensions: wantsTargetDimensions,
-        aspectMismatchMode: requestedSize?.aspectMismatchMode ?? 'preserve',
+        aspectMismatchMode: requestedSize?.aspectMismatchMode ?? 'cover',
         maxDimension,
       });
       input = processed.buffer;
       upscaled = processed.upscaled;
       resized = processed.resized;
+      cropped = processed.cropped;
       padded = processed.padded;
       formatConverted = processed.formatConverted;
       metadata = await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' }).metadata();
@@ -504,9 +504,12 @@ export class LocalImageStorage implements ImageStorage {
       && (metadata.orientation ?? 1) === 1));
     const transparent = requestedSize?.limitFileSize && metadata.hasAlpha
       && !(await sharp(input).stats()).isOpaque;
+    const fallbackFormat: 'png' | 'jpeg' | 'webp' = requestedSize?.outputFormat ?? 'png';
     const extension = keepOriginal
       ? ORIGINAL_EXTENSIONS[metadata.format]
-      : requestedSize?.limitFileSize && !transparent ? 'jpg' : 'png';
+      : requestedSize?.limitFileSize
+        ? (transparent ? 'png' : 'jpg')
+        : ORIGINAL_EXTENSIONS[fallbackFormat];
     const originalName = `${id}.${extension}`;
     const thumbnailName = `${id}.webp`;
     const originalPath = path.join(this.root, originalName);
@@ -514,8 +517,9 @@ export class LocalImageStorage implements ImageStorage {
     const token = randomUUID();
     const temporaryOriginal = `${originalPath}.${token}.tmp`;
     const temporaryThumbnail = `${thumbnailPath}.${token}.tmp`;
-    let outputWidth: number | null = metadata.width ?? originalWidth;
-    let outputHeight: number | null = metadata.height ?? originalHeight;
+    const currentSwapsAxes = typeof metadata.orientation === 'number' && metadata.orientation >= 5 && metadata.orientation <= 8;
+    let outputWidth: number | null = currentSwapsAxes ? (metadata.height ?? originalWidth) : (metadata.width ?? originalWidth);
+    let outputHeight: number | null = currentSwapsAxes ? (metadata.width ?? originalHeight) : (metadata.height ?? originalHeight);
     let outputFormat: string | null = metadata.format ?? null;
 
     try {
@@ -542,15 +546,27 @@ export class LocalImageStorage implements ImageStorage {
       } else if (keepOriginal) {
         await fs.writeFile(temporaryOriginal, input);
       } else {
-        const writtenInfo = await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' })
+        const fallbackQuality = typeof requestedSize?.outputCompression === 'number'
+          && Number.isFinite(requestedSize.outputCompression)
+          ? Math.max(1, Math.min(100, Math.round(requestedSize.outputCompression)))
+          : 90;
+        let fallbackPipeline = sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' })
           .rotate()
-          .resize({ width: maxDimension, height: maxDimension, fit: 'inside', withoutEnlargement: true })
+          .resize({ width: maxDimension, height: maxDimension, fit: 'inside', withoutEnlargement: true });
+        if (fallbackFormat === 'jpeg') {
+          fallbackPipeline = fallbackPipeline
+            .flatten({ background: '#ffffff' })
+            .jpeg({ quality: fallbackQuality, mozjpeg: true });
+        } else if (fallbackFormat === 'webp') {
+          fallbackPipeline = fallbackPipeline.webp({ quality: fallbackQuality });
+        } else {
           // No effort/quality/colours options: sharp treats any of them as a request for a 256-colour palette.
-          .png({ compressionLevel: 6 })
-          .toFile(temporaryOriginal);
+          fallbackPipeline = fallbackPipeline.png({ compressionLevel: 6 });
+        }
+        const writtenInfo = await fallbackPipeline.toFile(temporaryOriginal);
         outputWidth = writtenInfo.width ?? outputWidth;
         outputHeight = writtenInfo.height ?? outputHeight;
-        outputFormat = 'png';
+        outputFormat = fallbackFormat;
         resized = resized || outputWidth !== originalWidth || outputHeight !== originalHeight;
         formatConverted = formatConverted || outputFormat !== metadata.format;
       }
@@ -584,6 +600,7 @@ export class LocalImageStorage implements ImageStorage {
         outputHeight,
         upscaled,
         resized,
+        cropped,
         padded,
         formatConverted,
         outputFormat,

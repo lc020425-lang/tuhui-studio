@@ -63,18 +63,55 @@ describe('generation status and view timing', () => {
       execution: 'server', isPublic: false, accessToken: 'token', thumbnailUrl: '', ...shape,
     });
     const pending = await dispatch('GET', `/status/${id}`);
-    expect(pending.body).toMatchObject({ status: 'running', expectedMs: 32_000 });
+    expect(pending.body).toMatchObject({
+      status: 'running',
+      expectedMs: 32_000,
+      width: 2048,
+      height: 2048,
+      requestedWidth: 2048,
+      requestedHeight: 2048,
+      originalWidth: null,
+      originalHeight: null,
+      upscaled: false,
+      cropped: false,
+      padded: false,
+    });
     expect(pending.body.provider).toBeUndefined();
+    expect(pending.body.model).toBeUndefined();
 
     mocks.findUnique.mockResolvedValue({
-      id, status: 'completed', imageUrl: '/uploads/a.png', error: null, diagnostics: '{}', attempts: 1, duration: 30_000,
-      execution: 'server', isPublic: false, accessToken: 'token', thumbnailUrl: '/uploads/thumbnails/a.webp', ...shape,
+      id, status: 'completed', imageUrl: '/uploads/a.png', error: null,
+      diagnostics: JSON.stringify({
+        requested_width: 1536,
+        requested_height: 2048,
+        requested_aspect_ratio: '3:4',
+        original_width: 1024,
+        original_height: 1536,
+        output_width: 1536,
+        output_height: 2048,
+        upscaled: true,
+        cropped: true,
+        padded: false,
+      }),
+      attempts: 1, duration: 30_000,
+      execution: 'server', isPublic: false, accessToken: 'token', thumbnailUrl: '/uploads/thumbnails/a.webp',
+      ...shape, width: 1536, height: 2048,
     });
     const done = await dispatch('GET', `/status/${id}`);
     expect(done.body).toMatchObject({
       imageUrl: '/uploads/a.png?access_token=token',
       thumbnailUrl: '/uploads/thumbnails/a.webp?access_token=token',
+      width: 1536,
+      height: 2048,
+      requestedWidth: 1536,
+      requestedHeight: 2048,
+      originalWidth: 1024,
+      originalHeight: 1536,
+      upscaled: true,
+      cropped: true,
+      padded: false,
     });
+    expect(done.body.provider).toBeUndefined();
     expect(done.body.expectedMs).toBeUndefined();
   });
 

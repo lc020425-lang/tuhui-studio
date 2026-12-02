@@ -65,6 +65,12 @@ export interface GenerationTaskRequest {
   productCategory?: string;
   width: number;
   height: number;
+  /** Semantic aspect ratio chosen at submission (standard or custom, e.g. '3:4', '21:9'). */
+  aspectRatio?: string;
+  /** Requested target pixel width persisted independently of output dimensions. */
+  requestedWidth?: number;
+  /** Requested target pixel height persisted independently of output dimensions. */
+  requestedHeight?: number;
   quality: string;
   /** OpenAI Images output format; also the mime hint when the upstream omits one. */
   outputFormat?: 'png' | 'jpeg' | 'webp';
@@ -318,6 +324,9 @@ export function taskRequestFromRecord(record: StoredGenerationRecord): Generatio
     productCategory: payload.productCategory,
     width: payload.width ?? record.width,
     height: payload.height ?? record.height,
+    ...(typeof payload.aspectRatio === 'string' && payload.aspectRatio.trim() ? { aspectRatio: payload.aspectRatio.trim() } : {}),
+    ...(typeof payload.requestedWidth === 'number' && Number.isInteger(payload.requestedWidth) && payload.requestedWidth > 0 ? { requestedWidth: payload.requestedWidth } : {}),
+    ...(typeof payload.requestedHeight === 'number' && Number.isInteger(payload.requestedHeight) && payload.requestedHeight > 0 ? { requestedHeight: payload.requestedHeight } : {}),
     quality: payload.quality ?? record.quality,
     ...(payload.resolution && ['1k', '2k', '4k'].includes(payload.resolution) ? { resolution: payload.resolution } : {}),
     ...(payload.qualityOverride === true ? { qualityOverride: true } : {}),
@@ -356,6 +365,7 @@ function storedGenerationOptions(request: GenerationTaskRequest, jobId: string):
     style: request.style,
     width: request.width,
     height: request.height,
+    ...(request.aspectRatio ? { aspectRatio: request.aspectRatio } : {}),
     quality: request.quality,
     ...(request.resolution ? { resolution: request.resolution, imageSize: request.resolution.toUpperCase() as '1K' | '2K' | '4K' } : {}),
     ...(request.qualityOverride ? { qualityOverride: true } : {}),
@@ -694,6 +704,7 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
       : {
           width: request.width,
           height: request.height,
+          ...(request.resolution === '4k' ? { resolution: '4k' as const } : {}),
           upscale: upscaleEnabled,
           ...(request.outputFormat ? { outputFormat: request.outputFormat } : {}),
           ...(typeof request.outputCompression === 'number' ? { outputCompression: request.outputCompression } : {}),
@@ -733,6 +744,14 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
       ...(result.usage ? { usage: result.usage } : {}),
       ...(actualDimensions ? { outputWidth: actualDimensions.width, outputHeight: actualDimensions.height } : {}),
     } : undefined;
+    const requestedWidth = guidedEdit ? guidedEdit.width : (request.requestedWidth ?? request.width);
+    const requestedHeight = guidedEdit ? guidedEdit.height : (request.requestedHeight ?? request.height);
+    const requestedAspectRatio = guidedEdit ? null : (chatOptions.aspectRatio ?? request.aspectRatio ?? null);
+    const requestDiagnostics = {
+      requested_width: requestedWidth,
+      requested_height: requestedHeight,
+      requested_aspect_ratio: requestedAspectRatio,
+    };
     const storedDiagnostics = storedMeta
       ? {
           original_width: storedMeta.originalWidth,
@@ -740,6 +759,7 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
           output_width: storedMeta.outputWidth,
           output_height: storedMeta.outputHeight,
           upscaled: storedMeta.upscaled,
+          cropped: storedMeta.cropped,
           padded: storedMeta.padded,
           ...(storedMeta.outputFormat ? { output_format: storedMeta.outputFormat } : {}),
         }
@@ -769,6 +789,7 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
             diagnostics: JSON.stringify({
               ...(result.diagnostics || {}),
               ...progress,
+              ...requestDiagnostics,
               ...storedDiagnostics,
               ...(actualDimensions ? { output_width: actualDimensions.width, output_height: actualDimensions.height } : {}),
             }),
@@ -818,9 +839,10 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
       timings: progress.timings,
     });
     const timingText = (['request', 'generate', 'download'] as const).map(key => `${key}=${progress.timings?.[key] ?? '-'}`).join(',');
+    const requestedText = ` req=${requestedWidth}x${requestedHeight}${requestedAspectRatio ? `(${requestedAspectRatio})` : ''}`;
     const dimensionText = storedMeta?.outputWidth && storedMeta?.outputHeight
-      ? ` size=${storedMeta.originalWidth ?? '?'}x${storedMeta.originalHeight ?? '?'}->${storedMeta.outputWidth}x${storedMeta.outputHeight} upscaled=${storedMeta.upscaled} padded=${storedMeta.padded}`
-      : '';
+      ? `${requestedText} size=${storedMeta.originalWidth ?? '?'}x${storedMeta.originalHeight ?? '?'}->${storedMeta.outputWidth}x${storedMeta.outputHeight} upscaled=${storedMeta.upscaled} cropped=${storedMeta.cropped} padded=${storedMeta.padded}${storedMeta.outputFormat ? ` format=${storedMeta.outputFormat}` : ''}`
+      : requestedText;
     logger.info(`Generation completed [${resolved.providerName}] id=${record.id} duration=${result.duration}ms ${timingText}${dimensionText}`);
     if (resolved.logicalModel) {
       const { recordChannelSuccess } = await import('./modelRouting');

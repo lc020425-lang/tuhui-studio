@@ -45,12 +45,77 @@ describe('guided mask image composition', () => {
   it('supports a fully selected image and never sends an unsupported native mask', async () => {
     const f = await fixture(50, 70);
     for (let i = 3; i < f.mask.length; i += 4) f.mask[i] = 0;
-    const edit = await prepareGuidedMaskEdit({ model: 'test', prompt: '绿色', jobId: 'stable-id', sourceImage: url(await png(f.source, 50, 70)), mask: url(await png(f.mask, 50, 70)) });
-    expect(edit.options).toMatchObject({ model: 'test', jobId: 'stable-id', mask: undefined, width: 1024, height: 1024 });
+    const edit = await prepareGuidedMaskEdit({
+      model: 'test',
+      prompt: '绿色',
+      jobId: 'stable-id',
+      aspectRatio: '16:9',
+      resolution: '4k',
+      imageSize: '4K',
+      width: 3840,
+      height: 2160,
+      sourceImages: [url(await png(f.source, 50, 70))],
+      sourceImage: url(await png(f.source, 50, 70)),
+      mask: url(await png(f.mask, 50, 70)),
+    });
+    expect(edit.options).toMatchObject({
+      model: 'test',
+      jobId: 'stable-id',
+      mask: undefined,
+      sourceImages: undefined,
+      aspectRatio: '1:1',
+      resolution: '2k',
+      imageSize: '2K',
+      width: 2048,
+      height: 2048,
+    });
     expect(edit.options.prompt).toContain('标注');
     const { data, info } = await sharp(await edit.compose(await generated())).raw().toBuffer({ resolveWithObject: true });
     expect([info.width, info.height]).toEqual([50, 70]);
     expect([...data].every((value, i) => value === ([0, 255, 0, 255][i % 4]))).toBe(true);
+  });
+
+  it('sets 1k/1K for smaller guided edits and center-crops non-square upstream responses with fit cover without stretching', async () => {
+    const f = await fixture(100, 100);
+    for (let i = 3; i < f.mask.length; i += 4) f.mask[i] = 0;
+    const edit = await prepareGuidedMaskEdit({
+      model: 'test',
+      prompt: 'red circle',
+      width: 768,
+      height: 1024,
+      aspectRatio: '3:4',
+      sourceImage: url(await png(f.source, 100, 100)),
+      mask: url(await png(f.mask, 100, 100)),
+    });
+    expect(edit.options).toMatchObject({
+      sourceImages: undefined,
+      aspectRatio: '1:1',
+      resolution: '1k',
+      imageSize: '1K',
+      width: 1024,
+      height: 1024,
+    });
+
+    // Upstream returns a 2:1 non-square image with a centered circle (radius 30 inside 200x100)
+    const nonSquareUpstream = await sharp(Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="#e2e8f0"/><circle cx="100" cy="50" r="30" fill="#dc1428"/></svg>',
+    )).png().toBuffer();
+    const { data, info } = await sharp(await edit.compose(nonSquareUpstream)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    expect([info.width, info.height]).toEqual([100, 100]);
+    let minX = info.width; let maxX = -1; let minY = info.height; let maxY = -1;
+    for (let y = 0; y < info.height; y++) {
+      for (let x = 0; x < info.width; x++) {
+        const idx = (y * info.width + x) * 4;
+        if (data[idx] > 180 && data[idx + 1] < 70 && data[idx + 2] < 70) {
+          minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+          minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+        }
+      }
+    }
+    const circleW = maxX - minX + 1;
+    const circleH = maxY - minY + 1;
+    // With fit: 'cover', circle remains circular (~60x60) instead of stretched to 30x60 under fit: 'fill'
+    expect(Math.abs(circleW - circleH) / Math.max(circleW, circleH)).toBeLessThan(0.05);
   });
 
   it('normalizes JPEG orientation before validating mask size and restores those pixels', async () => {
