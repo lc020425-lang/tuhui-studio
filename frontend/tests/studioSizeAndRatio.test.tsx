@@ -1,4 +1,6 @@
 import type * as ActualApi from '../src/api';
+import type * as ActualModelDesignApi from '../src/modules/model-design/api';
+import type * as ActualReferenceImages from '../src/services/referenceImages';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -28,7 +30,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../src/api', async original => ({
-  ...await original<typeof ActualApi>(),
+  ...(await original() as typeof ActualApi),
   getImageModelProviders: mocks.providers,
   getVideoModelProviders: mocks.videoProviders,
   getPublicSiteConfig: mocks.config,
@@ -44,13 +46,13 @@ vi.mock('../src/api', async original => ({
 }));
 
 vi.mock('../src/modules/model-design/api', async original => ({
-  ...await original<typeof import('../src/modules/model-design/api')>(),
+  ...(await original() as typeof ActualModelDesignApi),
   getModelDesignStatus: mocks.modelDesignStatus,
   stageModelReference: mocks.stageModelRef,
 }));
 
 vi.mock('../src/services/referenceImages', async original => ({
-  ...await original<typeof import('../src/services/referenceImages')>(),
+  ...(await original() as typeof ActualReferenceImages),
   toReferenceDataUrl: mocks.toReferenceDataUrl,
 }));
 
