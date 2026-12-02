@@ -97,7 +97,7 @@ function promptWithStyle(options: GenerateOptions): string {
 }
 
 function imageQuality(options: GenerateOptions): string | undefined {
-  const model = (options.model || '').trim().toLowerCase();
+  const model = normalizeOpenAIModelName(options.model);
   if (model === 'dall-e-2') return undefined;
   if (shouldRequestGrokBase64Image(model)) return options.qualityOverride ? options.quality : undefined;
   const quality = typeof options.quality === 'string' ? options.quality.trim().toLowerCase() : undefined;
@@ -119,7 +119,7 @@ function imageQuality(options: GenerateOptions): string | undefined {
 }
 
 /** Strips optional vendor namespace prefixes (e.g. `openai/gpt-image-2` -> `gpt-image-2`). */
-function normalizeGptImageModelName(model: string | undefined): string {
+function normalizeOpenAIModelName(model: string | undefined): string {
   const normalized = (model || '').trim().toLowerCase();
   const slashIndex = normalized.lastIndexOf('/');
   return slashIndex >= 0 ? normalized.slice(slashIndex + 1) : normalized;
@@ -127,13 +127,13 @@ function normalizeGptImageModelName(model: string | undefined): string {
 
 /** gpt-image-1 / 1.5 / 2 / 2.5 / 2.6 / chatgpt-image-latest (including prefixed aliases) share the OpenAI Images contract. */
 export function isGptImageModel(model: string | undefined): boolean {
-  const normalized = normalizeGptImageModelName(model);
+  const normalized = normalizeOpenAIModelName(model);
   return /^gpt-image(?:-|$)/.test(normalized) || normalized === 'chatgpt-image-latest';
 }
 
 /** gpt-image-2.5 and 2.6+ (including flare/sunburst variants) accept the extended quality enum. */
 function supportsExtendedGptImageQuality(model: string | undefined): boolean {
-  return /^gpt-image-2\.[5-9](?:-|$)/.test(normalizeGptImageModelName(model));
+  return /^gpt-image-2\.[5-9](?:-|$)/.test(normalizeOpenAIModelName(model));
 }
 
 const GPT_IMAGE_QUALITIES = ['auto', 'low', 'medium', 'high'];
@@ -204,7 +204,8 @@ export async function validateGptImageOptions(options: GenerateOptions): Promise
     throw new Error('seed 必须是 0 到 2147483647 之间的整数');
   }
 
-  if (options.mask && options.sourceImage) await assertMaskMatchesSource(options.sourceImage, options.mask);
+  const primarySource = options.sourceImages?.[0] || options.sourceImage;
+  if (options.mask && primarySource) await assertMaskMatchesSource(primarySource, options.mask);
 }
 
 /** The upstream only accepts a PNG mask that has exactly the first reference image's size. */
@@ -223,10 +224,34 @@ async function imageDimensions(dataUri: string): Promise<{ width: number; height
   const match = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/=\r\n]+)$/i.exec(dataUri);
   if (!match) return null;
   try {
-    const metadata = await sharp(Buffer.from(match[1].replace(/[\r\n]/g, ''), 'base64')).metadata();
-    return metadata.width && metadata.height ? { width: metadata.width, height: metadata.height } : null;
+    const buffer = Buffer.from(match[1].replace(/[\r\n]/g, ''), 'base64');
+    const metadata = await sharp(buffer).metadata();
+    if (!metadata.width || !metadata.height) return null;
+    if (metadata.orientation && metadata.orientation > 1) {
+      const oriented = await sharp(buffer).rotate().toBuffer({ resolveWithObject: true });
+      return oriented.info.width && oriented.info.height
+        ? { width: oriented.info.width, height: oriented.info.height }
+        : null;
+    }
+    return { width: metadata.width, height: metadata.height };
   } catch {
     return null;
+  }
+}
+
+async function normalizeOrientedSource(source: SourceImage): Promise<SourceImage> {
+  try {
+    const metadata = await sharp(source.buffer).metadata();
+    if (!metadata.orientation || metadata.orientation <= 1) return source;
+    const pipeline = sharp(source.buffer).rotate();
+    const buffer = source.mimeType === 'image/png'
+      ? await pipeline.png().toBuffer()
+      : source.mimeType === 'image/webp'
+        ? await pipeline.webp({ quality: 95 }).toBuffer()
+        : await pipeline.jpeg({ quality: 95 }).toBuffer();
+    return { ...source, buffer, base64: buffer.toString('base64') };
+  } catch {
+    return source;
   }
 }
 
@@ -242,17 +267,22 @@ async function imageDimensions(dataUri: string): Promise<{ width: number; height
 export function openAIImageRequestValues(options: GenerateOptions): Record<string, string | number> {
   const quality = imageQuality(options);
   const gptImage = isGptImageModel(options.model);
+  const grok = shouldRequestGrokBase64Image(options.model);
+  const grokResolution = grok && options.resolution
+    ? (options.resolution === '4k' ? '2k' : options.resolution)
+    : undefined;
   return {
     model: options.model,
-    prompt: promptWithStyle(options),
+    prompt: gptImage && !options.mask ? promptWithAspectRatioConstraint(options) : promptWithStyle(options),
     n: 1,
     size: imageSize(options),
-    ...(shouldRequestGrokBase64Image(options.model) && options.resolution ? { resolution: options.resolution, aspect_ratio: aspectRatio(options) } : {}),
+    ...(grok ? { aspect_ratio: grokAspectRatio(options) } : {}),
+    ...(grokResolution ? { resolution: grokResolution } : {}),
     ...(quality ? { quality } : {}),
     // gpt-image ignores strength, and img2img strength is not a field of this endpoint.
     ...(!gptImage && options.strength !== undefined ? { strength: options.strength } : {}),
     ...(options.seed !== undefined ? { seed: options.seed } : {}),
-    ...(shouldRequestGrokBase64Image(options.model) ? { response_format: 'b64_json' } : {}),
+    ...(grok ? { response_format: 'b64_json' } : {}),
     ...(gptImage ? gptImageOutputValues(options) : {}),
   };
 }
@@ -288,10 +318,28 @@ export function normalizeGptImageSize(width?: number, height?: number): '1024x10
   return '1024x1024';
 }
 
+function normalizeDallE2Size(width?: number, height?: number): '256x256' | '512x512' | '1024x1024' {
+  const requested = `${width || 1024}:${height || 1024}`;
+  if (requested === '256:256') return '256x256';
+  if (requested === '512:512') return '512x512';
+  return '1024x1024';
+}
+
+function normalizeDallE3Size(width?: number, height?: number): '1024x1024' | '1792x1024' | '1024x1792' {
+  const w = width || 1024;
+  const h = height || 1024;
+  if (w > h) return '1792x1024';
+  if (h > w) return '1024x1792';
+  return '1024x1024';
+}
+
 function imageSize(options: GenerateOptions): string {
   if (isGptImageModel(options.model)) {
     return normalizeGptImageSize(options.width, options.height);
   }
+  const normalized = normalizeOpenAIModelName(options.model);
+  if (normalized === 'dall-e-2') return normalizeDallE2Size(options.width, options.height);
+  if (normalized === 'dall-e-3') return normalizeDallE3Size(options.width, options.height);
   return rawImageSize(options);
 }
 
@@ -308,6 +356,18 @@ const CHAT_STANDARD_ASPECT_RATIOS = [
   ['21:9', 21 / 9],
 ] as const;
 
+const GROK_NATIVE_ASPECT_RATIOS = [
+  ['1:1', 1],
+  ['4:3', 4 / 3],
+  ['3:4', 3 / 4],
+  ['3:2', 3 / 2],
+  ['2:3', 2 / 3],
+  ['16:9', 16 / 9],
+  ['9:16', 9 / 16],
+] as const;
+
+type CustomGrokAspectRatio = (typeof GROK_NATIVE_ASPECT_RATIOS)[number][0];
+
 function greatestCommonDivisor(a: number, b: number): number {
   let x = Math.abs(Math.trunc(a));
   let y = Math.abs(Math.trunc(b));
@@ -319,9 +379,9 @@ function greatestCommonDivisor(a: number, b: number): number {
   return x || 1;
 }
 
-function chatAspectRatio(options: GenerateOptions): string | null {
+function requestedAspectRatio(options: GenerateOptions): string | null {
   const explicit = options.aspectRatio?.trim();
-  if (explicit) return explicit;
+  if (explicit && /^\d{1,4}:\d{1,4}$/.test(explicit)) return explicit;
   const { width, height } = options;
   if (
     typeof width !== 'number'
@@ -363,13 +423,13 @@ function containsStandaloneRatioToken(text: string, token: string): boolean {
 }
 
 /**
- * `/v1/chat/completions` has no standard top-level `size` or `aspect_ratio` field
- * (strict relays reject unknown keys with HTTP 400). When explicit dimensions are
- * requested, append a minimal aspect-ratio hint unless the prompt already states it.
+ * Reinforces the requested aspect ratio + full-bleed framing in the prompt when
+ * `/v1/chat/completions` has no top-level size field or when compatible `gpt-image-*`
+ * relays ignore `size` and mirror reference-image proportions.
  */
-function promptWithChatAspectRatio(options: GenerateOptions): string {
+function promptWithAspectRatioConstraint(options: GenerateOptions): string {
   const base = promptWithStyle(options);
-  const ratio = chatAspectRatio(options);
+  const ratio = requestedAspectRatio(options);
   if (!ratio) return base;
   const normalized = base.toLowerCase();
   const normalizedRatio = ratio.toLowerCase();
@@ -380,21 +440,42 @@ function promptWithChatAspectRatio(options: GenerateOptions): string {
   ) {
     return base;
   }
-  return `${base}\nAspect ratio: ${ratio}.`;
+  const suffix = `\nAspect ratio: ${ratio}, full-bleed edge-to-edge composition with no borders or margins.`;
+  if (isGptImageModel(options.model) && base.length + suffix.length > MAX_GPT_IMAGE_PROMPT_LENGTH) {
+    return base;
+  }
+  return `${base}${suffix}`;
 }
 
 /** Grok 成功时默认回 xAI 外链；本机常连不上，必须要 base64 才能落盘。 */
 function shouldRequestGrokBase64Image(model: string | undefined): boolean {
-  const normalized = (model || '').trim().toLowerCase();
+  const normalized = normalizeOpenAIModelName(model);
   return /^grok-(?:imagine-image|\d+(?:\.\d+)?-image)(?:-|$)/.test(normalized);
 }
 
-function aspectRatio(options: GenerateOptions): '1:1' | '4:3' | '3:4' | '16:9' | '9:16' {
-  const width = options.width || 1024;
-  const height = options.height || 1024;
+function grokAspectRatio(options: GenerateOptions): CustomGrokAspectRatio {
+  const explicit = options.aspectRatio?.trim();
+  if (explicit) {
+    const exact = GROK_NATIVE_ASPECT_RATIOS.find(([ratio]) => ratio === explicit);
+    if (exact) return exact[0];
+    const parsed = /^(\d{1,4}):(\d{1,4})$/.exec(explicit);
+    if (parsed) {
+      const w = Number(parsed[1]);
+      const h = Number(parsed[2]);
+      if (w > 0 && h > 0) {
+        const target = w / h;
+        return GROK_NATIVE_ASPECT_RATIOS.reduce((best, item) => (
+          Math.abs(Math.log(target / item[1])) < Math.abs(Math.log(target / best[1])) ? item : best
+        ))[0];
+      }
+    }
+  }
+  const width = Math.max(1, options.width || 1024);
+  const height = Math.max(1, options.height || 1024);
   const target = width / height;
-  const ratios = [['1:1', 1], ['4:3', 4 / 3], ['3:4', 3 / 4], ['16:9', 16 / 9], ['9:16', 9 / 16]] as const;
-  return ratios.reduce((best, item) => Math.abs(target - item[1]) < Math.abs(target - best[1]) ? item : best)[0];
+  return GROK_NATIVE_ASPECT_RATIOS.reduce((best, item) => (
+    Math.abs(Math.log(target / item[1])) < Math.abs(Math.log(target / best[1])) ? item : best
+  ))[0];
 }
 
 interface SourceImage {
@@ -925,8 +1006,12 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
   ): Promise<unknown> {
     const list = (Array.isArray(sourceImages) ? sourceImages : [sourceImages]).slice(0, 16);
     const sources = list.map(readSourceImage);
-    const mask = maskDataUri ? readSourceImage(maskDataUri) : null;
+    let mask = maskDataUri ? readSourceImage(maskDataUri) : null;
     if (mask && mask.mimeType !== 'image/png') throw new Error('mask must be a PNG data URI');
+    if (mask && sources.length > 0) {
+      sources[0] = await normalizeOrientedSource(sources[0]);
+      mask = await normalizeOrientedSource(mask);
+    }
     const form = new FormData();
     Object.entries(values).forEach(([key, value]) => form.set(key, String(value)));
     if (sources.length === 1) {
@@ -958,7 +1043,7 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
     credentials: ProviderCredentials,
   ): Promise<GenerateResult> {
     const startedAt = Date.now();
-    const prompt = promptWithChatAspectRatio(options);
+    const prompt = promptWithAspectRatioConstraint(options);
     const references = options.sourceImages?.length
       ? options.sourceImages.slice(0, 16)
       : options.sourceImage

@@ -119,18 +119,48 @@ function sourceExtension(mimeType: SourceImage['mimeType']): 'png' | 'jpg' | 'we
   return 'jpg';
 }
 
-async function validateMask(source: SourceImage, mask: SourceImage): Promise<void> {
+async function normalizeOrientedSource(
+  source: SourceImage,
+): Promise<{ source: SourceImage; width: number; height: number }> {
+  const metadata: Metadata = await sharp(source.buffer).metadata();
+  if (!metadata.width || !metadata.height) {
+    throw new Error('Image dimensions are missing');
+  }
+  if (metadata.orientation && metadata.orientation > 1) {
+    const pipeline = sharp(source.buffer).rotate();
+    const { data, info } = source.mimeType === 'image/png'
+      ? await pipeline.png().toBuffer({ resolveWithObject: true })
+      : source.mimeType === 'image/webp'
+        ? await pipeline.webp({ quality: 95 }).toBuffer({ resolveWithObject: true })
+        : await pipeline.jpeg({ quality: 95 }).toBuffer({ resolveWithObject: true });
+    return {
+      source: { buffer: data, mimeType: source.mimeType },
+      width: info.width,
+      height: info.height,
+    };
+  }
+  return { source, width: metadata.width, height: metadata.height };
+}
+
+async function validateAndOrientMask(
+  source: SourceImage,
+  mask: SourceImage,
+): Promise<{ source: SourceImage; mask: SourceImage }> {
   if (mask.mimeType !== 'image/png') throw new Error('mask must be a PNG image');
-  let sourceMetadata: Metadata;
-  let maskMetadata: Metadata;
+  let orientedSource: { source: SourceImage; width: number; height: number };
+  let orientedMask: { source: SourceImage; width: number; height: number };
   try {
-    [sourceMetadata, maskMetadata] = await Promise.all([sharp(source.buffer).metadata(), sharp(mask.buffer).metadata()]);
+    [orientedSource, orientedMask] = await Promise.all([
+      normalizeOrientedSource(source),
+      normalizeOrientedSource(mask),
+    ]);
   } catch {
     throw new Error('sourceImage and mask must be valid images');
   }
-  if (!sourceMetadata.width || !sourceMetadata.height || sourceMetadata.width !== maskMetadata.width || sourceMetadata.height !== maskMetadata.height) {
+  if (!orientedSource.width || !orientedSource.height || orientedSource.width !== orientedMask.width || orientedSource.height !== orientedMask.height) {
     throw new Error('mask dimensions must match sourceImage dimensions');
   }
+  return { source: orientedSource.source, mask: orientedMask.source };
 }
 
 async function validateEditSource(source: SourceImage, kind: OpenAIImageModelKind): Promise<void> {
@@ -144,13 +174,13 @@ async function validateEditSource(source: SourceImage, kind: OpenAIImageModelKin
     throw new Error('dall-e-2 image editing requires a square PNG sourceImage');
   }
 
-  let metadata: Metadata;
+  let oriented: { source: SourceImage; width: number; height: number };
   try {
-    metadata = await sharp(source.buffer).metadata();
+    oriented = await normalizeOrientedSource(source);
   } catch {
     throw new Error('dall-e-2 sourceImage must be a valid PNG image');
   }
-  if (!metadata.width || !metadata.height || metadata.width !== metadata.height) {
+  if (!oriented.width || !oriented.height || oriented.width !== oriented.height) {
     throw new Error('dall-e-2 image editing requires a square PNG sourceImage');
   }
 }
@@ -252,10 +282,13 @@ export class OpenAIProvider implements AIProvider {
       }
 
       const sources = referenceList.map(decodeSourceImage);
-      const primarySource = sources[0];
-      const maskSource = opts.mask ? decodeSourceImage(opts.mask) : null;
+      let maskSource = opts.mask ? decodeSourceImage(opts.mask) : null;
       await Promise.all(sources.map(source => validateEditSource(source, resolved.kind)));
-      if (maskSource) await validateMask(primarySource, maskSource);
+      if (maskSource) {
+        const oriented = await validateAndOrientMask(sources[0], maskSource);
+        sources[0] = oriented.source;
+        maskSource = oriented.mask;
+      }
       const imageFiles = await Promise.all(sources.map((source, index) => (
         toFile(
           source.buffer,

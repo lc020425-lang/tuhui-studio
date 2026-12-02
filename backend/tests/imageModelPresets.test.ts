@@ -49,7 +49,7 @@ import { CustomOpenAICompatibleProvider } from '../src/services/aiProviders/cust
 import { SUB2API_MODEL_SYNC_KEYS } from '../src/utils/siteConfigSecret';
 import {
   imageAspectRatios, imageModelPresetsKey, imageOutputOptions, loadImageModelPresets, modelQualityCapability,
-  IMAGE_SCALE_SIZES, inferImageQuality, inferImageScale, isCustomImageAspectRatio, resolveCustomImageModelPreset, resolveImageModelPreset, validateImageModelPresets,
+  IMAGE_SCALE_SIZES, inferImageQuality, inferImageScale, isCustomImageAspectRatio, resolveCustomImageModelPreset, resolveImageModelPreset, resolveUserImageModelPreset, validateImageModelPresets,
   validateUserImageOutputChoices,
 } from '../src/services/imageModelPresets';
 import type { ImageModelPresets } from '../src/services/imageModelPresets';
@@ -247,12 +247,14 @@ describe('provider-specific image preset admin persistence', () => {
     expect(state).toEqual(before);
   });
 
-  it('returns default ratios for unconfigured models and only square for built-in DALL-E 2', async () => {
+  it('returns default ratios for unconfigured models and enforces square-only for DALL-E 2 on built-in and custom channels', async () => {
     expect((await dispatch(configRouter, 'PUT', '/admin/openai', builtInBody(undefined, ['dall-e-2', 'gpt-image-1']))).status).toBe(200);
     expect((await dispatch(configRouter, 'GET', '/providers/image')).body[0].aspectRatios).toEqual({
       'dall-e-2': ['1:1'], 'gpt-image-1': ['1:1', '4:5', '3:4', '2:3', '9:16', '4:3', '3:2', '16:9'],
     });
-    expect(imageAspectRatios('custom-any', 'dall-e-2', {})).toEqual(['1:1', '4:5', '3:4', '2:3', '9:16', '4:3', '3:2', '16:9']);
+    expect(imageAspectRatios('custom-any', 'dall-e-2', {})).toEqual(['1:1']);
+    expect(imageAspectRatios('custom-any', 'openai/dall-e-2', {})).toEqual(['1:1']);
+    expect(imageAspectRatios('custom-any', 'gpt-image-2.6', {})).toEqual(['1:1', '4:5', '3:4', '2:3', '9:16', '4:3', '3:2', '16:9']);
   });
 
   it('isolates a single provider with orphaned or corrupted image presets so healthy image, video, and admin catalogs still load', async () => {
@@ -330,18 +332,57 @@ describe('image preset validation', () => {
   it('fails closed for unreadable stored JSON and accepts boundary dimensions/strength', async () => {
     state.siteConfig.push({ key: imageModelPresetsKey('openai'), value: '{broken' });
     await expect(loadImageModelPresets('openai')).rejects.toMatchObject({ statusCode: 500 });
-    for (const strength of [0.01, 1]) {
-      const preset = { [model]: { sizes: { '16:9': { width: 4096, height: 256 } }, quality: 'hd', strength } };
+    for (const [strength, sizes] of [
+      [0.01, { '1:1': { width: 256, height: 256 } }],
+      [1, { '1:1': { width: 4096, height: 4096 }, '16:9': { width: 1792, height: 1024 } }],
+    ] as const) {
+      const preset = { [model]: { sizes, quality: 'hd', strength } };
       expect(validateImageModelPresets(preset, [model])).toEqual(preset);
     }
+    // Reject inverted orientation, square-for-16:9, or >5% aspect distortion
+    expect(() => validateImageModelPresets({ [model]: { sizes: { '9:16': { width: 1792, height: 1024 } }, quality: 'hd' } }, [model])).toThrow(/orientation/);
+    expect(() => validateImageModelPresets({ [model]: { sizes: { '16:9': { width: 1024, height: 1024 } }, quality: 'hd' } }, [model])).toThrow(/orientation/);
+    expect(() => validateImageModelPresets({ [model]: { sizes: { '16:9': { width: 1024, height: 768 } }, quality: 'hd' } }, [model])).toThrow(/deviate/);
   });
 
   it('rejects disabled ratios and resolves fallback sizes without claiming exact vendor output ratios', () => {
     const presets = validateImageModelPresets({ [model]: square }, [model]);
     expect(() => resolveImageModelPreset('openai', model, '16:9', presets)).toThrow(/not enabled/);
     expect(resolveImageModelPreset('openai', model, '1:1', presets)).toMatchObject({ width: 1024, height: 1024, quality: 'high', strength: 0.6 });
-    expect(resolveImageModelPreset('openai', model, '16:9', {})).toMatchObject({ width: 1792, height: 1024, quality: 'medium' });
-    expect(resolveImageModelPreset('openai', model, '9:16', {})).toMatchObject({ width: 1024, height: 1792, quality: 'medium' });
+    expect(resolveImageModelPreset('openai', model, '16:9', {})).toMatchObject({ width: 1536, height: 864, quality: 'medium' });
+    expect(resolveImageModelPreset('openai', model, '9:16', {})).toMatchObject({ width: 864, height: 1536, quality: 'medium' });
+  });
+
+  it('preserves admin custom sizes unless resolution is explicitly overridden, enforces custom Grok 4k cap and customAspectRatio bounds', async () => {
+    const customSized = validateImageModelPresets({
+      [model]: {
+        sizes: { '1:1': { width: 1200, height: 1200 } },
+        resolution: '1k',
+        resolutions: ['1k', '2k'],
+        quality: 'medium',
+      },
+    }, [model]);
+    expect(resolveUserImageModelPreset('custom-a', model, '1:1', undefined, customSized, {})).toMatchObject({ width: 1200, height: 1200 });
+    expect(resolveUserImageModelPreset('custom-a', model, '1:1', undefined, customSized, { resolution: '1k' })).toMatchObject({ width: 1200, height: 1200 });
+    expect(resolveUserImageModelPreset('custom-a', model, '1:1', undefined, customSized, { resolution: '2k' })).toMatchObject({ width: 2048, height: 2048 });
+
+    // customAspectRatio enforces dall-e-2 square lock and disabled standard ratios, and uses 1:1 area budget at 1k
+    expect(() => resolveUserImageModelPreset('custom-a', 'dall-e-2', undefined, '21:9', {}, {})).toThrow(/not enabled/);
+    expect(() => resolveUserImageModelPreset('custom-a', model, undefined, '32:18', customSized, {})).toThrow(/not enabled/);
+    const full1k = validateImageModelPresets({
+      'gpt-image-2': { sizes: IMAGE_SCALE_SIZES['1k'], resolution: '1k', resolutions: ['1k', '2k'], quality: 'medium' },
+    }, ['gpt-image-2']);
+    expect(resolveUserImageModelPreset('custom-a', 'gpt-image-2', undefined, '1:1', full1k, {})).toMatchObject({ width: 1024, height: 1024 });
+    expect(resolveUserImageModelPreset('custom-a', 'gpt-image-2', undefined, '1:1', full1k, { resolution: '1k' })).toMatchObject({ width: 1024, height: 1024 });
+
+    // Custom Grok cannot advertise, save, or resolve 4k
+    const grokStale: ImageModelPresets = {
+      'grok-imagine-image-quality': { sizes: IMAGE_SCALE_SIZES['1k'], resolution: '1k', resolutions: ['1k', '2k', '4k'], quality: 'medium' },
+    };
+    expect(imageOutputOptions('grok-imagine-image-quality', grokStale).resolutions).toEqual(['1k', '2k']);
+    expect(() => resolveUserImageModelPreset('custom-grok', 'grok-imagine-image-quality', '1:1', undefined, grokStale, { resolution: '4k' })).toThrow(/4K/);
+    const saveRes = await dispatch(configRouter, 'POST', '/admin/custom', customBody(grokStale, ['grok-imagine-image-quality']));
+    expect(saveRes.status).toBe(400);
   });
 
   it('uses a named 2K or 4K tier and configured quality when the admin preset is absent', () => {

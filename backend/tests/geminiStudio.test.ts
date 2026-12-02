@@ -410,4 +410,60 @@ describe('/api/gemini-studio HTTP routes', () => {
     expect(res.body.turn.references[0].role).toBe('subject');
     expect(res.body.turn.references[0].label).toBe('精华瓶');
   });
+
+  it('clamps unsupported aspectRatio and imageSize when switching session model without specifying new dimensions', async () => {
+    mocks.apiConfigFindMany.mockResolvedValue([
+      {
+        provider: 'custom-891e5549-80a0-4bcb-b148-3ef9e67726f2',
+        displayName: 'Gemini',
+        apiProtocol: 'gemini',
+        models: JSON.stringify([
+          'gemini-2.5-flash-image',
+          'gemini-3-pro-image',
+          'gemini-nano-banana-2.1',
+        ]),
+        proxyUrl: null,
+      },
+    ]);
+    mocks.sessionFindFirst.mockResolvedValueOnce({
+      id: sessionId,
+      title: 'Banner',
+      provider: 'custom-891e5549-80a0-4bcb-b148-3ef9e67726f2',
+      model: 'gemini-nano-banana-2.1',
+      aspectRatio: '1:8',
+      imageSize: '4K',
+      createdAt: new Date('2026-11-27T08:00:00Z'),
+      updatedAt: new Date('2026-11-27T08:00:00Z'),
+      _count: { turns: 0 },
+      turns: [],
+    });
+    mocks.sessionUpdate.mockImplementationOnce(async ({ data }: { data: Record<string, unknown> }) => ({
+      id: sessionId,
+      title: 'Banner',
+      provider: String(data.provider),
+      model: String(data.model),
+      aspectRatio: String(data.aspectRatio),
+      imageSize: String(data.imageSize),
+      createdAt: new Date('2026-11-27T08:00:00Z'),
+      updatedAt: new Date('2026-11-27T08:05:00Z'),
+      _count: { turns: 0 },
+      turns: [],
+    }));
+
+    const res = await request(app)
+      .patch(`/api/gemini-studio/sessions/${sessionId}`)
+      .set('Authorization', `Bearer ${userToken()}`)
+      .send({ model: 'gemini-2.5-flash-image' });
+
+    expect(res.status).toBe(200);
+    expect(mocks.sessionUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        model: 'gemini-2.5-flash-image',
+        aspectRatio: '1:1',
+        imageSize: '1K',
+      }),
+    }));
+    expect(res.body.session.aspectRatio).toBe('1:1');
+    expect(res.body.session.imageSize).toBe('1K');
+  });
 });

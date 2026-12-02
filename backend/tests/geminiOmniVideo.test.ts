@@ -31,6 +31,13 @@ describe('Gemini Omni video protocol helpers', () => {
     expect(geminiOmniApiRoot('https://ai.example.com/v1beta/')).toBe('https://ai.example.com');
     expect(geminiOmniResolution({ width: 3840, height: 2160, resolution: '4k' })).toBe('4k');
     expect(geminiOmniResolution({ width: 640, height: 360, resolution: '480p' })).toBe('360p');
+    expect(geminiOmniResolution({ width: 840, height: 360 })).toBe('360p');
+    expect(geminiOmniResolution({ width: 900, height: 360 })).toBe('360p');
+    expect(geminiOmniResolution({ width: 1680, height: 720 })).toBe('720p');
+    expect(geminiOmniResolution({ width: 1800, height: 720 })).toBe('720p');
+    expect(geminiOmniResolution({ width: 1920, height: 1080 })).toBe('1080p');
+    expect(geminiOmniResolution({ width: 2520, height: 1080 })).toBe('1080p');
+    expect(geminiOmniResolution({ width: 3840, height: 2160 })).toBe('4k');
     expect(geminiOmniDuration({ duration: 15, numFrames: 121, frameRate: 24 })).toBe(10);
     expect(geminiOmniDuration({ duration: 1, numFrames: 121, frameRate: 24 })).toBe(3);
     expect(geminiOmniAspectRatio(1080, 1920, '9:16')).toBe('9:16');

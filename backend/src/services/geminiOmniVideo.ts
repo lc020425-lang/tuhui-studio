@@ -54,11 +54,11 @@ export function geminiOmniResolution(options: Pick<CreateVideoOptions, 'width' |
   if (explicit === '1080p') return '1080p';
   if (explicit === '720p') return '720p';
   if (explicit === '360p' || explicit === '480p') return '360p';
-  const maxDim = Math.max(options.width || 0, options.height || 0);
-  const minDim = Math.min(options.width || 0, options.height || 0);
-  if (maxDim >= 3000 || minDim >= 2000) return '4k';
-  if (minDim >= 1080 || maxDim >= 1440) return '1080p';
-  if (maxDim >= 768) return '720p';
+  const shortEdge = Math.min(options.width || 0, options.height || 0);
+  const longEdge = Math.max(options.width || 0, options.height || 0);
+  if (shortEdge >= 2000) return '4k';
+  if (shortEdge >= 900) return '1080p';
+  if (shortEdge >= 720 || (shortEdge >= 600 && longEdge >= 768)) return '720p';
   return '360p';
 }
 

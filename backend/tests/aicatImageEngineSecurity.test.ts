@@ -101,4 +101,49 @@ describe('AICAT本机运行时与临时目录的信任边界', () => {
     await expect(engineWith(runner).generate(options, credentials)).rejects.toThrow('returned no result file');
     expect(await readdir(root)).toEqual(['trusted-script.py']);
   });
+
+  it('forwards aspect_ratio, image_size, size, and quality to the Python job payload', async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const runner = vi.fn<ProcessRunner>(async (_executable, args) => {
+      const payload = JSON.parse(await readFile(args[3], 'utf8')) as Record<string, unknown>;
+      seen.push(payload);
+      const output = path.join(String(payload.save_dir), String(payload.output_name));
+      await writeFile(output, png);
+      await writeFile(args[4], JSON.stringify(success(output)));
+      return { exitCode: 0, stdout: '', stderr: '', timedOut: false };
+    });
+
+    await engineWith(runner).generate({
+      prompt: '海报主图',
+      model: 'nana-banana-2',
+      width: 1536,
+      height: 2048,
+      aspectRatio: '3:4',
+      resolution: '2k',
+      quality: 'high',
+    }, credentials);
+
+    await engineWith(runner).generate({
+      prompt: '海报主图',
+      model: 'gpt-image-2',
+      width: 1536,
+      height: 2048,
+      quality: 'hd',
+    }, credentials);
+
+    expect(seen[0]).toMatchObject({
+      model: 'nana-banana-2',
+      aspect_ratio: '3:4',
+      image_size: '2K',
+      size: '1536x2048',
+      quality: 'high',
+    });
+    expect(seen[1]).toMatchObject({
+      model: 'gpt-image-2',
+      aspect_ratio: '3:4',
+      image_size: '2K',
+      size: '1024x1536',
+      quality: 'high',
+    });
+  });
 });

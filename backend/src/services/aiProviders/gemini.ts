@@ -73,9 +73,22 @@ function buildPrompt(opts: GenerateOptions): string {
   return opts.sourceImage ? buildProductFirstImagePrompt(prompt) : prompt;
 }
 
-function imagenAspectRatio(width = 1024, height = 1024): '1:1' | '4:3' | '3:4' | '16:9' | '9:16' {
-  const target = width / height;
+function parseAspectRatioNumber(value: string | undefined): number | null {
+  if (!value) return null;
+  const match = /^(\d{1,4}):(\d{1,4})$/.exec(value.trim());
+  if (!match) return null;
+  const w = Number(match[1]);
+  const h = Number(match[2]);
+  return w > 0 && h > 0 ? w / h : null;
+}
+
+function imagenAspectRatio(width = 1024, height = 1024, explicit?: string): '1:1' | '4:3' | '3:4' | '16:9' | '9:16' {
   const options = [['1:1', 1], ['4:3', 4 / 3], ['3:4', 3 / 4], ['16:9', 16 / 9], ['9:16', 9 / 16]] as const;
+  const trimmed = explicit?.trim();
+  const exact = trimmed ? options.find(([ratio]) => ratio === trimmed) : undefined;
+  if (exact) return exact[0];
+  const parsed = parseAspectRatioNumber(trimmed);
+  const target = parsed ?? (Math.max(1, width) / Math.max(1, height));
   return options.reduce((best, item) => Math.abs(Math.log(target / item[1])) < Math.abs(Math.log(target / best[1])) ? item : best)[0];
 }
 
@@ -112,7 +125,21 @@ export function geminiModelProfile(model: string): GeminiImageModelProfile {
   const isGemini31Flash = normalized.startsWith('gemini-3.1-flash-image');
   const isGemini3Pro = normalized.startsWith('gemini-3-pro-image') || normalized.includes('nano-banana-pro');
   const isGemini3 = /^gemini-3[.-]/.test(normalized) || normalized.includes('nano-banana');
+  const isLegacyGemini20 = normalized.startsWith('gemini-2.0');
 
+  if (isLite) {
+    return {
+      badge: isGemini3 ? 'Nano Banana Lite' : 'Gemini Image Lite',
+      maxReferences: 6,
+      supportedRatios: GEMINI_STANDARD_ASPECT_RATIOS,
+      supportedSizes: ['1K'],
+      supportsThinking: false,
+      supportsGoogleSearch: false,
+      supportsMultiTurn: true,
+      deprecated: isLegacyGemini20,
+      ...(isLegacyGemini20 ? { recommendedReplacement: 'gemini-nano-banana-2.1' } : {}),
+    };
+  }
   if (isNanoBanana21) {
     return {
       badge: 'Nano Banana 2.1',
@@ -137,7 +164,7 @@ export function geminiModelProfile(model: string): GeminiImageModelProfile {
       deprecated: false,
     };
   }
-  if (isGemini31Flash && !isLite) {
+  if (isGemini31Flash) {
     return {
       badge: 'Gemini 3.1 Flash Image',
       maxReferences: 14,
@@ -149,64 +176,80 @@ export function geminiModelProfile(model: string): GeminiImageModelProfile {
       deprecated: false,
     };
   }
-  if (isGemini3 && isLite) {
-    return {
-      badge: 'Nano Banana Lite',
-      maxReferences: 6,
-      supportedRatios: GEMINI_STANDARD_ASPECT_RATIOS,
-      supportedSizes: ['1K'],
-      supportsThinking: false,
-      supportsGoogleSearch: false,
-      supportsMultiTurn: true,
-      deprecated: false,
-    };
-  }
-  const isLegacyGemini20 = normalized.startsWith('gemini-2.0');
   return {
     badge: normalized.startsWith('gemini-2.5') ? 'Gemini 2.5 Flash Image' : 'Gemini Image',
     maxReferences: 6,
     supportedRatios: GEMINI_STANDARD_ASPECT_RATIOS,
     supportedSizes: isGemini3 ? ['1K', '2K', '4K'] : ['1K'],
-    supportsThinking: isGemini3 && !isLite,
-    supportsGoogleSearch: isGemini3 && !isLite,
+    supportsThinking: isGemini3,
+    supportsGoogleSearch: isGemini3,
     supportsMultiTurn: true,
     deprecated: isLegacyGemini20,
     ...(isLegacyGemini20 ? { recommendedReplacement: 'gemini-nano-banana-2.1' } : {}),
   };
 }
 
+const GEMINI_ASPECT_RATIO_VALUES: ReadonlyArray<readonly [GeminiAspectRatio, number]> = [
+  ['1:1', 1],
+  ['4:5', 4 / 5],
+  ['5:4', 5 / 4],
+  ['3:4', 3 / 4],
+  ['4:3', 4 / 3],
+  ['2:3', 2 / 3],
+  ['3:2', 3 / 2],
+  ['9:16', 9 / 16],
+  ['16:9', 16 / 9],
+  ['21:9', 21 / 9],
+  ['1:4', 1 / 4],
+  ['4:1', 4],
+  ['1:8', 1 / 8],
+  ['8:1', 8],
+];
+
 function geminiContentAspectRatio(
   width = 1024,
   height = 1024,
+  supportedRatios: readonly GeminiAspectRatio[] = GEMINI_STANDARD_ASPECT_RATIOS,
+  explicitAspectRatio?: string,
 ): GeminiAspectRatio {
-  const target = width / height;
-  const options = [
-    ['1:1', 1],
-    ['4:5', 4 / 5],
-    ['5:4', 5 / 4],
-    ['3:4', 3 / 4],
-    ['4:3', 4 / 3],
-    ['2:3', 2 / 3],
-    ['3:2', 3 / 2],
-    ['9:16', 9 / 16],
-    ['16:9', 16 / 9],
-    ['21:9', 21 / 9],
-    ['1:4', 1 / 4],
-    ['4:1', 4],
-    ['1:8', 1 / 8],
-    ['8:1', 8],
-  ] as const;
-  return options.reduce((best, item) => Math.abs(Math.log(target / item[1])) < Math.abs(Math.log(target / best[1])) ? item : best)[0];
+  const trimmed = explicitAspectRatio?.trim();
+  if (trimmed && (supportedRatios as readonly string[]).includes(trimmed)) {
+    return trimmed as GeminiAspectRatio;
+  }
+  const allowed = GEMINI_ASPECT_RATIO_VALUES.filter(([ratio]) => supportedRatios.includes(ratio));
+  const candidates = allowed.length > 0 ? allowed : GEMINI_ASPECT_RATIO_VALUES;
+  const parsedExplicit = parseAspectRatioNumber(trimmed);
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
+  const target = parsedExplicit ?? (safeW / safeH);
+  return candidates.reduce((best, item) => (
+    Math.abs(Math.log(target / item[1])) < Math.abs(Math.log(target / best[1])) ? item : best
+  ))[0];
+}
+
+function inferGeminiImageSize(options: GenerateOptions): GeminiImageSize {
+  if (options.imageSize === '1K' || options.imageSize === '2K' || options.imageSize === '4K') {
+    return options.imageSize;
+  }
+  if (options.resolution === '4k') return '4K';
+  if (options.resolution === '2k') return '2K';
+  if (options.resolution === '1k') return '1K';
+  const width = Math.max(1, options.width ?? 1024);
+  const height = Math.max(1, options.height ?? 1024);
+  const area = width * height;
+  const longEdge = Math.max(width, height);
+  if (area > 5_500_000 || longEdge >= 3840) return '4K';
+  if (area > 1_900_000 || longEdge >= 2048) return '2K';
+  return '1K';
 }
 
 /** Resolution is supported by Gemini 3 image models and the relay's Nano Banana aliases. */
 export function geminiImageConfig(options: GenerateOptions): { aspectRatio: string; imageSize?: string } {
-  const model = options.model.toLowerCase();
-  const sized = (/^gemini-3[.-]/.test(model) || model.includes('nano-banana')) && !model.includes('lite');
-  const edge = Math.max(options.width ?? 1024, options.height ?? 1024);
+  const profile = geminiModelProfile(options.model);
+  const sized = profile.supportedSizes.length > 1;
   return {
-    aspectRatio: options.aspectRatio || geminiContentAspectRatio(options.width, options.height),
-    ...(sized ? { imageSize: options.imageSize || (edge > 2048 ? '4K' : edge > 1024 ? '2K' : '1K') } : {}),
+    aspectRatio: geminiContentAspectRatio(options.width, options.height, profile.supportedRatios, options.aspectRatio),
+    ...(sized ? { imageSize: inferGeminiImageSize(options) } : {}),
   };
 }
 
@@ -217,6 +260,8 @@ export function buildGeminiGenerateContentBody(
   options: GenerateOptions,
   defaultParts: GeminiContentPart[],
 ): Record<string, unknown> {
+  const normalizedModel = normalizeModel(options.model);
+  const isLegacyGemini20 = normalizedModel.startsWith('gemini-2.0');
   const profile = geminiModelProfile(options.model);
   const thinkingLevel = options.geminiThinkingLevel && VALID_THINKING_LEVELS.has(options.geminiThinkingLevel)
     ? options.geminiThinkingLevel
@@ -242,7 +287,7 @@ export function buildGeminiGenerateContentBody(
       : {}),
     generationConfig: {
       responseModalities: ['TEXT', 'IMAGE'],
-      imageConfig: geminiImageConfig(options),
+      ...(!isLegacyGemini20 ? { imageConfig: geminiImageConfig(options) } : {}),
       ...(thinkingConfig ? { thinkingConfig } : {}),
       ...(options.seed !== undefined ? { seed: options.seed } : {}),
     },
@@ -490,7 +535,7 @@ async function generateWithPredict(
     instances: [{ prompt: buildPrompt(opts) }],
     parameters: {
       sampleCount: 1,
-      aspectRatio: imagenAspectRatio(opts.width, opts.height),
+      aspectRatio: imagenAspectRatio(opts.width, opts.height, opts.aspectRatio),
       outputOptions: { mimeType: 'image/png' },
       ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
     },

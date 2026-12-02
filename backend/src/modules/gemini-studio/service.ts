@@ -565,13 +565,23 @@ export async function updateGeminiStudioSession(
   if (input.imageSize !== undefined && !effectiveProfile.supportedSizes.includes(input.imageSize)) {
     throw new HttpError(400, `当前模型不支持分辨率 ${input.imageSize}`);
   }
+  const clampedAspectRatio = option && input.aspectRatio === undefined
+    && !(effectiveProfile.supportedRatios as readonly string[]).includes(current.aspectRatio)
+    ? effectiveProfile.supportedRatios[0]
+    : undefined;
+  const clampedImageSize = option && input.imageSize === undefined
+    && !(effectiveProfile.supportedSizes as readonly string[]).includes(current.imageSize)
+    ? effectiveProfile.supportedSizes[effectiveProfile.supportedSizes.length - 1]
+    : undefined;
+  const nextAspectRatio = input.aspectRatio ?? clampedAspectRatio;
+  const nextImageSize = input.imageSize ?? clampedImageSize;
   const session = await withDatabaseRetry('Update Gemini studio session', () => prisma.imageChatSession.update({
     where: { id: current.id },
     data: {
       ...(input.title !== undefined ? { title: input.title.trim().slice(0, GEMINI_STUDIO_MAX_TITLE_LENGTH) } : {}),
       ...(option ? { provider: option.provider, model: option.model } : {}),
-      ...(input.aspectRatio !== undefined ? { aspectRatio: input.aspectRatio } : {}),
-      ...(input.imageSize !== undefined ? { imageSize: input.imageSize } : {}),
+      ...(nextAspectRatio !== undefined ? { aspectRatio: nextAspectRatio } : {}),
+      ...(nextImageSize !== undefined ? { imageSize: nextImageSize } : {}),
     },
     select: STUDIO_SESSION_SELECT,
   }));

@@ -1,12 +1,20 @@
 import dns from 'node:dns/promises';
+import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CustomOpenAICompatibleProvider,
+  openAIImageRequestValues,
   resolveGeminiNativeBaseUrl,
 } from '../src/services/aiProviders/customOpenAICompatible';
 import * as proxyFetch from '../src/services/aiProviders/proxyFetch';
-import { gptImageQuality } from '../src/services/aiProviders/openai';
-import { GeminiProvider, geminiImageConfig } from '../src/services/aiProviders/gemini';
+import { gptImageQuality, OpenAIProvider } from '../src/services/aiProviders/openai';
+import {
+  buildGeminiGenerateContentBody,
+  GeminiProvider,
+  geminiImageConfig,
+  geminiModelProfile,
+} from '../src/services/aiProviders/gemini';
+import { IMAGE_SCALE_SIZES } from '../src/services/imageModelPresets';
 import type { GeminiContent } from '../src/services/aiProviders/types';
 
 const credentials = { apiKey: 'test-key', baseUrl: 'https://provider.invalid/v1' };
@@ -547,7 +555,7 @@ describe('Custom OpenAI Chat aspect ratio handling', () => {
     expect(body).not.toHaveProperty('height');
     expect(body.messages[0].content[0]).toEqual({
       type: 'text',
-      text: '将原图一结合图二产品，生成海报英文版，文字精简\nAspect ratio: 1:1.',
+      text: '将原图一结合图二产品，生成海报英文版，文字精简\nAspect ratio: 1:1, full-bleed edge-to-edge composition with no borders or margins.',
     });
     expect(body.messages[0].content).toHaveLength(3);
   });
@@ -562,7 +570,7 @@ describe('Custom OpenAI Chat aspect ratio handling', () => {
     const provider = new CustomOpenAICompatibleProvider(chatCapabilities, 'openai-chat');
     await provider.generate({ model: 'gpt-image-2', prompt: 'product hero shot', width, height }, credentials);
     const body = JSON.parse(String(vi.mocked(fetch).mock.calls[0]?.[1]?.body));
-    expect(body.messages[0].content).toBe(`product hero shot\nAspect ratio: ${expectedRatio}.`);
+    expect(body.messages[0].content).toBe(`product hero shot\nAspect ratio: ${expectedRatio}, full-bleed edge-to-edge composition with no borders or margins.`);
   });
 
   it('does not duplicate an aspect ratio already present in the prompt or append one when dimensions are omitted', async () => {
@@ -587,7 +595,215 @@ describe('Custom OpenAI Chat aspect ratio handling', () => {
       mockFetch(chatResponse);
       await provider.generate({ model: 'gpt-image-2', prompt, width: 2048, height: 2048 }, credentials);
       const body = JSON.parse(String(vi.mocked(fetch).mock.calls[0]?.[1]?.body));
-      expect(body.messages[0].content).toBe(`${prompt}\nAspect ratio: 1:1.`);
+      expect(body.messages[0].content).toBe(`${prompt}\nAspect ratio: 1:1, full-bleed edge-to-edge composition with no borders or margins.`);
     }
+  });
+});
+
+describe('Adapter size/ratio hardening, mask EXIF orientation, and Gemini guards', () => {
+  it('reinforces aspect ratio and full-bleed framing for custom gpt-image generations and edits unless mask-editing or already stated', async () => {
+    const provider = new CustomOpenAICompatibleProvider(
+      { 'gpt-image-2.6': { textToImage: true, imageToImage: true, strength: false } },
+      'openai-images',
+    );
+    // Explicit aspectRatio takes priority over width/height
+    mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=' }] }));
+    await provider.generate({
+      model: 'gpt-image-2.6',
+      prompt: 'commercial bottle',
+      aspectRatio: '3:4',
+      width: 1024,
+      height: 1536,
+    }, credentials);
+    const genBody = JSON.parse(String(vi.mocked(fetch).mock.calls[0]?.[1]?.body));
+    expect(genBody.size).toBe('1024x1536');
+    expect(genBody.prompt).toBe(
+      'commercial bottle\nAspect ratio: 3:4, full-bleed edge-to-edge composition with no borders or margins.',
+    );
+
+    // img2img edit (no mask) also receives the ratio reinforcement
+    mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=' }] }));
+    await provider.generate({
+      model: 'gpt-image-2.6',
+      prompt: 'swap background',
+      aspectRatio: '5:7',
+      width: 864,
+      height: 1216,
+      sourceImage,
+    }, credentials);
+    const editForm = vi.mocked(fetch).mock.calls[0]?.[1]?.body as FormData;
+    expect(editForm.get('size')).toBe('1024x1536');
+    expect(editForm.get('prompt')).toBe(
+      'swap background\nAspect ratio: 5:7, full-bleed edge-to-edge composition with no borders or margins.',
+    );
+
+    // Native mask edit skips aspect-ratio prompt reinforcement
+    mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=' }] }));
+    await provider.generate({
+      model: 'gpt-image-2.6',
+      prompt: 'replace label',
+      aspectRatio: '3:4',
+      width: 768,
+      height: 1024,
+      sourceImage,
+      mask: maskImage,
+    }, credentials);
+    const maskForm = vi.mocked(fetch).mock.calls[0]?.[1]?.body as FormData;
+    expect(maskForm.get('prompt')).toBe('replace label');
+
+    // Already contains standalone ratio -> does not duplicate
+    const existing = openAIImageRequestValues({
+      model: 'gpt-image-2.6',
+      prompt: '电商主图 3:4 竖版',
+      aspectRatio: '3:4',
+      width: 768,
+      height: 1024,
+    });
+    expect(existing.prompt).toBe('电商主图 3:4 竖版');
+  });
+
+  it('normalizes custom dall-e-2 and dall-e-3 sizes to OpenAI-valid dimensions', () => {
+    expect(openAIImageRequestValues({ model: 'dall-e-2', prompt: 'cup', width: 2048, height: 2048 }).size).toBe('1024x1024');
+    expect(openAIImageRequestValues({ model: 'openai/dall-e-2', prompt: 'cup', width: 768, height: 1024 }).size).toBe('1024x1024');
+    expect(openAIImageRequestValues({ model: 'dall-e-2', prompt: 'cup', width: 512, height: 512 }).size).toBe('512x512');
+    expect(openAIImageRequestValues({ model: 'dall-e-3', prompt: 'cup', width: 2048, height: 1152 }).size).toBe('1792x1024');
+    expect(openAIImageRequestValues({ model: 'openai/dall-e-3', prompt: 'cup', width: 768, height: 1024 }).size).toBe('1024x1792');
+    expect(openAIImageRequestValues({ model: 'dall-e-3', prompt: 'cup', width: 2048, height: 2048 }).size).toBe('1024x1024');
+  });
+
+  it('always sends aspect_ratio with 7 native log-distance ratios for custom Grok and never sends resolution 4k', () => {
+    const noResolution = openAIImageRequestValues({
+      model: 'grok-imagine-image-quality',
+      prompt: 'studio poster',
+      width: 1024,
+      height: 1536,
+    });
+    expect(noResolution.aspect_ratio).toBe('2:3');
+    expect(noResolution).not.toHaveProperty('resolution');
+
+    expect(openAIImageRequestValues({ model: 'grok-imagine-image', prompt: 'x', width: 1536, height: 1024 }).aspect_ratio).toBe('3:2');
+    expect(openAIImageRequestValues({ model: 'grok-imagine-image', prompt: 'x', width: 1024, height: 1280 }).aspect_ratio).toBe('3:4');
+    expect(openAIImageRequestValues({ model: 'grok-imagine-image', prompt: 'x', width: 1024, height: 768 }).aspect_ratio).toBe('4:3');
+    expect(openAIImageRequestValues({ model: 'grok-imagine-image', prompt: 'x', width: 864, height: 1536 }).aspect_ratio).toBe('9:16');
+    expect(openAIImageRequestValues({ model: 'grok-imagine-image', prompt: 'x', width: 1536, height: 864 }).aspect_ratio).toBe('16:9');
+
+    const capped = openAIImageRequestValues({
+      model: 'grok-imagine-image',
+      prompt: 'x',
+      width: 2880,
+      height: 2880,
+      resolution: '4k',
+    });
+    expect(capped.resolution).toBe('2k');
+    expect(capped.resolution).not.toBe('4k');
+  });
+
+  it('validates and physically auto-orients EXIF-6 smartphone photos for native mask editing on both custom and built-in OpenAI', async () => {
+    // Raw 64x32 JPEG tagged with EXIF Orientation 6 (90 deg CW -> displayed 32x64)
+    const exif6Jpeg = await sharp({ create: { width: 64, height: 32, channels: 3, background: '#336699' } })
+      .withMetadata({ orientation: 6 })
+      .jpeg()
+      .toBuffer();
+    const exif6Uri = `data:image/jpeg;base64,${exif6Jpeg.toString('base64')}`;
+    const matchingMaskBuf = await sharp({ create: { width: 32, height: 64, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+      .png()
+      .toBuffer();
+    const matchingMaskUri = `data:image/png;base64,${matchingMaskBuf.toString('base64')}`;
+    const wrongMaskBuf = await sharp({ create: { width: 64, height: 32, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+      .png()
+      .toBuffer();
+    const wrongMaskUri = `data:image/png;base64,${wrongMaskBuf.toString('base64')}`;
+
+    const customProvider = new CustomOpenAICompatibleProvider(
+      { 'gpt-image-2': { textToImage: true, imageToImage: true, strength: false } },
+      'openai-images',
+    );
+    mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=', mime_type: 'image/png' }] }));
+    await expect(customProvider.generate({
+      model: 'gpt-image-2',
+      prompt: 'inpaint',
+      sourceImage: exif6Uri,
+      mask: matchingMaskUri,
+    }, credentials)).resolves.toMatchObject({ imageUrl: 'data:image/png;base64,aW1hZ2U=' });
+    const sentImageBlob = (vi.mocked(fetch).mock.calls[0]?.[1]?.body as FormData).get('image') as Blob;
+    const sentMeta = await sharp(Buffer.from(await sentImageBlob.arrayBuffer())).metadata();
+    expect([sentMeta.width, sentMeta.height]).toEqual([32, 64]);
+
+    await expect(customProvider.generate({
+      model: 'gpt-image-2',
+      prompt: 'inpaint',
+      sourceImage: exif6Uri,
+      mask: wrongMaskUri,
+    }, credentials)).rejects.toThrow(/蒙版尺寸（64x32）必须与参考图（32x64）一致/);
+
+    // Built-in OpenAIProvider also accepts EXIF-6 + 32x64 mask and rejects 64x32 mask
+    const openAiProvider = new OpenAIProvider();
+    mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=' }] }));
+    await expect(openAiProvider.generate({
+      model: 'gpt-image-1',
+      prompt: 'inpaint',
+      sourceImage: exif6Uri,
+      mask: matchingMaskUri,
+    }, { apiKey: 'sk-test', baseUrl: 'https://provider.invalid/v1' })).resolves.toMatchObject({
+      imageUrl: 'data:image/png;base64,aW1hZ2U=',
+    });
+    await expect(openAiProvider.generate({
+      model: 'gpt-image-1',
+      prompt: 'inpaint',
+      sourceImage: exif6Uri,
+      mask: wrongMaskUri,
+    }, { apiKey: 'sk-test', baseUrl: 'https://provider.invalid/v1' })).rejects.toThrow(/mask dimensions must match/);
+  });
+
+  it('fixes Gemini model normalization, pixel-area imageSize inference, supportedRatios filtering, lite precedence, and gemini-2.0 omission', () => {
+    // models/ prefix normalized before checking gemini-3
+    expect(geminiImageConfig({
+      model: 'models/gemini-3-pro-image-preview',
+      prompt: 'cup',
+      width: 1536,
+      height: 2048,
+    })).toEqual({ aspectRatio: '3:4', imageSize: '2K' });
+
+    // Every 1k/2k/4k preset maps cleanly by pixel area (no false 1K->2K or 2K 4:5->4K escalation)
+    for (const [ratio, dims] of Object.entries(IMAGE_SCALE_SIZES['1k'])) {
+      expect(geminiImageConfig({ model: 'gemini-3-pro-image', prompt: 'cup', ...dims })).toEqual({
+        aspectRatio: ratio,
+        imageSize: '1K',
+      });
+    }
+    for (const [ratio, dims] of Object.entries(IMAGE_SCALE_SIZES['2k'])) {
+      expect(geminiImageConfig({ model: 'gemini-3-pro-image', prompt: 'cup', ...dims })).toEqual({
+        aspectRatio: ratio,
+        imageSize: '2K',
+      });
+    }
+    for (const [ratio, dims] of Object.entries(IMAGE_SCALE_SIZES['4k'])) {
+      expect(geminiImageConfig({ model: 'gemini-3-pro-image', prompt: 'cup', ...dims })).toEqual({
+        aspectRatio: ratio,
+        imageSize: '4K',
+      });
+    }
+
+    // Supported ratios filtering: 1:3 never leaks unsupported 1:4 onto gemini-3-pro-image or 2.5-flash-image,
+    // and custom ratios like 5:7 fall back to closest supported ratio instead of passing raw '5:7'.
+    expect(geminiImageConfig({ model: 'gemini-3-pro-image', prompt: 'tall', width: 608, height: 1824 }).aspectRatio).toBe('9:16');
+    expect(geminiImageConfig({ model: 'gemini-2.5-flash-image', prompt: 'tall', aspectRatio: '1:3' }).aspectRatio).toBe('9:16');
+    expect(geminiImageConfig({ model: 'gemini-3-pro-image', prompt: 'poster', aspectRatio: '5:7' }).aspectRatio).toBe('3:4');
+    expect(geminiImageConfig({ model: 'gemini-nano-banana-2.1', prompt: 'tall', width: 608, height: 1824 }).aspectRatio).toBe('1:4');
+
+    // isLite takes precedence over isNanoBanana21
+    const nbLite = geminiModelProfile('gemini-nano-banana-2-lite');
+    expect(nbLite.supportedSizes).toEqual(['1K']);
+    expect(nbLite.supportedRatios).not.toContain('1:4');
+    expect(nbLite.supportsThinking).toBe(false);
+    expect(nbLite.supportsGoogleSearch).toBe(false);
+    expect(geminiImageConfig({ model: 'gemini-nano-banana-2-lite', prompt: 'cup', imageSize: '4K' })).not.toHaveProperty('imageSize');
+
+    // gemini-2.0-* omits imageConfig completely
+    const legacyBody = buildGeminiGenerateContentBody(
+      { model: 'gemini-2.0-flash-exp-image-generation', prompt: 'cup', width: 1024, height: 1024 },
+      [{ text: 'cup' }],
+    );
+    expect((legacyBody.generationConfig as Record<string, unknown>)).not.toHaveProperty('imageConfig');
   });
 });

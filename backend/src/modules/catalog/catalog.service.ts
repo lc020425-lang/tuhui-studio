@@ -7,7 +7,8 @@ import {
   supportedProviderNames,
 } from '../../services/aiProviders';
 import { maskEditingSupported, type ModelCapabilities } from '../../services/aiProviders/types';
-import { IMAGE_ASPECT_RATIOS, loadProviderImagePresets } from '../../services/imageModelPresets';
+import { isGptImageModel } from '../../services/aiProviders/customOpenAICompatible';
+import { imageAspectRatios, imageOutputOptions, loadProviderImagePresets } from '../../services/imageModelPresets';
 import { readableProviderName } from '../../services/providerLabels';
 import { buildModelCatalogView, type CatalogModelEntryView, type ModelCatalogView } from './catalog.view';
 
@@ -72,13 +73,15 @@ export async function getUnifiedModelCatalog(): Promise<ModelCatalogView> {
       const isImage = Boolean(cap.textToImage || cap.imageToImage);
       if (!isImage && !isVideo) continue;
 
-      const preset = presets[model];
-      const supportsMultiReference = isImage && Boolean(cap.imageToImage) && (custom || config.provider === 'gemini');
+      const outputOptions = isImage ? imageOutputOptions(model, presets) : { resolutions: [], qualities: [] };
+      const aspectRatios = isImage ? imageAspectRatios(config.provider, model, presets) : [];
+      const supportsMultiReference = isImage && Boolean(cap.imageToImage) && (
+        custom
+        || config.provider === 'gemini'
+        || (config.provider === 'openai' && isGptImageModel(model))
+      );
       const supportsNativeMask = isImage && maskEditingSupported(cap, { protocol, builtIn: !custom });
-      const resolutions: Array<'1k' | '2k' | '4k'> = preset?.resolutions?.length
-        ? preset.resolutions
-        : ['1k', '2k', '4k'];
-      const configuredRatios = preset?.sizes ? Object.keys(preset.sizes) : [];
+      const resolutions = outputOptions.resolutions;
 
       entries.push({
         provider: config.provider,
@@ -87,12 +90,12 @@ export async function getUnifiedModelCatalog(): Promise<ModelCatalogView> {
         displayName: model,
         group: isVideo && !isImage ? 'video' : 'image',
         capabilities: cap,
-        aspectRatios: configuredRatios.length ? configuredRatios : [...IMAGE_ASPECT_RATIOS],
-        qualities: preset?.qualities || [],
+        aspectRatios,
+        qualities: outputOptions.qualities,
         resolutions,
         supportsMultiReference,
         supportsNativeMask,
-        supportsHighResolution: resolutions.includes('2k') || resolutions.includes('4k'),
+        supportsHighResolution: isImage && (resolutions.includes('2k') || resolutions.includes('4k')),
       });
     }
   }

@@ -44,13 +44,22 @@ describe('Grok video protocol helpers', () => {
     expect(grokVideoAspectRatio(2700, 1080)).toBe('5:2');
   });
 
-  it('maps 480p, 720p, and 1080p tiers and caps non-1.5 / reference mode at 720p', () => {
+  it('maps 480p, 720p, and 1080p tiers using short edge and caps non-1.5 / reference mode at 720p', () => {
     expect(grokVideoResolution(648, 648)).toBe('480p');
+    expect(grokVideoResolution(840, 360)).toBe('480p');
+    expect(grokVideoResolution(900, 360)).toBe('480p');
     expect(grokVideoResolution(768, 768)).toBe('720p');
+    expect(grokVideoResolution(1152, 648)).toBe('720p');
+    expect(grokVideoResolution(1680, 720)).toBe('720p');
+    expect(grokVideoResolution(1800, 720)).toBe('720p');
     expect(grokVideoResolution(1920, 1080)).toBe('1080p');
+    expect(grokVideoResolution(2520, 1080)).toBe('1080p');
+    expect(grokVideoResolution(2700, 1080)).toBe('1080p');
     expect(grokVideoResolution(1920, 1080, { model: 'grok-imagine-video' })).toBe('720p');
     expect(grokVideoResolution(1920, 1080, { model: 'grok-imagine-video-1.5', mode: 'reference' })).toBe('720p');
     expect(createGrokVideoPayload(options({ width: 1920, height: 1080 }))).toMatchObject({ resolution: '1080p', aspect_ratio: '16:9' });
+    expect(createGrokVideoPayload(options({ width: 840, height: 360 }))).toMatchObject({ resolution: '480p', aspect_ratio: '21:9' });
+    expect(createGrokVideoPayload(options({ width: 1680, height: 720 }))).toMatchObject({ resolution: '720p', aspect_ratio: '21:9' });
   });
 
   it('maps all 480p studio presets onto Grok 480p resolution and exact aspect ratios', () => {

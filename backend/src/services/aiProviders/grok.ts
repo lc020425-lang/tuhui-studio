@@ -11,7 +11,17 @@ import { combineAbortSignals, imageRequestTimeoutSeconds, outboundFetch } from '
 
 const DEFAULT_BASE_URL = 'https://api.x.ai/v1';
 
-type GrokAspectRatio = '1:1' | '16:9' | '9:16';
+const GROK_NATIVE_ASPECT_RATIOS = [
+  ['1:1', 1],
+  ['4:3', 4 / 3],
+  ['3:4', 3 / 4],
+  ['3:2', 3 / 2],
+  ['2:3', 2 / 3],
+  ['16:9', 16 / 9],
+  ['9:16', 9 / 16],
+] as const;
+
+type GrokAspectRatio = (typeof GROK_NATIVE_ASPECT_RATIOS)[number][0];
 type GrokResolution = '1k' | '2k';
 
 const GROK_IMAGE_CAPABILITIES: ModelCapabilities = Object.freeze({
@@ -52,10 +62,29 @@ function endpointFor(baseUrl?: string | null): URL {
   return new URL('images/generations', root.endsWith('/') ? root : `${root}/`);
 }
 
-function aspectRatio(width = 1024, height = 1024): GrokAspectRatio {
-  if (width > height) return '16:9';
-  if (height > width) return '9:16';
-  return '1:1';
+export function grokImageAspectRatio(width = 1024, height = 1024, explicit?: string): GrokAspectRatio {
+  const trimmed = explicit?.trim();
+  if (trimmed) {
+    const exact = GROK_NATIVE_ASPECT_RATIOS.find(([ratio]) => ratio === trimmed);
+    if (exact) return exact[0];
+    const parsed = /^(\d{1,4}):(\d{1,4})$/.exec(trimmed);
+    if (parsed) {
+      const w = Number(parsed[1]);
+      const h = Number(parsed[2]);
+      if (w > 0 && h > 0) {
+        const target = w / h;
+        return GROK_NATIVE_ASPECT_RATIOS.reduce((best, item) => (
+          Math.abs(Math.log(target / item[1])) < Math.abs(Math.log(target / best[1])) ? item : best
+        ))[0];
+      }
+    }
+  }
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
+  const target = safeW / safeH;
+  return GROK_NATIVE_ASPECT_RATIOS.reduce((best, item) => (
+    Math.abs(Math.log(target / item[1])) < Math.abs(Math.log(target / best[1])) ? item : best
+  ))[0];
 }
 
 function supportsImagineOptions(model: string): boolean {
@@ -132,7 +161,7 @@ export class GrokProvider implements AIProvider {
     };
 
     if (supportsImagineOptions(model)) {
-      request.aspect_ratio = aspectRatio(opts.width, opts.height);
+      request.aspect_ratio = grokImageAspectRatio(opts.width, opts.height, opts.aspectRatio);
       request.resolution = opts.resolution || (opts.quality === 'hd' || opts.quality === 'high' ? '2k' : '1k');
       if (opts.qualityOverride && model.includes('2.0')) request.quality = opts.quality === 'low' ? 'low' : 'medium';
     }

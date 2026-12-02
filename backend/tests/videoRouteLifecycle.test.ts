@@ -93,7 +93,7 @@ vi.mock('../src/services/videoStorage', () => ({
 vi.mock('../src/utils/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
 import { videoRouter } from '../src/routes/video';
-import { publicOriginFromRequest } from '../src/modules/video/router';
+import { publicOriginFromRequest, resolveDefaultVideoDimensions } from '../src/modules/video/router';
 import { VideoProviderError } from '../src/services/videoProviderError';
 import { logger } from '../src/utils/logger';
 
@@ -165,6 +165,21 @@ describe('video route terminal result lifecycle', () => {
     expect(response.status).toBe(202);
     expect(mocks.record).toMatchObject({ width: 640, height: 360 });
     expect(mocks.createRemote).toHaveBeenCalledWith(expect.objectContaining({ width: 640, height: 360 }), expect.any(Object));
+  });
+
+  it('derives accurate width and height from aspectRatio and resolution when omitted on POST /', async () => {
+    expect(resolveDefaultVideoDimensions(undefined, undefined)).toEqual({ width: 1280, height: 720 });
+    expect(resolveDefaultVideoDimensions('9:16', '1080p')).toEqual({ width: 1080, height: 1920 });
+    expect(resolveDefaultVideoDimensions('21:9', '480p')).toEqual({ width: 840, height: 360 });
+    expect(resolveDefaultVideoDimensions('9:16', '4k')).toEqual({ width: 2160, height: 3840 });
+
+    const response = await dispatch('POST', '/', {
+      provider: 'custom-video', model: 'wan2.1', prompt: 'vertical 1080p showcase', mode: 'text',
+      aspectRatio: '9:16', resolution: '1080p', numFrames: 121, frameRate: 24,
+    });
+    expect(response.status).toBe(202);
+    expect(mocks.record).toMatchObject({ width: 1080, height: 1920 });
+    expect(mocks.createRemote).toHaveBeenCalledWith(expect.objectContaining({ width: 1080, height: 1920 }), expect.any(Object));
   });
 
   it('binds completed-video download credentials to the administrator configured origin', async () => {

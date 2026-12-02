@@ -12,6 +12,9 @@ import {
   ProviderGenerationError,
 } from './aiProviders/types';
 import { applyImageStyle } from './aiProviders/imageStyles';
+import { geminiImageConfig } from './aiProviders/gemini';
+import { isGptImageModel, normalizeGptImageSize } from './aiProviders/customOpenAICompatible';
+import { gptImageQuality } from './aiProviders/openai';
 
 const REQUIRED_ENGINE_VERSION = '1.0.3';
 const DEFAULT_BASE_URL = 'https://988665.xyz/v1';
@@ -371,6 +374,55 @@ async function validateSuccessfulResult(
   return resolvedFilePath;
 }
 
+function aicatImageParameters(options: GenerateOptions): {
+  aspect_ratio?: string;
+  image_size?: string;
+  size?: string;
+  quality?: string;
+} {
+  const hasDimensions = typeof options.width === 'number' && typeof options.height === 'number'
+    && Number.isFinite(options.width) && Number.isFinite(options.height)
+    && options.width > 0 && options.height > 0;
+  const hasExplicitRatio = Boolean(options.aspectRatio?.trim());
+  const hasExplicitScale = Boolean(options.imageSize || options.resolution);
+
+  const geminiConfig = hasDimensions || hasExplicitRatio || hasExplicitScale
+    ? geminiImageConfig({ ...options, model: 'gemini-3-pro-image' })
+    : null;
+
+  let size: string | undefined;
+  if (hasDimensions || hasExplicitRatio) {
+    let width = options.width;
+    let height = options.height;
+    if (!hasDimensions && options.aspectRatio) {
+      const parsed = /^(\d{1,4}):(\d{1,4})$/.exec(options.aspectRatio.trim());
+      if (parsed) {
+        width = Number(parsed[1]);
+        height = Number(parsed[2]);
+      }
+    }
+    if (isGptImageModel(options.model)) {
+      size = normalizeGptImageSize(width, height);
+    } else if (hasDimensions) {
+      size = `${Math.round(options.width!)}x${Math.round(options.height!)}`;
+    }
+  }
+
+  let quality: string | undefined;
+  if (typeof options.quality === 'string' && options.quality.trim()) {
+    quality = isGptImageModel(options.model)
+      ? gptImageQuality(options.quality, options.model)
+      : options.quality.trim().toLowerCase();
+  }
+
+  return {
+    ...(geminiConfig && (hasDimensions || hasExplicitRatio) ? { aspect_ratio: geminiConfig.aspectRatio } : {}),
+    ...(geminiConfig?.imageSize && (hasDimensions || hasExplicitScale) ? { image_size: geminiConfig.imageSize } : {}),
+    ...(size ? { size } : {}),
+    ...(quality ? { quality } : {}),
+  };
+}
+
 export class AicatImageEngine {
   private readonly dependencies: AicatImageEngineDependencies;
 
@@ -443,6 +495,7 @@ export class AicatImageEngine {
         transport: 'auto',
         timeout,
         retries: 0,
+        ...aicatImageParameters(options),
         ...(options.seed !== undefined ? { seed: options.seed } : {}),
         optimize_references: true,
         max_reference_side: 2048,

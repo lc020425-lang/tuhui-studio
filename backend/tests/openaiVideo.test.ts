@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createOpenAIVideoPayload, parseOpenAIVideoTask } from '../src/services/openaiVideo';
+import { createOpenAIVideoPayload, openAIVideoResolution, parseOpenAIVideoTask } from '../src/services/openaiVideo';
 import { modelSupportsVideoMode, videoProviderForProtocol } from '../src/modules/video/videoProvider.service';
 import { OpenAIVideoProvider } from '../src/services/openaiVideo';
 import { GrokVideoProvider } from '../src/services/grokVideo';
@@ -112,5 +112,14 @@ describe('OpenAI / unified video protocol separation', () => {
       progress: 100,
       videoUrl: 'https://cdn.example/out.mp4',
     });
+  });
+
+  it('infers resolution from short edge so ultrawide 360p/480p and 720p presets are never escalated', () => {
+    expect(openAIVideoResolution(opts({ model: 'wan-3.0-1080p', width: 840, height: 360 }))).toBe('480p');
+    expect(openAIVideoResolution(opts({ model: 'wan-3.0-1080p', width: 900, height: 360 }))).toBe('480p');
+    expect(openAIVideoResolution(opts({ model: 'wan-3.0-1080p', width: 1680, height: 720 }))).toBe('720p');
+    expect(openAIVideoResolution(opts({ model: 'wan-3.0-1080p', width: 1800, height: 720 }))).toBe('720p');
+    expect(openAIVideoResolution(opts({ model: 'wan-3.0-1080p', width: 1152, height: 648 }))).toBe('720p');
+    expect(openAIVideoResolution(opts({ model: 'wan-3.0-1080p', width: 2520, height: 1080 }))).toBe('1080p');
   });
 });

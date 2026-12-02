@@ -38,8 +38,22 @@ const QUALITIES: readonly string[] = ['auto', 'low', 'medium', 'high', 'xhigh', 
 const GPT_IMAGE_25_QUALITIES: ImageQuality[] = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'];
 const GPT_IMAGE_QUALITIES: ImageQuality[] = ['auto', 'low', 'medium', 'high'];
 
-export function modelQualityCapability(model: string): ImageQuality[] | null {
+function normalizedModelBaseName(model: string): string {
   const normalized = model.trim().toLowerCase();
+  const slashIndex = normalized.lastIndexOf('/');
+  return slashIndex >= 0 ? normalized.slice(slashIndex + 1) : normalized;
+}
+
+export function isGrokImageModelFamily(model: string): boolean {
+  return /^grok-(?:imagine-image|\d+(?:\.\d+)?-image)(?:-|$)/.test(normalizedModelBaseName(model));
+}
+
+function isDallE2Model(model: string): boolean {
+  return normalizedModelBaseName(model) === 'dall-e-2';
+}
+
+export function modelQualityCapability(model: string): ImageQuality[] | null {
+  const normalized = normalizedModelBaseName(model);
   if (/^gpt-image-2\.[5-9](?:-|$)/.test(normalized)) return [...GPT_IMAGE_25_QUALITIES];
   if (/^gpt-image(?:-|$)/.test(normalized) || normalized === 'chatgpt-image-latest') return [...GPT_IMAGE_QUALITIES];
   return null;
@@ -63,15 +77,15 @@ export function modelSupportsQuality(model: string, quality: string): boolean {
   const capability = modelQualityCapability(model);
   return capability ? capability.includes(quality as ImageQuality) : true;
 }
-const DEFAULT_SIZES = {
+export const DEFAULT_SIZES = {
   '1:1': { width: 1024, height: 1024 },
   '4:5': { width: 1024, height: 1280 },
   '3:4': { width: 768, height: 1024 },
   '2:3': { width: 1024, height: 1536 },
-  '9:16': { width: 1024, height: 1792 },
+  '9:16': { width: 864, height: 1536 },
   '4:3': { width: 1024, height: 768 },
   '3:2': { width: 1536, height: 1024 },
-  '16:9': { width: 1792, height: 1024 },
+  '16:9': { width: 1536, height: 864 },
 } satisfies ImageModelPreset['sizes'];
 
 /** Upstream size tables. 4:5 is absent there and uses the same 16px area rule. */
@@ -205,7 +219,22 @@ export function validateImageModelPresets(value: unknown, models: readonly strin
           throw new HttpError(400, `${path}.sizes.${ratio}.${dimension} must be an integer from 256 to 4096`);
         }
       }
-      return [ratio, { width: size.width as number, height: size.height as number }];
+      const width = size.width as number;
+      const height = size.height as number;
+      const [ratioW, ratioH] = ratio.split(':').map(Number);
+      const expectedRatio = ratioW / ratioH;
+      const actualRatio = width / height;
+      if (
+        (ratioW === ratioH && width !== height)
+        || (ratioW > ratioH && width <= height)
+        || (ratioW < ratioH && width >= height)
+      ) {
+        throw new HttpError(400, `${path}.sizes.${ratio} orientation does not match ${ratio}`);
+      }
+      if (Math.abs(actualRatio - expectedRatio) / expectedRatio > 0.05) {
+        throw new HttpError(400, `${path}.sizes.${ratio} dimensions (${width}x${height}) deviate too far from ${ratio}`);
+      }
+      return [ratio, { width, height }];
     }));
     if (typeof preset.quality !== 'string' || !QUALITIES.includes(preset.quality)) {
       throw new HttpError(400, `${path}.quality must be auto, low, medium, high, xhigh, max, standard or hd`);
@@ -341,9 +370,11 @@ export async function saveImageModelPresets(
   } else {
     presets = validateImageModelPresets(submitted, models);
   }
-  if (provider === 'grok') for (const [model, preset] of Object.entries(presets)) {
+  for (const [model, preset] of Object.entries(presets)) {
+    const isGrok = provider === 'grok' || isGrokImageModelFamily(model);
+    if (!isGrok) continue;
     if (preset.resolution === '4k' || preset.resolutions?.includes('4k')) throw new HttpError(400, '此模型支持 1K、2K，请勿开放 4K');
-    if (preset.qualities?.length && !model.toLowerCase().includes('2.0')) throw new HttpError(400, '此模型未提供独立画质参数，请保持模型默认画质');
+    if (provider === 'grok' && preset.qualities?.length && !model.toLowerCase().includes('2.0')) throw new HttpError(400, '此模型未提供独立画质参数，请保持模型默认画质');
   }
   const key = imageModelPresetsKey(provider);
   if (Object.keys(presets).length === 0) {
@@ -358,12 +389,31 @@ function modelPreset(presets: ImageModelPresets, model: string): ImageModelPrese
   return Object.prototype.hasOwnProperty.call(presets, model) ? presets[model] : undefined;
 }
 
-export function imageAspectRatios(provider: string, model: string, presets: ImageModelPresets): ImageAspectRatio[] {
+function greatestCommonDivisor(a: number, b: number): number {
+  let x = Math.abs(Math.trunc(a));
+  let y = Math.abs(Math.trunc(b));
+  while (y !== 0) {
+    const next = x % y;
+    x = y;
+    y = next;
+  }
+  return x || 1;
+}
+
+function simplifiedAspectRatio(ratioWidth: number, ratioHeight: number): string {
+  const divisor = greatestCommonDivisor(ratioWidth, ratioHeight);
+  return `${ratioWidth / divisor}:${ratioHeight / divisor}`;
+}
+
+export function imageAspectRatios(_provider: string, model: string, presets: ImageModelPresets): ImageAspectRatio[] {
   const preset = modelPreset(presets, model);
-  if (preset) return IMAGE_ASPECT_RATIOS.filter(ratio => preset.sizes[ratio] !== undefined);
-  // DALL-E 2 only emits square images. Other native adapters normalize requested
-  // pixel dimensions to vendor-supported sizes; ratio labels describe orientation.
-  return provider === 'openai' && model.toLowerCase() === 'dall-e-2' ? ['1:1'] : [...IMAGE_ASPECT_RATIOS];
+  if (preset) {
+    const ratios = IMAGE_ASPECT_RATIOS.filter(ratio => preset.sizes[ratio] !== undefined);
+    return isDallE2Model(model) ? ratios.filter(ratio => ratio === '1:1') : ratios;
+  }
+  // DALL-E 2 only emits square images across both built-in and custom channels.
+  // Other adapters normalize requested pixel dimensions and reinforce aspect ratios upstream.
+  return isDallE2Model(model) ? ['1:1'] : [...IMAGE_ASPECT_RATIOS];
 }
 
 export function resolveImageModelPreset(
@@ -388,16 +438,26 @@ export function resolveCustomImageModelPreset(
   model: string,
   customAspectRatio: unknown,
   presets: ImageModelPresets,
+  scaleOverride?: ImageScale,
 ): { width: number; height: number; quality: ImageQuality; strength?: number } {
   if (!isCustomImageAspectRatio(customAspectRatio)) throw new HttpError(400, customAspectRatioError());
   const [ratioWidth, ratioHeight] = customAspectRatio.split(':').map(Number);
+  if (isDallE2Model(model) && ratioWidth !== ratioHeight) {
+    throw new HttpError(400, `Aspect ratio ${customAspectRatio} is not enabled for ${model}`);
+  }
   const ratio = ratioWidth / ratioHeight;
   const preset = modelPreset(presets, model);
-  const defaultSize = IMAGE_SCALE_SIZES[inferImageScale(model)]['1:1'];
-  // Preserve the configured resolution budget while fitting the requested shape.
-  const configuredArea = preset
-    ? Math.max(...Object.values(preset.sizes).map(size => size.width * size.height))
-    : defaultSize.width * defaultSize.height;
+  const scale = scaleOverride ?? inferImageScale(model);
+  const scaleSquare = IMAGE_SCALE_SIZES[scale]['1:1'];
+  // Base custom-ratio pixel budget on the scale's 1:1 square (or the preset's 1:1 size when
+  // available) so 1k presets don't inflate 1:1/custom shapes to 2:3's 1.57MP area.
+  const configuredArea = scaleOverride
+    ? scaleSquare.width * scaleSquare.height
+    : preset?.sizes['1:1']
+      ? preset.sizes['1:1'].width * preset.sizes['1:1'].height
+      : preset
+        ? Math.max(...Object.values(preset.sizes).map(size => size.width * size.height))
+        : scaleSquare.width * scaleSquare.height;
   const maxPixels = 8294400;
   const area = Math.min(maxPixels, Math.max(configuredArea, 256 * 256 * Math.max(ratio, 1 / ratio)));
   const fit = Math.min(1, 3840 / Math.sqrt(area * Math.max(ratio, 1 / ratio)));
@@ -421,7 +481,8 @@ export function resolveCustomImageModelPreset(
  */
 export function imageOutputOptions(model: string, presets: ImageModelPresets) {
   const preset = modelPreset(presets, model);
-  return { resolutions: preset?.resolutions ?? [], qualities: selectableQualities(model, preset) };
+  const resolutions = (preset?.resolutions ?? []).filter(scale => !(isGrokImageModelFamily(model) && scale === '4k'));
+  return { resolutions, qualities: selectableQualities(model, preset) };
 }
 
 function selectableQualities(model: string, preset: ImageModelPreset | undefined): ImageQuality[] {
@@ -456,6 +517,9 @@ export function validateUserImageOutputChoices(model: string, presets: ImageMode
       }
     }
   }
+  if (isGrokImageModelFamily(model) && choices.resolution === '4k') {
+    throw new HttpError(400, '此模型支持 1K、2K，请选择支持 4K 的模型');
+  }
   const allowed = imageOutputOptions(model, presets);
   if (choices.resolution !== undefined && !allowed.resolutions.includes(choices.resolution)) throw new HttpError(400, '管理员未开放该模型的此清晰度，请选择已开放的参数或模型默认');
 }
@@ -466,9 +530,10 @@ export function validateLegacyImageOutputChoices(provider: string, model: string
   if (choices.quality !== undefined && choices.quality !== (configured?.quality ?? 'standard')) {
     validateUserImageOutputChoices(model, presets, { quality: choices.quality });
   }
+  const isGrok = provider === 'grok' || isGrokImageModelFamily(model);
   const sizes = imageAspectRatios(provider, model, presets).flatMap(ratio => {
     const base = resolveUserImageModelPreset(provider, model, ratio, undefined, presets, {});
-    return [base, ...imageOutputOptions(model, presets).resolutions.filter(scale => provider !== 'grok' || scale !== '4k').map(scale => IMAGE_SCALE_SIZES[scale][ratio])];
+    return [base, ...imageOutputOptions(model, presets).resolutions.filter(scale => !isGrok || scale !== '4k').map(scale => IMAGE_SCALE_SIZES[scale][ratio])];
   });
   if (!sizes.some(size => size.width === choices.width && size.height === choices.height)) {
     throw new HttpError(400, '该出图尺寸未由管理员开放，请刷新模型参数后重试');
@@ -479,15 +544,33 @@ export function validateLegacyImageOutputChoices(provider: string, model: string
 export function resolveUserImageModelPreset(provider: string, model: string, aspectRatio: unknown, customAspectRatio: unknown, presets: ImageModelPresets, choices: { resolution?: ImageScale; quality?: string }) {
   validateUserImageOutputChoices(model, presets, choices);
   const preset = modelPreset(presets, model);
+  const isGrok = provider === 'grok' || isGrokImageModelFamily(model);
   const resolution = choices.resolution ?? preset?.resolution;
-  const ratio = aspectRatio ?? imageAspectRatios(provider, model, presets)[0];
-  const base = customAspectRatio !== undefined ? resolveCustomImageModelPreset(model, customAspectRatio, presets) : resolveImageModelPreset(provider, model, ratio, presets);
-  if (provider === 'grok' && resolution === '4k') throw new HttpError(400, '此模型支持 1K、2K，请选择支持 4K 的模型');
+  if (isGrok && resolution === '4k') throw new HttpError(400, '此模型支持 1K、2K，请选择支持 4K 的模型');
   if (provider === 'grok' && choices.quality !== undefined && !model.toLowerCase().includes('2.0')) throw new HttpError(400, '此模型未提供独立画质参数，请选择模型默认画质');
+  const allowedRatios = imageAspectRatios(provider, model, presets);
+  if (customAspectRatio !== undefined) {
+    if (!isCustomImageAspectRatio(customAspectRatio)) throw new HttpError(400, customAspectRatioError());
+    const [ratioW, ratioH] = customAspectRatio.split(':').map(Number);
+    const simplified = simplifiedAspectRatio(ratioW, ratioH);
+    if (allowedRatios.length === 0) {
+      throw new HttpError(400, `Aspect ratio ${customAspectRatio} is not enabled for ${provider}/${model}`);
+    }
+    if (isDallE2Model(model) && ratioW !== ratioH) {
+      throw new HttpError(400, `Aspect ratio ${customAspectRatio} is not enabled for ${provider}/${model}`);
+    }
+    if (isImageAspectRatio(simplified) && !allowedRatios.includes(simplified)) {
+      throw new HttpError(400, `Aspect ratio ${simplified} is not enabled for ${provider}/${model}`);
+    }
+  }
+  const ratio = aspectRatio ?? allowedRatios[0];
+  const base = customAspectRatio !== undefined ? resolveCustomImageModelPreset(model, customAspectRatio, presets) : resolveImageModelPreset(provider, model, ratio, presets);
+  const shouldApplyScale = Boolean(choices.resolution && (!preset || choices.resolution !== preset.resolution));
   let size = { width: base.width, height: base.height };
-  if (resolution) {
-    const scaled = { [model]: { ...base, sizes: imageSizesForScale(resolution) } };
-    size = customAspectRatio !== undefined ? resolveCustomImageModelPreset(model, customAspectRatio, scaled) : IMAGE_SCALE_SIZES[resolution][ratio as ImageAspectRatio];
+  if (shouldApplyScale && choices.resolution) {
+    size = customAspectRatio !== undefined
+      ? resolveCustomImageModelPreset(model, customAspectRatio, presets, choices.resolution)
+      : IMAGE_SCALE_SIZES[choices.resolution][ratio as ImageAspectRatio];
   }
   return { ...base, ...size, quality: (choices.quality ?? base.quality) as ImageQuality };
 }

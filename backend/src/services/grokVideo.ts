@@ -200,12 +200,16 @@ export function grokVideoResolution(
   options?: { model?: string; mode?: string; explicit?: string },
 ): GrokResolution {
   const explicit = options?.explicit?.trim().toLowerCase();
+  const shortEdge = Math.min(width, height);
+  const longEdge = Math.max(width, height);
   let tier: GrokResolution;
   if (explicit === '480p' || explicit === '720p' || explicit === '1080p') {
     tier = explicit;
-  } else if (Math.min(width, height) >= 1080 || Math.max(width, height) >= 1440) {
+  } else if (explicit === '360p') {
+    tier = '480p';
+  } else if (shortEdge >= 900) {
     tier = '1080p';
-  } else if (Math.max(width, height) >= 768) {
+  } else if (shortEdge >= 720 || (shortEdge >= 600 && longEdge >= 768)) {
     tier = '720p';
   } else {
     tier = '480p';

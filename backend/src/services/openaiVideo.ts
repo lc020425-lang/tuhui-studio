@@ -64,15 +64,20 @@ function openAIVideoDuration(options: CreateVideoOptions): number {
   return Math.min(maxSec, Math.max(1, seconds));
 }
 
-function openAIVideoResolution(options: CreateVideoOptions): '480p' | '720p' | '1080p' {
+export function openAIVideoResolution(options: CreateVideoOptions): '480p' | '720p' | '1080p' {
   const normalized = options.model.trim().toLowerCase();
-  const explicit = options.resolution === '480p' || options.resolution === '720p' || options.resolution === '1080p'
-    ? options.resolution
-    : undefined;
+  const explicitRaw = options.resolution?.trim().toLowerCase();
+  const explicit: '480p' | '720p' | '1080p' | undefined = explicitRaw === '480p' || explicitRaw === '720p' || explicitRaw === '1080p'
+    ? explicitRaw
+    : explicitRaw === '360p'
+      ? '480p'
+      : undefined;
+  const shortEdge = Math.min(options.width, options.height);
+  const longEdge = Math.max(options.width, options.height);
   const inferred: '480p' | '720p' | '1080p' = explicit
-    || (Math.min(options.width, options.height) >= 1080 || Math.max(options.width, options.height) >= 1440
+    || (shortEdge >= 900
       ? '1080p'
-      : Math.max(options.width, options.height) >= 768
+      : shortEdge >= 720 || (shortEdge >= 600 && longEdge >= 768)
         ? '720p'
         : '480p');
   if (options.mode === 'reference' && inferred === '1080p') return '720p';

@@ -38,6 +38,60 @@ const VIDEO_SIZES = new Set([
   '640x360', '720x480', '360x640', '480x480', '640x480', '480x640', '480x720', '840x360', '900x360',
 ]);
 
+const DEFAULT_VIDEO_DIMENSIONS: Record<'480p' | '720p' | '1080p', Record<string, { width: number; height: number }>> = {
+  '480p': {
+    '16:9': { width: 640, height: 360 },
+    '9:16': { width: 360, height: 640 },
+    '1:1': { width: 480, height: 480 },
+    '4:3': { width: 640, height: 480 },
+    '3:4': { width: 480, height: 640 },
+    '3:2': { width: 720, height: 480 },
+    '2:3': { width: 480, height: 720 },
+    '21:9': { width: 840, height: 360 },
+    '5:2': { width: 900, height: 360 },
+  },
+  '720p': {
+    '16:9': { width: 1280, height: 720 },
+    '9:16': { width: 720, height: 1280 },
+    '1:1': { width: 768, height: 768 },
+    '4:3': { width: 1024, height: 768 },
+    '3:4': { width: 768, height: 1024 },
+    '3:2': { width: 1152, height: 768 },
+    '2:3': { width: 768, height: 1152 },
+    '21:9': { width: 1680, height: 720 },
+    '5:2': { width: 1800, height: 720 },
+  },
+  '1080p': {
+    '16:9': { width: 1920, height: 1080 },
+    '9:16': { width: 1080, height: 1920 },
+    '1:1': { width: 1080, height: 1080 },
+    '4:3': { width: 1440, height: 1080 },
+    '3:4': { width: 1080, height: 1440 },
+    '3:2': { width: 1620, height: 1080 },
+    '2:3': { width: 1080, height: 1620 },
+    '21:9': { width: 2520, height: 1080 },
+    '5:2': { width: 2700, height: 1080 },
+  },
+};
+
+export function resolveDefaultVideoDimensions(
+  aspectRatio?: unknown,
+  resolution?: unknown,
+): { width: number; height: number } {
+  const ratio = typeof aspectRatio === 'string' && aspectRatio.trim() ? aspectRatio.trim() : '16:9';
+  const tier = typeof resolution === 'string' ? resolution.trim().toLowerCase() : '720p';
+  if (tier === '4k') {
+    const portrait = ratio === '9:16' || ratio === '3:4' || ratio === '2:3';
+    return portrait ? { width: 2160, height: 3840 } : { width: 3840, height: 2160 };
+  }
+  const bucket = tier === '1080p'
+    ? DEFAULT_VIDEO_DIMENSIONS['1080p']
+    : (tier === '480p' || tier === '360p')
+      ? DEFAULT_VIDEO_DIMENSIONS['480p']
+      : DEFAULT_VIDEO_DIMENSIONS['720p'];
+  return { ...(bucket[ratio] ?? bucket['16:9']) };
+}
+
 const MAX_SOURCE_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_SOURCE_VIDEO_BYTES = 50 * 1024 * 1024;
 
@@ -253,9 +307,13 @@ videoRouter.post(
   }).withMessage('prompt is required for the selected mode'),
   body().custom((_value, { req }) => {
     if (req.body.mode === 'edit' || req.body.mode === 'extend') return true;
-    const width = req.body.width ?? 1280;
-    const height = req.body.height ?? 720;
-    return VIDEO_SIZES.has(`${width}x${height}`);
+    const hasWidth = req.body.width !== undefined;
+    const hasHeight = req.body.height !== undefined;
+    if (hasWidth !== hasHeight) return false;
+    const resolved = hasWidth
+      ? { width: req.body.width, height: req.body.height }
+      : resolveDefaultVideoDimensions(req.body.aspectRatio, req.body.resolution);
+    return VIDEO_SIZES.has(`${resolved.width}x${resolved.height}`);
   }).withMessage('width and height combination is not supported'),
   body().custom((_value, { req }) => {
     if (req.body.mode === 'image') return isAcceptedVideoSourceUrl(req.body.sourceImageUrl);
@@ -278,8 +336,9 @@ videoRouter.post(
       : duration !== undefined
         ? Math.min(721, Math.max(25, duration * 24 + 1))
         : 121;
-    const width = typeof req.body.width === 'number' ? req.body.width : 1280;
-    const height = typeof req.body.height === 'number' ? req.body.height : 720;
+    const defaultDims = resolveDefaultVideoDimensions(req.body.aspectRatio, req.body.resolution);
+    const width = typeof req.body.width === 'number' ? req.body.width : defaultDims.width;
+    const height = typeof req.body.height === 'number' ? req.body.height : defaultDims.height;
 
     try {
       const video = await submitVideo(req.userId!, {
