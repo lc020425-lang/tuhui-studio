@@ -1,6 +1,6 @@
 {
   "rules_commit": "16b9e6d45f10649f6a531ec4838ed9924372c3bc",
-  "reviewed_at": "2026-12-01",
+  "reviewed_at": "2026-12-02",
   "review_policy": "Exact rule/path/location, entire-source SHA-256 and supporting-source/test guards; no wildcard or severity exclusions.",
   "original_findings": 112,
   "eliminated_findings": [
@@ -23,7 +23,7 @@
         },
         {
           "path": "backend/src/services/aicatImageEngine.ts",
-          "sha256": "c8863f7530a65bf87daad48b17d45d4c75b30ece7ada119c3ae6c70405bf92f1"
+          "sha256": "11f18aa20c296f06547c66f3cb161ced286e263beaee85490f92dc42c391e4c5"
         }
       ],
       "classification": "false_positive",
@@ -107,9 +107,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/modules/video/router.ts",
-      "start_line": 102,
-      "end_line": 102,
-      "source_sha256": "5fb12766ec45ad8b8a17e578a1e0c7c7090ee2b9962d22d6626dfae50658c96c",
+      "start_line": 156,
+      "end_line": 156,
+      "source_sha256": "543055bcd1feb7517924d65589a9ab94f0781713c2d93c1dc1ce273d80ba63e9",
       "reason": "saveLocalSourceAsset 仅把服务端 randomUUID() 与魔数/白名单校验产生的扩展名拼成文件名并写入 getVideoUploadDirectory()/sources 目录，不接受任何客户端路径片段。",
       "guards": [
         {
@@ -137,7 +137,7 @@
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "7e3b9b9aa0def8a56fb662e75877e4f04de12b8bd013d23d518b9029626a1b44"
+          "sha256": "a1f0f3c5f15d85e247820e276216c180174f96b331c42d00ac63d74fe6d77ad8"
         }
       ],
       "classification": "false_positive",
@@ -148,14 +148,14 @@
     {
       "rule_id": "javascript.lang.security.detect-child-process",
       "path": "backend/src/services/aicatImageEngine.ts",
-      "start_line": 129,
-      "end_line": 129,
-      "source_sha256": "c8863f7530a65bf87daad48b17d45d4c75b30ece7ada119c3ae6c70405bf92f1",
+      "start_line": 132,
+      "end_line": 132,
+      "source_sha256": "11f18aa20c296f06547c66f3cb161ced286e263beaee85490f92dc42c391e4c5",
       "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
-          "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+          "sha256": "1c4959dba529784cfe0c0f8e1204729c0fa26e01aa4dd0e5c0aae73ee7746479"
         },
         {
           "path": "backend/python/test_image_to_image_dual_security.py",
@@ -163,11 +163,11 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
+          "sha256": "7e14851cefbd780db7056a37fbc6ae22006894f41b8551a242489a8f61e9f8d4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
+          "sha256": "5e2495d2a52b6b87cda63b6606f51efd14261dcbd72949f15d1983e51f861aec"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -186,14 +186,14 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/aicatImageEngine.ts",
-      "start_line": 193,
-      "end_line": 193,
-      "source_sha256": "c8863f7530a65bf87daad48b17d45d4c75b30ece7ada119c3ae6c70405bf92f1",
+      "start_line": 196,
+      "end_line": 196,
+      "source_sha256": "11f18aa20c296f06547c66f3cb161ced286e263beaee85490f92dc42c391e4c5",
       "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
-          "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+          "sha256": "1c4959dba529784cfe0c0f8e1204729c0fa26e01aa4dd0e5c0aae73ee7746479"
         },
         {
           "path": "backend/python/test_image_to_image_dual_security.py",
@@ -201,11 +201,11 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
+          "sha256": "7e14851cefbd780db7056a37fbc6ae22006894f41b8551a242489a8f61e9f8d4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
+          "sha256": "5e2495d2a52b6b87cda63b6606f51efd14261dcbd72949f15d1983e51f861aec"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -224,14 +224,14 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/aicatImageEngine.ts",
-      "start_line": 222,
-      "end_line": 222,
-      "source_sha256": "c8863f7530a65bf87daad48b17d45d4c75b30ece7ada119c3ae6c70405bf92f1",
+      "start_line": 225,
+      "end_line": 225,
+      "source_sha256": "11f18aa20c296f06547c66f3cb161ced286e263beaee85490f92dc42c391e4c5",
       "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
-          "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+          "sha256": "1c4959dba529784cfe0c0f8e1204729c0fa26e01aa4dd0e5c0aae73ee7746479"
         },
         {
           "path": "backend/python/test_image_to_image_dual_security.py",
@@ -239,11 +239,11 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
+          "sha256": "7e14851cefbd780db7056a37fbc6ae22006894f41b8551a242489a8f61e9f8d4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
+          "sha256": "5e2495d2a52b6b87cda63b6606f51efd14261dcbd72949f15d1983e51f861aec"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -263,14 +263,14 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/aicatImageEngine.ts",
-      "start_line": 236,
-      "end_line": 236,
-      "source_sha256": "c8863f7530a65bf87daad48b17d45d4c75b30ece7ada119c3ae6c70405bf92f1",
+      "start_line": 239,
+      "end_line": 239,
+      "source_sha256": "11f18aa20c296f06547c66f3cb161ced286e263beaee85490f92dc42c391e4c5",
       "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
-          "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+          "sha256": "1c4959dba529784cfe0c0f8e1204729c0fa26e01aa4dd0e5c0aae73ee7746479"
         },
         {
           "path": "backend/python/test_image_to_image_dual_security.py",
@@ -278,11 +278,11 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
+          "sha256": "7e14851cefbd780db7056a37fbc6ae22006894f41b8551a242489a8f61e9f8d4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
+          "sha256": "5e2495d2a52b6b87cda63b6606f51efd14261dcbd72949f15d1983e51f861aec"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -301,14 +301,14 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/aicatImageEngine.ts",
-      "start_line": 237,
-      "end_line": 237,
-      "source_sha256": "c8863f7530a65bf87daad48b17d45d4c75b30ece7ada119c3ae6c70405bf92f1",
+      "start_line": 240,
+      "end_line": 240,
+      "source_sha256": "11f18aa20c296f06547c66f3cb161ced286e263beaee85490f92dc42c391e4c5",
       "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
-          "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+          "sha256": "1c4959dba529784cfe0c0f8e1204729c0fa26e01aa4dd0e5c0aae73ee7746479"
         },
         {
           "path": "backend/python/test_image_to_image_dual_security.py",
@@ -316,11 +316,11 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
+          "sha256": "7e14851cefbd780db7056a37fbc6ae22006894f41b8551a242489a8f61e9f8d4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
+          "sha256": "5e2495d2a52b6b87cda63b6606f51efd14261dcbd72949f15d1983e51f861aec"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -339,14 +339,14 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/aicatImageEngine.ts",
-      "start_line": 367,
-      "end_line": 367,
-      "source_sha256": "c8863f7530a65bf87daad48b17d45d4c75b30ece7ada119c3ae6c70405bf92f1",
+      "start_line": 370,
+      "end_line": 370,
+      "source_sha256": "11f18aa20c296f06547c66f3cb161ced286e263beaee85490f92dc42c391e4c5",
       "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
-          "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+          "sha256": "1c4959dba529784cfe0c0f8e1204729c0fa26e01aa4dd0e5c0aae73ee7746479"
         },
         {
           "path": "backend/python/test_image_to_image_dual_security.py",
@@ -354,11 +354,11 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
+          "sha256": "7e14851cefbd780db7056a37fbc6ae22006894f41b8551a242489a8f61e9f8d4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
+          "sha256": "5e2495d2a52b6b87cda63b6606f51efd14261dcbd72949f15d1983e51f861aec"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -377,14 +377,14 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/aicatImageEngine.ts",
-      "start_line": 419,
-      "end_line": 419,
-      "source_sha256": "c8863f7530a65bf87daad48b17d45d4c75b30ece7ada119c3ae6c70405bf92f1",
+      "start_line": 471,
+      "end_line": 471,
+      "source_sha256": "11f18aa20c296f06547c66f3cb161ced286e263beaee85490f92dc42c391e4c5",
       "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
-          "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+          "sha256": "1c4959dba529784cfe0c0f8e1204729c0fa26e01aa4dd0e5c0aae73ee7746479"
         },
         {
           "path": "backend/python/test_image_to_image_dual_security.py",
@@ -392,11 +392,11 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
+          "sha256": "7e14851cefbd780db7056a37fbc6ae22006894f41b8551a242489a8f61e9f8d4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
+          "sha256": "5e2495d2a52b6b87cda63b6606f51efd14261dcbd72949f15d1983e51f861aec"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -415,14 +415,14 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/aicatImageEngine.ts",
-      "start_line": 420,
-      "end_line": 420,
-      "source_sha256": "c8863f7530a65bf87daad48b17d45d4c75b30ece7ada119c3ae6c70405bf92f1",
+      "start_line": 472,
+      "end_line": 472,
+      "source_sha256": "11f18aa20c296f06547c66f3cb161ced286e263beaee85490f92dc42c391e4c5",
       "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
-          "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+          "sha256": "1c4959dba529784cfe0c0f8e1204729c0fa26e01aa4dd0e5c0aae73ee7746479"
         },
         {
           "path": "backend/python/test_image_to_image_dual_security.py",
@@ -430,11 +430,11 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
+          "sha256": "7e14851cefbd780db7056a37fbc6ae22006894f41b8551a242489a8f61e9f8d4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
+          "sha256": "5e2495d2a52b6b87cda63b6606f51efd14261dcbd72949f15d1983e51f861aec"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -453,14 +453,14 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/aicatImageEngine.ts",
-      "start_line": 421,
-      "end_line": 421,
-      "source_sha256": "c8863f7530a65bf87daad48b17d45d4c75b30ece7ada119c3ae6c70405bf92f1",
+      "start_line": 473,
+      "end_line": 473,
+      "source_sha256": "11f18aa20c296f06547c66f3cb161ced286e263beaee85490f92dc42c391e4c5",
       "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
-          "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+          "sha256": "1c4959dba529784cfe0c0f8e1204729c0fa26e01aa4dd0e5c0aae73ee7746479"
         },
         {
           "path": "backend/python/test_image_to_image_dual_security.py",
@@ -468,11 +468,11 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
+          "sha256": "7e14851cefbd780db7056a37fbc6ae22006894f41b8551a242489a8f61e9f8d4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
+          "sha256": "5e2495d2a52b6b87cda63b6606f51efd14261dcbd72949f15d1983e51f861aec"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -491,14 +491,14 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/aicatImageEngine.ts",
-      "start_line": 430,
-      "end_line": 430,
-      "source_sha256": "c8863f7530a65bf87daad48b17d45d4c75b30ece7ada119c3ae6c70405bf92f1",
+      "start_line": 482,
+      "end_line": 482,
+      "source_sha256": "11f18aa20c296f06547c66f3cb161ced286e263beaee85490f92dc42c391e4c5",
       "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
-          "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+          "sha256": "1c4959dba529784cfe0c0f8e1204729c0fa26e01aa4dd0e5c0aae73ee7746479"
         },
         {
           "path": "backend/python/test_image_to_image_dual_security.py",
@@ -506,11 +506,11 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
+          "sha256": "7e14851cefbd780db7056a37fbc6ae22006894f41b8551a242489a8f61e9f8d4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
+          "sha256": "5e2495d2a52b6b87cda63b6606f51efd14261dcbd72949f15d1983e51f861aec"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -530,14 +530,14 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/aicatImageEngine.ts",
-      "start_line": 432,
-      "end_line": 432,
-      "source_sha256": "c8863f7530a65bf87daad48b17d45d4c75b30ece7ada119c3ae6c70405bf92f1",
+      "start_line": 484,
+      "end_line": 484,
+      "source_sha256": "11f18aa20c296f06547c66f3cb161ced286e263beaee85490f92dc42c391e4c5",
       "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
-          "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+          "sha256": "1c4959dba529784cfe0c0f8e1204729c0fa26e01aa4dd0e5c0aae73ee7746479"
         },
         {
           "path": "backend/python/test_image_to_image_dual_security.py",
@@ -545,11 +545,11 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
+          "sha256": "7e14851cefbd780db7056a37fbc6ae22006894f41b8551a242489a8f61e9f8d4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
+          "sha256": "5e2495d2a52b6b87cda63b6606f51efd14261dcbd72949f15d1983e51f861aec"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -568,14 +568,14 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/aicatImageEngine.ts",
-      "start_line": 439,
-      "end_line": 439,
-      "source_sha256": "c8863f7530a65bf87daad48b17d45d4c75b30ece7ada119c3ae6c70405bf92f1",
+      "start_line": 491,
+      "end_line": 491,
+      "source_sha256": "11f18aa20c296f06547c66f3cb161ced286e263beaee85490f92dc42c391e4c5",
       "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
-          "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+          "sha256": "1c4959dba529784cfe0c0f8e1204729c0fa26e01aa4dd0e5c0aae73ee7746479"
         },
         {
           "path": "backend/python/test_image_to_image_dual_security.py",
@@ -583,11 +583,11 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
+          "sha256": "7e14851cefbd780db7056a37fbc6ae22006894f41b8551a242489a8f61e9f8d4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
+          "sha256": "5e2495d2a52b6b87cda63b6606f51efd14261dcbd72949f15d1983e51f861aec"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -606,14 +606,14 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/aicatImageEngine.ts",
-      "start_line": 506,
-      "end_line": 506,
-      "source_sha256": "c8863f7530a65bf87daad48b17d45d4c75b30ece7ada119c3ae6c70405bf92f1",
+      "start_line": 559,
+      "end_line": 559,
+      "source_sha256": "11f18aa20c296f06547c66f3cb161ced286e263beaee85490f92dc42c391e4c5",
       "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
-          "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+          "sha256": "1c4959dba529784cfe0c0f8e1204729c0fa26e01aa4dd0e5c0aae73ee7746479"
         },
         {
           "path": "backend/python/test_image_to_image_dual_security.py",
@@ -621,11 +621,11 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
+          "sha256": "7e14851cefbd780db7056a37fbc6ae22006894f41b8551a242489a8f61e9f8d4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
+          "sha256": "5e2495d2a52b6b87cda63b6606f51efd14261dcbd72949f15d1983e51f861aec"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -644,14 +644,14 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/aicatImageEngine.ts",
-      "start_line": 508,
-      "end_line": 508,
-      "source_sha256": "c8863f7530a65bf87daad48b17d45d4c75b30ece7ada119c3ae6c70405bf92f1",
+      "start_line": 561,
+      "end_line": 561,
+      "source_sha256": "11f18aa20c296f06547c66f3cb161ced286e263beaee85490f92dc42c391e4c5",
       "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
-          "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+          "sha256": "1c4959dba529784cfe0c0f8e1204729c0fa26e01aa4dd0e5c0aae73ee7746479"
         },
         {
           "path": "backend/python/test_image_to_image_dual_security.py",
@@ -659,11 +659,11 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
+          "sha256": "7e14851cefbd780db7056a37fbc6ae22006894f41b8551a242489a8f61e9f8d4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
+          "sha256": "5e2495d2a52b6b87cda63b6606f51efd14261dcbd72949f15d1983e51f861aec"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -682,14 +682,14 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/aicatImageEngine.ts",
-      "start_line": 509,
-      "end_line": 509,
-      "source_sha256": "c8863f7530a65bf87daad48b17d45d4c75b30ece7ada119c3ae6c70405bf92f1",
+      "start_line": 562,
+      "end_line": 562,
+      "source_sha256": "11f18aa20c296f06547c66f3cb161ced286e263beaee85490f92dc42c391e4c5",
       "reason": "Reviewed the AICat adapter as a trusted local-process boundary: the Python executable is selected only from operator configuration, PATH, or fixed project virtual-environment candidates; spawning uses argv without a shell. Each task uses a fresh mkdtemp directory and fixed JSON/reference/result names, validates image data URIs and generated-file containment, and carries model prompts only inside JSON. Workspace reference IDs are resolved by the worker using both the generation-task relation and owner ID before the adapter receives image bytes; PostgreSQL regressions exercise cross-account rejection and task ownership.",
       "guards": [
         {
           "path": "backend/tests/aicatImageEngineSecurity.test.ts",
-          "sha256": "18294c5e737b993fd99a23919a811160fe751bb01d5dcccff8bc44855a71a5b8"
+          "sha256": "1c4959dba529784cfe0c0f8e1204729c0fa26e01aa4dd0e5c0aae73ee7746479"
         },
         {
           "path": "backend/python/test_image_to_image_dual_security.py",
@@ -697,11 +697,11 @@
         },
         {
           "path": "backend/src/services/generation.ts",
-          "sha256": "50d6df33a199c42a3508b698e85343bfffeaa4389925e81afde06eb8ffecc305"
+          "sha256": "7e14851cefbd780db7056a37fbc6ae22006894f41b8551a242489a8f61e9f8d4"
         },
         {
           "path": "backend/src/services/generationRunner.ts",
-          "sha256": "ef4f5721de475088a27f01156c919a2f2a8b41532d4d556fe75a99f2d7d3d27b"
+          "sha256": "5e2495d2a52b6b87cda63b6606f51efd14261dcbd72949f15d1983e51f861aec"
         },
         {
           "path": "backend/src/services/workspaceReferences.ts",
@@ -774,7 +774,7 @@
       "path": "backend/src/services/geminiOmniVideo.ts",
       "start_line": 159,
       "end_line": 159,
-      "source_sha256": "e77c3596a404e2a3d4d164b7d62f97f5bf28dc7006f106b39483033238ef5769",
+      "source_sha256": "f3a805a7992ea0536c51d95485efbae30037534804f5782e161a760695e95266",
       "reason": "resolveLocalVideoAssetPath 先以 isValidVideoSourceFilename / LOCAL_COMPLETED_VIDEO_PATTERN 严格白名单校验单段文件名，再通过 path.resolve 与 startsWith(root + path.sep) 强制目录 containment 边界。",
       "guards": [
         {
@@ -783,7 +783,7 @@
         },
         {
           "path": "backend/tests/geminiOmniVideo.test.ts",
-          "sha256": "adee097b1698c70cff46a5c50108e4b4aec2f85126e31278e819344112c23486"
+          "sha256": "69c3daab54581788fa88fc2d06bf663d0c13eee2123238fd55403bbdbc90f367"
         }
       ],
       "classification": "false_positive"
@@ -793,7 +793,7 @@
       "path": "backend/src/services/geminiOmniVideo.ts",
       "start_line": 168,
       "end_line": 168,
-      "source_sha256": "e77c3596a404e2a3d4d164b7d62f97f5bf28dc7006f106b39483033238ef5769",
+      "source_sha256": "f3a805a7992ea0536c51d95485efbae30037534804f5782e161a760695e95266",
       "reason": "resolveLocalVideoAssetPath 先以 isValidVideoSourceFilename / LOCAL_COMPLETED_VIDEO_PATTERN 严格白名单校验单段文件名，再通过 path.resolve 与 startsWith(root + path.sep) 强制目录 containment 边界。",
       "guards": [
         {
@@ -802,7 +802,7 @@
         },
         {
           "path": "backend/tests/geminiOmniVideo.test.ts",
-          "sha256": "adee097b1698c70cff46a5c50108e4b4aec2f85126e31278e819344112c23486"
+          "sha256": "69c3daab54581788fa88fc2d06bf663d0c13eee2123238fd55403bbdbc90f367"
         }
       ],
       "classification": "false_positive"
@@ -812,12 +812,12 @@
       "path": "backend/src/services/geminiOmniVideo.ts",
       "start_line": 371,
       "end_line": 371,
-      "source_sha256": "e77c3596a404e2a3d4d164b7d62f97f5bf28dc7006f106b39483033238ef5769",
+      "source_sha256": "f3a805a7992ea0536c51d95485efbae30037534804f5782e161a760695e95266",
       "reason": "模板字符串中的 <FIRST_FRAME>、<LAST_FRAME>、<IMAGE_REF_n>、<VIDEO_0>@Video1 是 Gemini Omni Interactions API JSON 请求体里的模型提示词标记，不输出为浏览器 HTML。",
       "guards": [
         {
           "path": "backend/tests/geminiOmniVideo.test.ts",
-          "sha256": "adee097b1698c70cff46a5c50108e4b4aec2f85126e31278e819344112c23486"
+          "sha256": "69c3daab54581788fa88fc2d06bf663d0c13eee2123238fd55403bbdbc90f367"
         }
       ],
       "classification": "false_positive"
@@ -827,12 +827,12 @@
       "path": "backend/src/services/geminiOmniVideo.ts",
       "start_line": 381,
       "end_line": 381,
-      "source_sha256": "e77c3596a404e2a3d4d164b7d62f97f5bf28dc7006f106b39483033238ef5769",
+      "source_sha256": "f3a805a7992ea0536c51d95485efbae30037534804f5782e161a760695e95266",
       "reason": "模板字符串中的 <FIRST_FRAME>、<LAST_FRAME>、<IMAGE_REF_n>、<VIDEO_0>@Video1 是 Gemini Omni Interactions API JSON 请求体里的模型提示词标记，不输出为浏览器 HTML。",
       "guards": [
         {
           "path": "backend/tests/geminiOmniVideo.test.ts",
-          "sha256": "adee097b1698c70cff46a5c50108e4b4aec2f85126e31278e819344112c23486"
+          "sha256": "69c3daab54581788fa88fc2d06bf663d0c13eee2123238fd55403bbdbc90f367"
         }
       ],
       "classification": "false_positive"
@@ -842,12 +842,12 @@
       "path": "backend/src/services/geminiOmniVideo.ts",
       "start_line": 393,
       "end_line": 393,
-      "source_sha256": "e77c3596a404e2a3d4d164b7d62f97f5bf28dc7006f106b39483033238ef5769",
+      "source_sha256": "f3a805a7992ea0536c51d95485efbae30037534804f5782e161a760695e95266",
       "reason": "模板字符串中的 <FIRST_FRAME>、<LAST_FRAME>、<IMAGE_REF_n>、<VIDEO_0>@Video1 是 Gemini Omni Interactions API JSON 请求体里的模型提示词标记，不输出为浏览器 HTML。",
       "guards": [
         {
           "path": "backend/tests/geminiOmniVideo.test.ts",
-          "sha256": "adee097b1698c70cff46a5c50108e4b4aec2f85126e31278e819344112c23486"
+          "sha256": "69c3daab54581788fa88fc2d06bf663d0c13eee2123238fd55403bbdbc90f367"
         }
       ],
       "classification": "false_positive"
@@ -857,12 +857,12 @@
       "path": "backend/src/services/geminiOmniVideo.ts",
       "start_line": 418,
       "end_line": 418,
-      "source_sha256": "e77c3596a404e2a3d4d164b7d62f97f5bf28dc7006f106b39483033238ef5769",
+      "source_sha256": "f3a805a7992ea0536c51d95485efbae30037534804f5782e161a760695e95266",
       "reason": "模板字符串中的 <FIRST_FRAME>、<LAST_FRAME>、<IMAGE_REF_n>、<VIDEO_0>@Video1 是 Gemini Omni Interactions API JSON 请求体里的模型提示词标记，不输出为浏览器 HTML。",
       "guards": [
         {
           "path": "backend/tests/geminiOmniVideo.test.ts",
-          "sha256": "adee097b1698c70cff46a5c50108e4b4aec2f85126e31278e819344112c23486"
+          "sha256": "69c3daab54581788fa88fc2d06bf663d0c13eee2123238fd55403bbdbc90f367"
         }
       ],
       "classification": "false_positive"
@@ -872,12 +872,12 @@
       "path": "backend/src/services/grokVideo.ts",
       "start_line": 143,
       "end_line": 143,
-      "source_sha256": "94c908894ed18026591271f246831c7015f2a28dc52881c47ae4b8afe6c09674",
+      "source_sha256": "6db99e14aa7532717bdb5745c2fee84ee527ba2c080305977ddc0dd76825307b",
       "reason": "供应商进度仅经 parseFloat、Number.isFinite 和 0..100 数值截断后显示，不进入 HTML/命令/路径；百分号替换不是安全净化边界。本次分辨率修改只在两个固定档位间映射。",
       "guards": [
         {
           "path": "backend/tests/grokVideo.test.ts",
-          "sha256": "456d0731411ef3b835873ab7a84037f523a1708a89eb59960b5a9ec1e5ef7909"
+          "sha256": "58384063496b39adf80d0880ecdddffeb0dd8bd380b828498b7f2e4d4c46530c"
         }
       ],
       "classification": "false_positive",
@@ -888,9 +888,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 66,
-      "end_line": 66,
-      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
+      "start_line": 67,
+      "end_line": 67,
+      "source_sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -907,7 +907,7 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
+          "sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b"
         }
       ],
       "classification": "design_constraint",
@@ -918,9 +918,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 76,
-      "end_line": 76,
-      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
+      "start_line": 77,
+      "end_line": 77,
+      "source_sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -937,7 +937,7 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
+          "sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b"
         }
       ],
       "classification": "design_constraint",
@@ -948,39 +948,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 96,
-      "end_line": 96,
-      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
-      "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
-      "guards": [
-        {
-          "path": "backend/src/services/storagePathGuard.ts",
-          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
-        },
-        {
-          "path": "backend/tests/mediaSymlinkParents.test.ts",
-          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
-        },
-        {
-          "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
-        },
-        {
-          "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
-        }
-      ],
-      "classification": "false_positive",
-      "audit_ids": [
-        99
-      ]
-    },
-    {
-      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
-      "path": "backend/src/services/imageStorage.ts",
       "start_line": 97,
       "end_line": 97,
-      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
+      "source_sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -997,7 +967,7 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
+          "sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b"
         }
       ],
       "classification": "false_positive",
@@ -1008,9 +978,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 126,
-      "end_line": 126,
-      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
+      "start_line": 98,
+      "end_line": 98,
+      "source_sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1027,7 +997,37 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
+          "sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b"
+        }
+      ],
+      "classification": "false_positive",
+      "audit_ids": [
+        99
+      ]
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
+      "path": "backend/src/services/imageStorage.ts",
+      "start_line": 127,
+      "end_line": 127,
+      "source_sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280",
+      "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
+      "guards": [
+        {
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
+        },
+        {
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
+        },
+        {
+          "path": "backend/tests/backendStorageBoundaries.test.ts",
+          "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
+        },
+        {
+          "path": "backend/tests/imageStorageResolution.test.ts",
+          "sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b"
         }
       ],
       "classification": "design_constraint",
@@ -1038,39 +1038,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 429,
-      "end_line": 429,
-      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
-      "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
-      "guards": [
-        {
-          "path": "backend/src/services/storagePathGuard.ts",
-          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
-        },
-        {
-          "path": "backend/tests/mediaSymlinkParents.test.ts",
-          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
-        },
-        {
-          "path": "backend/tests/backendStorageBoundaries.test.ts",
-          "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
-        },
-        {
-          "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
-        }
-      ],
-      "classification": "false_positive",
-      "audit_ids": [
-        100
-      ]
-    },
-    {
-      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
-      "path": "backend/src/services/imageStorage.ts",
       "start_line": 430,
       "end_line": 430,
-      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
+      "source_sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1087,7 +1057,7 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
+          "sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b"
         }
       ],
       "classification": "false_positive",
@@ -1098,9 +1068,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 512,
-      "end_line": 512,
-      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
+      "start_line": 431,
+      "end_line": 431,
+      "source_sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1117,7 +1087,37 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
+          "sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b"
+        }
+      ],
+      "classification": "false_positive",
+      "audit_ids": [
+        100
+      ]
+    },
+    {
+      "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
+      "path": "backend/src/services/imageStorage.ts",
+      "start_line": 515,
+      "end_line": 515,
+      "source_sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280",
+      "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
+      "guards": [
+        {
+          "path": "backend/src/services/storagePathGuard.ts",
+          "sha256": "546b861dda9e3f4158ef4a0e15d1c645995db72ac6aeeffceae44c5325133c93"
+        },
+        {
+          "path": "backend/tests/mediaSymlinkParents.test.ts",
+          "sha256": "e86c3aaad7f3c47a883e2fe62129f5c01ca8cab3cd71b7f147ee4938ea6bade9"
+        },
+        {
+          "path": "backend/tests/backendStorageBoundaries.test.ts",
+          "sha256": "beb590a7f245ac532ebffb7ecb6a13d9fc1069aa27f7a2278e4ecb37944deb4f"
+        },
+        {
+          "path": "backend/tests/imageStorageResolution.test.ts",
+          "sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b"
         }
       ],
       "classification": "false_positive",
@@ -1128,9 +1128,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 513,
-      "end_line": 513,
-      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
+      "start_line": 516,
+      "end_line": 516,
+      "source_sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1147,7 +1147,7 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
+          "sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b"
         }
       ],
       "classification": "false_positive",
@@ -1158,9 +1158,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 601,
-      "end_line": 601,
-      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
+      "start_line": 618,
+      "end_line": 618,
+      "source_sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1177,7 +1177,7 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
+          "sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b"
         }
       ],
       "classification": "design_constraint",
@@ -1188,9 +1188,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 626,
-      "end_line": 626,
-      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
+      "start_line": 643,
+      "end_line": 643,
+      "source_sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1207,7 +1207,7 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
+          "sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b"
         }
       ],
       "classification": "false_positive",
@@ -1218,9 +1218,9 @@
     {
       "rule_id": "javascript.lang.security.audit.path-traversal.path-join-resolve-traversal",
       "path": "backend/src/services/imageStorage.ts",
-      "start_line": 651,
-      "end_line": 651,
-      "source_sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902",
+      "start_line": 668,
+      "end_line": 668,
+      "source_sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280",
       "reason": "存储根来自管理员配置/运行环境；URL 经固定 /uploads/ 前缀、URI 解码和 root+分隔符包含检查。写入文件 ID 和扩展名由服务端创建与图片解码结果决定；本轮增加 removeStoredFile 对父目录真实路径的核对，拒绝借目录软链接越界删除，同时保留末端链接的安全移除及缺失文件幂等行为。不能把词法前缀检查单独视为软链接隔离。",
       "guards": [
         {
@@ -1237,7 +1237,7 @@
         },
         {
           "path": "backend/tests/imageStorageResolution.test.ts",
-          "sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4"
+          "sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b"
         }
       ],
       "classification": "design_constraint",
@@ -1376,7 +1376,7 @@
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "7e3b9b9aa0def8a56fb662e75877e4f04de12b8bd013d23d518b9029626a1b44"
+          "sha256": "a1f0f3c5f15d85e247820e276216c180174f96b331c42d00ac63d74fe6d77ad8"
         }
       ],
       "classification": "design_constraint",
@@ -1406,7 +1406,7 @@
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "7e3b9b9aa0def8a56fb662e75877e4f04de12b8bd013d23d518b9029626a1b44"
+          "sha256": "a1f0f3c5f15d85e247820e276216c180174f96b331c42d00ac63d74fe6d77ad8"
         }
       ],
       "classification": "design_constraint",
@@ -1436,7 +1436,7 @@
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "7e3b9b9aa0def8a56fb662e75877e4f04de12b8bd013d23d518b9029626a1b44"
+          "sha256": "a1f0f3c5f15d85e247820e276216c180174f96b331c42d00ac63d74fe6d77ad8"
         }
       ],
       "classification": "false_positive",
@@ -1467,7 +1467,7 @@
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "7e3b9b9aa0def8a56fb662e75877e4f04de12b8bd013d23d518b9029626a1b44"
+          "sha256": "a1f0f3c5f15d85e247820e276216c180174f96b331c42d00ac63d74fe6d77ad8"
         }
       ],
       "classification": "false_positive",
@@ -1498,7 +1498,7 @@
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "7e3b9b9aa0def8a56fb662e75877e4f04de12b8bd013d23d518b9029626a1b44"
+          "sha256": "a1f0f3c5f15d85e247820e276216c180174f96b331c42d00ac63d74fe6d77ad8"
         }
       ],
       "classification": "design_constraint",
@@ -1528,7 +1528,7 @@
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "7e3b9b9aa0def8a56fb662e75877e4f04de12b8bd013d23d518b9029626a1b44"
+          "sha256": "a1f0f3c5f15d85e247820e276216c180174f96b331c42d00ac63d74fe6d77ad8"
         }
       ],
       "classification": "design_constraint",
@@ -1558,7 +1558,7 @@
         },
         {
           "path": "backend/tests/videoRouteLifecycle.test.ts",
-          "sha256": "7e3b9b9aa0def8a56fb662e75877e4f04de12b8bd013d23d518b9029626a1b44"
+          "sha256": "a1f0f3c5f15d85e247820e276216c180174f96b331c42d00ac63d74fe6d77ad8"
         }
       ],
       "classification": "false_positive",
@@ -1612,7 +1612,7 @@
       "path": "backend/tests/imageModelPresets.test.ts",
       "start_line": 108,
       "end_line": 108,
-      "source_sha256": "e717919b0987ab26042bb1d1b3974df0c99076557ff14ca40cee2a82e91d535b",
+      "source_sha256": "876e4b70cf7d65aa572c1a01516bd4c950a877e61b9a7c943d70f2b8abc5c248",
       "reason": "这些 JWT 签名只属于离线 router fixture，使用明确固定的测试 secret，真实 prisma/auth 环境已 mock 或由隔离 runner 提供；用于测试有效/无效鉴权和配置边界，不是应用生产签名密钥，也不读取真实 .env。",
       "guards": [
         {
@@ -1632,9 +1632,9 @@
     {
       "rule_id": "javascript.jsonwebtoken.security.hardcoded-jwt-secret",
       "path": "backend/tests/imageModelPresets.test.ts",
-      "start_line": 592,
-      "end_line": 592,
-      "source_sha256": "e717919b0987ab26042bb1d1b3974df0c99076557ff14ca40cee2a82e91d535b",
+      "start_line": 633,
+      "end_line": 633,
+      "source_sha256": "876e4b70cf7d65aa572c1a01516bd4c950a877e61b9a7c943d70f2b8abc5c248",
       "reason": "这些 JWT 签名只属于离线 router fixture，使用明确固定的测试 secret，真实 prisma/auth 环境已 mock 或由隔离 runner 提供；用于测试有效/无效鉴权和配置边界，不是应用生产签名密钥，也不读取真实 .env。",
       "guards": [
         {
@@ -1654,9 +1654,9 @@
     {
       "rule_id": "javascript.jsonwebtoken.security.hardcoded-jwt-secret",
       "path": "backend/tests/imageModelPresets.test.ts",
-      "start_line": 593,
-      "end_line": 593,
-      "source_sha256": "e717919b0987ab26042bb1d1b3974df0c99076557ff14ca40cee2a82e91d535b",
+      "start_line": 634,
+      "end_line": 634,
+      "source_sha256": "876e4b70cf7d65aa572c1a01516bd4c950a877e61b9a7c943d70f2b8abc5c248",
       "reason": "这些 JWT 签名只属于离线 router fixture，使用明确固定的测试 secret，真实 prisma/auth 环境已 mock 或由隔离 runner 提供；用于测试有效/无效鉴权和配置边界，不是应用生产签名密钥，也不读取真实 .env。",
       "guards": [
         {
@@ -1678,12 +1678,12 @@
       "path": "backend/tests/imageStorageResolution.test.ts",
       "start_line": 25,
       "end_line": 25,
-      "source_sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4",
+      "source_sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b",
       "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
       "guards": [
         {
           "path": "backend/src/services/imageStorage.ts",
-          "sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902"
+          "sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280"
         }
       ],
       "classification": "false_positive"
@@ -1693,12 +1693,12 @@
       "path": "backend/tests/imageStorageResolution.test.ts",
       "start_line": 28,
       "end_line": 28,
-      "source_sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4",
+      "source_sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b",
       "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
       "guards": [
         {
           "path": "backend/src/services/imageStorage.ts",
-          "sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902"
+          "sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280"
         }
       ],
       "classification": "false_positive"
@@ -1708,12 +1708,12 @@
       "path": "backend/tests/imageStorageResolution.test.ts",
       "start_line": 31,
       "end_line": 31,
-      "source_sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4",
+      "source_sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b",
       "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
       "guards": [
         {
           "path": "backend/src/services/imageStorage.ts",
-          "sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902"
+          "sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280"
         }
       ],
       "classification": "false_positive"
@@ -1723,12 +1723,12 @@
       "path": "backend/tests/imageStorageResolution.test.ts",
       "start_line": 32,
       "end_line": 32,
-      "source_sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4",
+      "source_sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b",
       "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
       "guards": [
         {
           "path": "backend/src/services/imageStorage.ts",
-          "sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902"
+          "sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280"
         }
       ],
       "classification": "false_positive"
@@ -1738,12 +1738,12 @@
       "path": "backend/tests/imageStorageResolution.test.ts",
       "start_line": 34,
       "end_line": 34,
-      "source_sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4",
+      "source_sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b",
       "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
       "guards": [
         {
           "path": "backend/src/services/imageStorage.ts",
-          "sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902"
+          "sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280"
         }
       ],
       "classification": "false_positive"
@@ -1753,12 +1753,12 @@
       "path": "backend/tests/imageStorageResolution.test.ts",
       "start_line": 35,
       "end_line": 35,
-      "source_sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4",
+      "source_sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b",
       "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
       "guards": [
         {
           "path": "backend/src/services/imageStorage.ts",
-          "sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902"
+          "sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280"
         }
       ],
       "classification": "false_positive"
@@ -1768,12 +1768,12 @@
       "path": "backend/tests/imageStorageResolution.test.ts",
       "start_line": 36,
       "end_line": 36,
-      "source_sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4",
+      "source_sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b",
       "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
       "guards": [
         {
           "path": "backend/src/services/imageStorage.ts",
-          "sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902"
+          "sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280"
         }
       ],
       "classification": "false_positive"
@@ -1783,12 +1783,12 @@
       "path": "backend/tests/imageStorageResolution.test.ts",
       "start_line": 37,
       "end_line": 37,
-      "source_sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4",
+      "source_sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b",
       "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
       "guards": [
         {
           "path": "backend/src/services/imageStorage.ts",
-          "sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902"
+          "sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280"
         }
       ],
       "classification": "false_positive"
@@ -1798,12 +1798,12 @@
       "path": "backend/tests/imageStorageResolution.test.ts",
       "start_line": 38,
       "end_line": 38,
-      "source_sha256": "bd2ce774e7fe2930d7388f5c2a223b4013cede7bc5634ed68467bad8a598e6d4",
+      "source_sha256": "641e48e6e02f8d71d455c1863f27077fc0e8b7a71074fe12842b74ac626d0b5b",
       "reason": "单元测试用纯数值尺寸生成的合成 SVG fixture，仅传入 sharp() 生成测试用 PNG 字节流，不渲染到浏览器 DOM。",
       "guards": [
         {
           "path": "backend/src/services/imageStorage.ts",
-          "sha256": "f6ca03c2bea350cdca25e0a9bc3cbbf91af43ba17de4db3788d9b0183d2a9902"
+          "sha256": "1f1e27f49b5fba8e968cb8461331e211c8d4936136ca301026cbfdf7e674a280"
         }
       ],
       "classification": "false_positive"
@@ -1933,14 +1933,14 @@
     {
       "rule_id": "javascript.lang.security.html-in-template-string",
       "path": "frontend/src/components/video/VideoConfigPanel.tsx",
-      "start_line": 850,
-      "end_line": 850,
-      "source_sha256": "55b1292aaa7adf927fa7fb0c2870f326c8c2b0f9094be7c81a97fe6fa9331187",
+      "start_line": 853,
+      "end_line": 853,
+      "source_sha256": "6eafc1f59bc63c7d934593c9d2fc9e633b62e1e53c7f81544ec9ac536a2e7c35",
       "reason": "React JSX 文本节点中的提示文案仅向用户说明提示词标记 <IMAGE_REF_0>，由 React 自动做文本转义，未使用 dangerouslySetInnerHTML。",
       "guards": [
         {
           "path": "frontend/tests/videoFullCapabilities.test.tsx",
-          "sha256": "7aaa9ae043caa22f2bde07ed0e9da9a524ae6e441e2d53015564c9cdbbbfc109"
+          "sha256": "2382259c0737434f7421cf40d72acd961186da30506eebf013d0182fe3c27456"
         }
       ],
       "classification": "false_positive"
