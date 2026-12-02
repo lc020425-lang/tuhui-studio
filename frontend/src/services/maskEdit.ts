@@ -43,6 +43,8 @@ export interface MaskEditTask {
   status: 'pending' | 'running' | 'completed' | 'failed';
   imageUrl: string;
   thumbnailUrl?: string;
+  width?: number;
+  height?: number;
   error?: string;
   kept?: boolean;
   createdAt: string;

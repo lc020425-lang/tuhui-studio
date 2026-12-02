@@ -35,6 +35,7 @@ export async function submitWorkspaceBatch(input: {
   store.setParams(params);
   store.setMode(mode);
   const submittedAt = Date.now();
+  const requestedRatio = payload.customAspectRatio || payload.aspectRatio || params.customAspectRatio || params.aspectRatio;
   const slots = Array.from({ length: params.count ?? 1 }, (_, index) => ({
     id: 'pending-' + submittedAt + '-' + index,
     idempotencyKey: createIdempotencyKey(),
@@ -42,6 +43,7 @@ export async function submitWorkspaceBatch(input: {
     submitting: true,
     status: 'pending' as const,
     imageUrl: '',
+    requestedRatio,
     scenePrompt: prompt,
   }));
   store.setTaskResults(taskId, slots);

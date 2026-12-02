@@ -37,6 +37,16 @@ import { handOffAsset } from '../services/assetHandoff';
 import { useAssetTray } from '../services/assetTray';
 import { toReferenceDataUrl } from '../services/referenceImages';
 
+const GALLERY_MIN_ASPECT = 0.45;
+const GALLERY_MAX_ASPECT = 2.4;
+
+/** Clamps extreme panorama ratios (e.g. 1:8 / 8:1) so cards never crush action buttons or stretch excessively. */
+export function galleryCardAspectRatio(width?: number, height?: number): string | undefined {
+  if (!width || !height || width <= 0 || height <= 0) return undefined;
+  const clamped = Math.min(GALLERY_MAX_ASPECT, Math.max(GALLERY_MIN_ASPECT, width / height));
+  return String(Number(clamped.toFixed(4)));
+}
+
 function localDateKey(value: Date | string): string {
   const date = typeof value === 'string' ? new Date(value) : value;
   return [
@@ -793,7 +803,7 @@ export function GalleryPage() {
         aria-pressed={selectionMode ? selected : undefined}
         aria-label={selectionMode ? `选择图片 ${item.prompt}` : `查看图片 ${item.prompt}`}
       >
-        <img src={item.thumbnailUrl || item.imageUrl} alt={item.prompt} style={dense ? undefined : { aspectRatio: `${item.width}/${item.height}` }} loading="lazy" />
+        <img src={item.thumbnailUrl || item.imageUrl} alt={item.prompt} style={dense ? undefined : { aspectRatio: galleryCardAspectRatio(item.width, item.height) }} loading="lazy" />
         {!dense && !selectionMode && (
           <div className="gallery-card-overlay">
             <p>{item.prompt}</p>
@@ -1129,6 +1139,8 @@ export function GalleryPage() {
         src={lightbox?.imageUrl}
         alt={lightbox?.prompt}
         title={lightbox?.prompt}
+        width={lightbox?.width}
+        height={lightbox?.height}
         actions={lightbox && <button type="button" className="lightbox-btn" aria-label="下载图片" title="下载原图" disabled={downloading} onClick={() => void handleDownload([{ id: lightbox.id, url: lightbox.imageUrl, kind: 'image' }])}><Download size={17} /></button>}
         onClose={() => { setLightbox(null); setStudyOpen(false); setReferencePreview(''); }}
       >

@@ -22,6 +22,7 @@ import {
   retainVideoProgress,
   supportsAudioToggleForModel,
   supportsCameraFixedForModel,
+  supportsExtendedRatiosForModel,
   type VideoAspectRatio,
   type VideoFormState,
   type VideoResolutionTier,
@@ -133,16 +134,26 @@ function VideoWorkspace() {
     const minDur = minDurationForModel(next.model, next.mode, activeProvider);
     const maxDur = maxDurationForModel(next.model, next.mode, activeProvider);
     const isGemini = isGeminiVideoProvider(activeProvider, next.model);
+    const supportsExtended = supportsExtendedRatiosForModel(activeProvider, next.model);
     const currentTier = resolutionTierForSize(next.width, next.height);
     const needsTierStepDown = RESOLUTION_RANK[currentTier] > RESOLUTION_RANK[maxTier];
-    const needsRatioClamp = isGemini && !['16:9', '9:16'].includes(next.aspectRatio);
+    const isExtendedRatio = VIDEO_SIZE_PRESETS[currentTier].some(
+      size => size.ratio === next.aspectRatio && size.extended,
+    );
+    const needsRatioClamp =
+      (isGemini && !['16:9', '9:16'].includes(next.aspectRatio))
+      || (!isGemini && !supportsExtended && isExtendedRatio);
     const needsDurClamp = next.duration > maxDur || next.duration < minDur;
     if (!needsTierStepDown && !needsRatioClamp && !needsDurClamp) return next;
     const clamped: VideoFormState = { ...next };
     const targetTier = needsTierStepDown ? maxTier : currentTier;
     if (needsTierStepDown || needsRatioClamp) {
       const targetRatio: VideoAspectRatio = needsRatioClamp
-        ? (clamped.height > clamped.width ? '9:16' : '16:9')
+        ? (isGemini
+          ? (clamped.height > clamped.width ? '9:16' : '16:9')
+          : clamped.aspectRatio === '2:3'
+            ? '3:4'
+            : (clamped.height > clamped.width ? '9:16' : '16:9'))
         : clamped.aspectRatio;
       const matchedSize =
         VIDEO_SIZE_PRESETS[targetTier].find(s => s.ratio === targetRatio) || VIDEO_SIZE_PRESETS[targetTier][0];

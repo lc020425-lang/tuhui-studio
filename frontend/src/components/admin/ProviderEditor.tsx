@@ -5,7 +5,7 @@ import { CustomApiProtocol, ImageAspectRatio, ImageModelPreset, ImageOutputQuali
 import { RequestFeedback, useAdminRequest } from './adminRequests';
 import type { ModelCapabilities } from '../../api';
 import { ModelCapabilityFields } from './ModelCapabilityFields';
-import { IMAGE_PRESET_QUALITIES, IMAGE_SCALE_OPTIONS, MAX_PROVIDER_MODELS, PROVIDER_GROUP_LABELS, ProviderGroup, ProviderRow, apiProtocolOptions, capabilitiesForProtocol, defaultApiProtocol, defaultImagePreset, imagePresetSummary, imagePresetsForSave, imageScaleFromSizes, imageSizesForScale, modelNameMatchesGroup, modelSupportsGroup, protocolCapabilityLabels, toggleProviderModel, uniqueModels, videoModelProtocolCheck, videoModelSpecSummary, videoProtocolMeta } from './providerModels';
+import { IMAGE_PRESET_QUALITIES, IMAGE_SCALE_OPTIONS, IMAGE_SCALE_SIZES, MAX_PROVIDER_MODELS, PROVIDER_GROUP_LABELS, ProviderGroup, ProviderRow, allowedImageAspectRatios, allowedPresetQualityOptions, apiProtocolOptions, capabilitiesForProtocol, defaultApiProtocol, defaultImagePreset, imagePresetSummary, imagePresetsForSave, imageScaleFromSizes, imageSizesForScale, inferImageScale, isGrokImageModel, modelNameMatchesGroup, modelSupportsGroup, protocolCapabilityLabels, toggleProviderModel, uniqueModels, videoModelProtocolCheck, videoModelSpecSummary, videoProtocolMeta } from './providerModels';
 
 function ImagePresetFields({ provider, model, onChange }: {
   provider: ProviderRow; model: string;
@@ -15,32 +15,81 @@ function ImagePresetFields({ provider, model, onChange }: {
   const scale = preset.resolution ?? imageScaleFromSizes(preset.sizes);
   const resolutions = preset.resolutions ?? [];
   const qualities = preset.qualities ?? [];
+  const grokModel = isGrokImageModel(provider, model);
+  const allowedRatios = allowedImageAspectRatios(provider, model);
+  const enabledRatios = allowedRatios.filter(ratio => preset.sizes[ratio] !== undefined);
+  const modelQualities = allowedPresetQualityOptions(model);
+  const qualityCheckboxOptions = IMAGE_PRESET_QUALITIES.filter(
+    option => modelQualities.some(item => item.value === option.value) || qualities.includes(option.value),
+  );
+  const defaultQualityOptions = IMAGE_PRESET_QUALITIES.filter(option => {
+    if (qualities.length) return qualities.includes(option.value) || option.value === preset.quality;
+    return modelQualities.some(item => item.value === option.value) || option.value === preset.quality;
+  });
+  const defaultScaleOptions = IMAGE_SCALE_OPTIONS.filter(option => {
+    if (grokModel && option.value === '4k' && scale !== '4k') return false;
+    return !resolutions.length || resolutions.includes(option.value);
+  });
+
+  const setAspectRatio = (ratio: ImageAspectRatio, checked: boolean) => onChange(current => {
+    const active = allowedRatios.filter(item => current.sizes[item] !== undefined);
+    if (!checked && active.length <= 1) return current;
+    const nextRatios = allowedRatios.filter(item => (item === ratio ? checked : current.sizes[item] !== undefined));
+    if (!nextRatios.length) return current;
+    const activeScale = current.resolution ?? imageScaleFromSizes(current.sizes) ?? inferImageScale(model);
+    const nextSizes: ImageModelPreset['sizes'] = Object.fromEntries(
+      nextRatios.map(item => [item, current.sizes[item] ?? { ...IMAGE_SCALE_SIZES[activeScale][item] }]),
+    );
+    return { ...current, sizes: nextSizes };
+  });
   const setResolution = (value: ImageOutputResolution, checked: boolean) => onChange(current => {
     const enabled = IMAGE_SCALE_OPTIONS.map(option => option.value).filter(item => item === value ? checked : current.resolutions?.includes(item));
     const previous = current.resolution ?? imageScaleFromSizes(current.sizes);
     const selected = previous && enabled.includes(previous) ? previous : enabled[0];
-    return { ...current, resolutions: enabled, ...(selected ? {
+    if (!enabled.length) {
+      const { resolution: _cleared, ...rest } = current;
+      return { ...rest, resolutions: [] };
+    }
+    return {
+      ...current,
+      resolutions: enabled,
       resolution: selected,
       sizes: selected === previous ? current.sizes : imageSizesForScale(selected, Object.keys(current.sizes) as ImageAspectRatio[]),
-    } : {}) };
+    };
   });
   const setQuality = (value: ImageModelPreset['quality'], checked: boolean) => onChange(current => {
-    const enabled = IMAGE_PRESET_QUALITIES.map(option => option.value).filter(item => item === value ? checked : current.qualities?.includes(item));
+    const enabled = qualityCheckboxOptions.map(option => option.value).filter(item => item === value ? checked : current.qualities?.includes(item));
     return { ...current, qualities: enabled, ...(enabled.length ? { quality: enabled.includes(current.quality) ? current.quality : enabled[0], applyQuality: true } : {}) };
   });
   return <fieldset aria-label={model + ' 出图预设'} className="image-default-settings">
     <legend>模型出图参数</legend>
     <div className="grid gap-3">
+      <div role="group" aria-label={model + ' 开放出图比例'}>
+        <p className="mb-1.5">开放出图比例（多选，至少保留 1 项）</p>
+        <div className="flex flex-wrap gap-x-4 gap-y-2">{allowedRatios.map(ratio => {
+          const checked = preset.sizes[ratio] !== undefined;
+          return <label key={ratio} className="flex min-h-9 items-center gap-1.5">
+            <input
+              type="checkbox"
+              aria-label={model + ' 开放比例 ' + ratio}
+              checked={checked}
+              disabled={checked && enabledRatios.length <= 1}
+              onChange={event => setAspectRatio(ratio, event.target.checked)}
+            />
+            {ratio}
+          </label>;
+        })}</div>
+      </div>
       <div role="group" aria-label={model + ' 用户可选清晰度'}>
         <p className="mb-1.5">用户可选清晰度（多选）</p>
         <div className="flex flex-wrap gap-x-4 gap-y-2">{IMAGE_SCALE_OPTIONS.map(option => <label key={option.value} className="flex min-h-9 items-center gap-1.5">
-          <input type="checkbox" aria-label={model + ' 开放清晰度 ' + option.value.toUpperCase()} checked={resolutions.includes(option.value)} disabled={provider.provider === 'grok' && option.value === '4k' && !resolutions.includes(option.value)} onChange={event => setResolution(option.value, event.target.checked)} />{option.value.toUpperCase()}
+          <input type="checkbox" aria-label={model + ' 开放清晰度 ' + option.value.toUpperCase()} checked={resolutions.includes(option.value)} disabled={grokModel && option.value === '4k' && !resolutions.includes(option.value)} onChange={event => setResolution(option.value, event.target.checked)} />{option.value.toUpperCase()}
         </label>)}</div>
       </div>
       <div role="group" aria-label={model + ' 用户可选画质'}>
         <p className="mb-1.5">用户可选画质（多选）</p>
-        <div className="flex flex-wrap gap-x-4 gap-y-2">{IMAGE_PRESET_QUALITIES.map(option => <label key={option.value} className="flex min-h-9 items-center gap-1.5">
-          <input type="checkbox" aria-label={model + ' 开放画质 ' + option.value} checked={qualities.includes(option.value)} disabled={provider.provider === 'grok' && !model.toLowerCase().includes('2.0') && !qualities.includes(option.value)} onChange={event => setQuality(option.value, event.target.checked)} />{option.label}
+        <div className="flex flex-wrap gap-x-4 gap-y-2">{qualityCheckboxOptions.map(option => <label key={option.value} className="flex min-h-9 items-center gap-1.5">
+          <input type="checkbox" aria-label={model + ' 开放画质 ' + option.value} checked={qualities.includes(option.value)} disabled={grokModel && !model.toLowerCase().includes('2.0') && !qualities.includes(option.value)} onChange={event => setQuality(option.value, event.target.checked)} />{option.label}
         </label>)}</div>
         {qualities.length
           ? <p className="field-hint">已收窄为 {qualities.length} 档，用户只能从中选择。<button type="button" className="text-link" onClick={() => onChange(current => ({ ...current, qualities: [] }))}>清空（改为不限制）</button></p>
@@ -52,11 +101,11 @@ function ImagePresetFields({ provider, model, onChange }: {
         onChange={event => { const value = event.target.value; if (value !== '1k' && value !== '2k' && value !== '4k') return;
           onChange(current => ({ ...current, resolution: value, sizes: imageSizesForScale(value, Object.keys(current.sizes) as ImageAspectRatio[]) })); }}>
         {scale === null && <option value="existing">沿用当前配置</option>}
-        {IMAGE_SCALE_OPTIONS.filter(option => !resolutions.length || resolutions.includes(option.value)).map(option => <option key={option.value} value={option.value}>{option.value.toUpperCase()}</option>)}
+        {defaultScaleOptions.map(option => <option key={option.value} value={option.value}>{option.value.toUpperCase()}</option>)}
       </select></label>
       <label><span>默认画质</span><select aria-label={model + ' 默认画质'} className="input-field settings-pill-input" value={preset.quality}
         onChange={event => { const value = event.target.value as ImageOutputQuality; onChange(current => ({ ...current, quality: value, applyQuality: true })); }}>
-        {IMAGE_PRESET_QUALITIES.filter(option => !qualities.length || qualities.includes(option.value)).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+        {defaultQualityOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
       </select></label>
     </div>
     <p>勾选并保存后，用户才能选择对应参数；未勾选时只允许模型默认。默认值须在已开放选项内，请按模型实际支持能力配置。</p>

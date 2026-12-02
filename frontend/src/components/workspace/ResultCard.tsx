@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { AlertCircle, Bookmark, BookmarkCheck, CheckCircle2, Columns2, Download, Film, Gem, LoaderCircle, Maximize2, SlidersHorizontal } from 'lucide-react';
 import type { GenerateResult } from '../../store';
 import { formatGenerationTimings, GenerationFlow, generationPhaseLabel } from '../common/GenerationFlow';
@@ -18,6 +18,19 @@ function ResultStatus({ result }: { result: GenerateResult }) {
 export function aspectRatioStyle(ratio?: string): string | undefined {
   const [width, height] = (ratio || '').split(':').map(Number);
   return width > 0 && height > 0 ? `${width} / ${height}` : undefined;
+}
+
+/** Side-by-side 2-column compare container doubles the single-image width so portraits never squeeze into vertical slits. */
+export function compareAspectRatioStyle(ratio?: string, width?: number, height?: number): string {
+  let single = 1;
+  if (width && height && width > 0 && height > 0) {
+    single = width / height;
+  } else {
+    const [rw, rh] = (ratio || '').split(':').map(Number);
+    if (rw > 0 && rh > 0) single = rw / rh;
+  }
+  const doubled = Math.min(2.67, Math.max(1, single * 2));
+  return String(Number(doubled.toFixed(4)));
 }
 
 export function ResultCard({
@@ -48,10 +61,49 @@ export function ResultCard({
   const timings = completed ? formatGenerationTimings(result.timings) : '';
   const label = result.scene || `#${index + 1}`;
   const [compareModalOpen, setCompareModalOpen] = useState(false);
+  const [loadedSrc, setLoadedSrc] = useState('');
+  const [naturalDims, setNaturalDims] = useState<{ src: string; width: number; height: number } | null>(null);
+
+  const effectiveRatio = result.requestedRatio || placeholderRatio;
+  const displayWidth = result.width || (naturalDims?.src === result.imageUrl ? naturalDims.width : undefined);
+  const displayHeight = result.height || (naturalDims?.src === result.imageUrl ? naturalDims.height : undefined);
+  const mediaLoaded = Boolean(completed && loadedSrc === result.imageUrl);
+
+  const handleImageVisible = useCallback(() => {
+    if (result.imageUrl) setLoadedSrc(result.imageUrl);
+    onVisible();
+  }, [onVisible, result.imageUrl]);
+
+  const handleImageDimensions = useCallback((width: number, height: number) => {
+    if (!result.imageUrl || width <= 0 || height <= 0) return;
+    setNaturalDims(prev => (
+      prev?.src === result.imageUrl && prev.width === width && prev.height === height
+        ? prev
+        : { src: result.imageUrl, width, height }
+    ));
+  }, [result.imageUrl]);
+
+  const knownRatioStyle = displayWidth && displayHeight
+    ? `${displayWidth} / ${displayHeight}`
+    : aspectRatioStyle(effectiveRatio);
+  const mediaStyle = completed && comparing && sourceImage
+    ? { aspectRatio: compareAspectRatioStyle(effectiveRatio, displayWidth, displayHeight) }
+    : completed && mediaLoaded
+      ? undefined
+      : { aspectRatio: knownRatioStyle || '4 / 3' };
+
+  const dimsTooltipParts: string[] = [];
+  if (displayWidth && displayHeight) dimsTooltipParts.push(`输出像素 ${displayWidth}×${displayHeight}`);
+  if (result.requestedWidth && result.requestedHeight && (result.requestedWidth !== displayWidth || result.requestedHeight !== displayHeight)) {
+    dimsTooltipParts.push(`目标 ${result.requestedWidth}×${result.requestedHeight}`);
+  }
+  if (result.upscaled) dimsTooltipParts.push('已超清放大');
+  if (result.cropped) dimsTooltipParts.push('已无边裁剪适配比例');
+  const dimsTooltip = dimsTooltipParts.join(' · ');
 
   return (
     <article id={'generation-result-' + result.id} className={'result-card is-' + result.status + (selected ? ' is-selected' : '')} aria-label={`第 ${index + 1} 张结果`}>
-      <div className="result-media" style={completed && !comparing ? undefined : { aspectRatio: aspectRatioStyle(placeholderRatio) || '4 / 3' }}>
+      <div className="result-media" style={mediaStyle}>
         {result.status === 'pending' && (
           <div className="result-placeholder">
             {result.scene ? <span>正在生成「{result.scene}」</span> : null}
@@ -71,12 +123,12 @@ export function ResultCard({
             <div><span className="badge badge-on-media">原图</span><img src={sourceImage} alt="原图" /></div>
             <button type="button" onClick={onPreview} aria-label={'查看第 ' + (index + 1) + ' 张图片'}>
               <span className="badge badge-on-media">结果</span>
-              <ProgressiveImage src={result.imageUrl} placeholder={result.thumbnailUrl} onVisible={onVisible} alt={prompt || label} />
+              <ProgressiveImage src={result.imageUrl} placeholder={result.thumbnailUrl} onVisible={handleImageVisible} onDimensions={handleImageDimensions} alt={prompt || label} />
             </button>
           </div>
         ) : (
           <button type="button" className="result-open" onClick={onPreview} aria-label={'查看第 ' + (index + 1) + ' 张图片'}>
-            <ProgressiveImage src={result.imageUrl} placeholder={result.thumbnailUrl} onVisible={onVisible} alt={prompt || label} />
+            <ProgressiveImage src={result.imageUrl} placeholder={result.thumbnailUrl} onVisible={handleImageVisible} onDimensions={handleImageDimensions} alt={prompt || label} />
           </button>
         ))}
 
@@ -121,12 +173,28 @@ export function ResultCard({
       <div className="result-meta" title={prompt}>
         <div className="result-meta-row">
           <span className="result-index">{label}</span>
+          {completed && displayWidth && displayHeight ? (
+            <span className="result-dims tabular" title={dimsTooltip}>
+              {displayWidth}×{displayHeight}
+            </span>
+          ) : null}
+          {completed && result.upscaled ? <span className="result-dim-flag">超清</span> : null}
+          {completed && result.cropped ? <span className="result-dim-flag">比例裁剪</span> : null}
           {timings && <span className="result-timings" title={timings}>{timings}</span>}
           {result.status === 'pending' && <span className="result-timings">{generationPhaseLabel(result.phase)}…</span>}
         </div>
         {result.sceneGoal && <p className="result-goal">{result.sceneGoal}</p>}
         {showPrompt && <p className="result-prompt">{prompt}</p>}
-        {completed && <AssetActions imageUrl={result.imageUrl} prompt={prompt || params.prompt} model={params.model} sourceRef={{ page: '/workspace', messageId: result.id }} />}
+        {completed && (
+          <AssetActions
+            imageUrl={result.imageUrl}
+            prompt={prompt || params.prompt}
+            model={params.model}
+            width={displayWidth}
+            height={displayHeight}
+            sourceRef={{ page: '/workspace', messageId: result.id }}
+          />
+        )}
       </div>
       {completed && sourceImage && (
         <ImageCompareModal

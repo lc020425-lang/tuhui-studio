@@ -703,8 +703,16 @@ export function GeminiStudioPage() {
 
   const applyTemplate = (template: GeminiStudioStarterTemplate) => {
     setPrompt(template.prompt);
-    if (selectedModel?.supportedRatios.includes(template.aspectRatio)) {
+    let fallbackRatio: GeminiAspectRatio | null = null;
+    if (!selectedModel || selectedModel.supportedRatios.includes(template.aspectRatio)) {
       setAspectRatio(template.aspectRatio);
+    } else if (selectedModel.supportedRatios.length > 0) {
+      const [tw, th] = template.aspectRatio.split(':').map(Number);
+      const preferred: GeminiAspectRatio = tw > th ? '16:9' : th > tw ? '9:16' : '1:1';
+      fallbackRatio = selectedModel.supportedRatios.includes(preferred)
+        ? preferred
+        : selectedModel.supportedRatios[0];
+      setAspectRatio(fallbackRatio);
     }
     if (selectedModel?.supportedSizes.includes(template.imageSize)) {
       setImageSize(template.imageSize);
@@ -714,7 +722,11 @@ export function GeminiStudioPage() {
     setGoogleSearch(template.googleSearch);
     setSystemInstruction(template.systemInstruction);
     promptInputRef.current?.focus();
-    toast.success(`已套用「${template.title}」原生参数组合`);
+    toast.success(
+      fallbackRatio
+        ? `已套用「${template.title}」（当前模型不支持 ${template.aspectRatio}，已自动切换为 ${fallbackRatio}）`
+        : `已套用「${template.title}」原生参数组合`,
+    );
   };
 
   const submitTurn = async (override?: {
@@ -830,6 +842,13 @@ export function GeminiStudioPage() {
   const panoramicRatios = useMemo(
     () => GEMINI_RATIO_DESCRIPTORS.filter(item => item.group === 'panoramic' && (!selectedModel || selectedModel.supportedRatios.includes(item.value))),
     [selectedModel],
+  );
+  const visibleTemplates = useMemo(
+    () => GEMINI_STUDIO_TEMPLATES.filter(template => {
+      const descriptor = GEMINI_RATIO_DESCRIPTORS.find(item => item.value === template.aspectRatio);
+      return descriptor?.group !== 'panoramic' || !selectedModel || panoramicRatios.length > 0;
+    }),
+    [panoramicRatios.length, selectedModel],
   );
 
   const openCompareForTurn = (turn: GeminiStudioTurnView) => {
@@ -1031,7 +1050,7 @@ export function GeminiStudioPage() {
                   <div className="studio-feature-list" aria-label="当前模型原生能力">
                     <span className="studio-feature-item">{selectedModel?.maxReferences ?? 14} 图融合</span>
                     {(!selectedModel || selectedModel.supportedSizes.includes('4K')) && <span className="studio-feature-item">原生 4K</span>}
-                    <span className="studio-feature-item">4:1 / 1:4 超宽长图</span>
+                    {(!selectedModel || panoramicRatios.length > 0) && <span className="studio-feature-item">4:1 / 1:4 超宽长图</span>}
                     {(!selectedModel || selectedModel.supportsThinking) && <span className="studio-feature-item">深度思考</span>}
                     {(!selectedModel || selectedModel.supportsGoogleSearch) && <span className="studio-feature-item">联网检索</span>}
                     <span className="studio-feature-item">多轮连续改图</span>
@@ -1044,7 +1063,7 @@ export function GeminiStudioPage() {
                     <small>点击一键填入参数与模板</small>
                   </div>
                   <div className="studio-hero-grid">
-                    {GEMINI_STUDIO_TEMPLATES.map(template => (
+                    {visibleTemplates.map(template => (
                       <button
                         key={template.id}
                         type="button"

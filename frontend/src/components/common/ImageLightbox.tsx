@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Download, Minus, Plus, RotateCcw, X } from 'lucide-react';
 import { OverlayPortal } from './OverlayPortal';
@@ -14,6 +14,12 @@ interface ImageLightboxProps {
   label?: string;
   /** Shows a download action when set. */
   downloadName?: string;
+  width?: number | null;
+  height?: number | null;
+  requestedWidth?: number | null;
+  requestedHeight?: number | null;
+  upscaled?: boolean;
+  cropped?: boolean;
   onClose: () => void;
   /** Extra viewer-bar actions. */
   actions?: ReactNode;
@@ -22,11 +28,40 @@ interface ImageLightboxProps {
 }
 
 /** Shared full-screen image viewer: Ctrl/⌘ + wheel zoom, drag when zoomed, double-click reset, Esc or X to close. */
-export function ImageLightbox({ src, alt = '', title, label = '图片预览', downloadName, onClose, actions, children }: ImageLightboxProps) {
+export function ImageLightbox({
+  src,
+  alt = '',
+  title,
+  label = '图片预览',
+  downloadName,
+  width,
+  height,
+  requestedWidth,
+  requestedHeight,
+  upscaled,
+  cropped,
+  onClose,
+  actions,
+  children,
+}: ImageLightboxProps) {
   const open = Boolean(src);
   const dialogRef = useDialogFocus<HTMLDivElement>(open, onClose);
   const { viewportRef, scale, position, dragging, resetZoom, zoomBy, minScale, maxScale, viewportHandlers } = usePreviewImageZoom(open);
   const zoomed = scale !== 1 || position.x !== 0 || position.y !== 0;
+  const [naturalSize, setNaturalSize] = useState<{ src: string; width: number; height: number } | null>(null);
+  const displayWidth = width || (src && naturalSize?.src === src ? naturalSize.width : undefined);
+  const displayHeight = height || (src && naturalSize?.src === src ? naturalSize.height : undefined);
+  const dimMeta = [
+    displayWidth && displayHeight ? `${displayWidth}×${displayHeight}` : '',
+    upscaled ? '超清' : '',
+    cropped ? '比例裁剪' : '',
+  ].filter(Boolean).join(' · ');
+  const dimTitle = [
+    displayWidth && displayHeight ? `实际像素 ${displayWidth}×${displayHeight}` : '',
+    requestedWidth && requestedHeight && (requestedWidth !== displayWidth || requestedHeight !== displayHeight)
+      ? `目标 ${requestedWidth}×${requestedHeight}`
+      : '',
+  ].filter(Boolean).join(' · ');
 
   return (
     <AnimatePresence>
@@ -49,6 +84,7 @@ export function ImageLightbox({ src, alt = '', title, label = '图片预览', do
                 <X size={20} />
               </button>
               <span className="lightbox-title" title={title}>{title}</span>
+              {dimMeta && <span className="lightbox-dims tabular" title={dimTitle || dimMeta}>{dimMeta}</span>}
               <button type="button" className="lightbox-btn" onClick={() => zoomBy(-1)} disabled={scale <= minScale} aria-label="缩小" title="缩小">
                 <Minus size={17} />
               </button>
@@ -78,6 +114,12 @@ export function ImageLightbox({ src, alt = '', title, label = '图片预览', do
                   src={src}
                   alt={alt}
                   draggable={false}
+                  onLoad={event => {
+                    const img = event.currentTarget;
+                    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                      setNaturalSize({ src, width: img.naturalWidth, height: img.naturalHeight });
+                    }
+                  }}
                   style={{ transform: `translate3d(${position.x}px, ${position.y}px, 0) scale(${scale})` }}
                 />
                 <span className="lightbox-hint">Ctrl/⌘ + 滚轮缩放 · 放大后拖动查看 · 双击还原</span>

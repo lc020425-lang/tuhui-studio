@@ -448,7 +448,10 @@ export function VideoConfigPanel({
     if (isGemini) {
       return allSizesForTier.filter(size => size.ratio === '16:9' || size.ratio === '9:16');
     }
-    if (showExtendedRatios && supportsExtendedRatios) return allSizesForTier;
+    if (!supportsExtendedRatios) {
+      return allSizesForTier.filter(size => !size.extended);
+    }
+    if (showExtendedRatios) return allSizesForTier;
     return allSizesForTier.filter(
       size => !size.extended || (size.width === form.width && size.height === form.height),
     );

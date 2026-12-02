@@ -25,7 +25,7 @@ const ECOMMERCE_COMPRESS_PRESETS: Array<{
 ];
 
 async function dataUrlOrRemoteToFile(source: string, index: number): Promise<File> {
-  const dataUrl = source.startsWith('data:image/') ? source : await toReferenceDataUrl(source);
+  const dataUrl = source.startsWith('data:image/') ? source : await toReferenceDataUrl(source, { maxEdge: Infinity });
   const res = await fetch(dataUrl);
   const blob = await res.blob();
   const ext = blob.type === 'image/webp' ? 'webp' : blob.type === 'image/jpeg' ? 'jpg' : 'png';

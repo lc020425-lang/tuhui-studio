@@ -78,7 +78,8 @@ function RoutedAssetActions(props: Props) {
     const account = useUserStore.getState().token;
     setBusy(true);
     try {
-      const imageDataUrl = await toReferenceDataUrl(props.imageUrl);
+      const maxEdge = target === 'compress' ? Infinity : target === 'mask' ? 4096 : undefined;
+      const imageDataUrl = await toReferenceDataUrl(props.imageUrl, maxEdge !== undefined ? { maxEdge } : undefined);
       if (useUserStore.getState().userId !== owner || useUserStore.getState().token !== account) return;
       const fromModelDesign = location.pathname === '/model-design';
       handOffAsset(owner, target, {

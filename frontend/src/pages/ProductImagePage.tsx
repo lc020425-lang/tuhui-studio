@@ -36,7 +36,7 @@ import { Dialog } from '../components/common/Dialog';
 import { AppleHelloOverlay } from '../components/auth/AppleHelloOverlay';
 import { useTaskLocation } from '../hooks/useTaskLocation';
 import { downloadWorkspaceSelection } from '../hooks/useWorkspaceBatchActions';
-import { GPT_ECOMMERCE_PRESETS, partitionWorkspaceProviders, type GptEcommercePreset } from '../components/workspace/gptPresets';
+import { GPT_ECOMMERCE_PRESETS, partitionWorkspaceProviders, resolveGptPresetAspectRatio, type GptEcommercePreset } from '../components/workspace/gptPresets';
 import { handOffAsset, takeAssetDraft } from '../services/assetHandoff';
 import { subscribeTrayInject } from '../services/assetTray';
 import { OpticalBackdropSwitch, useOpticalBackdrop } from '../components/common/OpticalBackdropSwitch';
@@ -293,10 +293,14 @@ export function ProductImagePage() {
     .filter(p => p.models.length > 0), [mode, workspaceProviders]);
 
   const selectedProvider = visibleProviders.find(p => p.provider === params.provider);
-  const aspectRatios = selectedProvider?.aspectRatios?.[params.model] || IMAGE_ASPECT_RATIOS;
+  const aspectRatios = useMemo(
+    () => selectedProvider?.aspectRatios?.[params.model] || IMAGE_ASPECT_RATIOS,
+    [params.model, selectedProvider],
+  );
+  const supportsCustomRatio = aspectRatios.length > 1;
   const requestedRatio = params.aspectRatio || (params.width > params.height ? '16:9' : params.height > params.width ? '9:16' : '1:1');
   const aspectRatio = aspectRatios.includes(requestedRatio) ? requestedRatio : aspectRatios[0];
-  const isCustomRatio = params.customAspectRatio !== undefined;
+  const isCustomRatio = supportsCustomRatio && params.customAspectRatio !== undefined;
   const [customRatioWidth, customRatioHeight] = (params.customAspectRatio ?? '1:1').split(':');
   const customRatioError = isCustomRatio && !isCustomImageAspectRatio(params.customAspectRatio)
     ? '请输入 1–1000 的正整数，比例范围为 1:3 至 3:1' : '';
@@ -311,6 +315,7 @@ export function ProductImagePage() {
       : availableQualities.includes('high')
         ? 'high'
         : undefined;
+    const resolvedRatio = resolveGptPresetAspectRatio(preset, aspectRatios);
     const formatPatch = preset.outputFormat
       ? { outputFormat: preset.outputFormat, ...(preset.outputFormat === 'png' ? { outputCompression: undefined } : {}) }
       : preset.outputBackground === 'transparent' && params.outputFormat === 'jpeg'
@@ -318,7 +323,7 @@ export function ProductImagePage() {
         : {};
     setParams({
       ...(replacePrompt || !params.prompt.trim() ? { prompt: preset.starterPrompt } : {}),
-      ...(aspectRatios.includes(preset.aspectRatio) ? { aspectRatio: preset.aspectRatio, customAspectRatio: undefined } : {}),
+      ...(resolvedRatio ? { aspectRatio: resolvedRatio, customAspectRatio: undefined } : {}),
       ...(resolvedQuality ? { outputQuality: resolvedQuality } : {}),
       ...formatPatch,
       outputBackground: preset.outputBackground,
@@ -334,9 +339,23 @@ export function ProductImagePage() {
     const ok = !!prov?.models.includes(params.model);
     if ((!prov || !ok) && visibleProviders.length > 0) {
       const f = visibleProviders[0];
-      setParams({ provider: f.provider, model: f.models[0] || '' });
+      const nextModel = f.models[0] || '';
+      const nextRatios = f.aspectRatios?.[nextModel] || IMAGE_ASPECT_RATIOS;
+      const nextRatio = nextRatios.includes(requestedRatio) ? requestedRatio : nextRatios[0];
+      setParams({ provider: f.provider, model: nextModel, customAspectRatio: undefined, aspectRatio: nextRatio });
     }
-  }, [params.provider, params.model, visibleProviders, setParams]);
+  }, [params.provider, params.model, requestedRatio, visibleProviders, setParams]);
+
+  useEffect(() => {
+    if (!selectedProvider?.models.includes(params.model)) return;
+    if (params.customAspectRatio !== undefined && aspectRatios.length <= 1) {
+      setParams({ customAspectRatio: undefined, aspectRatio: aspectRatios[0] });
+      return;
+    }
+    if (params.customAspectRatio === undefined && params.aspectRatio && !aspectRatios.includes(params.aspectRatio)) {
+      setParams({ aspectRatio: aspectRatios[0] });
+    }
+  }, [aspectRatios, params.aspectRatio, params.customAspectRatio, params.model, selectedProvider, setParams]);
 
   const applySourceImages = useCallback((images: string[]) => {
     const next = images.filter(Boolean).slice(0, MAX_REFERENCE_IMAGES);
@@ -601,6 +620,15 @@ export function ProductImagePage() {
         if (current.status === 'completed' || current.status === 'failed') updateTaskResult(activeTaskId, item.id, {
           status: current.status, imageUrl: current.imageUrl || item.imageUrl,
           thumbnailUrl: current.thumbnailUrl || item.thumbnailUrl, error: current.error || undefined,
+          ...(typeof current.width === 'number' ? { width: current.width } : {}),
+          ...(typeof current.height === 'number' ? { height: current.height } : {}),
+          ...(typeof current.requestedWidth === 'number' ? { requestedWidth: current.requestedWidth } : {}),
+          ...(typeof current.requestedHeight === 'number' ? { requestedHeight: current.requestedHeight } : {}),
+          ...(typeof current.originalWidth === 'number' ? { originalWidth: current.originalWidth } : {}),
+          ...(typeof current.originalHeight === 'number' ? { originalHeight: current.originalHeight } : {}),
+          ...(current.upscaled !== undefined ? { upscaled: current.upscaled } : {}),
+          ...(current.cropped !== undefined ? { cropped: current.cropped } : {}),
+          ...(current.padded !== undefined ? { padded: current.padded } : {}),
         });
       }));
       await refreshQuota();
@@ -631,11 +659,12 @@ export function ProductImagePage() {
     if (params.outputBackground === 'transparent') return 'transparent-cutout';
     if (params.outputModeration === 'low') return 'apparel-moderation-low';
     if (params.outputBackground === 'opaque' && params.outputInputFidelity === 'high') return 'product-white-fidelity';
-    if (!params.outputBackground && !params.outputModeration && params.outputInputFidelity === 'high' && aspectRatio === '3:4') {
+    const multiRefRatio = resolveGptPresetAspectRatio({ aspectRatio: '3:4' }, aspectRatios);
+    if (!params.outputBackground && !params.outputModeration && params.outputInputFidelity === 'high' && aspectRatio === multiRefRatio) {
       return 'multi-ref-fusion';
     }
     return '';
-  }, [aspectRatio, params.outputBackground, params.outputInputFidelity, params.outputModeration, selectedIsGpt]);
+  }, [aspectRatio, aspectRatios, params.outputBackground, params.outputInputFidelity, params.outputModeration, selectedIsGpt]);
 
   return (
     <div className={'product-studio' + (wideCanvas ? ' is-wide-canvas' : '')} data-backdrop={backdrop}>
@@ -661,6 +690,10 @@ export function ProductImagePage() {
               <div className="gpt-scene-strip" role="group" aria-label="GPT 电商快捷场景">
                 {GPT_ECOMMERCE_PRESETS.map(preset => {
                   const isActive = activePresetId === preset.id;
+                  const resolvedRatio = resolveGptPresetAspectRatio(preset, aspectRatios);
+                  const badge = resolvedRatio && resolvedRatio !== preset.aspectRatio
+                    ? preset.badge.replace(preset.aspectRatio, resolvedRatio)
+                    : preset.badge;
                   return (
                     <button
                       key={preset.id}
@@ -671,7 +704,7 @@ export function ProductImagePage() {
                       onClick={() => applyGptPreset(preset, false)}
                     >
                       <strong>{preset.title}</strong>
-                      <small>{preset.badge}</small>
+                      <small>{badge}</small>
                     </button>
                   );
                 })}
@@ -775,7 +808,19 @@ export function ProductImagePage() {
             </div>
             <div className="param-grid">
               <label className="field param-span-full"><span className="field-label">图片模型</span>
-                <ParamSelect block value={JSON.stringify([params.provider, params.model])} onChange={value => { const [provider, model] = JSON.parse(value) as [string, string]; setParams({ provider, model }); }} ariaLabel="模型与供应商" disabled={!visibleProviders.length}>
+                <ParamSelect
+                  block
+                  value={JSON.stringify([params.provider, params.model])}
+                  onChange={value => {
+                    const [provider, model] = JSON.parse(value) as [string, string];
+                    const nextProvider = visibleProviders.find(p => p.provider === provider);
+                    const nextRatios = nextProvider?.aspectRatios?.[model] || IMAGE_ASPECT_RATIOS;
+                    const nextRatio = nextRatios.includes(requestedRatio) ? requestedRatio : nextRatios[0];
+                    setParams({ provider, model, customAspectRatio: undefined, aspectRatio: nextRatio });
+                  }}
+                  ariaLabel="模型与供应商"
+                  disabled={!visibleProviders.length}
+                >
                   {!visibleProviders.length && <option value={JSON.stringify([params.provider, params.model])}>{modelsLoading ? '正在加载模型…' : modelsError ? '模型目录加载失败' : '暂无可用模型'}</option>}
                   {visibleProviders.map(provider => <optgroup key={provider.provider} label={provider.label || provider.provider}>{provider.models.map(model => <option key={model} value={JSON.stringify([provider.provider, model])}>{providerModelLabel(provider, model)} · {provider.label || provider.provider}</option>)}</optgroup>)}
                 </ParamSelect>
@@ -793,7 +838,7 @@ export function ProductImagePage() {
                     <small>几何可视</small>
                   </span>
                   <div className="optical-ratio-pills" role="group" aria-label="快捷画幅选择">
-                    {aspectRatios.slice(0, 6).map(ratio => {
+                    {aspectRatios.map(ratio => {
                       const [rw, rh] = ratio.split(':').map(Number);
                       const maxSide = Math.max(rw || 1, rh || 1);
                       const boxW = Math.max(7, Math.round(((rw || 1) / maxSide) * 13));
@@ -818,7 +863,7 @@ export function ProductImagePage() {
               )}
               <label className="field"><span className="field-label">画面比例</span>
                 <ParamSelect block value={isCustomRatio ? 'custom' : aspectRatio || ''} onChange={value => setParams(value === 'custom' ? { aspectRatio: undefined, customAspectRatio: aspectRatio || '1:1' } : { aspectRatio: value as ImageAspectRatio, customAspectRatio: undefined })} ariaLabel="画面比例" disabled={!modelAvailable}>
-                  {aspectRatios.map(ratio => <option key={ratio} value={ratio}>{ratio}</option>)}<option value="custom">自定义比例</option>
+                  {aspectRatios.map(ratio => <option key={ratio} value={ratio}>{ratio}</option>)}{supportsCustomRatio && <option value="custom">自定义比例</option>}
                 </ParamSelect>
               </label>
               <label className="field"><span className="field-label">生成张数</span>
@@ -962,7 +1007,12 @@ export function ProductImagePage() {
                   <small>点击一键填入参数与模板</small>
                 </div>
                 <div className="studio-hero-grid" role="group" aria-label="快速商品场景模板">
-                  {GPT_ECOMMERCE_PRESETS.map(preset => (
+                  {GPT_ECOMMERCE_PRESETS.map(preset => {
+                    const resolvedRatio = resolveGptPresetAspectRatio(preset, aspectRatios);
+                    const badge = resolvedRatio && resolvedRatio !== preset.aspectRatio
+                      ? preset.badge.replace(preset.aspectRatio, resolvedRatio)
+                      : preset.badge;
+                    return (
                     <button
                       key={preset.id}
                       type="button"
@@ -972,11 +1022,12 @@ export function ProductImagePage() {
                     >
                       <div className="studio-hero-card-top">
                         <strong>{preset.title}</strong>
-                        <span className="studio-hero-tag">{preset.badge}</span>
+                        <span className="studio-hero-tag">{badge}</span>
                       </div>
                       <p>{preset.description}</p>
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -997,7 +1048,7 @@ export function ProductImagePage() {
                   onDownload={() => dlOne(result, index)}
                   onPreview={() => setPreviewResult(result)}
                   onVisible={() => reportView(result)}
-                  placeholderRatio={placeholderRatio}
+                  placeholderRatio={result.requestedRatio || placeholderRatio}
                   fallbackPrompt={params.prompt}
                 />
               ))}
@@ -1029,7 +1080,13 @@ export function ProductImagePage() {
         alt={previewResult?.scenePrompt || '生成结果'}
         title={previewResult?.scenePrompt || params.prompt}
         label="查看大图"
-        downloadName={previewResult ? `ai-${previewResult.id}.png` : undefined}
+        width={previewResult?.width}
+        height={previewResult?.height}
+        requestedWidth={previewResult?.requestedWidth}
+        requestedHeight={previewResult?.requestedHeight}
+        upscaled={previewResult?.upscaled}
+        cropped={previewResult?.cropped}
+        downloadName={previewResult ? `ai-${previewResult.id}.${previewResult.imageUrl.match(/\.(png|jpe?g|webp)(?:[?#]|$)/i)?.[1]?.toLowerCase() || 'png'}` : undefined}
         onClose={() => setPreviewResult(null)}
       />
     </div>

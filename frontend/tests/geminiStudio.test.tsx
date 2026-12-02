@@ -192,4 +192,30 @@ describe('GeminiStudioPage', () => {
     expect(screen.getByPlaceholderText(/输入你的画面描述/)).toHaveValue('延展成 4:1 超宽品牌首屏横幅');
     expect(screen.getByLabelText('参考图 1 角色')).toHaveValue('subject');
   });
+
+  it('hides panoramic hero badge and panoramic starter templates when the active model does not support 4:1/1:4', async () => {
+    mocks.getGeminiStudioModels.mockResolvedValueOnce([
+      {
+        provider: 'custom-gemini',
+        providerLabel: 'Gemini',
+        model: 'gemini-3-pro-image',
+        badge: 'Gemini 3 Pro Image',
+        maxReferences: 14,
+        supportedRatios: ['1:1', '4:5', '3:4', '4:3', '2:3', '3:2', '9:16', '16:9'],
+        supportedSizes: ['1K', '2K', '4K'],
+        supportsThinking: true,
+        supportsGoogleSearch: true,
+        supportsMultiTurn: true,
+        deprecated: false,
+      },
+    ]);
+
+    render(<MemoryRouter><GeminiStudioPage /></MemoryRouter>);
+
+    await waitFor(() => expect(screen.getByText('Gemini 3 Pro Image')).toBeInTheDocument());
+    expect(screen.queryByText('4:1 / 1:4 超宽长图')).toBeNull();
+    expect(screen.queryByRole('button', { name: /超宽横幅 Banner/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /竖版详情长海报/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /14 图角色\/商品融合/ })).toBeInTheDocument();
+  });
 });

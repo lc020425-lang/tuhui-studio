@@ -41,4 +41,33 @@ describe('ImageCompareModal (chatgpt2api StudioImageCompareModal parity)', () =>
     fireEvent.click(screen.getByRole('button', { name: '下载新图' }));
     expect(onDownload).toHaveBeenCalledOnce();
   });
+
+  it('centers and contains the beforeUrl overlay so differing before/after ratios never top-pin or bottom-clip', () => {
+    render(
+      <ImageCompareModal
+        open={true}
+        beforeUrl="data:image/png;base64,YmVmb3Jl"
+        afterUrl="data:image/png;base64,YWZ0ZXI="
+        beforeLabel="原图"
+        afterLabel="新图"
+        onClose={vi.fn()}
+      />,
+    );
+
+    const beforeImg = screen.getByAltText('原图');
+    const afterImg = screen.getByAltText('新图');
+    const overlayWrapper = beforeImg.parentElement!;
+
+    expect(overlayWrapper).toHaveClass('flex', 'items-center', 'justify-center');
+    expect(beforeImg).toHaveClass('h-full', 'w-full', 'object-contain');
+
+    Object.defineProperty(beforeImg, 'naturalWidth', { value: 1024, configurable: true });
+    Object.defineProperty(beforeImg, 'naturalHeight', { value: 1024, configurable: true });
+    Object.defineProperty(afterImg, 'naturalWidth', { value: 1536, configurable: true });
+    Object.defineProperty(afterImg, 'naturalHeight', { value: 2048, configurable: true });
+    fireEvent.load(beforeImg);
+    fireEvent.load(afterImg);
+
+    expect(screen.getByText(/原图与新图比例不同/)).toBeInTheDocument();
+  });
 });

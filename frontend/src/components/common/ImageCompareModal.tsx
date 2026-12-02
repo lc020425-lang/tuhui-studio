@@ -35,6 +35,8 @@ export function ImageCompareModal({
   const [mode, setMode] = useState<'slider' | 'side-by-side'>('slider');
   const [position, setPosition] = useState(50);
   const [dragging, setDragging] = useState(false);
+  const [beforeDims, setBeforeDims] = useState<{ src: string; w: number; h: number } | null>(null);
+  const [afterDims, setAfterDims] = useState<{ src: string; w: number; h: number } | null>(null);
   const resetKey = open ? `${beforeUrl}|${afterUrl}` : '';
   const [prevResetKey, setPrevResetKey] = useState(resetKey);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -48,6 +50,13 @@ export function ImageCompareModal({
       setDragging(false);
     }
   }
+
+  const activeBefore = beforeDims?.src === beforeUrl ? beforeDims : null;
+  const activeAfter = afterDims?.src === afterUrl ? afterDims : null;
+  const ratioMismatch = Boolean(
+    activeBefore && activeAfter
+    && Math.abs(Math.log((activeBefore.w / activeBefore.h) / (activeAfter.w / activeAfter.h))) > 0.05,
+  );
 
   const updateFromClientX = useCallback((clientX: number) => {
     const stage = stageRef.current;
@@ -185,26 +194,38 @@ export function ImageCompareModal({
                     src={afterUrl}
                     alt={afterLabel}
                     draggable={false}
+                    onLoad={event => {
+                      const img = event.currentTarget;
+                      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                        setAfterDims({ src: afterUrl, w: img.naturalWidth, h: img.naturalHeight });
+                      }
+                    }}
                     className="block max-h-[70vh] w-full object-contain"
                   />
 
                   <div
-                    className="pointer-events-none absolute inset-0 overflow-hidden"
+                    className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden"
                     style={{ clipPath: `inset(0 ${100 - position}% 0 0)` }}
                   >
                     <img
                       src={beforeUrl}
                       alt={beforeLabel}
                       draggable={false}
-                      className="block max-h-[70vh] w-full object-contain"
+                      onLoad={event => {
+                        const img = event.currentTarget;
+                        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                          setBeforeDims({ src: beforeUrl, w: img.naturalWidth, h: img.naturalHeight });
+                        }
+                      }}
+                      className="block h-full w-full max-h-[70vh] object-contain"
                     />
                   </div>
 
                   <span className="pointer-events-none absolute left-3 top-3 rounded bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white">
-                    {beforeLabel}
+                    {beforeLabel}{activeBefore ? ` · ${activeBefore.w}×${activeBefore.h}` : ''}
                   </span>
                   <span className="pointer-events-none absolute right-3 top-3 rounded bg-black/65 px-2 py-0.5 text-[11px] font-medium text-white">
-                    {afterLabel}
+                    {afterLabel}{activeAfter ? ` · ${activeAfter.w}×${activeAfter.h}` : ''}
                   </span>
 
                   <div
@@ -245,6 +266,11 @@ export function ImageCompareModal({
                   />
                   <span>{afterLabel} ({position}%)</span>
                 </div>
+                {ratioMismatch && (
+                  <p className="text-[11px]" style={{ color: 'var(--theme-text-subtle)' }}>
+                    原图与新图比例不同，已自动居中对齐；可切换「并排对比」完整查看构图差异。
+                  </p>
+                )}
               </div>
             ) : (
               <div className="grid gap-4 sm:grid-cols-2">

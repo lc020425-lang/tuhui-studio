@@ -61,6 +61,24 @@ export const GPT_ECOMMERCE_PRESETS: readonly GptEcommercePreset[] = [
   },
 ];
 
+/** Resolve a preset's target ratio against the selected model's enabled ratios (e.g. 3:4 -> 2:3 on native OpenAI defaults). */
+export function resolveGptPresetAspectRatio(
+  preset: Pick<GptEcommercePreset, 'aspectRatio'>,
+  availableRatios: readonly ImageAspectRatio[],
+): ImageAspectRatio | undefined {
+  if (!availableRatios.length) return undefined;
+  if (availableRatios.includes(preset.aspectRatio)) return preset.aspectRatio;
+  const [targetW, targetH] = preset.aspectRatio.split(':').map(Number);
+  const target = targetW / targetH;
+  return availableRatios.reduce((closest, candidate) => {
+    const [cw, ch] = closest.split(':').map(Number);
+    const [nw, nh] = candidate.split(':').map(Number);
+    const closestDiff = Math.abs(Math.log((cw / ch) / target));
+    const nextDiff = Math.abs(Math.log((nw / nh) / target));
+    return nextDiff < closestDiff ? candidate : closest;
+  });
+}
+
 export function isGeminiNativeProvider(provider: Pick<PublicProvider, 'provider' | 'apiProtocol'>): boolean {
   const protocol = (provider.apiProtocol || '').trim().toLowerCase();
   return provider.provider.trim().toLowerCase() === 'gemini'

@@ -242,8 +242,8 @@
 .result-open { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
 .result-open img { display: block; width: 100%; height: auto; }
 
-.result-compare { display: grid; width: 100%; height: 100%; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); }
-.result-compare > * { position: relative; display: flex; min-width: 0; align-items: center; justify-content: center; padding: 0; border: 0; background: var(--bg-media); }
+.result-compare { display: grid; width: 100%; height: 100%; min-height: 180px; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); }
+.result-compare > * { position: relative; display: flex; min-width: 0; overflow: hidden; align-items: center; justify-content: center; padding: 0; border: 0; background: var(--bg-media); }
 .result-compare > button { cursor: zoom-in; }
 .result-compare img { width: 100%; height: 100%; object-fit: contain; }
 .result-compare .badge { position: absolute; top: 8px; left: 8px; z-index: 1; }
@@ -341,8 +341,10 @@
 }
 
 .result-meta { display: grid; gap: 4px; padding: 10px 12px 12px; border-top: 1px solid var(--line-subtle); }
-.result-meta-row { display: flex; min-width: 0; align-items: center; gap: 8px; color: var(--fg-subtle); font-size: 11.5px; }
+.result-meta-row { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 6px 8px; color: var(--fg-subtle); font-size: 11.5px; }
 .result-index { flex: none; color: var(--fg-muted); font-weight: 600; }
+.result-dims { flex: none; padding: 1px 6px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg-subtle); color: var(--fg-muted); font-size: 10.5px; font-weight: 500; line-height: 16px; }
+.result-dim-flag { flex: none; padding: 1px 5px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 10px; font-weight: 500; line-height: 16px; }
 .result-timings { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .result-goal { margin: 0; color: var(--fg-subtle); font-size: 11.5px; }
 .result-prompt {

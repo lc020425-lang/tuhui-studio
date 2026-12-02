@@ -2,7 +2,16 @@ import { apiClient as api } from '../../core/http/client';
 import { IMAGE_ASPECT_RATIOS, isCustomImageAspectRatio, type GeneratePayload } from './contracts';
 export * from './contracts';
 
-const GENERATION_SIZES = new Set(['256x256', '512x512', '1024x1024', '2048x2048', '1792x1024', '1024x1792', '4096x4096']);
+const GENERATION_SIZES = new Set([
+  '256x256', '512x512',
+  // 1K & legacy defaults
+  '1024x1024', '912x1136', '1024x1280', '768x1024', '1024x1536', '864x1536', '1008x1792', '1024x1792',
+  '1024x768', '1536x1024', '1536x864', '1792x1008', '1792x1024',
+  // 2K presets
+  '2048x2048', '1824x2288', '1536x2048', '1360x2048', '1152x2048', '2048x1536', '2048x1360', '2048x1152',
+  // 4K presets
+  '2880x2880', '2576x3216', '2480x3312', '2336x3520', '2160x3840', '3312x2480', '3520x2336', '3840x2160', '4096x4096',
+]);
 
 function normalizedGeneratePayload(data: GeneratePayload): GeneratePayload {
   const prompt = data.prompt.trim();
@@ -137,7 +146,15 @@ export interface GenerateStatus {
   publicError?: string | null;
   statusCode?: number | null;
   retryable?: boolean;
+  width?: number | null;
+  height?: number | null;
+  requestedWidth?: number | null;
+  requestedHeight?: number | null;
+  originalWidth?: number | null;
+  originalHeight?: number | null;
   upscaled?: boolean;
+  cropped?: boolean;
+  padded?: boolean;
   phase?: 'request' | 'generate' | 'download' | null;
   attempt?: number | null;
   timings?: Partial<Record<'request' | 'generate' | 'download', number>> | null;

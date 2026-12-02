@@ -227,4 +227,44 @@ describe('VideoPage full capabilities', () => {
     expect(screen.getByText(/微距缓推 · 浅景深轮廓光/)).toBeInTheDocument();
     expect(screen.getByText(/礼盒开启声 \+ 空灵钟鸣/)).toBeInTheDocument();
   });
+
+  it('clamps extended ratios like 21:9 when switching from OpenAI video to an Agnes model without extended ratio support', async () => {
+    const agnesProvider = {
+      provider: 'custom-agnes',
+      label: 'Agnes 开源视频',
+      apiProtocol: 'agnes-video',
+      models: ['wan-2.1-t2v'],
+      capabilities: {
+        'wan-2.1-t2v': { textToImage: false, imageToImage: false, strength: false, textToVideo: true, imageToVideo: true, keyframes: true },
+      },
+    };
+    api.providers.mockResolvedValue([seedanceProvider, agnesProvider]);
+
+    await act(async () => {
+      render(<MemoryRouter><VideoPage /></MemoryRouter>);
+    });
+
+    // Enable extended ratios on Seedance and pick 21:9
+    const sizeGroup = screen.getByRole('group', { name: '画面尺寸' });
+    fireEvent.click(screen.getByRole('button', { name: '展开 21:9 / 5:2 / 2:3' }));
+    fireEvent.click(within(sizeGroup).getByRole('button', { name: /^21:9/ }));
+    expect(within(sizeGroup).getByRole('button', { name: /^21:9/ })).toHaveAttribute('aria-pressed', 'true');
+
+    // Switch to Agnes provider -> 21:9 is clamped back to 16:9 and extended ratios are hidden
+    fireEvent.change(screen.getByRole('combobox', { name: '供应商' }), { target: { value: 'custom-agnes' } });
+    expect(within(sizeGroup).queryByRole('button', { name: /^21:9/ })).toBeNull();
+    expect(within(sizeGroup).getByRole('button', { name: /^16:9/ })).toHaveAttribute('aria-pressed', 'true');
+
+    await act(async () => {
+      fireEvent.change(screen.getByRole('textbox', { name: /视频提示词/ }), { target: { value: '镜头平移测试' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '生成视频' }));
+    });
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
+      provider: 'custom-agnes',
+      model: 'wan-2.1-t2v',
+      aspectRatio: '16:9',
+    }));
+  });
 });

@@ -1,5 +1,5 @@
-import { IMAGE_ASPECT_RATIOS } from '../../api';
-import type { CustomApiProtocol, ImageAspectRatio, ImageModelPreset, LanguageApiProtocol, ModelCapabilities, CapabilityVerification } from '../../api';
+import { IMAGE_ASPECT_RATIOS, modelQualityTokens } from '../../api';
+import type { CustomApiProtocol, ImageAspectRatio, ImageModelPreset, ImageQualityToken, LanguageApiProtocol, ModelCapabilities, CapabilityVerification } from '../../api';
 
 export interface ProviderRow {
   provider: string; apiKey: string; apiKeyConfigured?: boolean; apiKeyHint?: string; clearApiKey?: boolean; isActive: boolean; models: string[]; baseUrl?: string;
@@ -72,21 +72,38 @@ export function imageScaleFromSizes(sizes: ImageModelPreset['sizes']): ImageScal
     return square.width === expected.width && square.height === expected.height;
   }) ?? null;
 }
-export const allowedImageAspectRatios = (provider: ProviderRow, model: string): readonly ImageAspectRatio[] =>
-  provider.kind !== 'custom' && provider.provider === 'openai' && model.toLowerCase() === 'dall-e-2'
-    ? ['1:1'] : IMAGE_ASPECT_RATIOS;
+function stripVendorPrefix(model: string): string {
+  const normalized = model.trim().toLowerCase();
+  const slashIndex = normalized.lastIndexOf('/');
+  return slashIndex >= 0 ? normalized.slice(slashIndex + 1) : normalized;
+}
+
+const LEGACY_QUALITY_ALIASES: readonly ImageQualityToken[] = ['standard', 'hd'];
+
+export function isGrokImageModel(provider: Pick<ProviderRow, 'provider'>, model: string): boolean {
+  const normalized = stripVendorPrefix(model);
+  return provider.provider === 'grok' || /^grok(?:[-_.]|$)/.test(normalized);
+}
+
+export function allowedPresetQualityOptions(model: string): Array<{ value: ImageModelPreset['quality']; label: string }> {
+  const native = modelQualityTokens(model);
+  return IMAGE_PRESET_QUALITIES.filter(option => native.includes(option.value));
+}
+
+export const allowedImageAspectRatios = (_provider: ProviderRow, model: string): readonly ImageAspectRatio[] =>
+  stripVendorPrefix(model) === 'dall-e-2' ? ['1:1'] : IMAGE_ASPECT_RATIOS;
 
 export function defaultImagePreset(provider: ProviderRow, model: string): ImageModelPreset {
   const quality = inferImageQuality(model);
   const nativeOpenAI = provider.kind !== 'custom' && provider.provider === 'openai';
-  const normalized = model.toLowerCase();
-  if (nativeOpenAI && normalized === 'dall-e-2') return { sizes: { '1:1': { width: 1024, height: 1024 } }, quality };
-  if (nativeOpenAI && normalized.startsWith('gpt-image')) {
+  const normalized = stripVendorPrefix(model);
+  if (normalized === 'dall-e-2') return { sizes: { '1:1': { width: 1024, height: 1024 } }, quality };
+  if (nativeOpenAI && (normalized.startsWith('gpt-image') || normalized === 'chatgpt-image-latest')) {
     return {
       sizes: {
         '1:1': { width: 1024, height: 1024 },
-        '16:9': { width: 1536, height: 1024 },
-        '9:16': { width: 1024, height: 1536 },
+        '3:2': { width: 1536, height: 1024 },
+        '2:3': { width: 1024, height: 1536 },
       },
       quality,
     };
@@ -107,9 +124,17 @@ function validateImagePreset(provider: ProviderRow, model: string, preset: Image
       }
     }
   }
-  if (!IMAGE_PRESET_QUALITIES.some(option => option.value === preset.quality)) throw new Error(`${model}：请选择有效的画质`);
+  const supportedQualities = modelQualityTokens(model);
+  const isQualitySupported = (token: ImageQualityToken) =>
+    supportedQualities.includes(token) || LEGACY_QUALITY_ALIASES.includes(token);
+  if (!IMAGE_PRESET_QUALITIES.some(option => option.value === preset.quality) || !isQualitySupported(preset.quality)) {
+    throw new Error(`${model}：请选择有效的画质`);
+  }
   if (preset.resolutions !== undefined && (!Array.isArray(preset.resolutions) || preset.resolutions.some(value => !IMAGE_SCALES.includes(value)) || new Set(preset.resolutions).size !== preset.resolutions.length)) throw new Error(`${model}：请选择有效且不重复的可选清晰度`);
-  if (preset.qualities !== undefined && (!Array.isArray(preset.qualities) || preset.qualities.some(value => !IMAGE_PRESET_QUALITIES.some(option => option.value === value)) || new Set(preset.qualities).size !== preset.qualities.length)) throw new Error(`${model}：请选择有效且不重复的可选画质`);
+  if (isGrokImageModel(provider, model) && (preset.resolution === '4k' || preset.resolutions?.includes('4k'))) {
+    throw new Error(`${model}：Grok 模型仅支持 1K、2K，请勿开放 4K`);
+  }
+  if (preset.qualities !== undefined && (!Array.isArray(preset.qualities) || preset.qualities.some(value => !IMAGE_PRESET_QUALITIES.some(option => option.value === value) || !isQualitySupported(value)) || new Set(preset.qualities).size !== preset.qualities.length)) throw new Error(`${model}：请选择有效且不重复的可选画质`);
   if (preset.resolutions?.length && (!preset.resolution || !preset.resolutions.includes(preset.resolution))) throw new Error(`${model}：默认清晰度必须在开放选项内`);
   if (preset.qualities?.length && !preset.qualities.includes(preset.quality)) throw new Error(`${model}：默认画质必须在开放选项内`);
   if (preset.strength !== undefined && (!Number.isFinite(preset.strength) || preset.strength < 0.01 || preset.strength > 1)) {

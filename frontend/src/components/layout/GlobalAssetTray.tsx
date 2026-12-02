@@ -108,7 +108,10 @@ export function GlobalAssetTray({
     try {
       const limit = target === 'compress' ? 30 : target === 'workspace' ? 16 : 14;
       const chosen = selectedImageItems.slice(0, limit);
-      const dataUrls = await Promise.all(chosen.map(entry => toReferenceDataUrl(entry.url)));
+      const maxEdge = target === 'compress' ? Infinity : undefined;
+      const dataUrls = await Promise.all(
+        chosen.map(entry => toReferenceDataUrl(entry.url, maxEdge !== undefined ? { maxEdge } : undefined)),
+      );
       const videoMode = dataUrls.length === 1 ? 'image' : dataUrls.length === 2 ? 'first_last' : 'reference';
       handOffAsset(userId, target, {
         imageDataUrl: dataUrls[0],

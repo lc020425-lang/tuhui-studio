@@ -59,6 +59,17 @@ export interface GenerateResult {
   attempt?: number | null;
   timings?: Partial<Record<'request' | 'generate' | 'download', number>> | null;
   phaseStartedAt?: number | null;
+  /** Ratio snapshot captured when the slot was submitted so sidebar changes do not morph pending cards. */
+  requestedRatio?: string;
+  width?: number | null;
+  height?: number | null;
+  requestedWidth?: number | null;
+  requestedHeight?: number | null;
+  originalWidth?: number | null;
+  originalHeight?: number | null;
+  upscaled?: boolean;
+  cropped?: boolean;
+  padded?: boolean;
   error?: string;
   kept?: boolean;
   style?: string;

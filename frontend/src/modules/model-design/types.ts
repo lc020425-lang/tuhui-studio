@@ -283,6 +283,13 @@ export interface StudioResultSlot {
   expectedMs?: number;
   phase?: 'request' | 'generate' | 'download' | null;
   phaseStartedAt?: number | null;
+  requestedRatio?: string;
+  width?: number | null;
+  height?: number | null;
+  requestedWidth?: number | null;
+  requestedHeight?: number | null;
+  cropped?: boolean;
+  upscaled?: boolean;
   kept?: boolean;
   savedToLibrary?: boolean;
   prompt: string;

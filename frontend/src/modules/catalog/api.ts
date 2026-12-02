@@ -17,17 +17,24 @@ const LEGACY_QUALITY_TOKENS: ImageQualityToken[] = ['low', 'medium', 'high', 'st
 export const GPT_IMAGE_QUALITY_TOKENS: ImageQualityToken[] = ['auto', 'low', 'medium', 'high'];
 export const GPT_IMAGE_25_QUALITY_TOKENS: ImageQualityToken[] = [...GPT_IMAGE_QUALITY_TOKENS, 'xhigh', 'max'];
 
+/** Strips optional vendor namespace prefixes (e.g. `openai/gpt-image-2.5` -> `gpt-image-2.5`). */
+function stripModelVendorPrefix(model: string): string {
+  const normalized = model.trim().toLowerCase();
+  const slashIndex = normalized.lastIndexOf('/');
+  return slashIndex >= 0 ? normalized.slice(slashIndex + 1) : normalized;
+}
+
 /** Tokens this model family can send at all; mirrors the provider-side enum check. */
 export function modelQualityTokens(model: string): ImageQualityToken[] {
-  const id = model.trim().toLowerCase();
+  const id = stripModelVendorPrefix(model);
   if (/^gpt-image-2\.[5-9](?:-|$)/.test(id)) return GPT_IMAGE_25_QUALITY_TOKENS;
-  if (/^gpt-image(?:-|$)/.test(id)) return GPT_IMAGE_QUALITY_TOKENS;
+  if (/^gpt-image(?:-|$)|^chatgpt-image-latest$/.test(id)) return GPT_IMAGE_QUALITY_TOKENS;
   return LEGACY_QUALITY_TOKENS;
 }
 
 /** OpenAI Images models follow their own capability table instead of an administrator list. */
 export function isOpenAIImageModel(model: string): boolean {
-  return /^gpt-image(?:-|$)|^chatgpt-image-latest$/.test(model.trim().toLowerCase());
+  return /^gpt-image(?:-|$)|^chatgpt-image-latest$/.test(stripModelVendorPrefix(model));
 }
 
 /**

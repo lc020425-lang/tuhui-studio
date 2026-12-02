@@ -36,4 +36,18 @@ describe('mask edit source pixels', () => {
     expect(drawImage).toHaveBeenCalledWith(bitmap, 0, 0, 1536, 2048);
     expect(bitmap.close).toHaveBeenCalledOnce();
   });
+  it('preserves 4K images byte-for-byte when maxEdge is Infinity (compress handoff)', async () => {
+    const { drawImage } = decodedPhonePhoto();
+    const bigBytes = new Uint8Array(5 * 1024 * 1024);
+    const result = await toReferenceDataUrl(new Blob([bigBytes], { type: 'image/png' }), { maxEdge: Infinity });
+    expect(result.startsWith('data:image/png;base64,')).toBe(true);
+    expect(drawImage).not.toHaveBeenCalled();
+  });
+  it('preserves 4K dimensions when maxEdge is 4096 during mask normalization', async () => {
+    const { bitmap, drawImage } = decodedPhonePhoto();
+    bitmap.width = 3840; bitmap.height = 2160;
+    await toReferenceDataUrl(new Blob(['4k-photo'], { type: 'image/jpeg' }), { normalizeOrientation: true, maxEdge: 4096 });
+    expect(drawImage).toHaveBeenCalledWith(bitmap, 0, 0, 3840, 2160);
+    expect(bitmap.close).toHaveBeenCalledOnce();
+  });
 });

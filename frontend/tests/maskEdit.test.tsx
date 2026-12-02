@@ -54,7 +54,7 @@ describe('standalone mask editing', () => {
     await waitFor(() => expect(api.generate).toHaveBeenCalledOnce());
     expect(api.generate.mock.calls[0][0]).toMatchObject({ sourceImage: 'data:image/png;base64,c291cmNl', mask: 'data:image/png;base64,bWFzaw==', maskMode: 'guided', customAspectRatio: '4:5', provider: 'custom-mask-channel', model: 'mask-model' });
     expect(api.generate.mock.calls[0][0]).toHaveProperty('idempotencyKey');
-    expect(api.normalize).toHaveBeenCalledWith('data:image/png;base64,c291cmNl', { normalizeOrientation: true });
+    expect(api.normalize).toHaveBeenCalledWith('data:image/png;base64,c291cmNl', { normalizeOrientation: true, maxEdge: 4096 });
     expect(api.generate.mock.calls[0][0]).not.toHaveProperty('aspectRatio');
     expect(await screen.findByRole('button', { name: '继续改图' })).toBeInTheDocument();
     await waitFor(() => expect(readMaskEditHistory('owner')[0]).toMatchObject({ id: 'mask-job', status: 'completed' }));

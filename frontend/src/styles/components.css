@@ -656,6 +656,7 @@
   padding: 8px 10px 8px 18px;
 }
 .lightbox-title { min-width: 0; flex: 1 1 auto; overflow: hidden; color: rgb(245 247 250 / 0.86); font-size: var(--text-sm); text-overflow: ellipsis; white-space: nowrap; }
+.lightbox-dims { flex: none; padding: 2px 8px; border: 1px solid rgb(255 255 255 / 0.16); border-radius: 999px; background: rgb(255 255 255 / 0.08); color: rgb(245 247 250 / 0.86); font-size: var(--text-xs); white-space: nowrap; }
 .lightbox-zoom { min-width: 48px; color: rgb(245 247 250 / 0.7); font-size: var(--text-xs); font-variant-numeric: tabular-nums; text-align: center; }
 .lightbox-btn {
   display: inline-flex;

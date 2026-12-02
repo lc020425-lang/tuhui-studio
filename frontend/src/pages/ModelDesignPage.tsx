@@ -68,6 +68,7 @@ import {
   getGenerationByIdempotencyKey,
   getImageModelProviders,
   IMAGE_ASPECT_RATIOS,
+  imageOutputChoices,
   keepGeneratedImage,
   providerModelLabel,
   uploadWorkspaceReference,
@@ -165,7 +166,7 @@ export function ModelDesignPage() {
   const [selectedProvider, setSelectedProvider] = useState('');
   const [selectedModel, setSelectedModel] = useState('');
   const [aspectRatio, setAspectRatio] = useState<ImageAspectRatio>('3:4');
-  const [resolution, setResolution] = useState<ImageOutputResolution>('2k');
+  const [resolution, setResolution] = useState<ImageOutputResolution | ''>('');
   const [outputFormat, setOutputFormat] = useState<ImageOutputFormat>('jpeg');
   const [count, setCount] = useState(1);
 
@@ -247,11 +248,22 @@ export function ModelDesignPage() {
     return [...IMAGE_ASPECT_RATIOS];
   }, [currentProviderObj, selectedModel]);
 
+  const availableResolutions = useMemo<ImageOutputResolution[]>(
+    () => currentProviderObj?.imageOptions?.[selectedModel]?.resolutions ?? [],
+    [currentProviderObj, selectedModel],
+  );
+
   useEffect(() => {
     if (availableAspectRatios.length && !availableAspectRatios.includes(aspectRatio)) {
       setAspectRatio(availableAspectRatios.includes('3:4') ? '3:4' : availableAspectRatios[0]);
     }
   }, [availableAspectRatios, aspectRatio]);
+
+  useEffect(() => {
+    if (resolution && !availableResolutions.includes(resolution)) {
+      setResolution('');
+    }
+  }, [availableResolutions, resolution]);
 
   // Auto-assembled prompt synced unless user explicitly customized text
   const autoPrompt = useMemo(
@@ -307,6 +319,12 @@ export function ModelDesignPage() {
             expectedMs: st.expectedMs,
             phase: st.phase ?? slot.phase,
             phaseStartedAt: st.phaseStartedAt ?? slot.phaseStartedAt,
+            ...(typeof st.width === 'number' ? { width: st.width } : {}),
+            ...(typeof st.height === 'number' ? { height: st.height } : {}),
+            ...(typeof st.requestedWidth === 'number' ? { requestedWidth: st.requestedWidth } : {}),
+            ...(typeof st.requestedHeight === 'number' ? { requestedHeight: st.requestedHeight } : {}),
+            ...(st.cropped !== undefined ? { cropped: st.cropped } : {}),
+            ...(st.upscaled !== undefined ? { upscaled: st.upscaled } : {}),
           });
         }));
         if (!cancelled && patches.size > 0) {
@@ -544,6 +562,10 @@ export function ModelDesignPage() {
       }
 
       const summary = buildRecipeSummary(recipe);
+      const outputChoices = imageOutputChoices(currentProviderObj, selectedModel, {
+        outputResolution: resolution || undefined,
+        outputFormat,
+      });
       const basePayload: GeneratePayload = {
         prompt: effectivePrompt.trim(),
         negPrompt: negPrompt.trim(),
@@ -551,8 +573,7 @@ export function ModelDesignPage() {
         model: selectedModel,
         style: `model-design:${stylePresetId}`,
         aspectRatio,
-        resolution,
-        outputFormat,
+        ...outputChoices,
         referenceIds,
         action: 'model-design',
       };
@@ -563,6 +584,7 @@ export function ModelDesignPage() {
         idempotencyKey: createIdempotencyKey(),
         status: 'pending',
         imageUrl: '',
+        requestedRatio: aspectRatio,
         prompt: effectivePrompt.trim(),
         provider: currentProviderObj.provider,
         model: selectedModel,
@@ -1180,12 +1202,16 @@ export function ModelDesignPage() {
                 <select
                   className="md-dock-select"
                   aria-label="输出清晰度"
-                  value={resolution}
-                  onChange={e => setResolution(e.target.value as ImageOutputResolution)}
+                  value={resolution && availableResolutions.includes(resolution) ? resolution : ''}
+                  disabled={!availableResolutions.length}
+                  onChange={e => setResolution((e.target.value || '') as ImageOutputResolution | '')}
                 >
-                  <option value="1k">1K 标准</option>
-                  <option value="2k">2K 高清</option>
-                  <option value="4k">4K 超清</option>
+                  <option value="">模型默认</option>
+                  {availableResolutions.map(r => (
+                    <option key={r} value={r}>
+                      {r === '1k' ? '1K 标准' : r === '2k' ? '2K 高清' : '4K 超清'}
+                    </option>
+                  ))}
                 </select>
 
                 <select
@@ -1336,14 +1362,32 @@ export function ModelDesignPage() {
                 </div>
               ) : (
                 <div className="md-results-grid">
-                  {results.map(slot => (
+                  {results.map(slot => {
+                    const stageRatio = slot.width && slot.height
+                      ? `${slot.width} / ${slot.height}`
+                      : slot.requestedRatio
+                        ? slot.requestedRatio.replace(':', ' / ')
+                        : undefined;
+                    const downloadExt = slot.imageUrl.match(/\.(png|jpe?g|webp)(?:[?#]|$)/i)?.[1]?.toLowerCase() || outputFormat;
+                    return (
                     <article key={slot.id} className="md-result-card">
-                      <div className="md-result-stage">
+                      <div className="md-result-stage" style={stageRatio ? { aspectRatio: stageRatio } : undefined}>
                         {slot.status === 'completed' && slot.imageUrl ? (
                           <>
                             <img
                               src={slot.thumbnailUrl || slot.imageUrl}
                               alt={slot.recipeSummary}
+                              onLoad={event => {
+                                if (slot.width && slot.height) return;
+                                const el = event.currentTarget;
+                                if (!slot.thumbnailUrl && el.naturalWidth > 0 && el.naturalHeight > 0) {
+                                  setResults(prev => prev.map(item => (
+                                    item.id === slot.id && !item.width && !item.height
+                                      ? { ...item, width: el.naturalWidth, height: el.naturalHeight }
+                                      : item
+                                  )));
+                                }
+                              }}
                               onClick={() => setLightbox({ src: slot.imageUrl, title: slot.recipeSummary, subtitle: slot.prompt })}
                             />
                             <div className="md-result-overlay-top">
@@ -1360,7 +1404,7 @@ export function ModelDesignPage() {
                                 </button>
                                 <a
                                   href={slot.imageUrl}
-                                  download={`tuhui-model-${slot.id.slice(0, 8)}.${outputFormat}`}
+                                  download={`tuhui-model-${slot.id.slice(0, 8)}.${downloadExt}`}
                                   className="md-glass-icon-btn"
                                   title="下载原图"
                                   aria-label="下载原图"
@@ -1389,6 +1433,7 @@ export function ModelDesignPage() {
                       <div className="md-result-body">
                         <div className="md-result-meta">
                           <span>{slot.model}</span>
+                          {slot.width && slot.height ? <span className="tabular">{slot.width}×{slot.height}</span> : null}
                           {slot.duration ? <span>{(slot.duration / 1000).toFixed(1)}s</span> : null}
                         </div>
                         <p className="md-result-summary" title={slot.recipeSummary}>{slot.recipeSummary}</p>
@@ -1428,13 +1473,16 @@ export function ModelDesignPage() {
                               imageUrl={slot.imageUrl}
                               prompt={slot.prompt}
                               model={slot.model}
+                              width={slot.width ?? undefined}
+                              height={slot.height ?? undefined}
                               sourceRef={{ page: '/model-design' }}
                             />
                           </>
                         )}
                       </div>
                     </article>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

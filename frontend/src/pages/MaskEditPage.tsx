@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, BookmarkCheck, Brush, ClipboardPaste, Download, ImagePlus, LoaderCircle, SlidersHorizontal, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { getCurrentUser, getGenerateStatus, getImageModelProviders, getPublicSiteConfig, imageAdvancedChoices, keepGeneratedImage, providerModelLabel, type PublicProvider } from '../api';
+import { getCurrentUser, getGenerateStatus, getImageModelProviders, getPublicSiteConfig, imageAdvancedChoices, keepGeneratedImage, providerModelLabel, type ImageOutputResolution, type PublicProvider } from '../api';
 import { useGenerateStore, useUserStore } from '../store';
 import { ImageMaskEditor, type CanvasImageMaskEditPayload } from '../components/mask/ImageMaskEditor';
 import { isAcceptedReferenceType, toReferenceDataUrl } from '../services/referenceImages';
@@ -67,6 +67,7 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
     value: JSON.stringify([provider.provider, id]), provider: provider.provider, model: id,
     label: providerModelLabel(provider, id) + ' · ' + (provider.label || provider.provider),
     ratios: provider.aspectRatios?.[id] || [],
+    resolutions: provider.imageOptions?.[id]?.resolutions || [],
   }))), [providers]);
   const selected = options.find(option => option.value === model);
 
@@ -99,7 +100,7 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
     const version = ++sourceVersion.current;
     setLoadingImage(true); setSubmitError('');
     try {
-      const dataUrl = await toReferenceDataUrl(input, { normalizeOrientation: true });
+      const dataUrl = await toReferenceDataUrl(input, { normalizeOrientation: true, maxEdge: 4096 });
       if (!ownsPage() || version !== sourceVersion.current) return;
       setSource({ dataUrl, title, canvasId });
       lastRequest.current = null;
@@ -174,7 +175,17 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
       setTasks(current => current.map(task => {
         if (missingIds.has(task.id)) return { ...task, status: 'failed', error: '该改图任务已失效或被删除，请重新提交。' };
         const status = statuses.find(item => item.id === task.id);
-        return status ? { ...task, status: status.status, imageUrl: status.imageUrl || task.imageUrl, thumbnailUrl: status.thumbnailUrl || task.thumbnailUrl, error: status.error || '' } : task;
+        return status
+          ? {
+            ...task,
+            status: status.status,
+            imageUrl: status.imageUrl || task.imageUrl,
+            thumbnailUrl: status.thumbnailUrl || task.thumbnailUrl,
+            ...(typeof status.width === 'number' ? { width: status.width } : {}),
+            ...(typeof status.height === 'number' ? { height: status.height } : {}),
+            error: status.error || '',
+          }
+          : task;
       }));
       if (statuses.some(status => status.status === 'completed' || status.status === 'failed')) {
         const token = useUserStore.getState().token;
@@ -199,7 +210,14 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
       setSubmitError('无法读取蒙版与原图尺寸，请重新上传图片后再试'); return;
     }
     const advanced = imageAdvancedChoices(useGenerateStore.getState().params);
-    const signature = JSON.stringify([source.dataUrl, edit.inpaintMaskDataUrl, edit.prompt, selected.value, advanced]);
+    const longEdge = Math.max(edit.width, edit.height);
+    const inferredResolution: ImageOutputResolution | undefined =
+      longEdge >= 2800 && selected.resolutions.includes('4k')
+        ? '4k'
+        : longEdge >= 1536 && selected.resolutions.includes('2k')
+          ? '2k'
+          : undefined;
+    const signature = JSON.stringify([source.dataUrl, edit.inpaintMaskDataUrl, edit.prompt, selected.value, advanced, inferredResolution]);
     if (lastRequest.current?.signature !== signature) lastRequest.current = { signature, key: createIdempotencyKey() };
     const version = sourceVersion.current;
     sending.current = true; setSubmitting(true); setSubmitError('');
@@ -209,6 +227,7 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
         prompt: '只修改蒙版指定的区域，保留其余画面的主体、构图和光影，不添加蒙版颜色。修改要求：' + edit.prompt,
         sourceImage: source.dataUrl, mask: edit.inpaintMaskDataUrl, maskMode: 'guided',
         ...maskEditAspectRatio(edit.width, edit.height, selected.ratios),
+        ...(inferredResolution ? { resolution: inferredResolution } : {}),
         ...advanced,
       }, lastRequest.current.key);
       if (!ownsPage()) return;
@@ -314,7 +333,7 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
                 <button type="button" className="btn-quiet btn-sm" disabled={saving === task.id} onClick={() => void keep(task)}>{task.kept ? <BookmarkCheck size={13} /> : <Bookmark size={13} />}{task.kept ? '已保存' : '保存作品'}</button>
                 <a className="icon-btn icon-btn-sm ml-auto" href={task.imageUrl} download aria-label="下载改图结果" title="下载"><Download size={15} /></a>
               </div>
-              <AssetActions imageUrl={task.imageUrl} prompt={task.prompt} sourceRef={{ page: '/mask-edit', messageId: task.id }} />
+              <AssetActions imageUrl={task.imageUrl} prompt={task.prompt} width={task.width} height={task.height} sourceRef={{ page: '/mask-edit', messageId: task.id }} />
             </>}
           </div>
         </article>)}</div>

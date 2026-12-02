@@ -62,7 +62,25 @@ export function useWorkspaceResults(userId: string | null) {
                 await new Promise(resolve => setTimeout(resolve, 450));
                 if (!current()) return;
               }
-              updateTaskResult(task.id, generationId, { imageUrl: st.imageUrl, thumbnailUrl: st.thumbnailUrl || undefined, status: 'completed', phase: 'download', attempt: st.attempt, timings: st.timings, phaseStartedAt: null, error: undefined });
+              updateTaskResult(task.id, generationId, {
+                imageUrl: st.imageUrl,
+                thumbnailUrl: st.thumbnailUrl || undefined,
+                status: 'completed',
+                phase: 'download',
+                attempt: st.attempt,
+                timings: st.timings,
+                phaseStartedAt: null,
+                error: undefined,
+                ...(typeof st.width === 'number' ? { width: st.width } : {}),
+                ...(typeof st.height === 'number' ? { height: st.height } : {}),
+                ...(typeof st.requestedWidth === 'number' ? { requestedWidth: st.requestedWidth } : {}),
+                ...(typeof st.requestedHeight === 'number' ? { requestedHeight: st.requestedHeight } : {}),
+                ...(typeof st.originalWidth === 'number' ? { originalWidth: st.originalWidth } : {}),
+                ...(typeof st.originalHeight === 'number' ? { originalHeight: st.originalHeight } : {}),
+                ...(st.upscaled !== undefined ? { upscaled: st.upscaled } : {}),
+                ...(st.cropped !== undefined ? { cropped: st.cropped } : {}),
+                ...(st.padded !== undefined ? { padded: st.padded } : {}),
+              });
               pushHistory({ id: generationId, imageUrl: st.imageUrl, prompt: result.scenePrompt || task.params.prompt, createdAt: new Date().toISOString() });
               noticeGenerationFinished('completed');
             } else if (st.status === 'failed') {

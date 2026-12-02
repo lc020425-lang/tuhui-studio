@@ -203,6 +203,58 @@ describe('per-model image presets', () => {
     expect(save.mock.calls[0][0].imagePresets['gpt-image-1']).toMatchObject({ quality: 'medium', sizes: { '1:1': { width: 1024, height: 1024 } } });
   });
 
+  it('filters quality checkboxes by model family, blocks 4K on custom Grok, toggles aspect ratios, and clears stale resolution when unchecked', async () => {
+    const builtInOpenAI = defaultImagePreset(provider({ kind: 'built-in', provider: 'openai' }), 'gpt-image-1');
+    expect(builtInOpenAI.sizes).toEqual({
+      '1:1': { width: 1024, height: 1024 },
+      '3:2': { width: 1536, height: 1024 },
+      '2:3': { width: 1024, height: 1536 },
+    });
+    const customGpt = defaultImagePreset(provider({ kind: 'custom', provider: 'custom-gpt' }), 'openai/gpt-image-2.5');
+    expect(Object.keys(customGpt.sizes)).toHaveLength(8);
+
+    const save = vi.fn().mockResolvedValue(undefined);
+    const initial = provider({
+      models: ['gpt-image-1', 'openai/gpt-image-2.5', 'grok-imagine-image', 'flux-image'],
+      capabilities: {
+        'gpt-image-1': defaultCapabilities('image'),
+        'openai/gpt-image-2.5': defaultCapabilities('image'),
+        'grok-imagine-image': defaultCapabilities('image'),
+        'flux-image': defaultCapabilities('image'),
+      },
+    });
+    render(<ProviderEditor initial={initial} group="image" onSave={save} onDelete={vi.fn()} onSaved={vi.fn()} />);
+
+    expandModel('gpt-image-1');
+    expect(screen.queryByRole('checkbox', { name: 'gpt-image-1 开放画质 xhigh' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'gpt-image-1 开放画质 max' })).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'gpt-image-1 开放画质 auto' })).toBeInTheDocument();
+
+    expandModel('openai/gpt-image-2.5');
+    expect(screen.getByRole('checkbox', { name: 'openai/gpt-image-2.5 开放画质 xhigh' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'openai/gpt-image-2.5 开放画质 max' })).toBeInTheDocument();
+
+    expandModel('flux-image');
+    expect(screen.queryByRole('checkbox', { name: 'flux-image 开放画质 auto' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'flux-image 开放画质 xhigh' })).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'flux-image 开放画质 hd' })).toBeInTheDocument();
+
+    expandModel('grok-imagine-image');
+    expect(screen.getByRole('checkbox', { name: 'grok-imagine-image 开放清晰度 4K' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'grok-imagine-image 开放清晰度 2K' })).toBeEnabled();
+
+    // Toggle aspect ratio off on gpt-image-1 and clear resolutions to ensure preset.resolution is removed
+    fireEvent.click(screen.getByRole('checkbox', { name: 'gpt-image-1 开放比例 16:9' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'gpt-image-1 开放清晰度 2K' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'gpt-image-1 开放清晰度 2K' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    const savedGpt = save.mock.calls[0][0].imagePresets['gpt-image-1'];
+    expect(savedGpt.sizes).not.toHaveProperty('16:9');
+    expect(savedGpt.resolutions).toEqual([]);
+    expect(savedGpt.resolution).toBeUndefined();
+  });
+
   it('prunes removed models on save without mutating existing presets or credentials', async () => {
     const initial = provider({ models: ['gpt-image-1', 'flux-image'], imagePresets: { 'gpt-image-1': squarePreset(), 'flux-image': squarePreset(), obsolete: squarePreset() }, apiKey: 'keep-key', proxyUrl: 'keep-proxy' });
     const original = structuredClone(initial);
