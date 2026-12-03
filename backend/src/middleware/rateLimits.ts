@@ -1,5 +1,5 @@
 import rateLimit from 'express-rate-limit';
-import type { Request } from 'express';
+import type { Request, RequestHandler } from 'express';
 import { environment } from '../config/environment';
 import { getSiteConfigValue } from '../utils/siteConfig';
 import type { UserAuthRequest } from './auth';
@@ -71,12 +71,8 @@ export const generateRateLimit = rateLimit({
   message: { error: 'Generation rate limit exceeded; try again later' },
 });
 
-export const videoImageUploadRateLimit = rateLimit({
-  ...commonOptions,
-  windowMs: 60 * 60 * 1000,
-  limit: 60,
-  message: { error: 'Image upload rate limit exceeded; try again later' },
-});
+// 图片/参考图上传不限次数（已由登录鉴权、单文件体积与用户暂存空间配额防护）
+export const videoImageUploadRateLimit: RequestHandler = (_req, _res, next) => next();
 
 /**
  * 作图 Agent 对话限流（IP 维度，60 次/小时，站点配置 agent_chat_rate_limit 可覆盖）。
