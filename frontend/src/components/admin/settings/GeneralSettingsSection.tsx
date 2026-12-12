@@ -55,7 +55,7 @@ export function GeneralSettingsSection({
                       免审核快速注册（自动开通并默认分配 50 张/日额度）
                     </span>
                     <span className="mt-0.5 block text-[11px] font-normal leading-4 text-[var(--fg-subtle)]">
-                      勾选并保存后，新用户自主注册无需管理员审批，提交即自动开通并获得每日 50 次生成额度；取消勾选则恢复人工审核。
+                      开启并保存后，注册者立即获得普通工作台账号，每日可生成 50 次。关闭后恢复人工审核。
                     </span>
                   </span>
                   <input

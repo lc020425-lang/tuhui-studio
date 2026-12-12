@@ -5,8 +5,8 @@ import type { ProviderCredentials } from './aiProviders/types';
 import { outboundFetch } from './aiProviders/proxyFetch';
 import { CreateVideoOptions, normalizeVideoStatus, RemoteVideoTask, VideoStatus } from './agnesVideo';
 import { VideoProviderError, videoProviderResponseError } from './videoProviderError';
-import { getVideoUploadDirectory } from './videoStorage';
-import { isValidVideoSourceFilename } from './videoAccess';
+import { resolveSignedVideoAsset } from './signedVideoAsset';
+import { HttpError } from '../utils/httpError';
 import { isPublicHttpUrl } from '../modules/video/videoResult.service';
 
 export type GeminiOmniResolution = '360p' | '720p' | '1080p' | '4k';
@@ -17,7 +17,6 @@ const FILE_UPLOAD_TIMEOUT_MS = 180_000;
 const FILE_ACTIVE_POLL_INTERVAL_MS = 2_000;
 const FILE_ACTIVE_TIMEOUT_MS = 120_000;
 const MAX_UPLOAD_MEDIA_BYTES = 50 * 1024 * 1024;
-const LOCAL_COMPLETED_VIDEO_PATTERN = /^[a-zA-Z0-9._-]{4,160}\.(?:mp4|mov|webm)$/i;
 
 export function isGeminiOmniVideoModel(model: string): boolean {
   return /gemini[-_.]?omni|genie[-_.]?\d/i.test((model || '').trim());
@@ -138,46 +137,14 @@ function inferMimeType(filename: string, declared?: string | null, buffer?: Buff
   return 'video/mp4';
 }
 
-function resolveLocalVideoAssetPath(sourceUrl: string): { filePath: string; filename: string } | null {
-  let pathname = sourceUrl.trim();
-  if (/^https?:\/\//i.test(pathname)) {
-    try {
-      pathname = new URL(pathname).pathname;
-    } catch {
-      return null;
-    }
-  } else {
-    pathname = pathname.split('?', 1)[0];
-  }
-
-  const rootDir = path.resolve(getVideoUploadDirectory());
-  const sourceMatch = /^\/(?:api\/)?videos\/sources\/([^/]+)$/.exec(pathname);
-  if (sourceMatch) {
-    const filename = decodeURIComponent(sourceMatch[1]);
-    if (!isValidVideoSourceFilename(filename)) return null;
-    const sourcesRoot = path.resolve(rootDir, 'sources');
-    const resolved = path.resolve(sourcesRoot, filename);
-    if (!resolved.startsWith(`${sourcesRoot}${path.sep}`)) return null;
-    return { filePath: resolved, filename };
-  }
-
-  const completedMatch = /^\/(?:api\/)?videos\/([^/]+)$/.exec(pathname);
-  if (completedMatch) {
-    const filename = decodeURIComponent(completedMatch[1]);
-    if (!LOCAL_COMPLETED_VIDEO_PATTERN.test(filename)) return null;
-    const resolved = path.resolve(rootDir, filename);
-    if (!resolved.startsWith(`${rootDir}${path.sep}`)) return null;
-    return { filePath: resolved, filename };
-  }
-
-  return null;
-}
-
 async function readMediaForGeminiUpload(
   sourceUrl: string,
   proxyUrl?: string | null,
 ): Promise<{ buffer: Buffer; mimeType: string; filename: string }> {
-  const local = resolveLocalVideoAssetPath(sourceUrl);
+  const local = await resolveSignedVideoAsset(sourceUrl).catch((error: unknown) => {
+    if (error instanceof HttpError) throw new VideoProviderError(error.message, { statusCode: error.statusCode, retryable: false });
+    throw error;
+  });
   if (local) {
     try {
       const buffer = await fs.readFile(local.filePath);
@@ -187,9 +154,7 @@ async function readMediaForGeminiUpload(
       return { buffer, mimeType: inferMimeType(local.filename, null, buffer), filename: local.filename };
     } catch (error) {
       if (error instanceof VideoProviderError) throw error;
-      if (!isPublicHttpUrl(sourceUrl)) {
-        throw new VideoProviderError('本地视频或参考图素材不存在或已过期，请重新上传', { statusCode: 400, retryable: false });
-      }
+      throw new VideoProviderError('本地视频或参考图素材不存在或已过期，请重新上传', { statusCode: 400, retryable: false });
     }
   }
 

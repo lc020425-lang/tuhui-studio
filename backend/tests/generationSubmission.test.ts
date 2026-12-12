@@ -721,4 +721,57 @@ describe('generation submission', () => {
     const result = await generateImage({ ...request, idempotencyKey: 'dead-key' }, '127.0.0.1', 'user-1');
     expect(result).toMatchObject({ id: 'failed-task', pending: false, status: 'failed', imageUrl: '' });
   });
+
+  it('validates and persists GIF outputFormat, frameCount, frameDurationMs, and ChatGPT2API Studio sizes on POST /api/generate', async () => {
+    // Rejects frameCount when outputFormat is not gif
+    const nonGifFrames = await dispatchGenerate({ ...request, outputFormat: 'png', frameCount: 12 });
+    expect(nonGifFrames.status).toBe(400);
+    expect(mocks.create).not.toHaveBeenCalled();
+
+    // Rejects outputFormat: 'gif' on non-gpt-image-2.6 model before quota reservation
+    const nonGifModel = await dispatchGenerate({ ...request, outputFormat: 'gif', frameCount: 12 });
+    expect(nonGifModel.status).toBe(400);
+    expect(mocks.reserveGenerationSlot).not.toHaveBeenCalled();
+
+    const gif = {
+      ...request,
+      model: 'gpt-image-2.6',
+      quality: 'auto',
+      outputFormat: 'gif',
+      frameCount: 16,
+      frameDurationMs: 120,
+    };
+    mocks.resolveImageProvider.mockResolvedValue({ ...resolvedProvider, model: gif.model });
+    const submit = (width: number, height: number) => {
+      mocks.presetFind.mockResolvedValue({
+        value: JSON.stringify({
+          [gif.model]: {
+            sizes: { '3:4': { width, height } },
+            quality: 'auto',
+            qualities: ['auto', 'low', 'medium', 'high'],
+          },
+        }),
+      });
+      return dispatchGenerate({ ...gif, width, height });
+    };
+
+    // The request parser accepts this legacy size, but GPT Image 2 requires multiples of 16.
+    const invalidGif = await submit(1024, 1365);
+    expect(invalidGif.status).toBe(400);
+    expect(mocks.reserveGenerationSlot).not.toHaveBeenCalled();
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+
+    const okGif = await submit(768, 1024);
+    expect(okGif.status).toBe(200);
+    const savedPayload = JSON.parse(mocks.create.mock.calls[0][0].data.jobPayload);
+    expect(savedPayload).toMatchObject({
+      model: 'gpt-image-2.6',
+      width: 768,
+      height: 1024,
+      quality: 'auto',
+      outputFormat: 'gif',
+      frameCount: 16,
+      frameDurationMs: 120,
+    });
+  });
 });

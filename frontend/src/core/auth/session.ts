@@ -128,6 +128,10 @@ export const useUserStore = create<UserState>()(
       name: 'ai-draw-user',
       version: 2,
       storage: createJSONStorage(() => safeSessionStorage),
+      onRehydrateStorage: () => state => {
+        const admin = useAdminStore.getState();
+        if (state?.token && admin.token && (!state.username || state.username !== admin.username)) admin.logout();
+      },
       partialize: state => ({
         token: state.token,
         username: state.username,
@@ -144,3 +148,10 @@ export const useUserStore = create<UserState>()(
     },
   ),
 );
+
+/** Clear the previous administrator credential before publishing a new workspace session. */
+export function startWorkspaceSession(token: string, username: string, adminToken?: string): void {
+  useAdminStore.getState().logout();
+  useUserStore.getState().setAuth(token, username);
+  if (adminToken) useAdminStore.getState().setAuth(adminToken, username);
+}

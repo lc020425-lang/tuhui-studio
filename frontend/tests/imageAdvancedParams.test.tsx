@@ -334,4 +334,74 @@ describe('出图参数与 GPT-Image 原生能力', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('蒙版必须是 PNG 图片');
     expect(submitted).toHaveLength(0);
   });
+
+  it('识别 Codex 生图模型并提供四档画质', () => {
+    for (const codexModel of ['codex-gpt-image-2', 'plus-codex-gpt-image-2', 'team-codex-gpt-image-2', 'pro-codex-gpt-image-2', 'openai/codex-gpt-image-2']) {
+      expect(api.isCodexImageModel(codexModel)).toBe(true);
+      expect(api.isOpenAIImageModel(codexModel)).toBe(true);
+      expect(api.modelQualityTokens(codexModel)).toEqual(['auto', 'low', 'medium', 'high']);
+    }
+    const codexProvider: PublicProvider = { provider: 'chatgpt2api', models: ['codex-gpt-image-2'] };
+    act(() => { useGenerateStore.getState().setParams({ provider: 'chatgpt2api', model: 'codex-gpt-image-2' }); });
+    render(<ImageOutputControls provider={codexProvider} />);
+    expect(values(quality())).toEqual(['', 'auto', 'low', 'medium', 'high']);
+    expect(values(format())).toEqual(['', 'png', 'jpeg', 'webp']);
+  });
+
+  it('gpt-image-2.6 及 gifModels 开放 GIF 帧数与帧间隔，切换到非 GIF 模型自动回退 PNG', async () => {
+    act(() => { useGenerateStore.getState().setParams({ provider: 'sub2api', model: 'gpt-image-2.6' }); });
+    const view = render(<ImageOutputControls provider={provider26} />);
+    expect(values(format())).toEqual(['', 'png', 'jpeg', 'webp', 'gif']);
+
+    fireEvent.change(format(), { target: { value: 'gif' } });
+    const frameInput = screen.getByLabelText('帧数');
+    const durationInput = screen.getByLabelText('帧间隔 (ms)');
+    fireEvent.change(frameInput, { target: { value: '121' } });
+    expect(frameInput).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.change(frameInput, { target: { value: '12' } });
+    expect(frameInput).not.toHaveAttribute('aria-invalid');
+    fireEvent.change(durationInput, { target: { value: '5' } });
+    expect(durationInput).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.change(durationInput, { target: { value: '120' } });
+    expect(durationInput).not.toHaveAttribute('aria-invalid');
+
+    const choices = api.imageOutputChoices(provider26, 'gpt-image-2.6', useGenerateStore.getState().params);
+    expect(choices).toEqual({ outputFormat: 'gif', frameCount: 12, frameDurationMs: 120 });
+    await api.generate({ prompt: 'p', provider: 'sub2api', model: 'gpt-image-2.6', aspectRatio: '1:1', ...choices });
+    expect(submitted[0]).toMatchObject({ outputFormat: 'gif', frameCount: 12, frameDurationMs: 120 });
+
+    act(() => { useGenerateStore.getState().setParams({ model: 'gpt-image-2.5' }); });
+    view.rerender(<ImageOutputControls provider={provider25} />);
+    await waitFor(() => expect(useGenerateStore.getState().params.outputFormat).toBe('png'));
+    expect(useGenerateStore.getState().params.outputFrameCount).toBeUndefined();
+    expect(useGenerateStore.getState().params.outputFrameDurationMs).toBeUndefined();
+    expect(values(format())).toEqual(['', 'png', 'jpeg', 'webp']);
+  });
+
+  it('蒙版页开放画质选择并透传后端真实错误信息', async () => {
+    mountMaskPage();
+    const maskQuality = await screen.findByRole('combobox', { name: '画质' });
+    fireEvent.change(maskQuality, { target: { value: 'high' } });
+    const payload = await submitMask();
+    expect(payload).toMatchObject({ quality: 'high', maskMode: 'guided' });
+
+    cleanup();
+    net.handler = config => {
+      const url = String(config.url || '');
+      if (url.includes('/config/providers/image')) return [maskProvider];
+      if (url.includes('/config/site')) return { default_provider: 'sub2api', default_model: 'gpt-image-2.5' };
+      if (url.endsWith('/generate')) {
+        throw Object.assign(new Error('HTTP 503'), {
+          response: { status: 503, data: { publicError: '当前生图通道账号池繁忙，暂无可用账号' } },
+        });
+      }
+      if (url.includes('/user-auth/me')) return { id: 'owner', username: 'owner', permissions };
+      return {};
+    };
+    mountMaskPage();
+    const button = await screen.findByRole('button', { name: '提交蒙版' });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent('当前生图通道账号池繁忙，暂无可用账号');
+  });
 });

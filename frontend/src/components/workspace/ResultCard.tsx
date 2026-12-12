@@ -14,6 +14,27 @@ function ResultStatus({ result }: { result: GenerateResult }) {
   return <span className="badge badge-on-media"><CheckCircle2 size={11} />已完成</span>;
 }
 
+/** Actionable troubleshooting hint for structured upstream failure codes. */
+export function failureHintForResult(result: Pick<GenerateResult, 'failureCode' | 'retryable'>): string | null {
+  switch (result.failureCode) {
+    case 'upstream_account_unavailable':
+    case 'no_available_account':
+    case 'upstream_rate_limit':
+      return '通道账号池当前繁忙，建议将并发张数调至 1–2 张并稍后重试';
+    case 'upstream_quota_exceeded':
+    case 'insufficient_quota':
+    case 'image_quota_exhausted':
+      return '当前生图通道额度已用尽，请联系管理员补充账号池或切换其他模型通道';
+    case 'content_policy_violation':
+      return '触发内容审核拦截，请调整提示词或参考图（商业服饰人像可切换宽松审核）';
+    case 'text_review_only':
+    case 'upstream_text_reply':
+      return '上游模型仅返回了文字而未出图，请明确补充画面主体与出图指令后重试';
+    default:
+      return null;
+  }
+}
+
 /** CSS aspect-ratio for a "W:H" request, so placeholders hold their final size while generating. */
 export function aspectRatioStyle(ratio?: string): string | undefined {
   const [width, height] = (ratio || '').split(':').map(Number);
@@ -100,6 +121,7 @@ export function ResultCard({
   if (result.upscaled) dimsTooltipParts.push('已超清放大');
   if (result.cropped) dimsTooltipParts.push('已无边裁剪适配比例');
   const dimsTooltip = dimsTooltipParts.join(' · ');
+  const failureHint = result.status === 'failed' ? failureHintForResult(result) : null;
 
   return (
     <article id={'generation-result-' + result.id} className={'result-card is-' + result.status + (selected ? ' is-selected' : '')} aria-label={`第 ${index + 1} 张结果`}>
@@ -115,6 +137,7 @@ export function ResultCard({
           <div className="result-placeholder is-failed">
             <AlertCircle size={20} />
             <span>{result.error || '生成失败'}</span>
+            {failureHint ? <small className="result-failure-hint text-xs opacity-80">{failureHint}</small> : null}
             {result.attempt || result.timings ? <GenerationFlow phase={result.phase} attempt={result.attempt} timings={result.timings} /> : null}
           </div>
         )}

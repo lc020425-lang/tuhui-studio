@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   adminFindUnique: vi.fn(),
+  reservedAdmin: vi.fn(),
   siteConfigFindUnique: vi.fn(),
   userFindUnique: vi.fn(),
   userFindMany: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock('../src/utils/prisma', () => ({
       updateMany: mocks.userUpdateMany,
     },
     $transaction: mocks.transaction,
+    $queryRaw: mocks.reservedAdmin,
   },
 }));
 
@@ -132,6 +134,8 @@ beforeEach(() => {
   users = [];
   admins = [{ id: adminId, username: 'admin', password: 'hashed-admin-password', tokenVersion: 1 }];
   mocks.siteConfigFindUnique.mockResolvedValue(null);
+  mocks.reservedAdmin.mockImplementation((_query: TemplateStringsArray, email: string) =>
+    admins.filter(admin => admin.username.toLowerCase() === email).map(admin => ({ id: admin.id })));
 
   mocks.adminFindUnique.mockImplementation(async ({ where }: { where: { id?: string; username?: string } }) => (
     admins.find(admin => (where.id ? admin.id === where.id : admin.username === where.username)) ?? null
@@ -480,7 +484,7 @@ describe('POST /api/user-auth/register, admin approval, and quota-gated usage', 
 
     admins.push({
       id: randomUUID(),
-      username: 'ops@corp.example',
+      username: 'Ops@Corp.Example',
       password: 'hashed-admin-password',
       tokenVersion: 1,
     });
@@ -567,7 +571,23 @@ describe('POST /api/user-auth/register, admin approval, and quota-gated usage', 
       password: 'QuickPass#2026',
     });
     expect(loginRes.status).toBe(200);
-    expect(typeof loginRes.body.token).toBe('string');
+    for (const response of [res, loginRes]) {
+      expect(response.body.isAdmin).toBe(false);
+      expect(response.body).not.toHaveProperty('adminToken');
+      expect((await dispatch(adminTestRouter, 'GET', '/users', {}, String(response.body.token))).status).toBe(401);
+    }
+  });
+
+  it('still issues only a member session when auto-approving a resubmitted application', async () => {
+    const application = { email: 'again@example.org', password: 'FixturePass#2026', confirmPassword: 'FixturePass#2026' };
+    await dispatch(userAuthRouter, 'POST', '/register', application);
+    await dispatch(adminTestRouter, 'POST', `/users/${users[0].id}/reject`, {}, adminJwt());
+    mocks.siteConfigFindUnique.mockResolvedValue({ value: 'true' });
+    const result = await dispatch(userAuthRouter, 'POST', '/register', application);
+    expect(result.status).toBe(201);
+    expect(result.body).toMatchObject({ isAdmin: false, autoApproved: true });
+    expect(result.body).not.toHaveProperty('adminToken');
+    expect((await dispatch(adminTestRouter, 'GET', '/users', {}, String(result.body.token))).status).toBe(401);
   });
 
   it('validates register_auto_approve site config boolean values', () => {

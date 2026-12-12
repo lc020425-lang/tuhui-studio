@@ -43,6 +43,7 @@ export interface StreamLanguageChatResult {
 }
 
 const DEFAULT_FIRST_TOKEN_TIMEOUT_MS = 30_000;
+const MULTIMODAL_FIRST_TOKEN_TIMEOUT_MS = 60_000;
 const DEFAULT_STREAM_TIMEOUT_MS = 120_000;
 /** 上游流式协议里，单次读取允许的最长等待，避免半开连接挂死整轮。 */
 const READ_IDLE_TIMEOUT_MS = 45_000;
@@ -249,11 +250,14 @@ export async function streamLanguageChat(input: StreamLanguageChatInput): Promis
   input.signal?.addEventListener('abort', onClientAbort, { once: true });
 
   const isResponsesSearch = protocol === 'openai-responses' || protocol === 'openai-messages' && Boolean(input.webSearch && input.webSearch !== 'off');
+  const hasImageAttachments = input.messages.some(message => (
+    Array.isArray(message.content) && message.content.some(part => part.type === 'image_url')
+  ));
 
   state.firstTokenTimer = setTimeout(() => {
     // 已有搜索/阅读等活动说明上游正在工作，不能按“无响应”中断并重发。
     if (!state.firstDelta && !state.firstActivity) controller.abort();
-  }, input.firstTokenTimeoutMs ?? (isResponsesSearch ? READ_IDLE_TIMEOUT_MS : DEFAULT_FIRST_TOKEN_TIMEOUT_MS));
+  }, input.firstTokenTimeoutMs ?? (hasImageAttachments ? MULTIMODAL_FIRST_TOKEN_TIMEOUT_MS : isResponsesSearch ? READ_IDLE_TIMEOUT_MS : DEFAULT_FIRST_TOKEN_TIMEOUT_MS));
   const totalTimer = setTimeout(() => controller.abort(), input.timeoutMs ?? DEFAULT_STREAM_TIMEOUT_MS);
 
   const cleanup = () => {

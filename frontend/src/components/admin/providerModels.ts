@@ -1,4 +1,4 @@
-import { IMAGE_ASPECT_RATIOS, modelQualityTokens } from '../../api';
+import { IMAGE_ASPECT_RATIOS, isCodexImageModel, isOpenAIImageModel, modelQualityTokens } from '../../api';
 import type { CustomApiProtocol, ImageAspectRatio, ImageModelPreset, ImageQualityToken, LanguageApiProtocol, ModelCapabilities, CapabilityVerification } from '../../api';
 
 export interface ProviderRow {
@@ -10,7 +10,7 @@ export interface ProviderRow {
 }
 export type MediaModelGroup = 'image' | 'video';
 export type ProviderGroup = MediaModelGroup | 'language';
-export const MAX_PROVIDER_MODELS = 20;
+export const MAX_PROVIDER_MODELS = 100;
 export const uniqueModels = (models: string[]) => [...new Set(models)];
 export const IMAGE_PRESET_QUALITIES: Array<{ value: ImageModelPreset['quality']; label: string }> = [
   { value: 'auto', label: '自动（auto）' },
@@ -55,6 +55,7 @@ export function inferImageScale(model: string): ImageScale {
   return '1k';
 }
 export function inferImageQuality(model: string): ImageModelPreset['quality'] {
+  if (isOpenAIImageModel(model)) return 'auto';
   const name = model.toLowerCase();
   if (/(?:^|[^a-z0-9])(?:low|lq)(?:[^a-z0-9]|$)/.test(name)) return 'low';
   if (/(?:^|[^a-z0-9])hd(?:[^a-z0-9]|$)/.test(name)) return 'hd';
@@ -98,7 +99,15 @@ export function defaultImagePreset(provider: ProviderRow, model: string): ImageM
   const nativeOpenAI = provider.kind !== 'custom' && provider.provider === 'openai';
   const normalized = stripVendorPrefix(model);
   if (normalized === 'dall-e-2') return { sizes: { '1:1': { width: 1024, height: 1024 } }, quality };
-  if (nativeOpenAI && (normalized.startsWith('gpt-image') || normalized === 'chatgpt-image-latest')) {
+  if (isCodexImageModel(normalized)) {
+    return {
+      sizes: imageSizesForScale('1k', allowedImageAspectRatios(provider, model)),
+      resolution: '1k',
+      resolutions: ['1k', '2k', '4k'],
+      quality: 'auto',
+    };
+  }
+  if (nativeOpenAI && (/^gpt-image-1(?:[.-]|$)/.test(normalized) || normalized === 'chatgpt-image-latest')) {
     return {
       sizes: {
         '1:1': { width: 1024, height: 1024 },
@@ -306,12 +315,13 @@ export function providerProtocolShortLabel(provider: ProviderRow, groups: Provid
   }
   return null;
 }
-export function modelNameMatchesGroup(model: string, group: ProviderGroup) {
+export function modelNameMatchesGroup(model: string, group: ProviderGroup): boolean {
   const name = model.trim().toLowerCase();
   if (!name) return false;
-  if (group === 'language') return true;
+  if (group === 'language') return !modelNameMatchesGroup(name, 'image') && !modelNameMatchesGroup(name, 'video');
   if (group === 'video') return /(video|veo|sora|kling|runway|wan[-_.]?\d|hailuo|minimax.*video|seedance|vidu|luma|grok[-_.]?imagine[-_.]?video|gemini[-_.]?omni|genie[-_.]?\d)/i.test(name);
-  return /(^|[-_.])(image|images|imagen|img|flux|sdxl|stable[-_.]?diffusion|seedream|dall[-_.]?e|nano[-_.]?banana|gpt[-_.]?image|qwen[-_.]?image|kolors|recraft|ideogram|hidream|playground)([-_.]|$)/i.test(name)
+  return isCodexImageModel(name)
+    || /(^|[-_./])(image|images|imagen|img|flux|sdxl|stable[-_.]?diffusion|seedream|dall[-_.]?e|nano[-_.]?banana|gpt[-_.]?image|qwen[-_.]?image|kolors|recraft|ideogram|hidream|playground)([-_.]|$)/i.test(name)
     || /image[-_.]?(generation|preview|edit|editing)/i.test(name);
 }
 export function modelSupportsGroup(capability: ModelCapabilities | undefined, group: ProviderGroup) {

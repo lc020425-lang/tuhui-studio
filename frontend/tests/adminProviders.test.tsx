@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ImageModelPreset } from '../src/api';
 import type { ProviderRow } from '../src/components/admin/providerModels';
-import { defaultApiProtocol, defaultCapabilities, defaultImagePreset, imagePresetsForSave, providerBelongsToGroup, toggleProviderModel } from '../src/components/admin/providerModels';
+import { MAX_PROVIDER_MODELS, defaultApiProtocol, defaultCapabilities, defaultImagePreset, imagePresetsForSave, inferImageQuality, modelNameMatchesGroup, providerBelongsToGroup, toggleProviderModel } from '../src/components/admin/providerModels';
 
 const api = vi.hoisted(() => ({
   test: vi.fn(), testNew: vi.fn(), testBuiltIn: vi.fn(), syncConfig: vi.fn(), sync: vi.fn(), importModel: vi.fn(), success: vi.fn(),
@@ -200,7 +200,32 @@ describe('per-model image presets', () => {
     const save = vi.fn().mockResolvedValue(undefined);
     render(<ProviderEditor initial={provider()} group="image" onSave={save} onDelete={vi.fn()} onSaved={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: '保存配置' })); await waitFor(() => expect(save).toHaveBeenCalledOnce());
-    expect(save.mock.calls[0][0].imagePresets['gpt-image-1']).toMatchObject({ quality: 'medium', sizes: { '1:1': { width: 1024, height: 1024 } } });
+    expect(save.mock.calls[0][0].imagePresets['gpt-image-1']).toMatchObject({ quality: 'auto', sizes: { '1:1': { width: 1024, height: 1024 } } });
+  });
+
+  it('matches Codex image models as image-only, caps models at 100, and pre-enables 1K/2K/4K + auto quality on Codex presets', () => {
+    expect(MAX_PROVIDER_MODELS).toBe(100);
+    for (const codexModel of ['codex-gpt-image-2', 'plus-codex-gpt-image-2', 'team-codex-gpt-image-2', 'pro-codex-gpt-image-2']) {
+      expect(modelNameMatchesGroup(codexModel, 'image')).toBe(true);
+      expect(modelNameMatchesGroup(codexModel, 'language')).toBe(false);
+      expect(modelNameMatchesGroup(codexModel, 'video')).toBe(false);
+      expect(inferImageQuality(codexModel)).toBe('auto');
+      const preset = defaultImagePreset(provider({ kind: 'custom', provider: 'custom-chatgpt2api' }), codexModel);
+      expect(preset).toMatchObject({
+        resolution: '1k',
+        resolutions: ['1k', '2k', '4k'],
+        quality: 'auto',
+      });
+    }
+    expect(modelNameMatchesGroup('gpt-image-2.6-flare', 'image')).toBe(true);
+    expect(modelNameMatchesGroup('gpt-image-2.6-flare', 'language')).toBe(false);
+    expect(modelNameMatchesGroup('gpt-5.6', 'language')).toBe(true);
+    expect(modelNameMatchesGroup('gpt-5.6', 'image')).toBe(false);
+    expect(modelNameMatchesGroup('auto', 'language')).toBe(true);
+    expect(modelNameMatchesGroup('sora-video', 'language')).toBe(false);
+
+    render(<ProviderEditor initial={provider()} group="image" onSave={vi.fn()} onDelete={vi.fn()} onSaved={vi.fn()} />);
+    expect(screen.getByText(/ChatGPT2API 的绘图模型/)).toBeInTheDocument();
   });
 
   it('filters quality checkboxes by model family, blocks 4K on custom Grok, toggles aspect ratios, and clears stale resolution when unchecked', async () => {
@@ -212,6 +237,10 @@ describe('per-model image presets', () => {
     });
     const customGpt = defaultImagePreset(provider({ kind: 'custom', provider: 'custom-gpt' }), 'openai/gpt-image-2.5');
     expect(Object.keys(customGpt.sizes)).toHaveLength(8);
+    const nativeGpt2 = defaultImagePreset(provider({ kind: 'built-in', provider: 'openai' }), 'gpt-image-2');
+    expect(nativeGpt2.sizes['4:5']).toBeDefined();
+    const nativeCodex = defaultImagePreset(provider({ kind: 'built-in', provider: 'openai' }), 'codex-gpt-image-2');
+    expect(nativeCodex.sizes['4:5']).toBeDefined();
 
     const save = vi.fn().mockResolvedValue(undefined);
     const initial = provider({

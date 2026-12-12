@@ -131,6 +131,8 @@ describe('AICAT本机运行时与临时目录的信任边界', () => {
       quality: 'hd',
     }, credentials);
 
+    await engineWith(runner).generate({ prompt: '竖版海报', model: 'gpt-image-2', aspectRatio: '4:5' }, credentials);
+    expect(seen[2]).toMatchObject({ size: '1024x1280', aspect_ratio: '4:5' });
     expect(seen[0]).toMatchObject({
       model: 'nana-banana-2',
       aspect_ratio: '3:4',
@@ -142,7 +144,7 @@ describe('AICAT本机运行时与临时目录的信任边界', () => {
       model: 'gpt-image-2',
       aspect_ratio: '3:4',
       image_size: '2K',
-      size: '1024x1536',
+      size: '1536x2048',
       quality: 'high',
     });
   });

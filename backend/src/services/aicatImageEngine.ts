@@ -13,7 +13,8 @@ import {
 } from './aiProviders/types';
 import { applyImageStyle } from './aiProviders/imageStyles';
 import { geminiImageConfig } from './aiProviders/gemini';
-import { isGptImageModel, normalizeGptImageSize } from './aiProviders/customOpenAICompatible';
+import { isGptImageModel } from './aiProviders/customOpenAICompatible';
+import { gptImageRequestSize } from './aiProviders/gptImageSize';
 import { gptImageQuality } from './aiProviders/openai';
 
 const REQUIRED_ENGINE_VERSION = '1.0.3';
@@ -391,21 +392,10 @@ function aicatImageParameters(options: GenerateOptions): {
     : null;
 
   let size: string | undefined;
-  if (hasDimensions || hasExplicitRatio) {
-    let width = options.width;
-    let height = options.height;
-    if (!hasDimensions && options.aspectRatio) {
-      const parsed = /^(\d{1,4}):(\d{1,4})$/.exec(options.aspectRatio.trim());
-      if (parsed) {
-        width = Number(parsed[1]);
-        height = Number(parsed[2]);
-      }
-    }
-    if (isGptImageModel(options.model)) {
-      size = normalizeGptImageSize(width, height);
-    } else if (hasDimensions) {
-      size = `${Math.round(options.width!)}x${Math.round(options.height!)}`;
-    }
+  if (isGptImageModel(options.model) && (options.width !== undefined || options.height !== undefined || hasExplicitRatio)) {
+    size = gptImageRequestSize(options);
+  } else if (hasDimensions) {
+    size = `${Math.round(options.width!)}x${Math.round(options.height!)}`;
   }
 
   let quality: string | undefined;

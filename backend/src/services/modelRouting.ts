@@ -298,12 +298,23 @@ export interface ProviderFailureSignal {
   status_code?: number | null;
   retryable?: boolean;
   error_type?: string | null;
+  upstream_error_code?: string | null;
 }
+
+const FAILOVER_QUOTA_ERROR_CODES = new Set([
+  'insufficient_quota',
+  'image_quota_exhausted',
+  'quota_exhausted',
+  'auth_invalid',
+  'invalid_api_key',
+  'no_available_account',
+]);
 
 /** Errors that say something about the channel itself (auth, quota, outage, timeout). */
 export function isChannelHealthSignal(signal: ProviderFailureSignal): boolean {
   if (signal.retryable === true) return true;
   if (signal.error_type === 'timeout' || signal.error_type === 'connect_timeout') return true;
+  if (signal.upstream_error_code && FAILOVER_QUOTA_ERROR_CODES.has(signal.upstream_error_code.toLowerCase())) return true;
   const status = signal.status_code ?? 0;
   return [401, 402, 403, 404, 408, 429].includes(status) || (status >= 500 && status <= 599);
 }
@@ -314,6 +325,7 @@ export function isChannelHealthSignal(signal: ProviderFailureSignal): boolean {
  */
 export function isFailoverEligible(signal: ProviderFailureSignal): boolean {
   if (signal.retryable === true) return true;
+  if (signal.upstream_error_code && FAILOVER_QUOTA_ERROR_CODES.has(signal.upstream_error_code.toLowerCase())) return true;
   return [401, 402, 403, 404].includes(signal.status_code ?? 0);
 }
 

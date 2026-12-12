@@ -21,7 +21,7 @@ export type ImageOutputResolution = '1k' | '2k' | '4k';
 export type ImageOutputQuality = 'low' | 'medium' | 'high' | 'standard' | 'hd';
 /** Every quality token the server accepts, including the OpenAI Images native ones. */
 export type ImageQualityToken = ImageOutputQuality | 'auto' | 'xhigh' | 'max';
-export type ImageOutputFormat = 'png' | 'jpeg' | 'webp';
+export type ImageOutputFormat = 'png' | 'jpeg' | 'webp' | 'gif';
 export type ImageBackground = 'auto' | 'opaque' | 'transparent';
 export type ImageInputFidelity = 'low' | 'high';
 export type ImageModeration = 'auto' | 'low';
@@ -39,6 +39,8 @@ export interface GeneratePayload {
   mask?: string; maskMode?: 'guided' | 'native'; strength?: number; seed?: number;
   outputFormat?: ImageOutputFormat;
   outputCompression?: number;
+  frameCount?: number;
+  frameDurationMs?: number;
   background?: ImageBackground;
   inputFidelity?: ImageInputFidelity;
   moderation?: ImageModeration;

@@ -1,6 +1,7 @@
 import sharp from 'sharp';
 import { AIProvider, GenerateOptions, GenerateResult, ModelCapabilities, ProviderCredentials, ProviderGenerationError } from './types';
 import { applyImageStyle } from './imageStyles';
+import { gptImageRequestSize } from './gptImageSize';
 import { modelListEndpoint, requestAvailableModels } from './modelDiscovery';
 import {
   combineAbortSignals,
@@ -15,7 +16,7 @@ import { buildGeminiGenerateContentBody, extractGeminiMetadata } from './gemini'
 import { finalImagePartIndex } from '../imageChatHistory';
 import { environment } from '../../config/environment';
 import { isPreWorkNetworkError } from '../../utils/networkErrors';
-import { fetchSafeRemoteBytes } from '../../utils/safeRemoteUrl';
+import { fetchSafeRemoteBytes, isBlockedIpAddress } from '../../utils/safeRemoteUrl';
 import type { GeminiContentPart } from './types';
 
 export { imageRequestTimeoutSeconds };
@@ -125,10 +126,20 @@ function normalizeOpenAIModelName(model: string | undefined): string {
   return slashIndex >= 0 ? normalized.slice(slashIndex + 1) : normalized;
 }
 
-/** gpt-image-1 / 1.5 / 2 / 2.5 / 2.6 / chatgpt-image-latest (including prefixed aliases) share the OpenAI Images contract. */
+const CODEX_IMAGE_MODEL_PATTERN = /^(?:(?:plus|team|pro)-)?codex-gpt-image-2$/;
+
+export function isCodexImageModel(model: string | undefined): boolean {
+  return CODEX_IMAGE_MODEL_PATTERN.test(normalizeOpenAIModelName(model));
+}
+
+export function isGifCapableImageModel(model: string | undefined): boolean {
+  return /^gpt-image-2\.6(?:-|$)/.test(normalizeOpenAIModelName(model));
+}
+
+/** gpt-image-1 / 1.5 / 2 / 2.5 / 2.6 / codex-gpt-image-2 / chatgpt-image-latest (including prefixed aliases) share the OpenAI Images contract. */
 export function isGptImageModel(model: string | undefined): boolean {
   const normalized = normalizeOpenAIModelName(model);
-  return /^gpt-image(?:-|$)/.test(normalized) || normalized === 'chatgpt-image-latest';
+  return /^gpt-image(?:-|$)/.test(normalized) || normalized === 'chatgpt-image-latest' || CODEX_IMAGE_MODEL_PATTERN.test(normalized);
 }
 
 /** gpt-image-2.5 and 2.6+ (including flare/sunburst variants) accept the extended quality enum. */
@@ -140,7 +151,7 @@ const GPT_IMAGE_QUALITIES = ['auto', 'low', 'medium', 'high'];
 const GPT_IMAGE_EXTENDED_QUALITIES = [...GPT_IMAGE_QUALITIES, 'xhigh', 'max'];
 /** Legacy OpenAI names we map locally, so they never reach the upstream as-is. */
 const LEGACY_QUALITY_ALIASES = ['standard', 'hd'];
-const OUTPUT_FORMATS = ['png', 'jpeg', 'webp'];
+const OUTPUT_FORMATS = ['png', 'jpeg', 'webp', 'gif'];
 const IMAGE_BACKGROUNDS = ['auto', 'opaque', 'transparent'];
 const IMAGE_INPUT_FIDELITIES = ['low', 'high'];
 const IMAGE_MODERATIONS = ['auto', 'low'];
@@ -178,7 +189,26 @@ export async function validateGptImageOptions(options: GenerateOptions): Promise
   }
 
   if (options.outputFormat !== undefined && !OUTPUT_FORMATS.includes(options.outputFormat)) {
-    throw new Error('outputFormat 只能是 png、jpeg 或 webp');
+    throw new Error('outputFormat 只能是 png、jpeg、webp 或 gif');
+  }
+  if (options.outputFormat === 'gif' && !isGifCapableImageModel(options.model)) {
+    throw new Error(`模型 ${options.model} 不支持 GIF 动图输出（仅 gpt-image-2.6 系列支持）`);
+  }
+  if (options.frameCount !== undefined) {
+    if (options.outputFormat !== 'gif') {
+      throw new Error('frameCount 仅在 outputFormat 为 gif 时可用');
+    }
+    if (!Number.isInteger(options.frameCount) || options.frameCount < 1 || options.frameCount > 120) {
+      throw new Error('frameCount 必须是 1 到 120 之间的整数');
+    }
+  }
+  if (options.frameDurationMs !== undefined) {
+    if (options.outputFormat !== 'gif') {
+      throw new Error('frameDurationMs 仅在 outputFormat 为 gif 时可用');
+    }
+    if (!Number.isInteger(options.frameDurationMs) || options.frameDurationMs < 10 || options.frameDurationMs > 10_000) {
+      throw new Error('frameDurationMs 必须是 10 到 10000 之间的整数');
+    }
   }
   if (options.background !== undefined && !IMAGE_BACKGROUNDS.includes(options.background)) {
     throw new Error('background 只能是 auto、opaque 或 transparent');
@@ -221,7 +251,7 @@ async function assertMaskMatchesSource(sourceImage: string, mask: string): Promi
 }
 
 async function imageDimensions(dataUri: string): Promise<{ width: number; height: number } | null> {
-  const match = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/=\r\n]+)$/i.exec(dataUri);
+  const match = /^data:image\/(?:png|jpeg|webp|gif);base64,([A-Za-z0-9+/=\r\n]+)$/i.exec(dataUri);
   if (!match) return null;
   try {
     const buffer = Buffer.from(match[1].replace(/[\r\n]/g, ''), 'base64');
@@ -240,6 +270,7 @@ async function imageDimensions(dataUri: string): Promise<{ width: number; height
 }
 
 async function normalizeOrientedSource(source: SourceImage): Promise<SourceImage> {
+  if (source.mimeType === 'image/gif') return source;
   try {
     const metadata = await sharp(source.buffer).metadata();
     if (!metadata.orientation || metadata.orientation <= 1) return source;
@@ -253,6 +284,68 @@ async function normalizeOrientedSource(source: SourceImage): Promise<SourceImage
   } catch {
     return source;
   }
+}
+
+const DRAWING_OPTION_FIELD_NAMES = {
+  width: 'width',
+  height: 'height',
+  aspectRatio: 'aspect_ratio',
+  resolution: 'resolution',
+  imageSize: 'image_size',
+  quality: 'quality',
+  qualityOverride: 'quality_override',
+  qualityPassthrough: 'quality_passthrough',
+  style: 'style',
+  strength: 'strength',
+  steps: 'steps',
+  seed: 'seed',
+  background: 'background',
+  outputFormat: 'output_format',
+  outputCompression: 'output_compression',
+  frameCount: 'frame_count',
+  frameDurationMs: 'frame_duration_ms',
+  inputFidelity: 'input_fidelity',
+  moderation: 'moderation',
+  responseFormat: 'response_format',
+  maskMode: 'mask_mode',
+} as const;
+
+function allowedImageOptionsOrigins(): Set<string> {
+  const configured = process.env.TUHUI_IMAGE_OPTIONS_ORIGINS?.trim();
+  const rawList = configured?.split(',').map(item => item.trim()).filter(Boolean) ?? [];
+  const origins = new Set<string>();
+  for (const item of rawList) {
+    try {
+      origins.add(new URL(item).origin);
+    } catch {
+      origins.add(item.replace(/\/+$/, ''));
+    }
+  }
+  return origins;
+}
+
+function drawingOptionsHeader(options: GenerateOptions, baseUrl?: string | null): Record<string, string> {
+  if (!baseUrl) return {};
+  let origin: string;
+  try {
+    origin = new URL(baseUrl).origin;
+  } catch {
+    return {};
+  }
+  if (!allowedImageOptionsOrigins().has(origin)) return {};
+  const values: Record<string, boolean | number | string> = {};
+  const source = options as unknown as Record<string, unknown>;
+  for (const [from, to] of Object.entries(DRAWING_OPTION_FIELD_NAMES)) {
+    const value = source[from];
+    if (
+      typeof value === 'boolean'
+      || (typeof value === 'number' && Number.isFinite(value))
+      || (typeof value === 'string' && value.length <= 256)
+    ) {
+      values[to] = value;
+    }
+  }
+  return { 'X-Tuhui-Image-Options': Buffer.from(JSON.stringify(values)).toString('base64url') };
 }
 
 /**
@@ -289,10 +382,13 @@ export function openAIImageRequestValues(options: GenerateOptions): Record<strin
 
 function gptImageOutputValues(options: GenerateOptions): Record<string, string | number> {
   const compressionApplies = options.outputFormat === 'jpeg' || options.outputFormat === 'webp';
+  const gifApplies = options.outputFormat === 'gif';
   const isEdit = Boolean(options.sourceImage || options.sourceImages?.length);
   return {
     ...(options.outputFormat ? { output_format: options.outputFormat } : {}),
     ...(compressionApplies && options.outputCompression !== undefined ? { output_compression: options.outputCompression } : {}),
+    ...(gifApplies && options.frameCount !== undefined ? { frame_count: options.frameCount } : {}),
+    ...(gifApplies && options.frameDurationMs !== undefined ? { frame_duration_ms: options.frameDurationMs } : {}),
     ...(options.background ? { background: options.background } : {}),
     ...(isEdit && options.inputFidelity ? { input_fidelity: options.inputFidelity } : {}),
     ...(options.moderation ? { moderation: options.moderation } : {}),
@@ -304,12 +400,7 @@ function rawImageSize(options: GenerateOptions): string {
   return `${options.width || 1024}x${options.height || 1024}`;
 }
 
-/**
- * OpenAI's gpt-image family only supports `1024x1024`, `1536x1024`, and `1024x1536`
- * on `/images/generations` and `/images/edits` (matching built-in `OpenAIProvider`).
- * Higher preset dimensions such as `2048x2048` (2K) are ignored by compatible relays
- * and fall back to unintended aspect ratios.
- */
+/** Legacy three-size normalization kept for existing callers. */
 export function normalizeGptImageSize(width?: number, height?: number): '1024x1024' | '1536x1024' | '1024x1536' {
   const w = width || 1024;
   const h = height || 1024;
@@ -335,7 +426,7 @@ function normalizeDallE3Size(width?: number, height?: number): '1024x1024' | '17
 
 function imageSize(options: GenerateOptions): string {
   if (isGptImageModel(options.model)) {
-    return normalizeGptImageSize(options.width, options.height);
+    return gptImageRequestSize(options);
   }
   const normalized = normalizeOpenAIModelName(options.model);
   if (normalized === 'dall-e-2') return normalizeDallE2Size(options.width, options.height);
@@ -486,8 +577,8 @@ interface SourceImage {
 }
 
 function readSourceImage(sourceImage: string): SourceImage {
-  const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=\r\n]+)$/i.exec(sourceImage);
-  if (!match) throw new Error('sourceImage must be a PNG, JPEG, or WebP data URI');
+  const match = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=\r\n]+)$/i.exec(sourceImage);
+  if (!match) throw new Error('sourceImage must be a PNG, JPEG, WebP, or GIF data URI');
   const base64 = match[2].replace(/[\r\n]/g, '');
   const buffer = Buffer.from(base64, 'base64');
   if (!buffer.length) throw new Error('sourceImage must not be empty');
@@ -495,9 +586,46 @@ function readSourceImage(sourceImage: string): SourceImage {
   return {
     buffer,
     mimeType,
-    extension: mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg',
+    extension: mimeType === 'image/png'
+      ? 'png'
+      : mimeType === 'image/webp'
+        ? 'webp'
+        : mimeType === 'image/gif'
+          ? 'gif'
+          : 'jpg',
     base64,
   };
+}
+
+function parseUpstreamOpenAIError(payload: string): {
+  code: string | null;
+  type: string | null;
+  message: string | null;
+} {
+  try {
+    const parsed: unknown = JSON.parse(payload);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { code: null, type: null, message: null };
+    }
+    const root = parsed as Record<string, unknown>;
+    const detail = root.detail && typeof root.detail === 'object' && !Array.isArray(root.detail)
+      ? root.detail as Record<string, unknown>
+      : null;
+    const err = root.error && typeof root.error === 'object' && !Array.isArray(root.error)
+      ? root.error as Record<string, unknown>
+      : detail?.error && typeof detail.error === 'object' && !Array.isArray(detail.error)
+        ? detail.error as Record<string, unknown>
+        : detail ?? root;
+    const rawCode = err.code ?? root.failure_code ?? root.error_code;
+    const code = typeof rawCode === 'string' && rawCode.trim() ? rawCode.trim().toLowerCase() : null;
+    const rawType = err.type ?? root.error_type;
+    const type = typeof rawType === 'string' && rawType.trim() ? rawType.trim().toLowerCase() : null;
+    const rawMessage = err.message ?? (typeof root.error === 'string' ? root.error : undefined) ?? (typeof detail?.error === 'string' ? detail.error : undefined);
+    const message = typeof rawMessage === 'string' && rawMessage.trim() ? rawMessage.trim() : null;
+    return { code, type, message };
+  } catch {
+    return { code: null, type: null, message: null };
+  }
 }
 
 async function requestJson(
@@ -512,7 +640,7 @@ async function requestJson(
   const rejectedBeforeWork = new Set([429, 503]);
   const timeoutSeconds = imageRequestTimeoutSeconds();
   let lastError: Error | undefined;
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
     if (externalSignal?.aborted) {
       throw new ProviderGenerationError('生图任务已取消或失去执行锁', { error_type: 'aborted', retryable: false });
     }
@@ -529,26 +657,56 @@ async function requestJson(
       const response = await outboundFetch(url, { ...init, signal: controller.signal }, proxyUrl);
       const contentType = response.headers.get('content-type')?.toLowerCase() || '';
       const responseBytes = Buffer.from(await response.arrayBuffer());
-      const payload = /^image\/(?:png|jpeg|webp)/i.test(contentType)
+      const payload = /^image\/(?:png|jpeg|webp|gif)/i.test(contentType)
         ? ''
         : responseBytes.toString('utf8');
       if (!response.ok) {
+        const structured = parseUpstreamOpenAIError(payload);
         const compact = payload.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
-        const noAccounts = /no available compatible accounts/i.test(compact);
+        const noAccounts = structured.code === 'no_available_account'
+          || /no_available_account|no available compatible accounts/i.test(compact);
+        const billingFailure = response.status === 402
+          || structured.code === 'insufficient_quota'
+          || structured.code === 'image_quota_exhausted'
+          || structured.code === 'quota_exhausted'
+          || structured.type === 'insufficient_quota'
+          || /insufficient_quota|image_quota_exhausted|billing|quota exceeded|credit|balance|计费|余额不足|配额/i.test(compact);
         const message = noAccounts
           ? '绘图上游账号池繁忙，暂无可用兼容账号'
-          : response.status === 504
+          : response.status === 504 || response.status === 524
             ? '绘图上游响应超时'
-            : `绘图上游暂时不可用（HTTP ${response.status}）${compact ? `：${compact}` : ''}`;
-        const retryable = noAccounts || rejectedBeforeWork.has(response.status);
-        lastError = new ProviderGenerationError(message, { status_code: response.status, retryable });
-        if (retryable && attempt < 3) {
-          await sleepWithSignal(attempt === 1 ? 5_000 : 12_000, externalSignal);
+            : response.status === 401 || response.status === 403
+              ? `绘图上游鉴权失败（HTTP ${response.status}）${compact ? `：${compact}` : ''}`
+              : billingFailure
+                ? `绘图上游计费或额度异常（HTTP ${response.status}）${compact ? `：${compact}` : ''}`
+                : response.status === 400 || response.status === 422
+                  ? `绘图上游拒绝请求参数或内容（HTTP ${response.status}）${compact ? `：${compact}` : ''}`
+                  : response.status === 429
+                    ? `绘图上游触发限流（HTTP 429）${compact ? `：${compact}` : ''}`
+                    : `绘图上游暂时不可用（HTTP ${response.status}）${compact ? `：${compact}` : ''}`;
+        const retryable = !billingFailure && (noAccounts || rejectedBeforeWork.has(response.status));
+        const maxAttempts = noAccounts ? 4 : 3;
+        lastError = new ProviderGenerationError(message, {
+          status_code: response.status,
+          retryable,
+          ...(structured.code ? { upstream_error_code: structured.code } : {}),
+          ...(structured.type ? { error_type: structured.type } : {}),
+          ...(structured.message ? { message: structured.message.slice(0, 500) } : {}),
+        });
+        if (retryable && attempt < maxAttempts) {
+          const retryAfterHeader = Number(response.headers.get('retry-after'));
+          const retryAfterMs = Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
+            ? Math.min(30_000, Math.round(retryAfterHeader * 1_000))
+            : null;
+          const backoffMs = retryAfterMs ?? (noAccounts
+            ? (attempt === 1 ? 6_000 : attempt === 2 ? 15_000 : 25_000)
+            : (attempt === 1 ? 5_000 : 12_000));
+          await sleepWithSignal(backoffMs, externalSignal);
           continue;
         }
         throw lastError;
       }
-      if (/^image\/(?:png|jpeg|webp)/i.test(contentType) && responseBytes.length > 0) {
+      if (/^image\/(?:png|jpeg|webp|gif)/i.test(contentType) && responseBytes.length > 0) {
         return {
           data: [{
             b64_json: responseBytes.toString('base64'),
@@ -594,7 +752,7 @@ async function requestJson(
 function resultFromImageUrl(value: unknown, startedAt: number): GenerateResult | null {
   if (typeof value !== 'string' || !value.trim()) return null;
   const imageUrl = value.trim();
-  const dataUri = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=\r\n]+)$/i.exec(imageUrl);
+  const dataUri = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=\r\n]+)$/i.exec(imageUrl);
   if (dataUri) {
     return {
       imageUrl: `data:${dataUri[1].toLowerCase()};base64,${dataUri[2].replace(/[\r\n]/g, '')}`,
@@ -613,9 +771,18 @@ function resultFromImageUrl(value: unknown, startedAt: number): GenerateResult |
 
 /** The requested output format is the only mime hint when the upstream omits one. */
 function mimeTypeForOutputFormat(format: GenerateOptions['outputFormat']): string {
+  if (format === 'gif') return 'image/gif';
   if (format === 'jpeg') return 'image/jpeg';
   if (format === 'webp') return 'image/webp';
   return 'image/png';
+}
+
+function sniffMagicMimeType(decoded: Buffer): string | null {
+  if (decoded.length >= 6) {
+    const header = decoded.subarray(0, 6).toString('ascii');
+    if (header === 'GIF87a' || header === 'GIF89a') return 'image/gif';
+  }
+  return null;
 }
 
 function resultFromBase64(value: unknown, mimeType: unknown, startedAt: number, fallbackMimeType = 'image/png'): GenerateResult | null {
@@ -624,9 +791,9 @@ function resultFromBase64(value: unknown, mimeType: unknown, startedAt: number, 
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(compact) || compact.length % 4 !== 0) return null;
   const decoded = Buffer.from(compact, 'base64');
   if (!decoded.length || decoded.toString('base64').replace(/=+$/, '') !== compact.replace(/=+$/, '')) return null;
-  const resolvedMimeType = typeof mimeType === 'string' && /^image\/(?:png|jpeg|webp)$/i.test(mimeType)
+  const resolvedMimeType = typeof mimeType === 'string' && /^image\/(?:png|jpeg|webp|gif)$/i.test(mimeType)
     ? mimeType.toLowerCase()
-    : fallbackMimeType;
+    : (sniffMagicMimeType(decoded) || fallbackMimeType);
   return {
     imageUrl: `data:${resolvedMimeType};base64,${value.replace(/[\r\n]/g, '')}`,
     mimeType: resolvedMimeType,
@@ -688,7 +855,7 @@ function resultFromImageObject(
 
 function resultFromText(value: unknown, startedAt: number): GenerateResult | null {
   if (typeof value !== 'string' || !value.trim()) return null;
-  const dataUri = value.match(/data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=\r\n]+/i)?.[0];
+  const dataUri = value.match(/data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=\r\n]+/i)?.[0];
   if (dataUri) return resultFromImageUrl(dataUri, startedAt);
 
   const markupUrl = value.match(/!\[[^\]]*\]\((https?:\/\/[^\s)]+)\)/i)?.[1]
@@ -699,7 +866,7 @@ function resultFromText(value: unknown, startedAt: number): GenerateResult | nul
   const exactUrl = /^https?:\/\/\S+$/i.test(trimmed) ? trimmed : null;
   if (exactUrl) return resultFromImageUrl(exactUrl, startedAt);
 
-  const likelyImageUrl = value.match(/https?:\/\/[^\s<>"')\]]+\.(?:png|jpe?g|webp)(?:\?[^\s<>"')\]]*)?/i)?.[0];
+  const likelyImageUrl = value.match(/https?:\/\/[^\s<>"')\]]+\.(?:png|jpe?g|webp|gif)(?:\?[^\s<>"')\]]*)?/i)?.[0];
   return resultFromImageUrl(likelyImageUrl, startedAt);
 }
 
@@ -758,7 +925,11 @@ function rewriteProviderLoopbackUrl(imageUrl: string, baseUrl: string): string {
 function mimeTypeFromImageBytes(bytes: Buffer, contentType: string): string {
   const declared = contentType.split(';')[0].trim().toLowerCase();
   if (declared === 'image/jpg') return 'image/jpeg';
-  if (['image/png', 'image/jpeg', 'image/webp'].includes(declared)) return declared;
+  if (['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(declared)) return declared;
+  if (bytes.length >= 6) {
+    const header = bytes.subarray(0, 6).toString('ascii');
+    if (header === 'GIF87a' || header === 'GIF89a') return 'image/gif';
+  }
   if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
     return 'image/png';
   }
@@ -768,7 +939,32 @@ function mimeTypeFromImageBytes(bytes: Buffer, contentType: string): string {
   return 'image/jpeg';
 }
 
-/** Grok 常回 xAI 外链；本机/容器都连不上 CDN，必须在自定义渠道内把图转成 data URI。 */
+function isNonPublicHttpUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl?.trim()) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (isLoopbackUrl(parsed)) return true;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (!host || host.endsWith('.local') || host.endsWith('.internal') || !host.includes('.')) return true;
+    return isBlockedIpAddress(host);
+  } catch {
+    return false;
+  }
+}
+
+function shouldHydrateTrustedProviderUrl(imageUrl: string, baseUrl?: string | null): boolean {
+  if (!baseUrl?.trim() || imageUrl.startsWith('data:')) return false;
+  if (!isNonPublicHttpUrl(baseUrl) && !isNonPublicHttpUrl(imageUrl)) return false;
+  try {
+    const remote = new URL(rewriteProviderLoopbackUrl(imageUrl, baseUrl));
+    const provider = new URL(rewriteProviderLoopbackUrl(baseUrl, baseUrl));
+    return remote.origin === provider.origin;
+  } catch {
+    return false;
+  }
+}
+
+/** Grok 常回 xAI 外链，本地/容器部署的 ChatGPT2API 也可能回同源内网/回环 URL；必须在自定义渠道内转成 data URI。 */
 async function hydrateGrokImageResult(
   result: GenerateResult,
   credentials: ProviderCredentials,
@@ -808,7 +1004,7 @@ async function hydrateGrokImageResult(
   try {
     const { response, bytes } = await fetchSafeRemoteBytes(fetchUrl, {
       headers: {
-        Accept: 'image/png,image/jpeg,image/webp,application/octet-stream',
+        Accept: 'image/png,image/jpeg,image/webp,image/gif,application/octet-stream',
       },
       signal: combineAbortSignals(20_000, signal),
       maxRedirects: 3,
@@ -973,7 +1169,11 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
     await validateGptImageOptions(options);
     const startedAt = Date.now();
     const common = openAIImageRequestValues(options);
+    if (common.response_format === 'url' && isNonPublicHttpUrl(credentials.baseUrl)) {
+      common.response_format = 'b64_json';
+    }
     const headers = {
+      ...drawingOptionsHeader(options, credentials.baseUrl),
       Authorization: `Bearer ${credentials.apiKey}`,
       Accept: 'application/json',
       ...(options.jobId ? { 'Idempotency-Key': options.jobId } : {}),
@@ -992,7 +1192,10 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
       }, credentials.proxyUrl, options.onPhase, options.signal);
     const grok = shouldRequestGrokBase64Image(options.model);
     const result = openAIImageResult(payload, startedAt, grok, mimeTypeForOutputFormat(options.outputFormat));
-    return grok ? hydrateGrokImageResult(result, credentials, startedAt, options.signal) : result;
+    if (grok || shouldHydrateTrustedProviderUrl(result.imageUrl, credentials.baseUrl)) {
+      return hydrateGrokImageResult(result, credentials, startedAt, options.signal);
+    }
+    return result;
   }
 
   private async generateOpenAIEdit(
@@ -1042,6 +1245,9 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
     options: GenerateOptions,
     credentials: ProviderCredentials,
   ): Promise<GenerateResult> {
+    if (options.outputFormat !== undefined || options.frameCount !== undefined || options.frameDurationMs !== undefined) {
+      await validateGptImageOptions(options);
+    }
     const startedAt = Date.now();
     const prompt = promptWithAspectRatioConstraint(options);
     const references = options.sourceImages?.length
@@ -1061,6 +1267,7 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
         Authorization: `Bearer ${credentials.apiKey}`,
         Accept: 'application/json',
         'Content-Type': 'application/json',
+        ...(options.jobId ? { 'Idempotency-Key': options.jobId } : {}),
       },
       body: JSON.stringify({
         model: options.model,
@@ -1069,10 +1276,17 @@ export class CustomOpenAICompatibleProvider implements AIProvider {
         n: 1,
         stream: false,
         ...(options.seed !== undefined ? { seed: options.seed } : {}),
+        ...(options.outputFormat ? { output_format: options.outputFormat } : {}),
+        ...(options.outputFormat === 'gif' && options.frameCount !== undefined ? { frame_count: options.frameCount } : {}),
+        ...(options.outputFormat === 'gif' && options.frameDurationMs !== undefined ? { frame_duration_ms: options.frameDurationMs } : {}),
       }),
     }, credentials.proxyUrl, options.onPhase, options.signal);
     try {
-      return openAIChatImageResult(payload, startedAt);
+      const result = openAIChatImageResult(payload, startedAt);
+      if (shouldHydrateTrustedProviderUrl(result.imageUrl, credentials.baseUrl)) {
+        return hydrateGrokImageResult(result, credentials, startedAt, options.signal);
+      }
+      return result;
     } catch (error) {
       if (references.length > 0) {
         throw new Error('OpenAI Chat 上游未返回图生图结果；系统已拒绝降级为文生图');

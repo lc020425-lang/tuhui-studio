@@ -11,6 +11,10 @@ export interface GenerateParams {
   outputFormat?: import('./contracts').ImageOutputFormat;
   /** 0–100，仅用于 JPEG/WebP；未填写时使用模型默认值。 */
   outputCompression?: number;
+  /** GIF 动图帧数（1–120，仅 GIF 输出格式生效）。 */
+  outputFrameCount?: number;
+  /** GIF 动图帧间隔毫秒数（10–10000，仅 GIF 输出格式生效）。 */
+  outputFrameDurationMs?: number;
   /** GPT-Image 背景模式：auto / opaque / transparent（透明底仅支持 PNG/WebP）。 */
   outputBackground?: import('./contracts').ImageBackground;
   /** GPT-Image 图生图参考保真度：low / high（仅 /v1/images/edits 生效）。 */
@@ -71,6 +75,8 @@ export interface GenerateResult {
   cropped?: boolean;
   padded?: boolean;
   error?: string;
+  failureCode?: string | null;
+  retryable?: boolean;
   kept?: boolean;
   style?: string;
   scene?: string;
@@ -157,6 +163,21 @@ function sanitizeGenerateParams(params: GenerateParams): GenerateParams {
   }
   if (clean.outputModeration !== undefined && !['auto', 'low'].includes(String(clean.outputModeration))) {
     delete clean.outputModeration;
+  }
+  if (clean.outputFormat !== undefined && !['png', 'jpeg', 'webp', 'gif'].includes(String(clean.outputFormat))) {
+    delete clean.outputFormat;
+  }
+  if (
+    clean.outputFrameCount !== undefined
+    && (typeof clean.outputFrameCount !== 'number' || !Number.isInteger(clean.outputFrameCount) || clean.outputFrameCount < 1 || clean.outputFrameCount > 120)
+  ) {
+    delete clean.outputFrameCount;
+  }
+  if (
+    clean.outputFrameDurationMs !== undefined
+    && (typeof clean.outputFrameDurationMs !== 'number' || !Number.isInteger(clean.outputFrameDurationMs) || clean.outputFrameDurationMs < 10 || clean.outputFrameDurationMs > 10_000)
+  ) {
+    delete clean.outputFrameDurationMs;
   }
   return clean;
 }

@@ -225,13 +225,14 @@ userAuthRouter.post(
       throw new HttpError(400, resolved.error);
     }
     const { username, displayName } = resolved;
-    const [existingUser, reservedAdmin, autoApproveConfig] = await Promise.all([
+    const [existingUser, reservedAdmins, autoApproveConfig] = await Promise.all([
       prisma.user.findUnique({ where: { username }, select: { id: true, approvalStatus: true, isActive: true, dailyGenerationQuota: true, tokenVersion: true } }),
-      prisma.admin.findUnique({ where: { username }, select: { id: true } }),
+      // Registration lowercases email addresses. Reserve legacy mixed-case administrator names as well.
+      prisma.$queryRaw<{ id: string }[]>`SELECT id FROM "Admin" WHERE lower(username) = ${username} LIMIT 1`,
       prisma.siteConfig.findUnique({ where: { key: 'register_auto_approve' }, select: { value: true } }),
     ]);
     const autoApprove = autoApproveConfig?.value === 'true';
-    if (reservedAdmin) {
+    if (reservedAdmins.length) {
       throw new HttpError(409, '该邮箱账号已被注册，请更换邮箱或直接登录');
     }
     if (existingUser) {

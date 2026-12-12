@@ -7,7 +7,7 @@ import {
   supportedProviderNames,
 } from '../../services/aiProviders';
 import { maskEditingSupported, type ModelCapabilities } from '../../services/aiProviders/types';
-import { isGptImageModel } from '../../services/aiProviders/customOpenAICompatible';
+import { isGifCapableImageModel, isGptImageModel } from '../../services/aiProviders/customOpenAICompatible';
 import { imageAspectRatios, imageOutputOptions, loadProviderImagePresets } from '../../services/imageModelPresets';
 import { readableProviderName } from '../../services/providerLabels';
 import { buildModelCatalogView, type CatalogModelEntryView, type ModelCatalogView } from './catalog.view';
@@ -96,6 +96,7 @@ export async function getUnifiedModelCatalog(): Promise<ModelCatalogView> {
         supportsMultiReference,
         supportsNativeMask,
         supportsHighResolution: isImage && (resolutions.includes('2k') || resolutions.includes('4k')),
+        supportsGif: isImage && isGifCapableImageModel(model),
       });
     }
   }

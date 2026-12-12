@@ -440,11 +440,18 @@ function hasExactKeys(value: Record<string, unknown>, keys: string[]): boolean {
     && actualKeys.every((key, index) => key === expectedKeys[index]);
 }
 
+function unwrapJsonFence(content: string): string {
+  const trimmed = content.trim();
+  const match = /^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```\s*$/i.exec(trimmed)
+    || /^```(?:json)?\s*([\s\S]*?)```\s*$/i.exec(trimmed);
+  return match ? match[1].trim() : trimmed;
+}
+
 /** Parse and validate the provider output before exposing it to the client. */
 export function parseVisionPromptResponse(content: string): VisionPromptResult {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(content);
+    parsed = JSON.parse(unwrapJsonFence(content));
   } catch {
     throw new HttpError(502, 'The visual prompt model returned invalid structured data');
   }
@@ -516,7 +523,7 @@ export async function generateVisionPrompt(request: VisionPromptRequest): Promis
     temperature: 0.2,
     maxTokens: 1_200,
     jsonMode: true,
-    timeoutMs: 60_000,
+    timeoutMs: 120_000,
   }));
 
   if (!result.ok) {
@@ -675,7 +682,7 @@ async function requestProductVisionContent(
     temperature: 0.25,
     maxTokens,
     jsonMode: true,
-    timeoutMs: 60_000,
+    timeoutMs: 120_000,
   }));
 
   if (!result.ok) {
@@ -691,7 +698,7 @@ async function requestProductVisionContent(
 
 export function parseProductImageAnalysisResponse(content: string): ProductImageAnalysisResult {
   try {
-    const parsed = JSON.parse(content) as unknown;
+    const parsed = JSON.parse(unwrapJsonFence(content)) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('response must be an object');
     const response = parsed as Record<string, unknown>;
     if (!hasExactKeys(response, [
@@ -743,7 +750,7 @@ export function parseProductImageAnalysisResponse(content: string): ProductImage
 
 export function parseProductCopyResponse(content: string): ProductCopyResult {
   try {
-    const parsed = JSON.parse(content) as unknown;
+    const parsed = JSON.parse(unwrapJsonFence(content)) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('response must be an object');
     const response = parsed as Record<string, unknown>;
     if (!hasExactKeys(response, ['titles', 'description', 'sellingPoints', 'keywords', 'audience'])) {
@@ -850,7 +857,7 @@ function buildProductUnderstandingMessage(request: ProductUnderstandingRequest):
 export function parseProductUnderstandingResponse(content: string): ProductUnderstandingResult {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(content);
+    parsed = JSON.parse(unwrapJsonFence(content));
   } catch {
     throw new HttpError(502, 'The product understanding model returned invalid structured data');
   }
@@ -955,7 +962,7 @@ export function parseProductSuitePromptResponse(
   platform: string,
 ): ProductSuitePromptResult {
   try {
-    const parsed = JSON.parse(content) as unknown;
+    const parsed = JSON.parse(unwrapJsonFence(content)) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('response must be an object');
     const response = parsed as Record<string, unknown>;
     if (!hasExactKeys(response, ['prompts']) || !Array.isArray(response.prompts)) {

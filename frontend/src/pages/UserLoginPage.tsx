@@ -13,7 +13,7 @@ import { usePublicSiteConfig } from '../hooks/usePublicSiteConfig';
 import { ApplicationEditionBadge } from '../components/common/ApplicationEditionBadge';
 import { AnnouncementSheet } from '../components/layout/AnnouncementSheet';
 import { announcementSeen, markAnnouncementSeen, readAnnouncement } from '../components/layout/announcement';
-import { useAdminStore, useUserStore } from '../store';
+import { startWorkspaceSession, useAdminStore, useUserStore } from '../core/auth/session';
 import { ThemeModeControl } from '../components/layout/ThemeModeControl';
 import { AppleHelloOverlay } from '../components/auth/AppleHelloOverlay';
 import type { UserPermissions } from '../api';
@@ -123,9 +123,6 @@ export function UserLoginPage() {
   const pendingRedirect = Boolean(token && token === pendingToken);
   const permissions = useUserStore(state => state.permissions);
   const adminToken = useAdminStore(state => state.token);
-  const setAuth = useUserStore(state => state.setAuth);
-  const setAdminAuth = useAdminStore(state => state.setAuth);
-  const clearAdminAuth = useAdminStore(state => state.logout);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const announcement = readAnnouncement(site.config);
@@ -190,12 +187,7 @@ export function UserLoginPage() {
       setLoading(false);
       setHelloUser(session.username);
       setPendingToken(session.token);
-      setAuth(session.token, session.username);
-      if (session.isAdmin && session.adminToken) {
-        setAdminAuth(session.adminToken, session.username);
-      } else {
-        clearAdminAuth();
-      }
+      startWorkspaceSession(session.token, session.username, session.isAdmin ? session.adminToken : undefined);
       toast.success(session.isAdmin ? '管理员登录成功' : '登录成功');
     } catch (err) {
       if (!isCurrent()) return;
@@ -260,8 +252,7 @@ export function UserLoginPage() {
         setPendingApprovalAccount('');
         setHelloUser(result.username);
         setPendingToken(result.token);
-        setAuth(result.token, result.username);
-        clearAdminAuth();
+        startWorkspaceSession(result.token, result.username);
         toast.success(`注册成功，已自动开通并分配每日 ${result.dailyGenerationQuota ?? 50} 次额度`);
         return;
       }

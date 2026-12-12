@@ -31,10 +31,14 @@ export interface GenerateOptions {
   width?: number;
   height?: number;
   quality?: string;
-  /** OpenAI Images output format. `jpg` and `gif` are rejected by the upstream. */
-  outputFormat?: 'png' | 'jpeg' | 'webp';
+  /** OpenAI Images / ChatGPT2API output format (`gif` supported on gpt-image-2.6 series). */
+  outputFormat?: 'png' | 'jpeg' | 'webp' | 'gif';
   /** 0–100; only meaningful for jpeg/webp output. */
   outputCompression?: number;
+  /** ChatGPT2API GIF frame count (1–120, only meaningful when outputFormat is 'gif'). */
+  frameCount?: number;
+  /** ChatGPT2API GIF frame duration in milliseconds (10–10000, only meaningful when outputFormat is 'gif'). */
+  frameDurationMs?: number;
   /** OpenAI Images background mode: transparent requires png or webp output. */
   background?: ImageBackground;
   /** OpenAI Images `/v1/images/edits` reference fidelity: `high` preserves subject/product details. */
@@ -108,6 +112,7 @@ export interface GenerationDiagnostics {
   isolation_bootstrap?: string | null;
   isolation_result_source?: string | null;
   failure_code?: string | null;
+  upstream_error_code?: string | null;
   failure_scope?: 'request' | 'account' | 'channel' | 'upstream' | null;
   public_error?: string | null;
   raw_error?: string | null;

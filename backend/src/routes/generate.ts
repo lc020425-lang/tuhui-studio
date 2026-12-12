@@ -42,6 +42,7 @@ export const generateRouter = Router();
 const LEGACY_ALLOWED_SIZES = [
   '256x256', '512x512', '1024x1024', '1024x1280', '768x1024', '1024x1536',
   '1024x1792', '1024x768', '1536x1024', '1792x1024', '2048x2048', '4096x4096',
+  '1024x1365', '1365x1024', '1088x1920', '1920x1088', '2560x1440', '1440x2560',
 ];
 const ALLOWED_SIZES = new Set<string>([
   ...LEGACY_ALLOWED_SIZES,
@@ -158,10 +159,14 @@ generateRouter.post(
   body('resolution').optional().isIn(['1k', '2k', '4k']).withMessage('resolution must be 1k, 2k or 4k'),
   body('quality').optional().isIn(['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'standard', 'hd'])
     .withMessage('quality must be auto, low, medium, high, xhigh, max, standard or hd'),
-  body('outputFormat').optional().isIn(['png', 'jpeg', 'webp'])
-    .withMessage('outputFormat must be png, jpeg or webp'),
+  body('outputFormat').optional().isIn(['png', 'jpeg', 'webp', 'gif'])
+    .withMessage('outputFormat must be png, jpeg, webp or gif'),
   body('outputCompression').optional().isInt({ min: 0, max: 100 })
     .withMessage('outputCompression must be an integer from 0 to 100').toInt(),
+  body('frameCount').optional().isInt({ min: 1, max: 120 })
+    .withMessage('frameCount must be an integer from 1 to 120').toInt(),
+  body('frameDurationMs').optional().isInt({ min: 10, max: 10000 })
+    .withMessage('frameDurationMs must be an integer from 10 to 10000').toInt(),
   body('background').optional().isIn(['auto', 'opaque', 'transparent'])
     .withMessage('background must be auto, opaque or transparent'),
   body('inputFidelity').optional().isIn(['low', 'high'])
@@ -171,6 +176,9 @@ generateRouter.post(
   body().custom((_value, { req }) => {
     if (req.body.background === 'transparent' && req.body.outputFormat === 'jpeg') {
       throw new Error('透明背景仅支持 PNG 或 WebP 输出格式，不支持 JPEG');
+    }
+    if ((req.body.frameCount !== undefined || req.body.frameDurationMs !== undefined) && req.body.outputFormat !== 'gif') {
+      throw new Error('frameCount and frameDurationMs are only supported when outputFormat is gif');
     }
     return true;
   }),
@@ -278,6 +286,8 @@ generateRouter.post(
       quality:     req.body.quality,
       outputFormat: req.body.outputFormat,
       outputCompression: req.body.outputCompression,
+      ...(req.body.frameCount !== undefined ? { frameCount: req.body.frameCount } : {}),
+      ...(req.body.frameDurationMs !== undefined ? { frameDurationMs: req.body.frameDurationMs } : {}),
       ...(req.body.background ? { background: req.body.background } : {}),
       ...(req.body.inputFidelity ? { inputFidelity: req.body.inputFidelity } : {}),
       ...(req.body.moderation ? { moderation: req.body.moderation } : {}),

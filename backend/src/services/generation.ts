@@ -16,6 +16,8 @@ import { generationProgressFromDiagnostics, resolveGenerationSeed, resolveImageP
 import * as generationQueue from '../queue/generationQueue';
 import { assertGenerationAvailable, enqueueGenerationJob, GENERATION_JOB_SCHEMA_VERSION } from '../queue/generationQueue';
 import { isLogicalProvider } from './logicalProvider';
+import { gptImageRequestSize, supportsCustomGptImageSize } from './aiProviders/gptImageSize';
+import { isCodexImageModel, isGifCapableImageModel } from './aiProviders/customOpenAICompatible';
 import { IMAGE_SCALES, imageAspectRatios, validateLegacyImageOutputChoices, resolveUserImageModelPreset, ImageAspectRatio, aspectRatioError, customAspectRatioError, isCustomImageAspectRatio, isImageAspectRatio, loadImageModelPresets } from './imageModelPresets';
 
 export interface GenerateImageRequest extends Omit<GenerationTaskRequest, 'width' | 'height' | 'quality' | 'aspectRatio'> {
@@ -249,6 +251,21 @@ export async function generateImage(
   if (request.background === 'transparent' && request.outputFormat === 'jpeg') {
     throw new HttpError(400, '透明背景仅支持 PNG 或 WebP 输出格式，不支持 JPEG');
   }
+  if (request.outputFormat !== undefined && !['png', 'jpeg', 'webp', 'gif'].includes(request.outputFormat)) {
+    throw new HttpError(400, 'outputFormat must be png, jpeg, webp or gif');
+  }
+  if (request.frameCount !== undefined) {
+    if (request.outputFormat !== 'gif') throw new HttpError(400, 'frameCount is only supported when outputFormat is gif');
+    if (!Number.isInteger(request.frameCount) || request.frameCount < 1 || request.frameCount > 120) {
+      throw new HttpError(400, 'frameCount must be an integer from 1 to 120');
+    }
+  }
+  if (request.frameDurationMs !== undefined) {
+    if (request.outputFormat !== 'gif') throw new HttpError(400, 'frameDurationMs is only supported when outputFormat is gif');
+    if (!Number.isInteger(request.frameDurationMs) || request.frameDurationMs < 10 || request.frameDurationMs > 10_000) {
+      throw new HttpError(400, 'frameDurationMs must be an integer from 10 to 10000');
+    }
+  }
   if (request.inputFidelity !== undefined && !['low', 'high'].includes(request.inputFidelity)) {
     throw new HttpError(400, 'inputFidelity must be low or high');
   }
@@ -269,7 +286,7 @@ export async function generateImage(
     ...(normalizedSourceImages && normalizedSourceImages.length > 0 ? { sourceImages: normalizedSourceImages } : {}),
     width: request.width ?? 1024,
     height: request.height ?? 1024,
-    quality: request.quality ?? 'standard',
+    quality: request.quality ?? (isCodexImageModel(request.model) ? 'auto' : 'standard'),
   };
   const tuning: { value?: Partial<GenerationTaskRequest> } = {};
   // Resolve model defaults and then apply the user's explicit output choices.
@@ -277,8 +294,18 @@ export async function generateImage(
     const presets = await loadImageModelPresets(route.providerName);
     const configured = presets[route.model];
     const resolution = request.resolution ?? configured?.resolution;
-    const effectiveAspectRatio = customAspectRatio ?? aspectRatio ?? imageAspectRatios(route.providerName, route.model, presets)[0];
-    const preset = resolveUserImageModelPreset(route.providerName, route.model, aspectRatio, customAspectRatio, presets, { resolution: request.resolution, quality: request.quality });
+    const choices = { resolution: request.resolution, quality: request.quality };
+    const ratios = imageAspectRatios(route.providerName, route.model, presets);
+    let selectedRatio = aspectRatio;
+    if (!aspectRatio && !customAspectRatio && (request.width !== undefined || request.height !== undefined)) {
+      selectedRatio = ratios.find(ratio => {
+        const size = resolveUserImageModelPreset(route.providerName, route.model, ratio, undefined, presets, choices);
+        return size.width === effective.width && size.height === effective.height;
+      });
+      if (!selectedRatio) throw new HttpError(400, '指定的宽高与所选清晰度的可用尺寸不匹配');
+    }
+    const effectiveAspectRatio = customAspectRatio ?? selectedRatio ?? ratios[0];
+    const preset = resolveUserImageModelPreset(route.providerName, route.model, selectedRatio, customAspectRatio, presets, choices);
     const next = {
       ...preset,
       ...(effectiveAspectRatio ? { aspectRatio: effectiveAspectRatio } : {}),
@@ -292,6 +319,9 @@ export async function generateImage(
     tuning.value = next;
   };
   const resolved: ResolvedImageProvider = await resolveImageProvider(request.provider, request.model, ratioMode && !request.chatTurnId ? undefined : mode, userId, execution);
+  if (request.outputFormat === 'gif' && !isGifCapableImageModel(resolved.model)) {
+    throw new HttpError(400, `模型 ${resolved.model} 不支持 GIF 动图输出（仅 gpt-image-2.6 系列支持）`);
+  }
   if (request.chatTurnId) {
     // Gemini native multi-turn / Studio turns validate all 14 native ratios and 1K/2K/4K directly.
   } else if (ratioMode) {
@@ -306,7 +336,12 @@ export async function generateImage(
     if (configured) effective = { ...effective, quality: request.quality ?? configured.quality, ...(configured.applyQuality ? { qualityOverride: true } : {}), ...(configured.qualities?.length ? { qualityPassthrough: true } : {}) };
   }
 
-  if (request.maskMode === 'guided') await validateGuidedMaskEditInput(request.sourceImage, request.mask);
+  if (request.maskMode === 'guided') {
+    await validateGuidedMaskEditInput(request.sourceImage, request.mask);
+  } else if (supportsCustomGptImageSize(resolved.model)
+    && (resolved.providerName === 'openai' || resolved.providerName === 'aicat' || resolved.apiProtocol === 'openai-images')) {
+    gptImageRequestSize({ model: resolved.model, width: effective.width, height: effective.height });
+  }
 
   // A disconnected Redis or absent worker must not consume daily quota.
   await assertGenerationAvailable();

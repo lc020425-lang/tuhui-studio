@@ -41,7 +41,7 @@ import { isLogicalProvider, normalizeLogicalSlug } from './logicalProvider';
 import type { LogicalCandidate } from './modelRouting';
 import { isPreWorkNetworkError } from '../utils/networkErrors';
 import { composeImageReferenceBoard } from './imageReferenceBoard';
-import { classifyImageFailure } from './imageFailurePolicy';
+import { classifyImageFailure, unknownImageDispatch } from './imageFailurePolicy';
 import { realtimeMonitorService } from '../modules/monitor/monitor.service';
 
 /**
@@ -72,10 +72,14 @@ export interface GenerationTaskRequest {
   /** Requested target pixel height persisted independently of output dimensions. */
   requestedHeight?: number;
   quality: string;
-  /** OpenAI Images output format; also the mime hint when the upstream omits one. */
-  outputFormat?: 'png' | 'jpeg' | 'webp';
+  /** OpenAI Images / ChatGPT2API output format; also the mime hint when the upstream omits one. */
+  outputFormat?: 'png' | 'jpeg' | 'webp' | 'gif';
   /** 0–100, only forwarded for jpeg/webp output. */
   outputCompression?: number;
+  /** ChatGPT2API GIF frame count (1–120, only forwarded when outputFormat is 'gif'). */
+  frameCount?: number;
+  /** ChatGPT2API GIF frame duration in milliseconds (10–10000, only forwarded when outputFormat is 'gif'). */
+  frameDurationMs?: number;
   /** OpenAI Images background mode: auto / opaque / transparent. */
   background?: import('./aiProviders/types').ImageBackground;
   /** OpenAI Images edit fidelity: low / high. */
@@ -331,8 +335,12 @@ export function taskRequestFromRecord(record: StoredGenerationRecord): Generatio
     ...(payload.resolution && ['1k', '2k', '4k'].includes(payload.resolution) ? { resolution: payload.resolution } : {}),
     ...(payload.qualityOverride === true ? { qualityOverride: true } : {}),
     ...(payload.qualityPassthrough === true ? { qualityPassthrough: true } : {}),
-    ...(payload.outputFormat ? { outputFormat: payload.outputFormat } : {}),
+    ...(payload.outputFormat && ['png', 'jpeg', 'webp', 'gif'].includes(payload.outputFormat) ? { outputFormat: payload.outputFormat } : {}),
     ...(typeof payload.outputCompression === 'number' ? { outputCompression: payload.outputCompression } : {}),
+    ...(typeof payload.frameCount === 'number' && Number.isInteger(payload.frameCount) && payload.frameCount >= 1 && payload.frameCount <= 120
+      ? { frameCount: payload.frameCount } : {}),
+    ...(typeof payload.frameDurationMs === 'number' && Number.isInteger(payload.frameDurationMs) && payload.frameDurationMs >= 10 && payload.frameDurationMs <= 10_000
+      ? { frameDurationMs: payload.frameDurationMs } : {}),
     ...(payload.background && ['auto', 'opaque', 'transparent'].includes(payload.background) ? { background: payload.background } : {}),
     ...(payload.inputFidelity && ['low', 'high'].includes(payload.inputFidelity) ? { inputFidelity: payload.inputFidelity } : {}),
     ...(payload.moderation && ['auto', 'low'].includes(payload.moderation) ? { moderation: payload.moderation } : {}),
@@ -372,6 +380,8 @@ function storedGenerationOptions(request: GenerationTaskRequest, jobId: string):
     ...(request.qualityPassthrough ? { qualityPassthrough: true } : {}),
     ...(request.outputFormat ? { outputFormat: request.outputFormat } : {}),
     ...(typeof request.outputCompression === 'number' ? { outputCompression: request.outputCompression } : {}),
+    ...(typeof request.frameCount === 'number' ? { frameCount: request.frameCount } : {}),
+    ...(typeof request.frameDurationMs === 'number' ? { frameDurationMs: request.frameDurationMs } : {}),
     ...(request.background ? { background: request.background } : {}),
     ...(request.inputFidelity ? { inputFidelity: request.inputFidelity } : {}),
     ...(request.moderation ? { moderation: request.moderation } : {}),
@@ -494,7 +504,7 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
       select: {
         id: true, status: true, userId: true, provider: true, model: true, prompt: true,
         negPrompt: true, style: true, width: true, height: true, quality: true,
-        storageDir: true, jobPayload: true, attempts: true, execution: true,
+        storageDir: true, jobPayload: true, attempts: true, execution: true, providerDispatchStarted: true,
       },
     })
   ));
@@ -506,6 +516,9 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
   if (!['pending', 'running'].includes(record.status)) {
     logger.info(`Generation ${record.id} is already ${record.status}; dropping queued job`);
     return;
+  }
+  if (record.providerDispatchStarted) {
+    throw new ProviderGenerationError(unknownImageDispatch.message, unknownImageDispatch.diagnostics);
   }
 
   const request = taskRequestFromRecord(record);
@@ -532,6 +545,7 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
     prisma.generatedImage.updateMany({
       where: {
         id: record.id,
+        providerDispatchStarted: false,
         status: { in: ['pending', 'running'] },
         ...(typeof record.attempts === 'number' ? { attempts: record.attempts } : {}),
       },
@@ -560,11 +574,12 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
     model: resolved.model,
     attempt: currentAttempt,
   });
-  // A stalled job may execute twice. Output files belong to the attempt, while
-  // provider idempotency stays tied to the durable task id across retries.
+  // Local files belong to the attempt. Upstream request keys belong to the task.
   const attemptId = `${record.id}-${randomUUID()}`;
   const extraImages: string[] = [];
   let studyReferenceUrl: string | null = null;
+  let dispatchStarted = false;
+  let providerCallFailed = false;
 
   try {
     let chatOptions: Partial<GenerateOptions> = {};
@@ -631,6 +646,21 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
       ? await prepareGuidedMaskEdit(baseOptions)
       : undefined;
     assertOwned();
+    // Record the send boundary before any outbound call. A new worker may claim
+    // this task only after an explicit, retry-safe rejection clears the marker.
+    const dispatch = await withDatabaseRetry('Mark provider dispatch started', () => (
+      prisma.generatedImage.updateMany({
+        where: { id: record.id, status: 'running', attempts: currentAttempt, providerDispatchStarted: false },
+        data: { providerDispatchStarted: true },
+      })
+    ));
+    if (!dispatch.count) {
+      await clock.finish();
+      logger.warn(`Generation ${record.id} lost its claim before provider dispatch`);
+      return;
+    }
+    dispatchStarted = true;
+    assertOwned();
     let reported = false;
     const generation = Promise.resolve().then(() => resolved.provider.generate(
       {
@@ -649,7 +679,10 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
       clock.enter('generate');
       realtimeMonitorService.recordPhase(record.id, 'generate');
     }
-    let result = await generation;
+    let result = await generation.catch(error => {
+      providerCallFailed = true;
+      throw error;
+    });
 
     assertOwned();
     const currentRecord = await prisma.generatedImage.findUnique({
@@ -776,6 +809,7 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
           },
           data: {
             status: 'completed',
+            providerDispatchStarted: false,
             imageUrl: stored!.imageUrl,
             thumbnailUrl: stored!.thumbnailUrl,
             duration: result.duration,
@@ -850,11 +884,21 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
     }
   } catch (error) {
     const failedProgress = await clock.finish().catch(() => undefined);
-    const failover = resolved.logicalModel && !stored
+    const failover = providerCallFailed && resolved.logicalModel
       ? await logicalRouteFailure(error, resolved, signal)
       : undefined;
-    const failure = failover ?? paidAttemptFailure(error, signal);
+    const failure = dispatchStarted && signal?.aborted
+      ? new ProviderGenerationError(unknownImageDispatch.message, unknownImageDispatch.diagnostics)
+      : failover ?? paidAttemptFailure(error, signal);
     const failureDiag = diagnosticsFromProviderError(failure);
+    if (providerCallFailed && !signal?.aborted && failureDiag.retryable === true) {
+      await withDatabaseRetry('Reset provider dispatch marker after retryable rejection', () => (
+        prisma.generatedImage.updateMany({
+          where: { id: record.id, status: 'running', attempts: currentAttempt, providerDispatchStarted: true },
+          data: { providerDispatchStarted: false },
+        })
+      ));
+    }
     realtimeMonitorService.recordFinish({
       id: record.id,
       provider: resolved.providerName,

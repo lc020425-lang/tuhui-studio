@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Gem, History, Plus } from 'lucide-react';
+import { Gem, History, PanelLeft, PanelRight, Plus } from 'lucide-react';
 import { Link, useInRouterContext } from 'react-router-dom';
 import { useGenerateStore } from '../store';
 import { WorkspaceTaskHistory } from '../components/workspace/WorkspaceTaskHistory';
 import { ProductImagePage } from './ProductImagePage';
 import { PageToolbar } from '../components/layout/PageToolbar';
+import { OpticalBackdropSwitch, useOpticalBackdrop } from '../components/common/OpticalBackdropSwitch';
 
 function GeminiStudioShortcut() {
   const inRouter = useInRouterContext();
@@ -17,19 +18,34 @@ function GeminiStudioShortcut() {
   );
 }
 
-/** GPT 电商工坊：聚焦高保真商品精修、透明底免抠与多图批量并发出图。 */
+/** GPT 电商工坊：对话式创作台与异步多图批量并发出图。 */
 export function WorkspacePage() {
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [leftOpen, setLeftOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(true);
+  const [backdrop, setBackdrop] = useOpticalBackdrop();
   const createTask = useGenerateStore(state => state.createTask);
 
   return (
     <div className="workspace-module page-fill">
       <PageToolbar>
-        <div className="studio-topbar">
+        <div className="studio-topbar gpt-studio-topbar">
+          <button
+            type="button"
+            className={`studio-topbar-icon-btn${leftOpen ? ' is-active' : ''}`}
+            aria-label="切换批次列表"
+            aria-expanded={leftOpen}
+            title="切换左侧批次列表"
+            onClick={() => setLeftOpen(prev => !prev)}
+          >
+            <PanelLeft size={15} aria-hidden="true" />
+          </button>
+
           <button
             type="button"
             className={`studio-topbar-btn${historyOpen ? ' is-active' : ''}`}
             aria-label="最近任务"
+            title="最近任务"
             aria-expanded={historyOpen}
             aria-controls="workspace-tasks"
             onClick={() => setHistoryOpen(true)}
@@ -40,6 +56,9 @@ export function WorkspacePage() {
 
           <div className="studio-topbar-actions">
             <GeminiStudioShortcut />
+            <span className="gpt-topbar-backdrop">
+              <OpticalBackdropSwitch value={backdrop} onChange={setBackdrop} compact />
+            </span>
             <button
               type="button"
               className="studio-primary-btn"
@@ -50,11 +69,26 @@ export function WorkspacePage() {
               <Plus size={14} aria-hidden="true" />
               <span>新建批次</span>
             </button>
+            <button
+              type="button"
+              className={`studio-topbar-icon-btn${rightOpen ? ' is-active' : ''}`}
+              aria-label="切换参数面板"
+              aria-expanded={rightOpen}
+              title="切换右侧创作配置面板"
+              onClick={() => setRightOpen(prev => !prev)}
+            >
+              <PanelRight size={15} aria-hidden="true" />
+            </button>
           </div>
         </div>
       </PageToolbar>
       <WorkspaceTaskHistory open={historyOpen} onClose={() => setHistoryOpen(false)} />
-      <ProductImagePage />
+      <ProductImagePage
+        leftOpen={leftOpen}
+        rightOpen={rightOpen}
+        backdrop={backdrop}
+        onBackdropChange={setBackdrop}
+      />
     </div>
   );
 }

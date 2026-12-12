@@ -71,6 +71,8 @@ export function useWorkspaceResults(userId: string | null) {
                 timings: st.timings,
                 phaseStartedAt: null,
                 error: undefined,
+                failureCode: null,
+                retryable: undefined,
                 ...(typeof st.width === 'number' ? { width: st.width } : {}),
                 ...(typeof st.height === 'number' ? { height: st.height } : {}),
                 ...(typeof st.requestedWidth === 'number' ? { requestedWidth: st.requestedWidth } : {}),
@@ -84,7 +86,16 @@ export function useWorkspaceResults(userId: string | null) {
               pushHistory({ id: generationId, imageUrl: st.imageUrl, prompt: result.scenePrompt || task.params.prompt, createdAt: new Date().toISOString() });
               noticeGenerationFinished('completed');
             } else if (st.status === 'failed') {
-              updateTaskResult(task.id, generationId, { status: 'failed', error: st.error || '生成失败', phase: st.phase, attempt: st.attempt, timings: st.timings, phaseStartedAt: null });
+              updateTaskResult(task.id, generationId, {
+                status: 'failed',
+                error: st.publicError || st.error || '生成失败',
+                failureCode: st.failureCode ?? null,
+                retryable: st.retryable,
+                phase: st.phase,
+                attempt: st.attempt,
+                timings: st.timings,
+                phaseStartedAt: null,
+              });
               noticeGenerationFinished('failed');
             } else {
               const waited = Date.now() - (result.submittedAt ?? Date.parse(task.createdAt));
@@ -94,7 +105,7 @@ export function useWorkspaceResults(userId: string | null) {
                 timings: st.timings,
                 phaseStartedAt: st.phaseStartedAt,
                 ...(st.expectedMs ? { expectedMs: st.expectedMs } : {}),
-                error: waited <= 120_000 ? undefined : '本次生成耗时较长，可离开页面，稍后查看',
+                error: waited <= 180_000 ? undefined : '本次生成耗时较长，可离开页面，稍后查看',
               });
             }
           } catch (error: unknown) {

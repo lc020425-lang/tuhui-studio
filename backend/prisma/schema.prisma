@@ -307,6 +307,7 @@ model GeneratedImage {
   // Execution layer (queue/worker) bookkeeping. See docs/QUEUE_MIGRATION.md.
   execution       String            @default("server") // "server" | "browser"
   browserToken    String            @default("") // Single browser claim; never included in public status
+  providerDispatchStarted Boolean   @default(false)
   attempts        Int               @default(0) // completed worker attempts, including the current one
   schemaVersion   Int               @default(1) // generation job protocol version used at submit time
   idempotencyKey  String? // optional client-supplied key; scoped to the submitting user
@@ -378,6 +379,13 @@ model GeneratedVideo {
   mode              String    @default("text") // "text" | "image" | "keyframes"
   sourceImageUrl    String    @default("")
   keyframeUrls      String    @default("[]")
+  duration          Int?
+  aspectRatio       String?
+  resolution        String?
+  generateAudio     Boolean?
+  cameraFixed       Boolean?
+  previousInteractionId String?
+  stripAudio        Boolean?
   remoteTaskId      String    @default("")
   remoteVideoId     String    @default("")
   requestKey        String?

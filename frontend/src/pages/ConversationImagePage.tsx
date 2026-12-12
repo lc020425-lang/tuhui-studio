@@ -22,17 +22,19 @@ import { useWorkspaceResults } from '../features/studio/useWorkspaceResults';
 import toast from 'react-hot-toast';
 import { useGenerateStore, useUserStore, type GenerateResult } from '../store';
 import { requestCompletionNotices } from '../services/completionNotice';
-import { imageOutputChoices, getCurrentUser, providerModelLabel, keepGeneratedImage, keepGeneratedImages, getImageModelProviders, getPublicSiteConfig, IMAGE_ASPECT_RATIOS, isCustomImageAspectRatio, type ImageAspectRatio, type GeneratePayload, type PublicProvider } from '../api';
+import { imageOutputChoices, isOpenAIImageModel, getCurrentUser, providerModelLabel, keepGeneratedImage, keepGeneratedImages, getImageModelProviders, getPublicSiteConfig, IMAGE_ASPECT_RATIOS, isCustomImageAspectRatio, type ImageAspectRatio, type GeneratePayload, type PublicProvider } from '../api';
 import { stageWorkspaceReferences, submitWorkspaceBatch } from '../features/studio/workspaceBatch';
 import { PromptLibraryDialog } from '../components/workspace/PromptLibraryDialog';
 import { subscribeProviderCatalogUpdates } from '../providerCatalogEvents';
 import { AppleHelloOverlay } from '../components/auth/AppleHelloOverlay';
 import { useTaskLocation } from '../hooks/useTaskLocation';
 import { downloadWorkspaceSelection } from '../hooks/useWorkspaceBatchActions';
+import { toReferenceDataUrl } from '../services/referenceImages';
 
-const MAX_IMG2IMG_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_IMG2IMG_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_REFERENCE_IMAGES = 16;
-const ACCEPTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
+const GPT_MAX_REFERENCE_IMAGES = 10;
+const ACCEPTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']);
 type Provider = PublicProvider;
 
 const STARTER_PRESETS: Array<{
@@ -95,10 +97,13 @@ function getClipboardText(data: DataTransfer | null): string {
   try { return data?.getData('text/plain')?.trim() || ''; } catch { return ''; }
 }
 
-function readImageFile(file: File): Promise<string> {
+async function readImageFile(file: File): Promise<string> {
+  if (!isAcceptedImageFile(file)) throw new Error('请选择 PNG、JPG、WebP 或 GIF 图片');
+  if (file.size > MAX_IMG2IMG_IMAGE_BYTES) {
+    if (file.type === 'image/gif') throw new Error('GIF 图片不能超过 10MB');
+    return toReferenceDataUrl(file);
+  }
   return new Promise((resolve, reject) => {
-    if (!isAcceptedImageFile(file)) { reject(new Error('请选择 PNG、JPG 或 WebP 图片')); return; }
-    if (file.size > MAX_IMG2IMG_IMAGE_BYTES) { reject(new Error('图片不能超过 5MB')); return; }
     const reader = new FileReader();
     reader.onload = event => {
       const result = event.target?.result;
@@ -212,6 +217,15 @@ export function ConversationImagePage() {
     ? '请输入 1–1000 的正整数，比例范围为 1:3 至 3:1' : '';
   const modelAvailable = Boolean(selectedProvider?.models.includes(params.model) && aspectRatio && !modelsError);
   const img2imgAvailable = useMemo(() => providers.some(p => p.models.some(m => supportsImg2Img(p, m))), [providers]);
+  const selectedIsGpt = isOpenAIImageModel(params.model);
+  const maxBatchCount = Number(selectedProvider?.maxBatchCount ?? (selectedIsGpt ? 4 : 8));
+  const maxReferenceImages = Number(selectedProvider?.maxReferenceImages ?? (selectedIsGpt ? GPT_MAX_REFERENCE_IMAGES : MAX_REFERENCE_IMAGES));
+  const batchCountOptions = useMemo(() => Array.from({ length: maxBatchCount }, (_, idx) => idx + 1), [maxBatchCount]);
+
+  useEffect(() => {
+    if (!selectedProvider?.models.includes(params.model)) return;
+    if (params.count > maxBatchCount) setParams({ count: maxBatchCount });
+  }, [maxBatchCount, params.count, params.model, selectedProvider, setParams]);
 
   useEffect(() => {
     const prov = visibleProviders.find(p => p.provider === params.provider);
@@ -223,14 +237,14 @@ export function ConversationImagePage() {
   }, [params.provider, params.model, visibleProviders, setParams]);
 
   const applySourceImages = useCallback((images: string[]) => {
-    const next = images.filter(Boolean).slice(0, MAX_REFERENCE_IMAGES);
+    const next = images.filter(Boolean).slice(0, maxReferenceImages);
     setParams({
       sourceImages: next.length ? next : undefined,
       sourceImage: next.length === 1 ? next[0] : undefined,
     });
     setMode(next.length ? 'img2img' : 'txt2img');
     if (next.length && !img2imgAvailable) toast.error('当前没有支持图生图的模型');
-  }, [img2imgAvailable, setMode, setParams]);
+  }, [img2imgAvailable, maxReferenceImages, setMode, setParams]);
 
   const applyImageFile = useCallback(async (file: File) => {
     try { return await readImageFile(file); }
@@ -239,12 +253,12 @@ export function ConversationImagePage() {
 
   const addImageFiles = useCallback(async (files: File[]) => {
     const cur = (params.sourceImages?.length ? params.sourceImages : (params.sourceImage ? [params.sourceImage] : []));
-    const room = MAX_REFERENCE_IMAGES - cur.length;
-    if (room <= 0) { toast.error(`最多添加 ${MAX_REFERENCE_IMAGES} 张`); return; }
+    const room = maxReferenceImages - cur.length;
+    if (room <= 0) { toast.error(`最多添加 ${maxReferenceImages} 张`); return; }
     const loaded = await Promise.all(files.slice(0, room).map(applyImageFile));
     const ok = loaded.filter((x): x is string => !!x);
     if (ok.length) applySourceImages([...cur, ...ok]);
-  }, [applyImageFile, applySourceImages, params.sourceImage, params.sourceImages]);
+  }, [applyImageFile, applySourceImages, maxReferenceImages, params.sourceImage, params.sourceImages]);
 
   const handlePaste = useCallback((e: React.ClipboardEvent<HTMLElement>) => {
     const f = getClipboardImageFile(e.clipboardData);
@@ -300,9 +314,9 @@ export function ConversationImagePage() {
     if (mode === 'img2img' && !(params.sourceImages?.length || params.sourceImage)) { toast.error('图生图请先上传参考图'); return; }
 
     const sourceTaskId = activeTaskId;
-    const taskParams = { ...params };
+    const taskParams = { ...params, count: Math.min(Math.max(1, params.count || 1), maxBatchCount) };
     const taskMode = mode;
-    const refs = taskParams.sourceImages?.length ? taskParams.sourceImages : (taskParams.sourceImage ? [taskParams.sourceImage] : []);
+    const refs = (taskParams.sourceImages?.length ? taskParams.sourceImages : (taskParams.sourceImage ? [taskParams.sourceImage] : [])).slice(0, maxReferenceImages);
     let referenceIds: string[] = [];
     if (taskMode === 'img2img') {
       try { referenceIds = await stageWorkspaceReferences(refs, () => useUserStore.getState().userId === userId && useGenerateStore.getState().activeTaskId === activeTaskId); }
@@ -337,7 +351,7 @@ export function ConversationImagePage() {
   const toggleCompare = (id: string) => setCompareResultIds(cur => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   const dlOne = (r: GenerateResult, i: number) => {
-    const extension = r.imageUrl.match(/\.(png|jpe?g|webp)(?:[?#]|$)/i)?.[1] || 'png';
+    const extension = r.imageUrl.match(/\.(png|jpe?g|webp|gif|svg)(?:[?#]|$)/i)?.[1] || 'png';
     const a = document.createElement('a'); a.href = r.imageUrl; a.download = `ai-${i + 1}-${r.id}.${extension}`; document.body.appendChild(a); a.click(); a.remove();
   };
   const dlBatch = () => {
@@ -470,7 +484,7 @@ export function ConversationImagePage() {
               >
                 <div className="studio-starter-head">
                   <span className="studio-starter-icon" aria-hidden="true"><ImagePlus size={15} /></span>
-                  <span className="studio-starter-tag">最多 {MAX_REFERENCE_IMAGES} 张</span>
+                  <span className="studio-starter-tag">最多 {maxReferenceImages} 张</span>
                 </div>
                 <div>
                   <p className="studio-starter-title">参考图融合重绘</p>
@@ -533,7 +547,7 @@ export function ConversationImagePage() {
                   <button type="button" onClick={() => applySourceImages(sourceImages.filter((_, k) => k !== i))} aria-label={`移除参考图 ${i + 1}`} className="thumb-remove"><X size={11} /></button>
                 </div>
               ))}
-              <span className="composer-attachments-count tabular">{mode === 'img2img' ? '图生图 · ' : ''}{sourceImages.length}/{MAX_REFERENCE_IMAGES}</span>
+              <span className="composer-attachments-count tabular">{mode === 'img2img' ? '图生图 · ' : ''}{sourceImages.length}/{maxReferenceImages}</span>
             </div>
           )}
 
@@ -570,7 +584,7 @@ export function ConversationImagePage() {
                 <label>高<input aria-label="自定义比例高" aria-describedby="custom-ratio-hint" aria-invalid={!!customRatioError} type="number" inputMode="numeric" min={1} max={1000} step={1} value={customRatioHeight} onChange={e => setParams({ customAspectRatio: `${customRatioWidth}:${e.target.value}` })} /></label>
               </div>}
               <ImageOutputControls provider={selectedProvider} />
-              <ParamSelect value={String(params.count)} onChange={value => setParams({ count: Number(value) })} ariaLabel="数量">{[1, 2, 3, 4, 5, 6, 7, 8].map(count => <option key={count} value={count}>×{count}</option>)}</ParamSelect>
+              <ParamSelect value={String(Math.min(params.count, maxBatchCount))} onChange={value => setParams({ count: Number(value) })} ariaLabel="数量">{batchCountOptions.map(count => <option key={count} value={count}>×{count}</option>)}</ParamSelect>
             </div>
             <button type="button" onClick={() => void handleGenerate()} disabled={isGenerating || !modelAvailable || !!customRatioError || !params.prompt.trim()} aria-label={isGenerating ? '任务处理中' : '生成图片'} title="生成图片（Enter）" className="composer-send">
               {isGenerating ? <LoaderCircle size={18} className="animate-spin" /> : <ArrowUp size={18} />}
@@ -578,7 +592,7 @@ export function ConversationImagePage() {
           </div>
         </div>
         {isCustomRatio && <p id="custom-ratio-hint" role={customRatioError ? 'alert' : undefined} className={'composer-hint' + (customRatioError ? ' is-error' : '')}>{customRatioError || '填写宽 : 高，例如 21:9；支持 1:3 至 3:1。'}</p>}
-        <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden" onChange={e => { const fs = Array.from(e.target.files || []).filter(isAcceptedImageFile); if (fs.length) void addImageFiles(fs); e.target.value = ''; }} />
+        <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple className="hidden" onChange={e => { const fs = Array.from(e.target.files || []).filter(isAcceptedImageFile); if (fs.length) void addImageFiles(fs); e.target.value = ''; }} />
       </footer>
 
       {draggingFile && <div className="studio-drop-overlay" aria-hidden="true"><ImagePlus size={22} />松开以添加参考图</div>}
@@ -594,7 +608,7 @@ export function ConversationImagePage() {
         alt={previewResult?.scenePrompt || '生成结果'}
         title={previewResult?.scenePrompt || params.prompt}
         label="查看大图"
-        downloadName={previewResult ? `ai-${previewResult.id}.png` : undefined}
+        downloadName={previewResult ? `ai-${previewResult.id}.${previewResult.imageUrl.match(/\.(png|jpe?g|webp|gif|svg)(?:[?#]|$)/i)?.[1]?.toLowerCase() || 'png'}` : undefined}
         onClose={() => setPreviewResult(null)}
       />
     </div>

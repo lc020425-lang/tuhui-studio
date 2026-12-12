@@ -36,6 +36,10 @@ export interface PublicProvider {
   capabilityVerification?: Record<string, CapabilityVerification>;
   aspectRatios?: Record<string, ImageAspectRatio[]>;
   imageOptions?: Record<string, { resolutions: ImageOutputResolution[]; qualities: ImageQualityToken[] }>;
+  gifModels?: string[];
+  maxBatchCount?: number;
+  maxReferenceImages?: number;
+  supportsNativeOpenAIParams?: boolean;
 }
 
 
@@ -65,7 +69,8 @@ export interface ModelCatalogView {
   capabilities: {
     imageUpscaleSupported: boolean;
     maxReferenceImages: number;
-    supportedOutputFormats: ReadonlyArray<'png' | 'jpeg' | 'webp'>;
+    supportedOutputFormats: ReadonlyArray<'png' | 'jpeg' | 'webp' | 'gif'>;
+    gifModels?: string[];
     highResolutionImageModels: string[];
     multiReferenceModels: string[];
     nativeMaskModels: string[];

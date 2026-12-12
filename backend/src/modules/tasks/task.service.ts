@@ -32,10 +32,14 @@ async function readKind(userId: string, kind: TaskKind, query: TaskQuery, id?: s
     if (!query.workspace) return [];
     return (await repository.listVideos(userId, query, id)).map(row => {
       const view = base(row.id, kind, row.status, row.createdAt, row.updatedAt);
-      view.phase = ['unknown_acceptance', 'submitting'].includes(row.acceptanceState) ? row.acceptanceState : view.phase;
+      const isTerminal = ['completed', 'failed'].includes(row.status);
+      view.phase = !isTerminal && ['unknown_acceptance', 'submitting'].includes(row.acceptanceState) ? row.acceptanceState : view.phase;
       view.sourceRef = { page: '/video' };
       view.safeParams = { prompt: safePrompt(row.prompt), model: row.model, mode: row.mode, width: row.width, height: row.height };
-      if (view.phase === 'unknown_acceptance') view.cancel.reason = '供应商受理待核对，禁止重提或退款';
+      if (row.acceptanceState === 'unknown_acceptance') {
+        if (view.status === 'failed') view.errorCode = 'UNKNOWN_ACCEPTANCE';
+        view.cancel.reason = '供应商受理待核对，禁止重提或退款';
+      }
       return { createdAt: row.createdAt.toISOString(), view };
     });
   }
@@ -60,6 +64,7 @@ async function readKind(userId: string, kind: TaskKind, query: TaskQuery, id?: s
     let diagnostics: Record<string, unknown> = {};
     try { const parsed: unknown = JSON.parse(row.diagnostics); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) diagnostics = parsed as Record<string, unknown>; } catch { /* 历史诊断为空。 */ }
     const view = base(row.id, kind, row.status, row.createdAt, row.completedAt || row.createdAt);
+    if (view.status === 'failed' && diagnostics.failure_code === 'unknown_acceptance') view.errorCode = 'UNKNOWN_ACCEPTANCE';
     if (row.status === 'running' && diagnostics.phase === 'download') view.status = 'saving';
     view.phase = ['queued', 'running', 'saving'].includes(view.status) && typeof diagnostics.phase === 'string' && ['request', 'generate', 'download'].includes(diagnostics.phase) ? diagnostics.phase : view.status;
     const phaseTime = typeof diagnostics.phaseStartedAt === 'number' ? new Date(diagnostics.phaseStartedAt) : null;

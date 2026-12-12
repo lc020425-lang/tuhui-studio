@@ -14,6 +14,27 @@ beforeEach(() => {
 });
 
 describe('session and feature-state composition', () => {
+  it('removes the previous admin credential before subscribers see an ordinary account', async () => {
+    const { startWorkspaceSession, useAdminStore, useUserStore } = await import('../src/core/auth/session');
+    startWorkspaceSession('old-user', 'owner', 'old-admin');
+    let observedAdmin: string | null | undefined;
+    const unsubscribe = useUserStore.subscribe(state => {
+      if (state.token === 'registered-user') observedAdmin = useAdminStore.getState().token;
+    });
+    startWorkspaceSession('registered-user', 'member@example.org');
+    unsubscribe();
+    expect(observedAdmin).toBeNull();
+    expect(JSON.parse(sessionStorage.getItem('ai-draw-admin')!).state.token).toBeNull();
+  });
+
+  it('discards an unrelated saved admin session on page reload', async () => {
+    sessionStorage.setItem('ai-draw-user', JSON.stringify({ version: 2, state: { token: 'u', username: 'member' } }));
+    sessionStorage.setItem('ai-draw-admin', JSON.stringify({ version: 0, state: { token: 'a', username: 'owner' } }));
+    const { useUserStore, useAdminStore } = await import('../src/core/auth/session');
+    expect(useUserStore.getState().token).toBe('u');
+    expect(useAdminStore.getState().token).toBeNull();
+  });
+
   it('purges legacy localStorage auth tokens so opening a new tab requires logging in again', async () => {
     localStorage.setItem('ai-draw-user', JSON.stringify({
       state: { token: 'legacy-token', username: 'alice', userId: 'alice' }, version: 2,

@@ -228,21 +228,11 @@ describe('Custom OpenAI images Grok base64 request', () => {
   });
 
   it.each([
-    [1024, 1024, '1024x1024'],
-    [2048, 2048, '1024x1024'],
-    [2880, 2880, '1024x1024'],
-    [4096, 4096, '1024x1024'],
-    [1536, 1024, '1536x1024'],
-    [1536, 864, '1536x1024'],
-    [2048, 1152, '1536x1024'],
-    [1792, 1024, '1536x1024'],
-    [1568, 672, '1536x1024'],
-    [1024, 1536, '1024x1536'],
-    [864, 1536, '1024x1536'],
-    [1152, 2048, '1024x1536'],
-    [1024, 1792, '1024x1536'],
-    [768, 1024, '1024x1536'],
-  ])('normalizes gpt-image-2 target %sx%s to OpenAI-standard %s for generation and editing', async (width, height, expectedSize) => {
+    [1024, 1024], [2048, 2048], [2880, 2880], [1536, 1024], [1536, 864],
+    [2048, 1152], [1792, 1024], [1568, 672], [1024, 1536], [864, 1536],
+    [1152, 2048], [1024, 1792], [768, 1024],
+  ])('preserves supported gpt-image-2 size %sx%s for generation and editing', async (width, height) => {
+    const expectedSize = String(width) + 'x' + height;
     for (const editing of [false, true]) {
       mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=', mime_type: 'image/png' }] }));
       const provider = new CustomOpenAICompatibleProvider(grokCapabilities, 'openai-images');
@@ -255,16 +245,26 @@ describe('Custom OpenAI images Grok base64 request', () => {
     }
   });
 
+  it.each([false, true])('rejects an oversized 4096 square before sending (editing=%s)', async editing => {
+    mockFetch('{}');
+    const provider = new CustomOpenAICompatibleProvider(grokCapabilities, 'openai-images');
+    await expect(provider.generate({
+      model: 'gpt-image-2', prompt: 'a cat', width: 4096, height: 4096,
+      ...(editing ? { sourceImage } : {}),
+    }, credentials)).rejects.toMatchObject({ statusCode: 400 });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it.each([
-    'gpt-image-1',
-    'gpt-image-1.5',
-    'gpt-image-2',
-    'gpt-image-2.5',
-    'gpt-image-2.6-flare',
-    'chatgpt-image-latest',
-    'openai/gpt-image-2',
-    'openai/gpt-image-1.5',
-  ])('normalizes 2K 2048x2048 to 1024x1024 for %s on /images/generations and /images/edits', async model => {
+    ['gpt-image-1', '1024x1024'],
+    ['gpt-image-1.5', '1024x1024'],
+    ['gpt-image-2', '2048x2048'],
+    ['gpt-image-2.5', '2048x2048'],
+    ['gpt-image-2.6-flare', '2048x2048'],
+    ['chatgpt-image-latest', '1024x1024'],
+    ['openai/gpt-image-2', '2048x2048'],
+    ['openai/gpt-image-1.5', '1024x1024'],
+  ])('maps a 2K square for %s to %s on generation and editing', async (model, expectedSize) => {
     for (const editing of [false, true]) {
       mockFetch(JSON.stringify({ data: [{ b64_json: 'aW1hZ2U=', mime_type: 'image/png' }] }));
       const provider = new CustomOpenAICompatibleProvider(
@@ -279,7 +279,7 @@ describe('Custom OpenAI images Grok base64 request', () => {
         ...(editing ? { sourceImage } : {}),
       }, credentials);
       const body = vi.mocked(fetch).mock.calls[0]?.[1]?.body;
-      expect(editing ? (body as FormData).get('size') : JSON.parse(String(body)).size).toBe('1024x1024');
+      expect(editing ? (body as FormData).get('size') : JSON.parse(String(body)).size).toBe(expectedSize);
     }
   });
 
@@ -632,7 +632,7 @@ describe('Adapter size/ratio hardening, mask EXIF orientation, and Gemini guards
       sourceImage,
     }, credentials);
     const editForm = vi.mocked(fetch).mock.calls[0]?.[1]?.body as FormData;
-    expect(editForm.get('size')).toBe('1024x1536');
+    expect(editForm.get('size')).toBe('864x1216');
     expect(editForm.get('prompt')).toBe(
       'swap background\nAspect ratio: 5:7, full-bleed edge-to-edge composition with no borders or margins.',
     );

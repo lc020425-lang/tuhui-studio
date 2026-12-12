@@ -52,8 +52,13 @@ function isDallE2Model(model: string): boolean {
   return normalizedModelBaseName(model) === 'dall-e-2';
 }
 
+export function isCodexImageModelFamily(model: string): boolean {
+  return /^(?:(?:plus|team|pro)-)?codex-gpt-image-2$/.test(normalizedModelBaseName(model));
+}
+
 export function modelQualityCapability(model: string): ImageQuality[] | null {
   const normalized = normalizedModelBaseName(model);
+  if (isCodexImageModelFamily(normalized)) return [...GPT_IMAGE_QUALITIES];
   if (/^gpt-image-2\.[5-9](?:-|$)/.test(normalized)) return [...GPT_IMAGE_25_QUALITIES];
   if (/^gpt-image(?:-|$)/.test(normalized) || normalized === 'chatgpt-image-latest') return [...GPT_IMAGE_QUALITIES];
   return null;
@@ -134,6 +139,7 @@ export function inferImageQuality(model: string): ImageQuality {
   if (/(?:^|[^a-z0-9])(?:low|lq)(?:[^a-z0-9]|$)/.test(name)) return 'low';
   if (/(?:^|[^a-z0-9])hd(?:[^a-z0-9]|$)/.test(name)) return 'hd';
   if (/(?:^|[^a-z0-9])(?:high|hq)(?:[^a-z0-9]|$)/.test(name)) return 'high';
+  if (isCodexImageModelFamily(model)) return 'auto';
   return 'medium';
 }
 

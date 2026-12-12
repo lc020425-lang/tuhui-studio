@@ -19,7 +19,7 @@ export function isHttpProxyUrl(value: unknown): boolean {
 
 export function modelValidators(): ValidationChain[] {
   return [
-    body('models').isArray({ max: 20 }).withMessage('models must be an array with at most 20 entries'),
+    body('models').isArray({ max: 100 }).withMessage('models must be an array with at most 100 entries'),
     body('models.*')
       .isString().withMessage('each model must be a string')
       .trim()

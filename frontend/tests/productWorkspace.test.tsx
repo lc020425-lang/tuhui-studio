@@ -1,5 +1,5 @@
 import type * as ActualApi from '../src/api';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGenerateStore, useUserStore } from '../src/store';
 import toast from 'react-hot-toast';
@@ -82,7 +82,7 @@ describe('product creation workspace', () => {
     expect(screen.getByRole('textbox', { name: '绘图提示词' })).toHaveValue('保留磨砂质感');
     expect(useGenerateStore.getState().params).toMatchObject({ productName: '', creationMode: 'free' });
   });
-  it('keeps the previous batch when generating again, and restores it from history', async () => {
+  it('keeps the previous batch when generating again, and restores it from the batch sidebar', async () => {
     const previous = useGenerateStore.getState().activeTaskId;
     useGenerateStore.getState().setTaskResults(previous, [{ id: 'old-image', status: 'completed', imageUrl: '/uploads/old.png' }]);
     useGenerateStore.getState().setTaskStatus(previous, 'completed');
@@ -92,10 +92,9 @@ describe('product creation workspace', () => {
     const next = useGenerateStore.getState().activeTaskId;
     expect(next).not.toBe(previous);
     expect(useGenerateStore.getState().tasks.find(item => item.id === previous)?.results[0].id).toBe('old-image');
-    fireEvent.click(screen.getByRole('button', { name: '历史批次' }));
-    fireEvent.click(screen.getByRole('button', { name: /未命名商品.*1\/1 已完成/ }));
+    const sidebar = screen.getByRole('complementary', { name: '生成批次列表' });
+    fireEvent.click(within(sidebar).getByRole('button', { name: /^保留磨砂质感\s*已完成 1\/1 张/ }));
     expect(useGenerateStore.getState().activeTaskId).toBe(previous);
-    expect(screen.queryByRole('dialog', { name: '历史批次' })).toBeNull();
   });
   it('keeps historical metadata while new batches use the editable prompt', async () => {
     const previous = useGenerateStore.getState().activeTaskId;

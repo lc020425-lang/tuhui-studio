@@ -43,7 +43,7 @@ export function AgentImageGrid({ images, onPreview }: AgentImageGridProps) {
         const done = image.status === 'completed' && image.imageUrl;
         const failed = image.status === 'failed';
         const dims = dimsById[image.id];
-        const ext = image.imageUrl?.match(/\.(png|jpe?g|webp)(?:[?#]|$)/i)?.[1]?.toLowerCase() || 'png';
+        const ext = image.imageUrl?.match(/\.(png|jpe?g|webp|gif|svg)(?:[?#]|$)/i)?.[1]?.toLowerCase() || 'png';
         return (
           <figure key={image.id} className="agent-image">
             <div className="agent-image-media">

@@ -25,12 +25,14 @@ export function serialiseVideo<T extends {
     pollEpoch: _epoch,
     requestHash: _hash,
     submissionOwner: _submissionOwner,
+    submissionLeaseUntil: _submissionLeaseUntil,
     storageDir: _storageDir,
     ...safeVideo
   } = video as T & Partial<GeneratedVideo>;
   return {
     ...safeVideo,
     videoUrl: videoUrlForAccess(video),
+    localArchived: video.videoUrl.startsWith('/videos/'),
     keyframeUrls: parseKeyframes(video.keyframeUrls),
   };
 }

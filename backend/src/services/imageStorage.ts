@@ -10,7 +10,7 @@ import { randomUUID } from 'crypto';
 import sharp, { type OutputInfo } from 'sharp';
 import { environment } from '../config/environment';
 import { logger } from '../utils/logger';
-import { isBlockedIpAddress } from '../utils/safeRemoteUrl';
+import { isBlockedIpAddress, isFakeIpBenchmarkAddress } from '../utils/safeRemoteUrl';
 import { getGlobalOutboundProxyUrl, isLoopbackUrl, outboundFetch } from './aiProviders/proxyFetch';
 import { GenerateResult } from './aiProviders/types';
 import { storedImageMaxDimension } from './imageDimensions';
@@ -24,8 +24,8 @@ import {
 
 export { readStoredImageMetadata as getStoredImageMetadata, type StoredImageMetadata };
 
-const ALLOWED_IMAGE_FORMATS = new Set(['png', 'jpeg', 'webp']);
-const ORIGINAL_EXTENSIONS: Record<string, string> = { png: 'png', jpeg: 'jpg', webp: 'webp' };
+const ALLOWED_IMAGE_FORMATS = new Set(['png', 'jpeg', 'webp', 'gif']);
+const ORIGINAL_EXTENSIONS: Record<string, string> = { png: 'png', jpeg: 'jpg', webp: 'webp', gif: 'gif' };
 const PUBLIC_PREFIX = '/uploads/';
 const LIMITED_IMAGE_MAX_BYTES = 5_000_000;
 
@@ -44,7 +44,7 @@ export interface SaveImageOptions {
   resolution?: '1k' | '2k' | '4k';
   limitFileSize?: boolean;
   preserveOriginal?: boolean;
-  outputFormat?: 'png' | 'jpeg' | 'webp';
+  outputFormat?: 'png' | 'jpeg' | 'webp' | 'gif';
   outputCompression?: number;
   upscale?: boolean;
   aspectMismatchMode?: AspectMismatchMode;
@@ -219,7 +219,7 @@ function requestRemoteImage(url: URL, headers?: Record<string, string>): Promise
       hostname: url.hostname,
       port: url.port || undefined,
       path: `${url.pathname}${url.search}`,
-      headers: { Accept: 'image/png,image/jpeg,image/webp', ...headers },
+      headers: { Accept: 'image/png,image/jpeg,image/webp,image/gif', ...headers },
       lookup: safeLookup,
       agent: false,
     }, response => resolve(response));
@@ -291,7 +291,7 @@ async function requestRemoteImageThroughProxy(
   try {
     return await outboundFetch(url, {
       method: 'GET',
-      headers: { Accept: 'image/png,image/jpeg,image/webp', ...headers },
+      headers: { Accept: 'image/png,image/jpeg,image/webp,image/gif', ...headers },
       redirect: 'manual',
       signal: AbortSignal.timeout(30_000),
     }, proxyUrl);
@@ -313,7 +313,7 @@ async function assertProxySafeRemoteHost(url: URL): Promise<void> {
     // Allow remote-only hostnames to resolve via the outbound proxy (e.g. SOCKS5h).
     return;
   }
-  if (addresses.some(record => isBlockedIpAddress(record.address))) {
+  if (addresses.some(record => !isFakeIpBenchmarkAddress(record.address) && isBlockedIpAddress(record.address))) {
     throw new Error('Remote image URL is not allowed');
   }
 }
@@ -402,7 +402,7 @@ export async function downloadRemoteImageDataUri(source: string, referer?: strin
 }
 
 function decodeDataUrl(source: string): Buffer {
-  const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=\r\n]+)$/.exec(source);
+  const match = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=\r\n]+)$/i.exec(source);
   if (!match) throw new Error('Invalid or unsupported image data URL');
 
   const buffer = Buffer.from(match[2].replace(/[\r\n]/g, ''), 'base64');
@@ -442,12 +442,15 @@ export class LocalImageStorage implements ImageStorage {
     await this.ensureReady();
     let input = await readGeneratedImageBuffer(result.imageUrl, { proxyUrl: requestedSize?.proxyUrl });
 
-    let metadata = await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' }).metadata();
+    let metadata = await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error', animated: false }).metadata();
     if (!metadata.format || !ALLOWED_IMAGE_FORMATS.has(metadata.format)) {
       throw new Error('Generated image format is not supported');
     }
+    // GIF output must remain byte-for-byte unchanged; raster post-processing would collapse animation into one frame.
+    const isGif = metadata.format === 'gif'
+      || (input.length >= 6 && (input.subarray(0, 6).toString('ascii') === 'GIF87a' || input.subarray(0, 6).toString('ascii') === 'GIF89a'));
 
-    const initialSwapsAxes = typeof metadata.orientation === 'number' && metadata.orientation >= 5 && metadata.orientation <= 8;
+    const initialSwapsAxes = !isGif && typeof metadata.orientation === 'number' && metadata.orientation >= 5 && metadata.orientation <= 8;
     const originalWidth = initialSwapsAxes ? (metadata.height ?? null) : (metadata.width ?? null);
     const originalHeight = initialSwapsAxes ? (metadata.width ?? null) : (metadata.height ?? null);
     let upscaled = false;
@@ -462,14 +465,20 @@ export class LocalImageStorage implements ImageStorage {
     const maxDimension = requestedSize?.resolution === '4k' || requestedEdge >= 2880
       ? Math.max(4096, requestedEdge, baseMaxDimension)
       : baseMaxDimension;
+    const rasterOutputFormat: 'png' | 'jpeg' | 'webp' | undefined =
+      requestedSize?.outputFormat && requestedSize.outputFormat !== 'gif'
+        ? requestedSize.outputFormat
+        : undefined;
     const wantsFormatConversion = Boolean(
-      !requestedSize?.limitFileSize
+      !isGif
+      && !requestedSize?.limitFileSize
       && !requestedSize?.preserveOriginal
-      && requestedSize?.outputFormat
-      && (requestedSize.outputFormat !== metadata.format || typeof requestedSize.outputCompression === 'number'),
+      && rasterOutputFormat
+      && (rasterOutputFormat !== metadata.format || typeof requestedSize?.outputCompression === 'number'),
     );
     const wantsTargetDimensions = Boolean(
-      !requestedSize?.limitFileSize
+      !isGif
+      && !requestedSize?.limitFileSize
       && !requestedSize?.preserveOriginal
       && requestedSize?.width
       && requestedSize?.height,
@@ -482,7 +491,7 @@ export class LocalImageStorage implements ImageStorage {
       const processed = await postProcessGeneratedImage(input, `image/${metadata.format}`, {
         targetWidth: requestedSize?.width,
         targetHeight: requestedSize?.height,
-        outputFormat: requestedSize?.outputFormat,
+        outputFormat: rasterOutputFormat,
         outputCompression: requestedSize?.outputCompression,
         upscaleIfSmaller: wantsUpscale,
         enforceTargetDimensions: wantsTargetDimensions,
@@ -498,18 +507,20 @@ export class LocalImageStorage implements ImageStorage {
       metadata = await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' }).metadata();
     }
     // Re-encoding a result that already fits only costs time and quality, so keep the provider's bytes.
-    const keepOriginal = !requestedSize?.limitFileSize
+    const keepOriginal = isGif || (!requestedSize?.limitFileSize
       && (requestedSize?.preserveOriginal === true || (Boolean(metadata.width && metadata.height)
       && Math.max(metadata.width!, metadata.height!) <= maxDimension
-      && (metadata.orientation ?? 1) === 1));
-    const transparent = requestedSize?.limitFileSize && metadata.hasAlpha
+      && (metadata.orientation ?? 1) === 1)));
+    const transparent = !isGif && requestedSize?.limitFileSize && metadata.hasAlpha
       && !(await sharp(input).stats()).isOpaque;
-    const fallbackFormat: 'png' | 'jpeg' | 'webp' = requestedSize?.outputFormat ?? 'png';
-    const extension = keepOriginal
-      ? ORIGINAL_EXTENSIONS[metadata.format]
-      : requestedSize?.limitFileSize
-        ? (transparent ? 'png' : 'jpg')
-        : ORIGINAL_EXTENSIONS[fallbackFormat];
+    const fallbackFormat: 'png' | 'jpeg' | 'webp' = rasterOutputFormat ?? 'png';
+    const extension = isGif
+      ? 'gif'
+      : keepOriginal
+        ? ORIGINAL_EXTENSIONS[metadata.format]
+        : requestedSize?.limitFileSize
+          ? (transparent ? 'png' : 'jpg')
+          : ORIGINAL_EXTENSIONS[fallbackFormat];
     const originalName = `${id}.${extension}`;
     const thumbnailName = `${id}.webp`;
     const originalPath = path.join(this.root, originalName);
@@ -517,13 +528,13 @@ export class LocalImageStorage implements ImageStorage {
     const token = randomUUID();
     const temporaryOriginal = `${originalPath}.${token}.tmp`;
     const temporaryThumbnail = `${thumbnailPath}.${token}.tmp`;
-    const currentSwapsAxes = typeof metadata.orientation === 'number' && metadata.orientation >= 5 && metadata.orientation <= 8;
+    const currentSwapsAxes = !isGif && typeof metadata.orientation === 'number' && metadata.orientation >= 5 && metadata.orientation <= 8;
     let outputWidth: number | null = currentSwapsAxes ? (metadata.height ?? originalWidth) : (metadata.width ?? originalWidth);
     let outputHeight: number | null = currentSwapsAxes ? (metadata.width ?? originalHeight) : (metadata.height ?? originalHeight);
-    let outputFormat: string | null = metadata.format ?? null;
+    let outputFormat: string | null = isGif ? 'gif' : (metadata.format ?? null);
 
     try {
-      if (requestedSize?.limitFileSize) {
+      if (!isGif && requestedSize?.limitFileSize) {
         let encoded: { data: Buffer; info: OutputInfo } | undefined;
         // PNG keeps transparency; opaque images use JPEG. Resize only after compression cannot meet the cap.
         for (let dimension = maxDimension; dimension >= 256 && !encoded; dimension = Math.floor(dimension * 0.8)) {
@@ -570,8 +581,8 @@ export class LocalImageStorage implements ImageStorage {
         resized = resized || outputWidth !== originalWidth || outputHeight !== originalHeight;
         formatConverted = formatConverted || outputFormat !== metadata.format;
       }
-      // Decode the in-memory input: libvips can keep a file it read open, which blocks the rename on Windows.
-      await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error' })
+      // Decode frame 0 from the in-memory input: libvips can keep a file it read open, which blocks rename on Windows.
+      await sharp(input, { limitInputPixels: 100_000_000, failOn: 'error', animated: false })
         .rotate()
         .resize({ width: 480, height: 480, fit: 'inside', withoutEnlargement: true })
         .webp({ quality: 80 })

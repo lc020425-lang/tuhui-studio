@@ -279,7 +279,7 @@ export async function testOutboundProxy(draft?: OutboundProxyUpdate): Promise<Ou
     const requestInit: RequestInit = {
       method: 'GET',
       headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(10_000),
       redirect: 'error',
     };
     const response = proxyUrl

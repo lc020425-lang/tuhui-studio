@@ -37,9 +37,9 @@ export async function stageReferenceBuffer(userId: string, rawBytes: Buffer) {
   }
   let bytes = rawBytes;
   let format = metadata.format;
-  const supported = format === 'png' || format === 'jpeg' || format === 'webp';
+  const supported = format === 'png' || format === 'jpeg' || format === 'webp' || format === 'gif';
   if (!supported || bytes.length > MAX_BYTES) {
-    bytes = await sharp(rawBytes, { limitInputPixels: 25_000_000 })
+    bytes = await sharp(rawBytes, { limitInputPixels: 25_000_000, animated: false })
       .rotate()
       .resize({ width: 2048, height: 2048, fit: 'inside', withoutEnlargement: true })
       .jpeg({ quality: 90 })
@@ -73,11 +73,11 @@ async function stageReferenceWithLimit(userId: string, data: unknown, maxBytes: 
   if (typeof data !== 'string' || data.length > Math.ceil(maxBytes / 3) * 4 + 64)
     throw new HttpError(400, limitMessage);
   const comma = data.indexOf(',');
-  const type = /^data:image\/(png|jpeg|jpg|webp);base64$/i.exec(data.slice(0, comma));
+  const type = /^data:image\/(png|jpeg|jpg|webp|gif);base64$/i.exec(data.slice(0, comma));
   if (!type || comma < 0) throw new HttpError(400, '参考图格式不支持');
   const bytes = Buffer.from(data.slice(comma + 1), 'base64');
   if (!bytes.length || bytes.length > maxBytes) throw new HttpError(400, '参考图大小无效');
-  const metadata = await sharp(bytes, { limitInputPixels: 40_000_000 })
+  const metadata = await sharp(bytes, { limitInputPixels: 40_000_000, animated: false })
     .metadata()
     .catch(() => null);
   const declared = type[1].toLowerCase() === 'jpg' ? 'jpeg' : type[1].toLowerCase();

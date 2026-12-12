@@ -68,6 +68,21 @@ function ipv4FromHextets(high: number, low: number): string {
   return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
 }
 
+export function isFakeIpBenchmarkAddress(address: string): boolean {
+  const normalized = address.trim().toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
+  const version = isIP(normalized);
+  if (version === 4) {
+    const [first, second] = normalized.split('.').map(Number);
+    return first === 198 && (second === 18 || second === 19);
+  }
+  if (version === 6) {
+    const hextets = expandIpv6Hextets(normalized);
+    if (!hextets) return false;
+    return hextets[0] === 0x2001 && hextets[1] === 0x0002 && hextets[2] === 0x0000;
+  }
+  return false;
+}
+
 export function isBlockedIpAddress(address: string): boolean {
   const normalized = address.trim().toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
   const version = isIP(normalized);

@@ -21,9 +21,12 @@ describe('server-only image APIs', () => {
     expect(adapter.mock.calls[0][0].url).toBe('/generate/by-idempotency/saved-key');
     expect(adapter.mock.calls[0][0].method).toBe('get');
   });
-  it('accepts backend-synced pixel sizes in legacy size mode', async () => {
+  it('accepts backend-synced pixel sizes and ChatGPT2API 1K/2K presets in legacy size mode', async () => {
     adapter.mockImplementation(async config => response(config, { id: 'server-task', pending: true, imageUrl: '' }));
-    for (const [width, height] of [[1024, 1280], [768, 1024], [1024, 1536], [1024, 768], [1536, 1024], [2048, 1152]]) {
+    for (const [width, height] of [
+      [1024, 1280], [768, 1024], [1024, 1536], [1024, 768], [1536, 1024], [2048, 1152],
+      [1024, 1365], [1365, 1024], [1088, 1920], [1920, 1088], [2560, 1440], [1440, 2560],
+    ]) {
       await expect(api.generate({ provider: 'openai', model: 'gpt-image-1', prompt: '杯子', width, height })).resolves.toMatchObject({ id: 'server-task' });
     }
   });

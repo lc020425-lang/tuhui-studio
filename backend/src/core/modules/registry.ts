@@ -10,7 +10,7 @@ export interface BackendModule {
   readonly bodyPolicies?: readonly {
     readonly path: string;
     readonly session: 'user' | 'admin';
-    readonly jsonLimit: '4mb' | '8mb' | '16mb' | '24mb' | '32mb' | '40mb';
+    readonly jsonLimit: '4mb' | '8mb' | '16mb' | '24mb' | '32mb' | '40mb' | '44mb';
   }[];
 }
 
@@ -24,7 +24,7 @@ const within = (path: string, parent: string) => path === parent || path.startsW
 const overlaps = (a: string, b: string) => within(a, b) || within(b, a);
 const validSegment = (seg: string) => /^[a-z0-9-]+$/.test(seg);
 const validPath = (path: string) => path.startsWith('/api/') && path.slice(5).split('/').every(validSegment);
-const limits = new Set(['4mb', '8mb', '16mb', '24mb', '32mb', '40mb']);
+const limits = new Set(['4mb', '8mb', '16mb', '24mb', '32mb', '40mb', '44mb']);
 
 /** Only ordinary API mounts and authenticated JSON pre-parsing belong here.
  * Recovery, maintenance, attachments, media and terminal handlers stay in createApp.

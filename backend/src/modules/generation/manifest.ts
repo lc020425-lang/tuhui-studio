@@ -7,6 +7,6 @@ export const manifest: BackendModule = {
     { path: '/api/generate', createRouter: () => generateRouter, security: 'router-owned' },
   ],
   bodyPolicies: [
-    { path: '/api/generate', session: 'user', jsonLimit: '24mb' },
+    { path: '/api/generate', session: 'user', jsonLimit: '44mb' },
   ],
 };

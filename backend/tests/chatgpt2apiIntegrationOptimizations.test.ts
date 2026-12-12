@@ -1,7 +1,12 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 import { classifyImageFailure } from '../src/services/imageFailurePolicy';
 import { alignMaskBufferToSource, postProcessGeneratedImage } from '../src/services/imagePostProcessor';
+import { getStoredImageMetadata, LocalImageStorage } from '../src/services/imageStorage';
+import { isFailoverEligible } from '../src/services/modelRouting';
 import { cleanPromptDisplayText, PromptLibraryService } from '../src/services/promptLibrary';
 import { BUILTIN_PROMPT_LIBRARY_ITEMS } from '../src/services/builtinPromptCatalog';
 import { CustomOpenAICompatibleProvider } from '../src/services/aiProviders/customOpenAICompatible';
@@ -226,5 +231,155 @@ describe('chatgpt2api-inspired backend optimizations', () => {
     expect(snap.stageLatencies.total.p50Ms).toBe(4200);
     expect(snap.stageLatencies.generate.sampleCount).toBe(2);
     expect(snap.failureBreakdown).toEqual({ upstream_rate_limit: 1 });
+  });
+
+  it('distinguishes 503 no_available_account contention, 429 insufficient_quota exhaustion, and 400 upstream_text_reply', async () => {
+    vi.useFakeTimers();
+    try {
+      // 1. 503 no_available_account -> 4 attempts (6s + 15s + 25s), retryable: true, classified as upstream_account_unavailable
+      const contentionFetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(
+        JSON.stringify({
+          error: {
+            message: 'The image generation tool encountered an error. Please try again.',
+            type: 'server_error',
+            param: null,
+            code: 'no_available_account',
+          },
+        }),
+        { status: 503, headers: { 'content-type': 'application/json' } },
+      ));
+      const c2aProvider = new CustomOpenAICompatibleProvider(
+        { 'gpt-image-2': { textToImage: true, imageToImage: true, strength: false } },
+        'openai-images',
+      );
+      const contentionPromise = c2aProvider.generate(
+        { model: 'gpt-image-2', prompt: 'ceramic bowl' },
+        { apiKey: 'test-key', baseUrl: 'https://relay.example.test/v1' },
+      ).then(() => null, err => err);
+      await vi.advanceTimersByTimeAsync(46_000);
+      const contentionErr = await contentionPromise;
+      expect(contentionFetch).toHaveBeenCalledTimes(4);
+      const classifiedContention = classifyImageFailure(contentionErr);
+      expect(classifiedContention.code).toBe('upstream_account_unavailable');
+      expect(classifiedContention.retryable).toBe(true);
+      expect(classifiedContention.diagnostics.upstream_error_code).toBe('no_available_account');
+      contentionFetch.mockRestore();
+
+      // 2. 429 insufficient_quota -> 1 attempt (no same-pool retry), retryable: false, but eligible for cross-channel failover
+      const quotaFetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(
+        JSON.stringify({
+          error: {
+            message: 'No image generation quota is currently available.',
+            type: 'insufficient_quota',
+            param: null,
+            code: 'insufficient_quota',
+          },
+        }),
+        { status: 429, headers: { 'content-type': 'application/json' } },
+      ));
+      const quotaErr = await c2aProvider.generate(
+        { model: 'gpt-image-2', prompt: 'ceramic bowl' },
+        { apiKey: 'test-key', baseUrl: 'https://relay.example.test/v1' },
+      ).then(() => null, err => err);
+      expect(quotaFetch).toHaveBeenCalledTimes(1);
+      const classifiedQuota = classifyImageFailure(quotaErr);
+      expect(classifiedQuota.code).toBe('upstream_quota_exceeded');
+      expect(classifiedQuota.retryable).toBe(false);
+      expect(isFailoverEligible(classifiedQuota.diagnostics)).toBe(true);
+      quotaFetch.mockRestore();
+
+      // 3. 400 upstream_text_reply (even containing words like "quality" or "safety") -> text_review_only, retryable: false
+      const textReplyFetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(
+        JSON.stringify({
+          error: {
+            message: 'Could you clarify the target size, quality, and safety details of the product?',
+            type: 'invalid_request_error',
+            param: null,
+            code: 'upstream_text_reply',
+          },
+        }),
+        { status: 400, headers: { 'content-type': 'application/json' } },
+      ));
+      const textReplyErr = await c2aProvider.generate(
+        { model: 'gpt-image-2', prompt: 'make it better' },
+        { apiKey: 'test-key', baseUrl: 'https://relay.example.test/v1' },
+      ).then(() => null, err => err);
+      expect(textReplyFetch).toHaveBeenCalledTimes(1);
+      const classifiedTextReply = classifyImageFailure(textReplyErr);
+      expect(classifiedTextReply.code).toBe('text_review_only');
+      expect(classifiedTextReply.retryable).toBe(false);
+      textReplyFetch.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('preserves multi-frame animated GIF output byte-for-byte in LocalImageStorage and accepts GIF reference inputs', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'c2a-animated-gif-'));
+    try {
+      const frame1 = await sharp({ create: { width: 32, height: 32, channels: 4, background: '#ff0000' } }).raw().toBuffer();
+      const frame2 = await sharp({ create: { width: 32, height: 32, channels: 4, background: '#0000ff' } }).raw().toBuffer();
+      const stacked = Buffer.concat([frame1, frame2]);
+      const animatedGif = await sharp(stacked, {
+        raw: { width: 32, height: 64, channels: 4, pageHeight: 32 },
+      }).gif({ delay: [100, 100], loop: 0 }).toBuffer();
+
+      const preMeta = await sharp(animatedGif, { animated: true }).metadata();
+      expect(preMeta.pages).toBe(2);
+
+      const storage = new LocalImageStorage(root);
+      const saved = await storage.save(
+        'anim-test',
+        { imageUrl: `data:image/gif;base64,${animatedGif.toString('base64')}`, mimeType: 'image/gif', duration: 120 },
+        { width: 2048, height: 2048, upscale: true, limitFileSize: true, outputFormat: 'gif' },
+      );
+      expect(saved.imageUrl).toBe('/uploads/anim-test.gif');
+      const diskGif = await readFile(path.join(root, 'anim-test.gif'));
+      expect(diskGif.equals(animatedGif)).toBe(true);
+      expect((await sharp(diskGif, { animated: true }).metadata()).pages).toBe(2);
+      expect(getStoredImageMetadata(saved)).toMatchObject({
+        originalWidth: 32,
+        originalHeight: 32,
+        outputWidth: 32,
+        outputHeight: 32,
+        upscaled: false,
+        resized: false,
+        outputFormat: 'gif',
+      });
+      const thumbMeta = await sharp(await readFile(path.join(root, 'thumbnails/anim-test.webp'))).metadata();
+      expect(thumbMeta.format).toBe('webp');
+
+      // Also verify GIF reference image upload via multipart /v1/images/edits
+      const editFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ data: [{ b64_json: animatedGif.toString('base64') }] }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+      try {
+        const c2aProvider = new CustomOpenAICompatibleProvider(
+          { 'gpt-image-2.6': { textToImage: true, imageToImage: true, strength: false } },
+          'openai-images',
+        );
+        const editRes = await c2aProvider.generate(
+          {
+            model: 'gpt-image-2.6',
+            prompt: 'keep animation smooth',
+            outputFormat: 'gif',
+            sourceImage: `data:image/gif;base64,${animatedGif.toString('base64')}`,
+          },
+          { apiKey: 'test-key', baseUrl: 'https://relay.example.test/v1' },
+        );
+        expect(editRes.mimeType).toBe('image/gif');
+        const form = editFetch.mock.calls[0]?.[1]?.body as FormData;
+        const imageBlob = form.get('image') as File;
+        expect(imageBlob.type).toBe('image/gif');
+        expect(imageBlob.name).toBe('source.gif');
+      } finally {
+        editFetch.mockRestore();
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

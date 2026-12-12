@@ -74,12 +74,7 @@ describe('unreachable outbound proxy recovery', () => {
     records.set('outbound_proxy_enabled', 'true');
     const outboundProxy = await import('../src/services/outboundProxy');
     const { getGlobalOutboundProxyUrl } = await import('../src/services/aiProviders/proxyFetch');
-    vi.spyOn(outboundProxy, 'testOutboundProxy').mockResolvedValue({
-      ok: false,
-      status: null,
-      egressIp: null,
-      error: 'Outbound proxy test failed',
-    });
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('getaddrinfo ENOTFOUND proxy.invalid'));
 
     await expect(outboundProxy.applyOutboundProxyFromDatabase()).resolves.toBeNull();
     expect(records.get('outbound_proxy_enabled')).toBe('false');
@@ -96,12 +91,7 @@ describe('unreachable outbound proxy recovery', () => {
     const outboundProxy = await import('../src/services/outboundProxy');
     const { logger } = await import('../src/utils/logger');
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => logger);
-    vi.spyOn(outboundProxy, 'testOutboundProxy').mockResolvedValue({
-      ok: false,
-      status: null,
-      egressIp: null,
-      error: 'http://proxy-user:proxy-secret@proxy.invalid:8080 failed',
-    });
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('http://proxy-user:proxy-secret@proxy.invalid:8080 failed'));
 
     await outboundProxy.applyOutboundProxyFromDatabase();
     const logged = warn.mock.calls.flat().join('\n');

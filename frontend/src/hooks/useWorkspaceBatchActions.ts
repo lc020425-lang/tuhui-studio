@@ -18,7 +18,7 @@ export async function downloadWorkspaceSelection(
   }
   if (selected.length === 1) {
     const item = selected[0];
-    const extension = item.imageUrl.match(/\.(png|jpe?g|webp)(?:[?#]|$)/i)?.[1] || 'png';
+    const extension = item.imageUrl.match(/\.(png|jpe?g|webp|gif|svg)(?:[?#]|$)/i)?.[1] || 'png';
     const anchor = document.createElement('a');
     anchor.href = item.imageUrl;
     anchor.download = `ai-1-${item.id}.${extension}`;
@@ -41,7 +41,7 @@ export async function downloadWorkspaceSelection(
   } catch {
     // Fallback to sequential links in test/non-fetch environments
     selected.forEach((item, index) => {
-      const extension = item.imageUrl.match(/\.(png|jpe?g|webp)(?:[?#]|$)/i)?.[1] || 'png';
+      const extension = item.imageUrl.match(/\.(png|jpe?g|webp|gif|svg)(?:[?#]|$)/i)?.[1] || 'png';
       const anchor = document.createElement('a');
       anchor.href = item.imageUrl;
       anchor.download = `ai-${index + 1}-${item.id}.${extension}`;

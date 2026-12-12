@@ -4,11 +4,11 @@ export * from './contracts';
 
 const GENERATION_SIZES = new Set([
   '256x256', '512x512',
-  // 1K & legacy defaults
-  '1024x1024', '912x1136', '1024x1280', '768x1024', '1024x1536', '864x1536', '1008x1792', '1024x1792',
-  '1024x768', '1536x1024', '1536x864', '1792x1008', '1792x1024',
-  // 2K presets
-  '2048x2048', '1824x2288', '1536x2048', '1360x2048', '1152x2048', '2048x1536', '2048x1360', '2048x1152',
+  // 1K & legacy defaults + ChatGPT2API 1K presets
+  '1024x1024', '912x1136', '1024x1280', '768x1024', '1024x1365', '1024x1536', '864x1536', '1088x1920', '1008x1792', '1024x1792',
+  '1024x768', '1365x1024', '1536x1024', '1536x864', '1920x1088', '1792x1008', '1792x1024',
+  // 2K presets + ChatGPT2API 2K presets
+  '2048x2048', '1824x2288', '1536x2048', '1360x2048', '1152x2048', '1440x2560', '2048x1536', '2048x1360', '2048x1152', '2560x1440',
   // 4K presets
   '2880x2880', '2576x3216', '2480x3312', '2336x3520', '2160x3840', '3312x2480', '3520x2336', '3840x2160', '4096x4096',
 ]);
@@ -27,7 +27,8 @@ function normalizedGeneratePayload(data: GeneratePayload): GeneratePayload {
 
   const width = Number.isInteger(data.width) ? data.width! : 1024;
   const height = Number.isInteger(data.height) ? data.height! : 1024;
-  const ratioMode = data.aspectRatio !== undefined || data.customAspectRatio !== undefined;
+  const ratioMode = data.aspectRatio !== undefined || data.customAspectRatio !== undefined
+    || (data.resolution !== undefined && data.width === undefined && data.height === undefined);
   if (data.customAspectRatio !== undefined) {
     if (data.aspectRatio !== undefined) throw new Error('请选择固定比例或自定义比例');
     if (!isCustomImageAspectRatio(data.customAspectRatio)) {
@@ -43,9 +44,21 @@ function normalizedGeneratePayload(data: GeneratePayload): GeneratePayload {
 
   if (data.resolution !== undefined && !['1k', '2k', '4k'].includes(data.resolution)) throw new Error('请选择 1K、2K 或 4K 清晰度');
   if (ratioMode && data.quality !== undefined && !['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'standard', 'hd'].includes(data.quality)) throw new Error('请选择有效画质');
-  if (data.outputFormat !== undefined && !['png', 'jpeg', 'webp'].includes(data.outputFormat)) throw new Error('输出格式只能是 png、jpeg 或 webp');
+  if (data.outputFormat !== undefined && !['png', 'jpeg', 'webp', 'gif'].includes(data.outputFormat)) throw new Error('输出格式只能是 png、jpeg、webp 或 gif');
   if (data.outputCompression !== undefined && (!Number.isInteger(data.outputCompression) || data.outputCompression < 0 || data.outputCompression > 100)) {
     throw new Error('压缩率必须是 0 到 100 之间的整数');
+  }
+  if (data.frameCount !== undefined) {
+    if (data.outputFormat !== 'gif') throw new Error('帧数仅在 GIF 输出格式下生效');
+    if (!Number.isInteger(data.frameCount) || data.frameCount < 1 || data.frameCount > 120) {
+      throw new Error('帧数必须是 1 到 120 之间的整数');
+    }
+  }
+  if (data.frameDurationMs !== undefined) {
+    if (data.outputFormat !== 'gif') throw new Error('帧间隔仅在 GIF 输出格式下生效');
+    if (!Number.isInteger(data.frameDurationMs) || data.frameDurationMs < 10 || data.frameDurationMs > 10_000) {
+      throw new Error('帧间隔必须是 10 到 10000 之间的整数');
+    }
   }
   if (data.background !== undefined && !['auto', 'opaque', 'transparent'].includes(data.background)) {
     throw new Error('背景模式只能是 auto、opaque 或 transparent');
@@ -111,7 +124,9 @@ function normalizedGeneratePayload(data: GeneratePayload): GeneratePayload {
     }),
     ...(Number.isInteger(data.seed) ? { seed: data.seed } : {}),
     ...(data.outputFormat ? { outputFormat: data.outputFormat } : {}),
-    ...(Number.isInteger(data.outputCompression) ? { outputCompression: data.outputCompression } : {}),
+    ...(data.outputFormat !== 'gif' && Number.isInteger(data.outputCompression) ? { outputCompression: data.outputCompression } : {}),
+    ...(data.outputFormat === 'gif' && Number.isInteger(data.frameCount) ? { frameCount: data.frameCount } : {}),
+    ...(data.outputFormat === 'gif' && Number.isInteger(data.frameDurationMs) ? { frameDurationMs: data.frameDurationMs } : {}),
     ...(data.background ? { background: data.background } : {}),
     ...(data.inputFidelity ? { inputFidelity: data.inputFidelity } : {}),
     ...(data.moderation ? { moderation: data.moderation } : {}),

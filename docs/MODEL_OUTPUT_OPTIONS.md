@@ -6,6 +6,10 @@
 
 原有 image_model_presets 配置增加可选 resolutions 和 qualities 数组，缺失或空数组表示不开放用户覆盖。旧默认清晰度、尺寸、画质和强度配置继续使用。存储复用 SiteConfig，不新增数据库迁移。
 
+GPT Image 2 系列通过内置 OpenAI、OpenAI Images 兼容协议或 AICAT 生图、改图时，按任务预设的宽高发送 `size`。例如，默认的 4:5 发出 `1024x1280`，2:3 发出 `1024x1536`。超出模型尺寸范围的预设会在发送前报错。若上游返回其他比例，固定尺寸任务仍会按目标画布居中裁剪。
+
+使用 OpenAI Images 兼容接口时，如果中转服务需要额外的出图参数，可在应用和 Worker 的环境变量中设置 `TUHUI_IMAGE_OPTIONS_ORIGINS`。填写可信的协议、主机和可选端口，多个地址用英文逗号分隔，例如 `https://images.example.com,https://studio.example.com:8443`。只有匹配的来源会收到 `X-Tuhui-Image-Options` 请求头。留空时不发送该请求头。
+
 公开模型目录只提供 imageOptions 中的 resolutions 与 qualities 列表，不包含 API Key 等凭据。商品出图两种视图按所选供应商和模型显示选项，收到模型目录刷新或切换模型时清理失效的历史参数；提交函数还会过滤陈旧值。
 
 后端会在配额预占、任务写入和入队之前校验用户选择；旧 width/height/quality 请求也需要匹配允许的默认尺寸或开放档位，不能绕过限制。AI 助手内部出图使用管理员默认。已入队任务使用创建时的参数快照，管理员后续修改不会改变已有任务的重试参数。

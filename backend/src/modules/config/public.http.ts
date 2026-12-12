@@ -6,6 +6,7 @@ import { handleValidationErrors } from '../../middleware/validation';
 import { prisma } from '../../utils/prisma';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { getProvider, isCustomProviderName, isSupportedProvider, parseCustomModelCapabilities, supportedProviderNames } from '../../services/aiProviders';
+import { isGifCapableImageModel } from '../../services/aiProviders/customOpenAICompatible';
 import { maskEditingSupported } from '../../services/aiProviders/types';
 import { GenerationModelGroup, modelSupportsGenerationGroup } from '../../services/modelGroups';
 import { parseCapabilityVerification } from '../../services/languageCapabilities';
@@ -35,6 +36,7 @@ function publicProvider(config: {
     ...(config.apiProtocol ? { apiProtocol: config.apiProtocol } : {}),
     capabilityVerification: parseCapabilityVerification(config.capabilityVerification, models, config.apiProtocol || 'openai-messages'),
     models,
+    gifModels: models.filter(model => (capabilities[model]?.textToImage || capabilities[model]?.imageToImage) && isGifCapableImageModel(model)),
     aspectRatios: Object.fromEntries(models
       .filter(model => capabilities[model]?.textToImage || capabilities[model]?.imageToImage)
       .map(model => [model, imageAspectRatios(config.provider, model, imagePresets)])),
@@ -53,6 +55,7 @@ function publicProviderForGroup(config: Parameters<typeof publicProvider>[0], gr
   return {
     ...provider,
     models,
+    gifModels: group === 'image' ? models.filter(model => isGifCapableImageModel(model)) : undefined,
     aspectRatios: group === 'image'
       ? Object.fromEntries(models.map(model => [model, provider.aspectRatios[model]]))
       : undefined,

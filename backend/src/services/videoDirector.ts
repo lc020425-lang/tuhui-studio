@@ -1,4 +1,3 @@
-import path from 'path';
 import { promises as fs } from 'fs';
 import sharp from 'sharp';
 import type { VideoMode } from './agnesVideo';
@@ -7,8 +6,7 @@ import { withAiConcurrencyLimit } from './aiConcurrency';
 import { loadLanguageModelConfig, resolveLanguageModel } from './languageModelConfig';
 import { languageChatErrorMessage, requestLanguageChat, type LanguageChatMessage } from './languageClient';
 import { FEATURE_MODEL_GROUP } from './modelGroups';
-import { getVideoUploadDirectory } from './videoStorage';
-import { isValidVideoSourceFilename } from './videoAccess';
+import { resolveSignedVideoAsset } from './signedVideoAsset';
 import { isPublicHttpUrl } from '../modules/video/videoResult.service';
 import { outboundFetch } from './aiProviders/proxyFetch';
 
@@ -173,30 +171,11 @@ async function loadVisionImageAsDataUri(imageUrl: string): Promise<string | null
   }
 
   let rawBuffer: Buffer | null = null;
-  let pathname = trimmed;
-  if (/^https?:\/\//i.test(trimmed)) {
-    try {
-      pathname = new URL(trimmed).pathname;
-    } catch {
-      pathname = '';
-    }
-  } else {
-    pathname = trimmed.split('?', 1)[0];
-  }
-
-  const localMatch = /^\/(?:api\/)?videos\/sources\/([^/]+)$/.exec(pathname);
-  if (localMatch) {
-    const filename = decodeURIComponent(localMatch[1]);
-    if (isValidVideoSourceFilename(filename) && /\.(?:jpg|jpeg|png|webp)$/i.test(filename)) {
-      const sourcesRoot = path.resolve(getVideoUploadDirectory(), 'sources');
-      const target = path.resolve(sourcesRoot, filename);
-      if (target.startsWith(`${sourcesRoot}${path.sep}`)) {
-        rawBuffer = await fs.readFile(target).catch(() => null);
-      }
-    }
-  }
-
-  if (!rawBuffer && isPublicHttpUrl(trimmed)) {
+  const local = await resolveSignedVideoAsset(trimmed);
+  if (local) {
+    if (!/\.(?:jpg|jpeg|png|webp)$/i.test(local.filename)) return null;
+    rawBuffer = await fs.readFile(local.filePath).catch(() => null);
+  } else if (isPublicHttpUrl(trimmed)) {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 15_000);

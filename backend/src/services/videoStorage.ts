@@ -9,7 +9,7 @@ import https from 'https';
 import { randomUUID } from 'crypto';
 import { environment } from '../config/environment';
 import { logger } from '../utils/logger';
-import { isBlockedIpAddress } from '../utils/safeRemoteUrl';
+import { isBlockedIpAddress, isFakeIpBenchmarkAddress } from '../utils/safeRemoteUrl';
 import { getGlobalOutboundProxyUrl, isLoopbackUrl, outboundFetch } from './aiProviders/proxyFetch';
 
 const PUBLIC_PREFIX = '/videos/';
@@ -181,7 +181,7 @@ async function assertProxySafeVideoHost(url: URL, allowPrivateHosts: boolean): P
   } catch {
     return;
   }
-  if (addresses.some(record => isBlockedIpAddress(record.address))) {
+  if (addresses.some(record => !isFakeIpBenchmarkAddress(record.address) && isBlockedIpAddress(record.address))) {
     throw new Error('Remote video URL is not allowed');
   }
 }

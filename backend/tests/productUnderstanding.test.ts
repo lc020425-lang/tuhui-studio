@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { parseProductUnderstandingResponse } from '../src/services/visionPrompt';
+import {
+  parseProductCopyResponse,
+  parseProductImageAnalysisResponse,
+  parseProductSuitePromptResponse,
+  parseProductUnderstandingResponse,
+  parseVisionPromptResponse,
+} from '../src/services/visionPrompt';
 
 const valid = {
   understanding: {
@@ -59,5 +65,73 @@ describe('parseProductUnderstandingResponse', () => {
   it('rejects an empty negative prompt', () => {
     const empty = { ...valid, negativePrompt: '   ' };
     expect(() => parseProductUnderstandingResponse(JSON.stringify(empty))).toThrow(/invalid structured data/);
+  });
+
+  it('unwraps markdown json code fences across all vision and suite prompt parsers', () => {
+    const fencedUnderstanding = `\`\`\`json\n${JSON.stringify(valid, null, 2)}\n\`\`\``;
+    expect(parseProductUnderstandingResponse(fencedUnderstanding).understanding.productName).toBe('磨砂保温杯');
+
+    const fencedVision = `\`\`\`\n${JSON.stringify({
+      analysis: {
+        composition: '居中构图',
+        lighting: '柔光侧照',
+        palette: '米白与浅木色',
+        background: '干净木桌',
+        camera: '50mm 平视',
+        visualStyle: '极简商业风',
+        transferableElements: ['柔和阴影'],
+        avoid: ['杂乱文字'],
+      },
+      prompt: '米白保温杯置于浅色木桌，柔光侧照，高清商业摄影。',
+      negativePrompt: '水印、杂物、变形',
+    })}\n\`\`\``;
+    expect(parseVisionPromptResponse(fencedVision).analysis.composition).toBe('居中构图');
+
+    const fencedAnalysis = `\`\`\`json\n${JSON.stringify({
+      productName: '磨砂保温杯',
+      category: '家居日用',
+      visualSummary: '主体清晰，光线柔和',
+      dimensions: [
+        { key: 'subjectClarity', score: 90, comment: '清晰' },
+        { key: 'composition', score: 85, comment: '稳重' },
+        { key: 'lighting', score: 88, comment: '柔和' },
+        { key: 'background', score: 92, comment: '干净' },
+        { key: 'commercialReadiness', score: 87, comment: '适合主图' },
+      ],
+      strengths: ['背景干净'],
+      improvements: ['增加生活场景道具'],
+    })}\n\`\`\``;
+    expect(parseProductImageAnalysisResponse(fencedAnalysis).overallScore).toBe(88);
+
+    const fencedCopy = `\`\`\`json\n${JSON.stringify({
+      titles: ['标题一', '标题二', '标题三'],
+      description: '便携磨砂保温杯，适合日常通勤饮水。',
+      sellingPoints: ['磨砂握感', '便携杯身'],
+      keywords: ['保温杯', '磨砂杯', '通勤水杯', '随行杯'],
+      audience: '通勤白领与学生群体',
+    })}\n\`\`\``;
+    expect(parseProductCopyResponse(fencedCopy).titles).toHaveLength(3);
+
+    const fencedSuite = `\`\`\`json\n${JSON.stringify({
+      prompts: [
+        {
+          imageType: 'main',
+          scene: '白底主图',
+          goal: '提升点击率',
+          prompt: 'Clean commercial studio hero photo of the insulated tumbler on white background',
+          negativePrompt: 'watermark, distorted logo',
+          size: '1024x1024',
+        },
+        {
+          imageType: 'sub',
+          scene: '通勤桌面场景',
+          goal: '展示日常使用',
+          prompt: 'Lifestyle desk shot of the insulated tumbler next to a notebook in morning light',
+          negativePrompt: 'extra text, deformed cup',
+          size: '1024x1792',
+        },
+      ],
+    })}\n\`\`\``;
+    expect(parseProductSuitePromptResponse(fencedSuite, 2, 'taobao').prompts).toHaveLength(2);
   });
 });

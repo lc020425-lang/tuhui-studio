@@ -1,5 +1,10 @@
 import { diagnosticsFromProviderError, type GenerationDiagnostics } from './aiProviders/types';
 
+export const unknownImageDispatch = {
+  message: '绘图请求可能已被供应商受理，请核对原任务，系统已停止自动重发。',
+  diagnostics: { failure_code: 'unknown_acceptance', retryable: false } as const,
+};
+
 export type ImageFailureScope = 'request' | 'account' | 'channel' | 'upstream';
 
 export interface ImageFailurePolicy {
@@ -29,6 +34,15 @@ export interface ClassifiedImageFailure {
  * from raw upstream diagnostics and establishes deterministic retry/failover rules.
  */
 export const IMAGE_FAILURE_POLICIES: Readonly<Record<string, ImageFailurePolicy>> = Object.freeze({
+  unknown_acceptance: {
+    code: 'unknown_acceptance',
+    scope: 'upstream',
+    retryable: false,
+    statusCode: 502,
+    errorType: 'unknown_acceptance',
+    publicMessage: unknownImageDispatch.message,
+    priority: 110,
+  },
   content_policy_violation: {
     code: 'content_policy_violation',
     scope: 'request',
@@ -65,6 +79,15 @@ export const IMAGE_FAILURE_POLICIES: Readonly<Record<string, ImageFailurePolicy>
     publicMessage: '遮罩尺寸与原图不一致，请重新涂抹选区后再试。',
     priority: 90,
   },
+  invalid_generation_params: {
+    code: 'invalid_generation_params',
+    scope: 'request',
+    retryable: false,
+    statusCode: 422,
+    errorType: 'invalid_request_error',
+    publicMessage: '当前渠道不接受所选画质、尺寸或生成参数，请调整参数或联系管理员检查模型配置。',
+    priority: 87,
+  },
   model_not_supported: {
     code: 'model_not_supported',
     scope: 'channel',
@@ -91,6 +114,15 @@ export const IMAGE_FAILURE_POLICIES: Readonly<Record<string, ImageFailurePolicy>
     errorType: 'rate_limit_error',
     publicMessage: '上游生图通道额度不足或达到配额上限，请稍后重试或切换模型。',
     priority: 78,
+  },
+  upstream_account_unavailable: {
+    code: 'upstream_account_unavailable',
+    scope: 'channel',
+    retryable: true,
+    statusCode: 503,
+    errorType: 'server_error',
+    publicMessage: '当前生图通道账号池繁忙，暂无可用账号，请稍后重试。',
+    priority: 76,
   },
   upstream_rate_limit: {
     code: 'upstream_rate_limit',
@@ -205,8 +237,85 @@ function isCleanChineseUserMessage(message: string): boolean {
   const trimmed = message.trim();
   if (!trimmed || trimmed.length > 140) return false;
   if (/[\r\n{}]/.test(trimmed) || /https?:\/\//i.test(trimmed)) return false;
+  if (/^绘图上游(?:暂时不可用|拒绝请求参数或内容|鉴权失败|计费或额度异常|触发限流)（HTTP \d+）/.test(trimmed)) return false;
   return /[\u4e00-\u9fff]/.test(trimmed);
 }
+
+function extractStructuredErrorCode(rawMessage: string, baseDiag: GenerationDiagnostics): string | null {
+  if (typeof baseDiag.upstream_error_code === 'string' && baseDiag.upstream_error_code.trim()) {
+    return baseDiag.upstream_error_code.trim().toLowerCase();
+  }
+  const jsonStart = rawMessage.indexOf('{');
+  if (jsonStart < 0) return null;
+  try {
+    const parsed: unknown = JSON.parse(rawMessage.slice(jsonStart));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const root = parsed as Record<string, unknown>;
+    const err = root.error && typeof root.error === 'object' && !Array.isArray(root.error)
+      ? root.error as Record<string, unknown>
+      : root;
+    const code = err.code ?? root.failure_code ?? root.error_code;
+    return typeof code === 'string' && code.trim() ? code.trim().toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+function policyFromStructuredCode(code: string | null): ImageFailurePolicy | null {
+  switch (code) {
+    case 'content_policy_violation':
+    case 'moderation_blocked':
+    case 'safety_blocked':
+      return IMAGE_FAILURE_POLICIES.content_policy_violation;
+    case 'upstream_text_reply':
+      return IMAGE_FAILURE_POLICIES.text_review_only;
+    case 'invalid_image_input':
+      return IMAGE_FAILURE_POLICIES.invalid_image_input;
+    case 'unsupported_model':
+    case 'unsupported_image_model':
+      return IMAGE_FAILURE_POLICIES.model_not_supported;
+    case 'auth_invalid':
+    case 'invalid_api_key':
+    case 'invalid_access_token':
+    case 'token_invalid':
+    case 'token_invalidated':
+    case 'token_revoked':
+      return IMAGE_FAILURE_POLICIES.upstream_auth_failed;
+    case 'insufficient_quota':
+    case 'image_quota_exhausted':
+    case 'quota_exhausted':
+      return IMAGE_FAILURE_POLICIES.upstream_quota_exceeded;
+    case 'no_available_account':
+      return IMAGE_FAILURE_POLICIES.upstream_account_unavailable;
+    case 'upstream_rate_limited':
+    case 'file_upload_throttled':
+    case 'rate_limit_exceeded':
+      return IMAGE_FAILURE_POLICIES.upstream_rate_limit;
+    case 'image_poll_timeout':
+    case 'image_stream_timeout':
+      return IMAGE_FAILURE_POLICIES.image_poll_timeout;
+    case 'upstream_connection_timeout':
+    case 'connection_timeout':
+      return IMAGE_FAILURE_POLICIES.upstream_timeout;
+    case 'upstream_connection_failed':
+    case 'connection_failed':
+      return IMAGE_FAILURE_POLICIES.network_unreachable;
+    case 'image_download_failed':
+      return IMAGE_FAILURE_POLICIES.image_download_failed;
+    case 'no_image_generated':
+      return IMAGE_FAILURE_POLICIES.empty_image_output;
+    case 'image_tool_error':
+    case 'image_stream_interrupted':
+      return IMAGE_FAILURE_POLICIES.upstream_internal_error;
+    case 'upstream_unavailable':
+    case 'task_interrupted':
+      return IMAGE_FAILURE_POLICIES.upstream_gateway_error;
+    default:
+      return null;
+  }
+}
+
+const TERMINAL_QUOTA_CODES = new Set(['insufficient_quota', 'image_quota_exhausted', 'quota_exhausted']);
 
 export function classifyImageFailure(
   error: unknown,
@@ -221,12 +330,20 @@ export function classifyImageFailure(
     ...diagnosticsFromProviderError(error),
     ...(existingDiagnostics || {}),
   };
+  const structuredCode = extractStructuredErrorCode(rawMessage, baseDiag);
+  const structuredPolicy = policyFromStructuredCode(structuredCode);
   const lower = `${rawMessage} ${baseDiag.error_type || ''} ${baseDiag.message || ''}`.toLowerCase();
   const status = typeof baseDiag.status_code === 'number' ? baseDiag.status_code : null;
 
   let policy: ImageFailurePolicy = DEFAULT_FAILURE_POLICY;
 
-  if (
+  if (baseDiag.failure_code === 'unknown_acceptance') {
+    policy = IMAGE_FAILURE_POLICIES.unknown_acceptance;
+  } else if (structuredPolicy) {
+    policy = structuredPolicy;
+  } else if (status === 524) {
+    policy = IMAGE_FAILURE_POLICIES.upstream_timeout;
+  } else if (
     /content_policy|safety|moderation|blocked|nsfw|violat(e|ed|ion)|inappropriate|sensitive|内容安全|敏感|违规/.test(lower)
   ) {
     policy = IMAGE_FAILURE_POLICIES.content_policy_violation;
@@ -243,18 +360,26 @@ export function classifyImageFailure(
   ) {
     policy = IMAGE_FAILURE_POLICIES.model_not_supported;
   } else if (
+    status === 422
+    || /invalid.*(?:quality|size|resolution|aspect|parameter|param)|unrecognized.*parameter|unsupported.*(?:quality|size|resolution|value)|参数无效|不接受.*(?:画质|尺寸|参数)/.test(lower)
+  ) {
+    policy = IMAGE_FAILURE_POLICIES.invalid_generation_params;
+  } else if (
     status === 401
     || status === 403
     || /unauthorized|invalid_api_key|authentication|permission_denied|token_expired|invalid token/.test(lower)
   ) {
     policy = IMAGE_FAILURE_POLICIES.upstream_auth_failed;
   } else if (
-    /insufficient_quota|billing|quota exceeded|credit|balance|余额不足|配额/.test(lower)
+    status === 402
+    || /insufficient_quota|image_quota_exhausted|billing|quota exceeded|credit|balance|计费|余额不足|配额/.test(lower)
   ) {
     policy = IMAGE_FAILURE_POLICIES.upstream_quota_exceeded;
+  } else if (/no_available_account|no available compatible accounts|账号池繁忙|暂无可用兼容账号/.test(lower)) {
+    policy = IMAGE_FAILURE_POLICIES.upstream_account_unavailable;
   } else if (status === 429 || /rate_limit|too many requests|限流|请求过于频繁/.test(lower)) {
     policy = IMAGE_FAILURE_POLICIES.upstream_rate_limit;
-  } else if (/cloudflare|cf_chl|just a moment|challenge_required|turnstile/.test(lower)) {
+  } else if (/cf_chl|challenge-platform|just a moment|challenge_required|turnstile/.test(lower)) {
     policy = IMAGE_FAILURE_POLICIES.cloudflare_challenge;
   } else if (/poll_timeout|image_poll_timeout|轮询超时/.test(lower)) {
     policy = IMAGE_FAILURE_POLICIES.image_poll_timeout;
@@ -266,7 +391,7 @@ export function classifyImageFailure(
     policy = IMAGE_FAILURE_POLICIES.network_unreachable;
   } else if (/download.*fail|remote image|拉取.*失败|下载.*失败/.test(lower)) {
     policy = IMAGE_FAILURE_POLICIES.image_download_failed;
-  } else if (/text_review|only returned text|仅返回了文字/.test(lower)) {
+  } else if (/upstream_text_reply|text_review|only returned text|仅返回了文字/.test(lower)) {
     policy = IMAGE_FAILURE_POLICIES.text_review_only;
   } else if (/returned no image|no image data|empty output|未返回.*图片/.test(lower)) {
     policy = IMAGE_FAILURE_POLICIES.empty_image_output;
@@ -274,8 +399,11 @@ export function classifyImageFailure(
     policy = IMAGE_FAILURE_POLICIES.upstream_gateway_error;
   }
 
-  const retryable = typeof baseDiag.retryable === 'boolean' ? baseDiag.retryable : policy.retryable;
-  const publicMessage = isCleanChineseUserMessage(rawMessage) ? rawMessage : policy.publicMessage;
+  const defaultRetryable = structuredCode && TERMINAL_QUOTA_CODES.has(structuredCode)
+    ? false
+    : policy.retryable;
+  const retryable = typeof baseDiag.retryable === 'boolean' ? baseDiag.retryable : defaultRetryable;
+  const publicMessage = status !== 524 && isCleanChineseUserMessage(rawMessage) ? rawMessage : policy.publicMessage;
   const safeRaw = sanitizeRawError(rawMessage);
 
   return {
@@ -289,6 +417,7 @@ export function classifyImageFailure(
     diagnostics: {
       ...baseDiag,
       failure_code: policy.code,
+      ...(structuredCode ? { upstream_error_code: structuredCode } : {}),
       failure_scope: policy.scope,
       error_type: baseDiag.error_type || policy.errorType,
       status_code: status ?? policy.statusCode,

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, BookmarkCheck, Brush, ClipboardPaste, Download, ImagePlus, LoaderCircle, SlidersHorizontal, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { getCurrentUser, getGenerateStatus, getImageModelProviders, getPublicSiteConfig, imageAdvancedChoices, keepGeneratedImage, providerModelLabel, type ImageOutputResolution, type PublicProvider } from '../api';
+import { getCurrentUser, getGenerateStatus, getImageModelProviders, getPublicSiteConfig, imageAdvancedChoices, imageQualityOptions, keepGeneratedImage, providerModelLabel, type ImageOutputResolution, type ImageQualityToken, type PublicProvider } from '../api';
 import { useGenerateStore, useUserStore } from '../store';
 import { ImageMaskEditor, type CanvasImageMaskEditPayload } from '../components/mask/ImageMaskEditor';
 import { isAcceptedReferenceType, toReferenceDataUrl } from '../services/referenceImages';
@@ -23,7 +23,20 @@ import { useLocation } from 'react-router-dom';
 import { takeAssetDraft } from '../services/assetHandoff';
 
 const pending = (task: Pick<MaskEditTask, 'status'>) => task.status === 'pending' || task.status === 'running';
-const message = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
+const MASK_QUALITY_LABELS: Record<ImageQualityToken, string> = {
+  auto: '自动画质', low: '低画质', medium: '中画质', high: '高画质',
+  xhigh: '超高画质', max: '最高画质', standard: '标准画质', hd: '高清画质',
+};
+const message = (error: unknown, fallback: string) => {
+  if (error && typeof error === 'object') {
+    const data = (error as { response?: { data?: { publicError?: string; error?: string | { message?: string }; message?: string } } }).response?.data;
+    const serverMsg = data?.publicError
+      || (typeof data?.error === 'string' ? data.error : data?.error?.message)
+      || data?.message;
+    if (typeof serverMsg === 'string' && serverMsg.trim()) return serverMsg.trim();
+  }
+  return error instanceof Error && error.message ? error.message : fallback;
+};
 const isMissingTask = (error: unknown) => {
   if (!error || typeof error !== 'object') return false;
   const status = (error as { response?: { status?: number } }).response?.status;
@@ -70,6 +83,17 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
     resolutions: provider.imageOptions?.[id]?.resolutions || [],
   }))), [providers]);
   const selected = options.find(option => option.value === model);
+  const selectedProvider = useMemo(
+    () => (selected ? providers.find(provider => provider.provider === selected.provider) : undefined),
+    [providers, selected],
+  );
+  const outputQuality = useGenerateStore(state => state.params.outputQuality);
+  const setStoreParams = useGenerateStore(state => state.setParams);
+  const qualityTokens = useMemo(
+    () => (selected ? imageQualityOptions(selectedProvider, selected.model) : []),
+    [selected, selectedProvider],
+  );
+  const validQuality = outputQuality && qualityTokens.includes(outputQuality) ? outputQuality : undefined;
 
   const reloadModels = useCallback(() => {
     setLoadingModels(true);
@@ -134,13 +158,13 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
     if (!task) return;
     void getGenerateStatus(task.id).then(status => {
       if (!ownsPage()) return;
-      setTasks(current => [{ id: status.id, prompt: task.safeParams?.prompt || '', sourceName: '任务中心', status: status.status, imageUrl: status.imageUrl || '', error: status.error || '', createdAt: new Date().toISOString() }, ...current.filter(item => item.id !== status.id)]);
+      setTasks(current => [{ id: status.id, prompt: task.safeParams?.prompt || '', sourceName: '任务中心', status: status.status, imageUrl: status.imageUrl || '', error: status.publicError || status.error || '', createdAt: new Date().toISOString() }, ...current.filter(item => item.id !== status.id)]);
       requestAnimationFrame(() => document.getElementById('mask-task-' + task.id)?.scrollIntoView?.({ block: 'center' }));
     }).catch(error => toast.error(message(error, '任务定位失败')));
   }, [location.key, location.state, owner, loadSource, ownsPage]);
   const addFile = (file?: File) => {
     if (!file || busy || loadingImage) return;
-    if (!isAcceptedReferenceType(file.type)) { toast.error('请选择 PNG、JPEG 或 WebP 图片'); return; }
+    if (!isAcceptedReferenceType(file.type)) { toast.error('请选择 PNG、JPEG、WebP 或 GIF 图片'); return; }
     void loadSource(file, file.name);
   };
   const paste = async () => {
@@ -183,7 +207,7 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
             thumbnailUrl: status.thumbnailUrl || task.thumbnailUrl,
             ...(typeof status.width === 'number' ? { width: status.width } : {}),
             ...(typeof status.height === 'number' ? { height: status.height } : {}),
-            error: status.error || '',
+            error: status.publicError || status.error || '',
           }
           : task;
       }));
@@ -209,7 +233,20 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
     if (!Number.isSafeInteger(edit.width) || !Number.isSafeInteger(edit.height) || edit.width <= 0 || edit.height <= 0) {
       setSubmitError('无法读取蒙版与原图尺寸，请重新上传图片后再试'); return;
     }
-    const advanced = imageAdvancedChoices(useGenerateStore.getState().params);
+    const storeParams = useGenerateStore.getState().params;
+    const advanced = imageAdvancedChoices(
+      {
+        outputFormat: storeParams.outputFormat,
+        outputCompression: storeParams.outputCompression,
+        outputFrameCount: storeParams.outputFrameCount,
+        outputFrameDurationMs: storeParams.outputFrameDurationMs,
+      },
+      selected.model,
+      selectedProvider,
+    );
+    const activeQuality = storeParams.outputQuality && qualityTokens.includes(storeParams.outputQuality)
+      ? storeParams.outputQuality
+      : undefined;
     const longEdge = Math.max(edit.width, edit.height);
     const inferredResolution: ImageOutputResolution | undefined =
       longEdge >= 2800 && selected.resolutions.includes('4k')
@@ -217,7 +254,7 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
         : longEdge >= 1536 && selected.resolutions.includes('2k')
           ? '2k'
           : undefined;
-    const signature = JSON.stringify([source.dataUrl, edit.inpaintMaskDataUrl, edit.prompt, selected.value, advanced, inferredResolution]);
+    const signature = JSON.stringify([source.dataUrl, edit.inpaintMaskDataUrl, edit.prompt, selected.value, advanced, inferredResolution, activeQuality]);
     if (lastRequest.current?.signature !== signature) lastRequest.current = { signature, key: createIdempotencyKey() };
     const version = sourceVersion.current;
     sending.current = true; setSubmitting(true); setSubmitError('');
@@ -228,6 +265,7 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
         sourceImage: source.dataUrl, mask: edit.inpaintMaskDataUrl, maskMode: 'guided',
         ...maskEditAspectRatio(edit.width, edit.height, selected.ratios),
         ...(inferredResolution ? { resolution: inferredResolution } : {}),
+        ...(activeQuality ? { quality: activeQuality } : {}),
         ...advanced,
       }, lastRequest.current.key);
       if (!ownsPage()) return;
@@ -236,17 +274,20 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
         : result.pending
           ? 'pending'
           : 'completed';
+      const immediateError = (result as { publicError?: string | null; error?: string | null }).publicError
+        || (result as { error?: string | null }).error
+        || '该改图任务已失败，请调整参数后重新提交';
       setTasks(current => [{
         id: result.id,
         prompt: edit.prompt,
         sourceName: source.title,
         status: nextStatus,
         imageUrl: nextStatus === 'completed' ? (result.imageUrl || '') : '',
-        ...(nextStatus === 'failed' ? { error: '该改图任务已失败，请调整参数后重新提交' } : {}),
+        ...(nextStatus === 'failed' ? { error: immediateError } : {}),
         createdAt: new Date().toISOString(),
       } as MaskEditTask, ...current.filter(task => task.id !== result.id)].slice(0, 20));
       lastRequest.current = null;
-      if (nextStatus === 'failed') toast.error('该改图任务已失败，请重新提交');
+      if (nextStatus === 'failed') toast.error(immediateError);
       else toast.success('蒙版改图已提交');
     } catch (error) { if (ownsPage() && version === sourceVersion.current) setSubmitError(message(error, '提交失败，请重试')); }
     finally { sending.current = false; if (ownsPage()) setSubmitting(false); }
@@ -273,12 +314,12 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
           <button className="btn-primary btn-sm" type="button" disabled={busy || loadingImage} onClick={() => fileInput.current?.click()}>{loadingImage ? <LoaderCircle size={14} className="animate-spin" /> : <Upload size={14} />}{source ? '更换图片' : '上传图片'}</button>
         </div>
       </PageToolbar>
-      <input type="file" ref={fileInput} hidden accept="image/png,image/jpeg,image/webp" onChange={event => { addFile(event.target.files?.[0]); event.target.value = ''; }} />
+      <input type="file" ref={fileInput} hidden accept="image/png,image/jpeg,image/webp,image/gif" onChange={event => { addFile(event.target.files?.[0]); event.target.value = ''; }} />
       <section className="mask-edit-editor panel" aria-label="局部遮罩编辑器">
         <ImageMaskEditor initialPrompt={initialPrompt} allowExport={false} dataUrl={source?.dataUrl || ''} busy={busy || loadingImage} generateDisabled={!selected || loadingModels || Boolean(modelsError)} onConfirm={edit => void confirm(edit)}
           emptyState={<button type="button" className="mask-edit-upload-empty" disabled={loadingImage} onClick={() => fileInput.current?.click()}>
             <span className="dropzone-icon">{loadingImage ? <LoaderCircle size={20} className="animate-spin" /> : <ImagePlus size={20} />}</span>
-            <strong>{loadingImage ? '正在读取图片…' : '上传一张需要修改的图片'}</strong><small>点击、拖入或粘贴 PNG / JPEG / WebP</small></button>}
+            <strong>{loadingImage ? '正在读取图片…' : '上传一张需要修改的图片'}</strong><small>点击、拖入或粘贴 PNG / JPEG / WebP / GIF</small></button>}
           controls={<div className="mask-edit-model-settings">
             <label className="field"><span className="field-label">图片模型</span>
               <ParamSelect block ariaLabel="蒙版编辑模型" value={model} disabled={busy || !options.length} onChange={setModel}>
@@ -286,7 +327,28 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
               </ParamSelect>
             </label>
             <p className="field-hint">按涂抹区域局部修改，未涂抹区域保留原图，输出尺寸与原图一致。</p>
-            <ImageFormatControls block />
+            {qualityTokens.length > 0 && (
+              <label className="field">
+                <span className="field-label">画质</span>
+                <ParamSelect
+                  block
+                  ariaLabel="画质"
+                  value={validQuality || ''}
+                  disabled={busy}
+                  onChange={value => {
+                    if (!value || qualityTokens.includes(value as ImageQualityToken)) {
+                      setStoreParams({ outputQuality: (value || undefined) as ImageQualityToken | undefined });
+                    }
+                  }}
+                >
+                  <option value="">模型默认</option>
+                  {qualityTokens.map(token => (
+                    <option key={token} value={token}>{MASK_QUALITY_LABELS[token] || token}</option>
+                  ))}
+                </ParamSelect>
+              </label>
+            )}
+            <ImageFormatControls block provider={selectedProvider} model={selected?.model} />
             {source && <p className="mask-edit-source-name" title={source.title}>{source.title}</p>}
             {modelsError ? (
               <CatalogStatusAlert
@@ -338,7 +400,7 @@ function MaskEditWorkspace({ owner }: { owner: string }) {
           </div>
         </article>)}</div>
       </section>}
-      <ImageLightbox src={preview} alt="蒙版改图结果" label="改图结果" downloadName="mask-edit.png" onClose={() => setPreview(null)} />
+      <ImageLightbox src={preview} alt="蒙版改图结果" label="改图结果" downloadName={`mask-edit.${preview?.match(/\.(png|jpe?g|webp|gif|svg)(?:[?#]|$)/i)?.[1]?.toLowerCase() || 'png'}`} onClose={() => setPreview(null)} />
       {compareTask && source?.dataUrl && (
         <ImageCompareModal
           open={true}

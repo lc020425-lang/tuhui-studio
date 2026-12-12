@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { ModelCapabilities } from '../../services/aiProviders/types';
+import { isGifCapableImageModel } from '../../services/aiProviders/customOpenAICompatible';
 
 export interface CatalogModelEntryView {
   provider: string;
@@ -14,6 +15,7 @@ export interface CatalogModelEntryView {
   supportsMultiReference: boolean;
   supportsNativeMask: boolean;
   supportsHighResolution: boolean;
+  supportsGif?: boolean;
 }
 
 export interface ModelCatalogView {
@@ -27,7 +29,8 @@ export interface ModelCatalogView {
   capabilities: {
     imageUpscaleSupported: boolean;
     maxReferenceImages: number;
-    supportedOutputFormats: ReadonlyArray<'png' | 'jpeg' | 'webp'>;
+    supportedOutputFormats: ReadonlyArray<'png' | 'jpeg' | 'webp' | 'gif'>;
+    gifModels: string[];
     highResolutionImageModels: string[];
     multiReferenceModels: string[];
     nativeMaskModels: string[];
@@ -59,6 +62,9 @@ export function buildModelCatalogView(input: {
   const nativeMaskModels = sortedEntries
     .filter(item => item.group === 'image' && item.supportsNativeMask)
     .map(item => `${item.provider}/${item.model}`);
+  const gifModels = sortedEntries
+    .filter(item => item.group === 'image' && (item.supportsGif ?? isGifCapableImageModel(item.model)))
+    .map(item => `${item.provider}/${item.model}`);
 
   const defaults = {
     imageProvider: input.defaultProvider || sortedEntries.find(item => item.group === 'image')?.provider || null,
@@ -79,7 +85,8 @@ export function buildModelCatalogView(input: {
     capabilities: {
       imageUpscaleSupported: true,
       maxReferenceImages: 16,
-      supportedOutputFormats: ['png', 'jpeg', 'webp'],
+      supportedOutputFormats: ['png', 'jpeg', 'webp', 'gif'],
+      gifModels,
       highResolutionImageModels,
       multiReferenceModels,
       nativeMaskModels,

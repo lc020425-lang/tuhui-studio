@@ -1368,7 +1368,7 @@ export function ModelDesignPage() {
                       : slot.requestedRatio
                         ? slot.requestedRatio.replace(':', ' / ')
                         : undefined;
-                    const downloadExt = slot.imageUrl.match(/\.(png|jpe?g|webp)(?:[?#]|$)/i)?.[1]?.toLowerCase() || outputFormat;
+                    const downloadExt = slot.imageUrl.match(/\.(png|jpe?g|webp|gif|svg)(?:[?#]|$)/i)?.[1]?.toLowerCase() || outputFormat;
                     return (
                     <article key={slot.id} className="md-result-card">
                       <div className="md-result-stage" style={stageRatio ? { aspectRatio: stageRatio } : undefined}>

@@ -79,6 +79,47 @@ export function resolveGptPresetAspectRatio(
   });
 }
 
+/** Resolve a preset's target quality against the selected model's supported quality tokens (e.g. xhigh -> high on Codex / 4-tier models). */
+export function resolveGptPresetQuality(
+  preset: Pick<GptEcommercePreset, 'outputQuality'>,
+  availableQualities: readonly ImageQualityToken[],
+): ImageQualityToken | undefined {
+  if (!availableQualities.length) return undefined;
+  if (preset.outputQuality && availableQualities.includes(preset.outputQuality)) {
+    return preset.outputQuality;
+  }
+  for (const fallback of ['high', 'auto', 'medium'] as const) {
+    if (availableQualities.includes(fallback)) return fallback;
+  }
+  return availableQualities[0];
+}
+
+/** Format a preset's badge to reflect resolved aspect ratio, quality tier, and reference image cap. */
+export function formatGptPresetBadge(
+  preset: Pick<GptEcommercePreset, 'badge' | 'aspectRatio' | 'outputQuality'>,
+  options: {
+    availableRatios: readonly ImageAspectRatio[];
+    availableQualities?: readonly ImageQualityToken[];
+    maxReferenceImages?: number;
+  },
+): string {
+  let text = preset.badge;
+  const resolvedRatio = resolveGptPresetAspectRatio(preset, options.availableRatios);
+  if (resolvedRatio && resolvedRatio !== preset.aspectRatio) {
+    text = text.replace(preset.aspectRatio, resolvedRatio);
+  }
+  if (preset.outputQuality && options.availableQualities?.length) {
+    const resolvedQuality = resolveGptPresetQuality(preset, options.availableQualities);
+    if (resolvedQuality && resolvedQuality !== preset.outputQuality) {
+      text = text.replace(preset.outputQuality, resolvedQuality);
+    }
+  }
+  if (options.maxReferenceImages && options.maxReferenceImages !== 16) {
+    text = text.replace('16 图', `${options.maxReferenceImages} 图`);
+  }
+  return text;
+}
+
 export function isGeminiNativeProvider(provider: Pick<PublicProvider, 'provider' | 'apiProtocol'>): boolean {
   const protocol = (provider.apiProtocol || '').trim().toLowerCase();
   return provider.provider.trim().toLowerCase() === 'gemini'

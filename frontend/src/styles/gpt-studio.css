@@ -1,0 +1,556 @@
+/*
+ * 图绘 TUHUI · GPT 电商工坊 (GPT Image Studio)
+ * 在 gemini-studio.css 的三栏对话式布局基座上叠加 GPT 独立批次生图与电商参数检视样式，
+ * 所有专有覆盖均限定在 .gpt-* / .gpt-studio-page 作用域内，避免影响 Gemini 创意工坊。
+ */
+
+.gpt-studio-page {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.gpt-studio-page .gs-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.gpt-topbar-backdrop {
+  display: none;
+}
+
+@media (min-width: 1760px) {
+  .gpt-topbar-backdrop {
+    display: inline-flex;
+  }
+
+  .gpt-backdrop-inspector-group {
+    display: none;
+  }
+}
+
+@media (max-width: 1679px) {
+  .gpt-studio-topbar {
+    gap: 6px;
+  }
+
+  .gpt-studio-topbar .studio-topbar-btn {
+    width: 30px;
+    padding: 0;
+  }
+
+  .gpt-studio-topbar .studio-topbar-btn-label {
+    display: none;
+  }
+}
+
+.gs-session-thumb-media {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+.gpt-sidebar-foot {
+  flex: none;
+  padding: 9px 12px;
+  border-top: 1px solid var(--line-subtle);
+  background: var(--bg-inset);
+  color: var(--fg-subtle);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.gs-session-del:disabled {
+  opacity: 0.25;
+  cursor: not-allowed;
+}
+
+.gs-session-del:disabled:hover {
+  color: var(--fg-subtle);
+  background: transparent;
+}
+
+.gpt-studio-page .gs-thread {
+  padding: 22px 24px 18px;
+}
+
+.gpt-studio-page .studio-empty {
+  max-width: 760px;
+  margin: 28px auto 0;
+  padding: 0;
+  align-items: stretch;
+  text-align: left;
+  gap: 20px;
+}
+
+.gpt-hero-desc {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.gpt-studio-page .studio-hero-card.is-active {
+  border-color: var(--accent-line);
+  background: color-mix(in srgb, var(--accent-soft) 58%, var(--bg-panel));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent), var(--card-shadow);
+}
+
+.gpt-studio-page .studio-hero-card.is-active .studio-hero-card-top strong {
+  color: var(--accent-text);
+}
+
+.gpt-studio-page .studio-hero-card.is-active .studio-hero-tag {
+  border-color: color-mix(in srgb, var(--theme-primary) 28%, var(--line));
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.gpt-studio-page .gs-turn-list {
+  max-width: 1060px;
+}
+
+.gpt-batch-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--theme-primary) 28%, var(--line));
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.gpt-turn-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.gpt-turn-utility-btns {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.gpt-turn-utility-btns .btn-ghost,
+.gpt-turn-utility-btns .btn-quiet,
+.gpt-turn-actions .batch-bar-actions .btn-ghost {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.gpt-studio-page .gs-turn-model {
+  container-type: inline-size;
+}
+
+.gpt-results-stage.is-single {
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+}
+
+.gpt-results-stage.results-grid {
+  max-width: none;
+}
+
+.gpt-studio-page .gs-composer {
+  width: min(940px, calc(100% - 40px));
+  max-width: 940px;
+  margin: 0 auto 16px;
+  padding: 14px 18px 16px;
+  gap: 11px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--bg-panel);
+  box-shadow: 0 12px 32px -18px rgb(15 23 42 / 0.14), var(--card-shadow);
+  transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
+}
+
+:root[data-color-mode='dark'] .gpt-studio-page .gs-composer {
+  box-shadow: var(--optical-specular), 0 18px 40px -18px rgb(0 0 0 / 0.52), var(--card-shadow);
+}
+
+.gpt-studio-page .gs-composer:focus-within {
+  border-color: color-mix(in srgb, var(--accent-line) 72%, var(--line));
+  box-shadow: 0 16px 36px -16px rgb(15 23 42 / 0.18), var(--card-shadow);
+}
+
+:root[data-color-mode='dark'] .gpt-studio-page .gs-composer:focus-within {
+  box-shadow: var(--optical-specular), 0 20px 44px -16px rgb(0 0 0 / 0.62), var(--card-shadow);
+}
+
+.gpt-context-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--line-subtle);
+  background: var(--bg-inset);
+  color: var(--fg-muted);
+  font-size: 12.5px;
+}
+
+.gpt-context-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.gpt-context-status > svg {
+  color: var(--accent-text);
+  flex: none;
+}
+
+.gpt-context-mode {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.gpt-context-sep {
+  color: var(--fg-faint);
+}
+
+.gpt-quota-text {
+  color: var(--fg-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.gpt-context-tools {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.gpt-tool-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-panel);
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+
+.gpt-tool-chip:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.gpt-tool-chip:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.gpt-understanding-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-panel);
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+
+.gpt-understanding-pill:hover {
+  border-color: var(--line-strong);
+  color: var(--fg);
+}
+
+.gpt-understanding-pill.is-checked {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.gpt-understanding-pill input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.gpt-ref-card {
+  width: 84px;
+  padding: 5px;
+  border-radius: 10px;
+}
+
+.gpt-ref-card .gs-ref-thumb {
+  height: 68px;
+  border: 1px solid var(--line-subtle);
+}
+
+.gpt-studio-page .gs-turn-ref-item img {
+  border: 1px solid var(--line-subtle);
+}
+
+.gpt-ref-add {
+  width: 78px;
+  height: 80px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 10px;
+  border: 1px dashed var(--line-strong);
+  background: var(--bg-inset);
+  color: var(--fg-subtle);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+
+.gpt-ref-add:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.gpt-studio-page .gs-composer-row {
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.gpt-studio-page .gs-attach-btn {
+  width: 72px;
+  height: 96px;
+  gap: 4px;
+  border-radius: 13px;
+  border: 1px dashed var(--line-strong);
+  background: var(--bg-inset);
+}
+
+.gpt-attach-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.1;
+}
+
+.gpt-studio-page .gs-attach-count {
+  font-size: 10.5px;
+  color: var(--fg-subtle);
+}
+
+.gpt-studio-page .gs-attach-btn:hover .gs-attach-count {
+  color: currentColor;
+}
+
+.gpt-studio-page .gs-prompt-input {
+  min-height: 96px;
+  max-height: 240px;
+  padding: 11px 14px;
+  border-radius: 13px;
+  font-size: 14.5px;
+  line-height: 1.6;
+  resize: none;
+}
+
+.gpt-send-btn {
+  width: auto;
+  min-width: 122px;
+  height: 50px;
+  padding: 0 18px;
+  gap: 7px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.gpt-inspector .gs-inspector-scroll {
+  padding-bottom: 132px;
+}
+
+.gpt-inspector .optical-backdrop-switch {
+  width: 100%;
+  justify-content: space-between;
+}
+
+.gpt-inspector .optical-backdrop-pill {
+  flex: 1 1 0;
+  justify-content: center;
+}
+
+.gpt-inspector .select-wrap.is-block > select {
+  height: 34px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  background: var(--bg);
+  padding: 0 28px 0 10px;
+}
+
+.gpt-param-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 8px;
+}
+
+.gpt-param-grid > .field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.gpt-param-grid > .param-span-full,
+.gpt-param-grid > .field:has(input[aria-label="压缩率"]) {
+  grid-column: 1 / -1;
+}
+
+.gpt-inspector .field-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.gpt-inspector .field-label small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg-subtle);
+}
+
+.gpt-inspector .input-field {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  background: var(--bg);
+}
+
+.gpt-pair-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.gpt-pair-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-inset);
+}
+
+.gpt-pair-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-panel);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.gpt-pair-media {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 240px;
+  max-height: 68vh;
+  padding: 10px;
+  background: var(--bg-media);
+}
+
+.gpt-pair-media img {
+  max-width: 100%;
+  max-height: 64vh;
+  object-fit: contain;
+}
+
+@media (max-width: 1180px) {
+  .gpt-studio-page .gs-composer {
+    width: calc(100% - 28px);
+    margin-bottom: 12px;
+    padding: 12px 14px 14px;
+  }
+}
+
+@media (max-width: 767px) {
+  .gpt-studio-page .gs-composer {
+    width: calc(100% - 16px);
+    margin-bottom: 8px;
+    padding: 10px 12px 12px;
+    border-radius: 14px;
+    gap: 9px;
+  }
+
+  .gpt-studio-page .gs-attach-btn {
+    width: 58px;
+    height: 80px;
+    border-radius: 11px;
+  }
+
+  .gpt-studio-page .gs-prompt-input {
+    min-height: 80px;
+    font-size: 15px;
+    padding: 9px 12px;
+  }
+
+  .gpt-send-btn {
+    min-width: 96px;
+    height: 44px;
+    padding: 0 13px;
+    font-size: 13px;
+  }
+
+  .gpt-pair-compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

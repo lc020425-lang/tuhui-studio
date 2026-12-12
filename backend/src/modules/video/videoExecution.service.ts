@@ -50,7 +50,12 @@ export async function advanceStoredVideo(video: GeneratedVideo) {
     return null;
   });
   if (!first) return video;
-  return dispatchQueuedVideo(video, routes, first, {
+  return dispatchQueuedVideo(video, routes, first, storedVideoOptions(video), video.model);
+}
+
+function storedVideoOptions(video: GeneratedVideo): CreateVideoOptions {
+  const mode = video.mode as VideoMode;
+  return {
     mode,
     model: video.model,
     prompt: video.prompt,
@@ -62,9 +67,16 @@ export async function advanceStoredVideo(video: GeneratedVideo) {
     height: video.height,
     numFrames: video.numFrames,
     frameRate: video.frameRate,
+    duration: video.duration ?? undefined,
+    aspectRatio: video.aspectRatio ?? undefined,
+    resolution: (video.resolution as CreateVideoOptions['resolution']) ?? undefined,
+    generateAudio: video.generateAudio ?? undefined,
+    cameraFixed: video.cameraFixed ?? undefined,
+    previousInteractionId: video.previousInteractionId ?? undefined,
+    stripAudio: video.stripAudio ?? undefined,
     numInferenceSteps: video.numInferenceSteps ?? undefined,
     seed: video.seed ?? undefined,
-  }, video.model);
+  };
 }
 
 const activeVideoPolls = new Map<string, Promise<GeneratedVideo>>();
@@ -181,8 +193,9 @@ export async function recoverInterruptedVideoGenerations(): Promise<number> {
   // (since upstream acceptance could not be disproved), preventing them from staying queued indefinitely.
   const expiredUnknown = await prisma.generatedVideo.updateMany({
     where: {
-      status: 'queued',
+      status: { in: ['queued', 'in_progress'] },
       acceptanceState: 'unknown_acceptance',
+      remoteTaskId: '', remoteVideoId: '',
       createdAt: { lt: new Date(now.getTime() - VIDEO_MAX_ACTIVE_AGE_MS) },
     },
     data: {
@@ -225,63 +238,32 @@ export async function submitVideo(userId: string, input: VideoSubmissionInput): 
   if (!first) throw new HttpError(400, '所选视频模型当前没有可用渠道');
   const { route } = first;
   const id = randomUUID();
-  const options: CreateVideoOptions = {
-    model: route.model,
-    prompt: input.prompt,
-    negativePrompt: input.negativePrompt || '',
-    mode,
-    sourceImageUrl: effectiveSourceUrl || undefined,
-    sourceVideoUrl: (mode === 'edit' || mode === 'extend') ? (effectiveSourceUrl || undefined) : undefined,
-    keyframeUrls: input.keyframeUrls,
-    width: input.width,
-    height: input.height,
-    numFrames: input.numFrames,
-    frameRate: input.frameRate,
-    duration: input.duration,
-    aspectRatio: input.aspectRatio,
-    resolution: input.resolution,
-    generateAudio: input.generateAudio,
-    cameraFixed: input.cameraFixed,
-    previousInteractionId: input.previousInteractionId,
-    stripAudio: input.stripAudio,
-    numInferenceSteps: input.numInferenceSteps,
-    seed: input.seed,
-  };
-
   let queuedVideo: GeneratedVideo;
   try {
     queuedVideo = await queueVideoSubmission({
-        id,
-        requestKey,
-        requestHash,
-        userId,
-        provider: route.provider,
-        model: options.model,
-        prompt: options.prompt,
-        negativePrompt: options.negativePrompt || '',
-        mode,
-        sourceImageUrl: options.sourceImageUrl || '',
-        keyframeUrls: JSON.stringify(options.keyframeUrls || []),
-        width: options.width,
-        height: options.height,
-        numFrames: options.numFrames,
-        frameRate: options.frameRate,
-        numInferenceSteps: options.numInferenceSteps,
-        seed: options.seed,
+      id, userId, requestKey, requestHash,
+      provider: route.provider, model: route.model, mode,
+      prompt: input.prompt, negativePrompt: input.negativePrompt || '',
+      sourceImageUrl: effectiveSourceUrl,
+      keyframeUrls: JSON.stringify(input.keyframeUrls || []),
+      width: input.width, height: input.height,
+      numFrames: input.numFrames, frameRate: input.frameRate,
+      duration: input.duration, aspectRatio: input.aspectRatio, resolution: input.resolution,
+      generateAudio: input.generateAudio, cameraFixed: input.cameraFixed,
+      previousInteractionId: input.previousInteractionId, stripAudio: input.stripAudio,
+      numInferenceSteps: input.numInferenceSteps, seed: input.seed,
     });
   } catch (error) {
     const original = await reuse();
     if (original) return original;
     throw error;
   }
+  const options = storedVideoOptions(queuedVideo);
 
   // Gemini Omni Interactions API executes synchronously for 1–10 minutes (especially 4K / extend).
   // Return 202 immediately and run the interaction in the background under a 16-minute submission lease.
   if (first.configured.apiProtocol === 'gemini-video') {
-    void dispatchQueuedVideo(queuedVideo, routes, first, options, input.model, {
-      leaseMs: 16 * 60_000,
-      markInProgress: true,
-    }).catch(error => {
+    void dispatchQueuedVideo(queuedVideo, routes, first, options, input.model).catch(error => {
       logger.warn(
         `Background Gemini Omni video dispatch ended [${route.provider}] id=${id} model=${options.model}: ${error instanceof Error ? error.message : String(error)}`,
       );
@@ -298,12 +280,14 @@ async function dispatchQueuedVideo(
   first: NonNullable<Awaited<ReturnType<typeof firstLoadableVideoRoute>>>,
   options: CreateVideoOptions,
   requestedModel: string,
-  claimOptions?: { leaseMs?: number; markInProgress?: boolean },
 ) {
   const { id, userId } = queuedVideo;
   const mode = options.mode;
   let { route, configured: configuredProvider, index: routeIndex } = first;
   const owner = randomUUID();
+  const claimOptions = first.configured.apiProtocol === 'gemini-video'
+    ? { leaseMs: 16 * 60_000, markInProgress: true }
+    : undefined;
   let claimed = false;
   let remote: RemoteVideoResult;
   let video = { ...queuedVideo, acceptanceState: 'submitting' };

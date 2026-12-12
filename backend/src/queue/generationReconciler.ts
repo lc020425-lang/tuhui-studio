@@ -1,6 +1,7 @@
 import type { Queue } from 'bullmq';
 import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
+import { unknownImageDispatch } from '../services/imageFailurePolicy';
 import { failGeneration } from '../services/generation';
 import { enqueueGenerationJob, GENERATION_JOB_ATTEMPTS, type GenerationJobData } from './generationQueue';
 import { withQueueDeadline } from './redis';
@@ -27,7 +28,7 @@ export async function reconcilePendingGenerations(
   const records = await prisma.generatedImage.findMany({
     where: { status: { in: ['pending', 'running'] }, execution: 'server', ...(options.afterId ? {id:{gt:options.afterId}} : {}) },
     orderBy:{id:'asc'}, take:PAGE_SIZE,
-    select: { id: true, createdAt: true, attempts: true, schemaVersion: true, execution: true },
+    select: { id: true, createdAt: true, attempts: true, schemaVersion: true, execution: true, providerDispatchStarted: true },
   });
 
   let requeued = 0;
@@ -37,7 +38,12 @@ export async function reconcilePendingGenerations(
     if (options.shouldStop?.()) break;
     try {
       const fail = (message: string, canFail?: () => Promise<boolean>) => options.shouldStop?.() ? false
-        : failGeneration(record.id, message, {}, { expectedAttempts: record.attempts, ...(canFail ? { canFail } : {}) });
+        : failGeneration(
+          record.id,
+          record.providerDispatchStarted ? unknownImageDispatch.message : message,
+          record.providerDispatchStarted ? unknownImageDispatch.diagnostics : {},
+          { expectedAttempts: record.attempts, ...(canFail ? { canFail } : {}) },
+        );
       const job = await withQueueDeadline(queue.getJob(record.id));
       if (options.shouldStop?.()) break;
       if (job) {
@@ -52,6 +58,11 @@ export async function reconcilePendingGenerations(
           async () => await withQueueDeadline(job.getState()) === state)) abandoned += 1;
         }
         if (state !== 'unknown') continue;
+      }
+
+      if (record.providerDispatchStarted) {
+        if (await fail(unknownImageDispatch.message)) abandoned += 1;
+        continue;
       }
 
       if (now - record.createdAt.getTime() > maxAgeMs) {

@@ -10,7 +10,7 @@ export interface GalleryDownload {
 export const MAX_GALLERY_DOWNLOAD_BYTES = 200 * 1024 * 1024;
 export const MAX_GALLERY_DOWNLOAD_ITEMS = 50;
 const extensions: Record<string, string> = {
-  'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
+  'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg',
   'image/avif': 'avif', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov',
 };
 
@@ -52,7 +52,7 @@ async function readFile(item: GalleryDownload, remaining: number, signal?: Abort
     chunks.push(data);
   }
   if (size === 0) throw new Error('文件为空，无法下载');
-  const fallback = url.pathname.match(/\.(png|jpe?g|webp|gif|avif|mp4|webm|mov)$/i)?.[1]?.toLowerCase();
+  const fallback = url.pathname.match(/\.(png|jpe?g|webp|gif|svg|avif|mp4|webm|mov)$/i)?.[1]?.toLowerCase();
   const extension = extensions[mime] || fallback || (item.kind === 'image' ? 'png' : 'mp4');
   const safeId = item.id.replace(/[^a-zA-Z0-9_-]/g, '_');
   return { name: `gallery-${item.kind}-${safeId}.${extension}`, data: new Blob(chunks, { type: mime || `${item.kind}/${extension}` }), size };

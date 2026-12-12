@@ -3,6 +3,7 @@ import {
   getImageModelProviders,
   getPublicSiteConfig,
   IMAGE_ASPECT_RATIOS,
+  isOpenAIImageModel,
   type ImageAspectRatio,
   type PublicProvider,
 } from '../../api';
@@ -135,7 +136,10 @@ export function useModelCatalogRuntime({
   const supportsMultiReference = useCallback(
     (provider: PublicProvider | undefined, model: string): boolean => {
       if (!provider || !modelSupportsImg2Img(provider, model)) return false;
-      return provider.provider.startsWith('custom-') || provider.provider === 'gemini';
+      return provider.provider.startsWith('custom-')
+        || provider.provider === 'gemini'
+        || provider.provider === 'openai'
+        || isOpenAIImageModel(model);
     },
     [],
   );

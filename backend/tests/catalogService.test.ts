@@ -25,16 +25,17 @@ describe('getUnifiedModelCatalog contract alignment', () => {
       {
         provider: 'openai',
         displayName: 'OpenAI',
-        models: JSON.stringify(['gpt-image-1', 'dall-e-2', 'dall-e-3']),
+        models: JSON.stringify(['gpt-image-1', 'codex-gpt-image-2', 'gpt-image-2.6', 'dall-e-2', 'dall-e-3']),
         capabilities: null,
         apiProtocol: null,
       },
       {
         provider: 'custom-grok-channel',
         displayName: 'Custom Grok',
-        models: JSON.stringify(['grok-imagine-image-quality']),
+        models: JSON.stringify(['grok-imagine-image-quality', 'gpt-image-2.6-flare']),
         capabilities: JSON.stringify({
           'grok-imagine-image-quality': { textToImage: true, imageToImage: true, strength: false },
+          'gpt-image-2.6-flare': { textToImage: true, imageToImage: true, strength: false },
         }),
         apiProtocol: 'openai-images',
       },
@@ -84,5 +85,16 @@ describe('getUnifiedModelCatalog contract alignment', () => {
     const customGrok = byKey.get('custom-grok-channel/grok-imagine-image-quality')!;
     expect(customGrok.resolutions).toEqual(['1k', '2k']);
     expect(customGrok.supportsHighResolution).toBe(true);
+
+    const codex = byKey.get('openai/codex-gpt-image-2')!;
+    expect(codex.supportsMultiReference).toBe(true);
+    expect(codex.qualities).toEqual(['auto', 'low', 'medium', 'high']);
+    expect(codex.supportsGif).toBe(false);
+
+    expect(catalog.capabilities.supportedOutputFormats).toEqual(['png', 'jpeg', 'webp', 'gif']);
+    expect(catalog.capabilities.gifModels).toEqual([
+      'custom-grok-channel/gpt-image-2.6-flare',
+      'openai/gpt-image-2.6',
+    ]);
   });
 });

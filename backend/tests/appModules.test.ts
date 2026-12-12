@@ -59,7 +59,7 @@ describe('application composition with real module routers', () => {
       { path: '/api/admin/skills', session: 'admin', jsonLimit: '4mb' },
       { path: '/api/gemini-studio/references', session: 'user', jsonLimit: '16mb' },
       { path: '/api/gemini-studio/sessions', session: 'user', jsonLimit: '32mb' },
-      { path: '/api/generate', session: 'user', jsonLimit: '24mb' },
+      { path: '/api/generate', session: 'user', jsonLimit: '44mb' },
       { path: '/api/model-design/assets', session: 'user', jsonLimit: '24mb' },
       { path: '/api/prompt/img2img', session: 'user', jsonLimit: '16mb' },
       { path: '/api/prompt/product-suite', session: 'user', jsonLimit: '40mb' },

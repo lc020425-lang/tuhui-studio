@@ -738,7 +738,7 @@ export function AccountsTab({
                 免审核快速注册（自动开通并分配每日 50 张额度）
               </strong>
               <span className="mt-0.5 block text-[11.5px] leading-5 text-[var(--fg-subtle)]">
-                勾选后，新用户提交注册无需管理员审批，立即激活账号并默认获得 50 次/日生成额度；取消勾选则恢复人工审核。
+                开启后，注册者立即获得普通工作台账号，每日可生成 50 次。关闭后恢复人工审核。
               </span>
             </span>
           </label>

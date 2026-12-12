@@ -3,7 +3,7 @@ export const REFERENCE_MAX_EDGE = 2048;
 export const MASK_EDIT_MAX_EDGE = 4096;
 const KEEP_ORIGINAL_BYTES = 4 * 1024 * 1024;
 const KEEP_HIGH_RES_ORIGINAL_BYTES = 24 * 1024 * 1024;
-const ACCEPTED_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const ACCEPTED_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 
 export function isAcceptedReferenceType(type: string): boolean {
   return ACCEPTED_TYPES.has(type === 'image/jpg' ? 'image/jpeg' : type);

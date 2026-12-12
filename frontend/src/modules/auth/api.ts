@@ -23,7 +23,7 @@ export interface UserRegistrationResult {
   dailyGenerationQuota?: number;
   token?: string;
   username: string;
-  isAdmin?: boolean;
+  isAdmin?: false;
   message: string;
 }
 

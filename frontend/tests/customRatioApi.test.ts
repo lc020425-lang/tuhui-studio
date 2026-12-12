@@ -19,6 +19,13 @@ beforeEach(() => {
 const request = { prompt: ' A panorama ', provider: ' TEST-PROVIDER ', model: ' test-image ' };
 
 describe('custom ratio generation request', () => {
+  it('leaves pixel dimensions unset when only a resolution was selected', async () => {
+    await api.generate({ ...request, resolution: '2k' });
+    const payload = JSON.parse(adapter.mock.calls[0][0].data);
+    expect(payload.resolution).toBe('2k');
+    expect(payload).not.toHaveProperty('width');
+    expect(payload).not.toHaveProperty('height');
+  });
   it.each([true, false, undefined])('sends the byte limit only when explicitly selected (%s)', async limitFileSize => {
     await api.generate({ ...request, aspectRatio: '1:1', limitFileSize });
     const payload = JSON.parse(adapter.mock.calls[0][0].data);
