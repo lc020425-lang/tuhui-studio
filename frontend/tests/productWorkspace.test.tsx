@@ -1,9 +1,13 @@
 import type * as ActualApi from '../src/api';
+import type * as PrivateMedia from '../src/modules/workspace/privateMedia';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGenerateStore, useUserStore } from '../src/store';
 import toast from 'react-hot-toast';
-const api = vi.hoisted(() => ({ providers: vi.fn(), config: vi.fn(), skills: vi.fn(), generate: vi.fn(), status: vi.fn(), profile: vi.fn(), lookup: vi.fn(), upload: vi.fn(), recognize: vi.fn(), promptOptions: vi.fn() }));
+const api = vi.hoisted(() => ({ providers: vi.fn(), config: vi.fn(), skills: vi.fn(), generate: vi.fn(), status: vi.fn(), profile: vi.fn(), lookup: vi.fn(), restore: vi.fn(), upload: vi.fn(), recognize: vi.fn(), promptOptions: vi.fn() }));
+vi.mock('../src/modules/workspace/privateMedia', async original => ({
+  ...await original<typeof PrivateMedia>(), getWorkspaceReference: api.restore,
+}));
 vi.mock('../src/api', async original => ({ ...await original<typeof ActualApi>(), getImageModelProviders: api.providers, getPublicSiteConfig: api.config, getAgentSkills: api.skills, generate: api.generate, getGenerateStatus: api.status, getCurrentUser: api.profile, getGenerationByIdempotencyKey: api.lookup, uploadWorkspaceReference:api.upload, understandProductRequest:api.recognize, getPromptOptions: api.promptOptions }));
 vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }));
 import { ProductImagePage as WorkspacePage } from '../src/pages/ProductImagePage';
@@ -29,6 +33,23 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); useUserStore.getState().logo
 async function ready() { render(<WorkspacePage />); await waitFor(() => expect(screen.getByRole('button', { name: '生成图片' })).toBeEnabled()); }
 
 describe('product creation workspace', () => {
+  it('opts into a master without changing the format or the normal download', async () => {
+    useGenerateStore.getState().setParams({ outputFormat: 'webp', keepMaster: false });
+    await ready();
+    const toggle = screen.getByRole('checkbox', { name: '保留高清原图' });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: '生成图片' }));
+    await waitFor(() => expect(api.generate).toHaveBeenCalledOnce());
+    expect(api.generate.mock.calls[0][0]).toMatchObject({ keepMaster: true, outputFormat: 'webp' });
+    cleanup();
+    api.status.mockResolvedValue({ id: 'new-image', status: 'completed', imageUrl: '/uploads/product.webp',
+      masterAvailable: true, originalWidth: 1254, originalHeight: 1254, width: 1024, height: 1024 });
+    render(<WorkspacePage />);
+    expect(await screen.findByRole('button', { name: /下载高清原图.*1254×1254/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '下载第 1 张图片' })).toBeInTheDocument();
+  });
+
   it('直接显示输出格式且忽略历史背景与固定种子', async () => {
     useGenerateStore.getState().setParams({ outputFormat: 'jpeg', outputCompression: 72 });
     await ready();
@@ -127,6 +148,212 @@ it('re-recognition cannot submit a paid request; all batch slots share staged as
   for (const [payload] of api.generate.mock.calls) {expect(payload.referenceIds).toEqual(['asset']);expect(payload.sourceImage).toBeUndefined();}
 });
 
+it('uses the first image for recognition and every staged image for each generated option', async () => {
+  api.promptOptions.mockResolvedValue({ productUnderstanding: { enabled: true, available: true } });
+  api.providers.mockResolvedValue([{
+    provider: 'mock', models: ['test-model'],
+    capabilities: { 'test-model': { textToImage: true, imageToImage: true } },
+  }]);
+  const sources = ['AA==', 'AQ==', 'Ag=='].map(data => 'data:image/png;base64,' + data);
+  api.recognize.mockResolvedValue({
+    prompt: 'optimized', negativePrompt: '',
+    understanding: { productName: 'cup', category: '', materials: [], colors: [], sellingPoints: [], mustKeep: [], targetAudience: '', scene: '' },
+  });
+  const ids = ['asset-a', 'asset-b', 'asset-c'];
+  for (const id of ids) api.upload.mockResolvedValueOnce({ id });
+  useGenerateStore.getState().setParams({ sourceImages: sources, count: 2 });
+  useGenerateStore.getState().setMode('img2img');
+  await ready();
+  fireEvent.click(await screen.findByLabelText('开启 AI 需求识别'));
+  fireEvent.click(screen.getByRole('button', { name: '生成图片' }));
+  const send = await screen.findByText('按识别结果生成 2 张');
+  expect(api.recognize).toHaveBeenCalledWith(expect.objectContaining({ productImage: sources[0] }));
+  expect(api.generate).not.toHaveBeenCalled();
+  fireEvent.click(send);
+  await waitFor(() => expect(api.generate).toHaveBeenCalledTimes(2));
+  expect(api.upload.mock.calls.map(([image]) => image)).toEqual(sources);
+  for (const [payload] of api.generate.mock.calls) expect(payload.referenceIds).toEqual(ids);
+});
+
+it('unlocks recognition when the user edits the brief and ignores the outdated response', async () => {
+  api.providers.mockResolvedValue([{
+    provider: 'mock', models: ['test-model'],
+    capabilities: { 'test-model': { textToImage: true, imageToImage: true } },
+  }]);
+  useGenerateStore.getState().setParams({ sourceImages: ['data:image/png;base64,AA=='] });
+  useGenerateStore.getState().setMode('img2img');
+  api.promptOptions.mockResolvedValue({ productUnderstanding: { enabled: true, available: true } });
+  let finish!: (value: unknown) => void;
+  api.recognize.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await ready();
+  fireEvent.click(await screen.findByLabelText('开启 AI 需求识别'));
+  fireEvent.click(screen.getByRole('button', { name: '生成图片' }));
+  expect(screen.getByRole('button', { name: '正在识别需求' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('绘图提示词'), { target: { value: '换个背景' } });
+  await act(async () => finish({ prompt: 'outdated', negativePrompt: '' }));
+  expect(screen.getByRole('button', { name: '生成图片' })).toBeEnabled();
+  expect(screen.queryByText('outdated')).not.toBeInTheDocument();
+  expect(api.generate).not.toHaveBeenCalled();
+});
+
+it('blocks a switch to a lower reference limit without silently losing selected images', async () => {
+  api.providers.mockResolvedValue([{
+    provider: 'mock', maxReferenceImages: 1, models: ['test-model'],
+    capabilities: { 'test-model': { textToImage: true, imageToImage: true } },
+  }]);
+  useGenerateStore.getState().setParams({ sourceImages: ['data:image/png;base64,AA==', 'data:image/png;base64,Ag=='] });
+  useGenerateStore.getState().setMode('img2img');
+  render(<WorkspacePage />);
+  await screen.findByText(/当前模型最多支持 1 张参考图/);
+  expect(screen.getByRole('button', { name: '生成图片' })).toBeDisabled();
+  fireEvent.keyDown(screen.getByLabelText('绘图提示词'), { key: 'Enter' });
+  expect(api.upload).not.toHaveBeenCalled();
+  expect(api.generate).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '移除参考图 1' }));
+  expect(screen.getByRole('button', { name: '生成图片' })).toBeEnabled();
+  expect(screen.getByAltText('参考图 1')).toHaveAttribute('src', 'data:image/png;base64,Ag==');
+});
+
+it('prevents a click or Enter from generating without a file that is still being read', async () => {
+  api.providers.mockResolvedValue([{
+    provider: 'mock', models: ['test-model'],
+    capabilities: { 'test-model': { textToImage: true, imageToImage: true } },
+  }]);
+  let finish!: () => void;
+  vi.stubGlobal('FileReader', class {
+    onload?: (event: { target: { result: string } }) => void;
+    readAsDataURL() { finish = () => this.onload?.({ target: { result: 'data:image/png;base64,AA==' } }); }
+  });
+  await ready();
+  const input = document.querySelector('input[type=file][multiple]')!;
+  fireEvent.change(input, { target: { files: [new File(['x'], 'cup.png', { type: 'image/png' })] } });
+  const submit = screen.getByRole('button', { name: '生成图片' });
+  expect(submit).toBeDisabled();
+  fireEvent.keyDown(screen.getByLabelText('绘图提示词'), { key: 'Enter' });
+  expect(api.generate).not.toHaveBeenCalled();
+  await act(async () => finish());
+  expect(useGenerateStore.getState().mode).toBe('img2img');
+  expect(submit).toBeEnabled();
+});
+
+it('aborts the old submission when a user removes the reference during staging', async () => {
+  api.providers.mockResolvedValue([{
+    provider: 'mock', models: ['test-model'],
+    capabilities: { 'test-model': { textToImage: true, imageToImage: true } },
+  }]);
+  useGenerateStore.getState().setParams({ sourceImages: ['data:image/png;base64,AA=='] });
+  useGenerateStore.getState().setMode('img2img');
+  let finish!: (value: { id: string }) => void;
+  api.upload.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: '生成图片' }));
+  await waitFor(() => expect(api.upload).toHaveBeenCalledOnce());
+  fireEvent.click(screen.getByRole('button', { name: '移除参考图 1' }));
+  await act(async () => finish({ id: 'staged-before-removal' }));
+  expect(api.generate).not.toHaveBeenCalled();
+  expect(useGenerateStore.getState().mode).toBe('txt2img');
+  expect(useGenerateStore.getState().params.sourceImages).toBeUndefined();
+});
+
+it('will not apply an unfinished draft save to a new selection or send while it is staging', async () => {
+  api.providers.mockResolvedValue([{
+    provider: 'mock', models: ['test-model'],
+    capabilities: { 'test-model': { textToImage: true, imageToImage: true } },
+  }]);
+  useGenerateStore.getState().setParams({ sourceImages: ['data:image/png;base64,AA=='] });
+  useGenerateStore.getState().setMode('img2img');
+  let finish!: (value: { id: string }) => void;
+  api.upload.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: '暂存参考图' }));
+  await waitFor(() => expect(api.upload).toHaveBeenCalledOnce());
+  expect(screen.getByRole('button', { name: '生成图片' })).toBeDisabled();
+  fireEvent.keyDown(screen.getByLabelText('绘图提示词'), { key: 'Enter' });
+  fireEvent.click(screen.getByRole('button', { name: '移除参考图 1' }));
+  await act(async () => finish({ id: '10000000-0000-4000-8000-000000000001' }));
+  expect(api.generate).not.toHaveBeenCalled();
+  expect(useGenerateStore.getState().params.stagedReferenceIds).toBeUndefined();
+  expect(screen.getByRole('button', { name: '生成图片' })).toBeEnabled();
+});
+
+it('lets users fold the composer to inspect results and reopens it for a new batch without losing the draft', async () => {
+  await ready();
+  expect(screen.queryByRole('button', { name: '收起输入区' })).not.toBeInTheDocument();
+  const before = useGenerateStore.getState().params.prompt;
+  fireEvent.click(screen.getByRole('button', { name: '生成图片' }));
+  await waitFor(() => expect(api.generate).toHaveBeenCalledOnce());
+  const collapse = await screen.findByRole('button', { name: '收起输入区' });
+  expect(collapse).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.click(collapse);
+  const expand = screen.getByRole('button', { name: '展开输入区' });
+  expect(expand).toHaveAttribute('aria-expanded', 'false');
+  expect(useGenerateStore.getState().params.prompt).toBe(before);
+  fireEvent.click(expand);
+  expect(screen.getByLabelText('绘图提示词')).toHaveValue(before);
+  fireEvent.click(screen.getByRole('button', { name: '收起输入区' }));
+  act(() => { useGenerateStore.getState().createTask(); });
+  expect(screen.queryByRole('button', { name: '展开输入区' })).not.toBeInTheDocument();
+  expect(screen.getByLabelText('绘图提示词')).toHaveValue('');
+});
+
+it.each(['save', 'generate'])('restores staged images in order after %s and never auto-submits the recovered draft', async action => {
+  api.providers.mockResolvedValue([{
+    provider: 'mock', models: ['test-model'],
+    capabilities: { 'test-model': { textToImage: true, imageToImage: true } },
+  }]);
+  useGenerateStore.getState().setParams({ sourceImages: ['data:image/png;base64,AA==', 'data:image/png;base64,AQ=='] });
+  useGenerateStore.getState().setMode('img2img');
+  const ids = ['10000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000002'];
+  for (const id of ids) api.upload.mockResolvedValueOnce({ id });
+  await ready();
+  expect(api.upload).not.toHaveBeenCalled();
+  const saveOnly = action === 'save';
+  fireEvent.click(screen.getByRole('button', { name: saveOnly ? '暂存参考图' : '生成图片' }));
+  await waitFor(() => expect(useGenerateStore.getState().params.stagedReferenceIds).toEqual(ids));
+  expect(api.generate).toHaveBeenCalledTimes(saveOnly ? 0 : 1);
+  cleanup();
+  const current = useGenerateStore.getState();
+  const options = useGenerateStore.persist.getOptions();
+  const persisted = options.partialize!(current);
+  expect(JSON.stringify(persisted)).not.toContain('base64');
+  useGenerateStore.setState(options.merge!(persisted, current));
+  api.restore.mockImplementation(async id => new Blob([new Uint8Array([ids.indexOf(id)])], { type: 'image/png' }));
+  render(<WorkspacePage />);
+  const restore = await screen.findByRole('button', { name: '恢复参考图' });
+  expect(api.restore).not.toHaveBeenCalled();
+  fireEvent.click(restore);
+  await waitFor(() => expect(useGenerateStore.getState().mode).toBe('img2img'));
+  expect(useGenerateStore.getState().params.sourceImages).toEqual(['data:image/png;base64,AA==', 'data:image/png;base64,AQ==']);
+  expect(api.generate).toHaveBeenCalledTimes(saveOnly ? 0 : 1);
+  expect(api.upload).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('button', { name: '恢复参考图' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '移除参考图 1' }));
+  expect(JSON.stringify(options.partialize!(useGenerateStore.getState()))).not.toContain(ids[0]);
+});
+
+it('requires a choice after reference bytes were stripped, including on keyboard submission', async () => {
+  const state = useGenerateStore.getState();
+  const options = useGenerateStore.persist.getOptions();
+  state.setParams({ sourceImages: ['data:image/png;base64,AA==', 'data:image/png;base64,AQ=='] });
+  state.setMode('img2img');
+  const current = useGenerateStore.getState();
+  const persisted = options.partialize!(current);
+  expect(JSON.stringify(persisted)).not.toContain('base64');
+  useGenerateStore.setState(options.merge!(persisted, current));
+  render(<WorkspacePage />);
+  await screen.findByText(/原有 2 张参考图未保留/);
+  const send = screen.getByRole('button', { name: '生成图片' });
+  expect(send).toBeDisabled();
+  fireEvent.keyDown(screen.getByLabelText('绘图提示词'), { key: 'Enter' });
+  expect(api.generate).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '改用文生图' }));
+  await waitFor(() => expect(send).toBeEnabled());
+  expect(screen.queryByText(/原有 2 张参考图未保留/)).not.toBeInTheDocument();
+  fireEvent.click(send);
+  await waitFor(() => expect(api.generate).toHaveBeenCalledTimes(1));
+  expect(api.generate.mock.calls[0][0].referenceIds).toBeUndefined();
+});
+
 describe('reference image model capability gate', () => {
   it('keeps generation unavailable when all three custom models are text-only', async () => {
     const models = ['grok-a', 'grok-b', 'grok-c'];
@@ -165,6 +392,22 @@ describe('workspace submission recovery', () => {
     expect(useGenerateStore.getState().activeTaskId).toBe(oldId); expect(useGenerateStore.getState().tasks).toHaveLength(before);
     expect(api.generate).not.toHaveBeenCalled();
   });
+  it('shows completed siblings while an earlier status request is stalled', async () => {
+    const state = useGenerateStore.getState();
+    state.setTaskResults(state.activeTaskId, ['slow', 'ready'].map(id => ({ id, status: 'pending', imageUrl: '' })));
+    let finish!: (value: unknown) => void;
+    const slow = new Promise(resolve => { finish = resolve; });
+    api.status.mockImplementation(id => id === 'slow'
+      ? slow : Promise.resolve({ id, status: 'completed', imageUrl: '/uploads/ready.png' }));
+    render(<WorkspacePage />);
+    await waitFor(() => expect(useGenerateStore.getState().results[1].status).toBe('completed'));
+    expect(useGenerateStore.getState().results[0].status).toBe('pending');
+    act(() => state.updateTaskResult(state.activeTaskId, 'slow', { status: 'completed', imageUrl: '/uploads/refreshed.png' }));
+    await act(async () => finish({ id: 'slow', status: 'failed', error: 'stale' }));
+    expect(useGenerateStore.getState().results[0].status).toBe('completed');
+    expect(api.generate).not.toHaveBeenCalled();
+  });
+
   it('persists a key before submitting and restores an ambiguous placeholder with a read-only lookup', async () => {
     const taskId = useGenerateStore.getState().activeTaskId;
     api.generate.mockImplementation(async payload => {
@@ -177,7 +420,10 @@ describe('workspace submission recovery', () => {
     const savedKey = useGenerateStore.getState().results[0].idempotencyKey;
     expect(savedKey).toEqual(expect.any(String));
     cleanup();
-    useGenerateStore.getState().setTaskResults(taskId, [{ id: 'pending-reload', imageUrl: '', status: 'pending', idempotencyKey: savedKey }]);
+    useGenerateStore.getState().setTaskResults(taskId, [{ id: 'pending-reload', imageUrl: '', status: 'pending', idempotencyKey: savedKey, submitting: true }]);
+    const current = useGenerateStore.getState();
+    const options = useGenerateStore.persist.getOptions();
+    useGenerateStore.setState(options.merge!(options.partialize!(current), current));
     api.generate.mockClear(); api.status.mockResolvedValue({ id: 'recovered-image', status: 'completed', imageUrl: '/uploads/recovered.png' });
     render(<WorkspacePage />);
     await waitFor(() => expect(useGenerateStore.getState().results[0]).toMatchObject({ id: 'recovered-image', status: 'completed' }));

@@ -162,3 +162,12 @@ npm --prefix backend run test:foundation
 - `backend/src/server.ts`、`backend/src/worker.ts`：API 与 Worker 的启动和关闭流程。
 - `backend/src/config/environment.ts`：环境校验；`backend/src/utils/seed.ts`：默认配置与引导账号。
 - `backend/prisma/schema.prisma`、`backend/prisma/migrations/`：数据模型与 PostgreSQL 迁移。
+
+## 工作台参考图恢复与高清原图
+
+- `POST /api/generate/references` 暂存参考图，单张上限 10 MiB。识别时对超过 5 MiB 的首图或 GIF 单独制作静态预览，正式生成仍使用上传的图片。草稿按账号保存图片数量及已取得的暂存编号，不在本地存储中写入参考图字节。刷新后点击恢复，前端通过 `GET /api/generate/references/:id` 读取当前用户有效期内的素材。读取不延长 24 小时的暂存期限。任何一张取回失败时都不自动替换当前选择。
+- 选图后可点“暂存 24h”，上传到本人账号并保存编号，不发起生成。未暂存也未提交就刷新时无法恢复原始文件。需要重新添加参考图或明确切换到文生图。旧版已丢失参考图数量的草稿无法追溯。提交时中断的任务只用原幂等键查单，不因刷新自动重发。
+- `POST /api/generate` 可传布尔值 `keepMaster`，默认关闭。启用时 Worker 在常规成品之外尝试保存像素总数更大的上游静态原图。选项只在本地存储环节生效，不传给供应商。GIF、蒙版编辑、原图直存和对话回合不另存副本。
+- 成功保存时，任务状态及本人画廊条目包含 `masterAvailable: true`。凭登录身份请求 `GET /api/generate/:id/master` 下载。标准图公开或持有分享链接均不授予原图权限。两种私有下载响应都禁止缓存。
+- 原图是当前生成尝试对应的私有文件，可能含成品裁掉的区域及文件元数据。它与作品同步清理，计入媒体清理估算。写入后可用空间将不足 1 GiB 时跳过额外保存。写入失败时保留标准成品。存储增长取决于勾选频率、原图体积和作品保留时间。
+- 发布前验证新旧草稿恢复、多图顺序、本人和其他账号的访问差异、普通下载尺寸、清理及失败回退。无需更改数据库或额外的环境变量。

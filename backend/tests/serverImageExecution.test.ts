@@ -131,6 +131,17 @@ describe('服务器使用平台密钥执行任务', () => {
     expect(mocks.userFind).not.toHaveBeenCalled();
   });
 
+  it('keeps the master option on worker replay without sending it to the provider', async () => {
+    const jobPayload = JSON.stringify({ ...JSON.parse(task.jobPayload), keepMaster: true });
+    mocks.imageFind.mockImplementation(async ({ select }) => select.provider ? { ...task, jobPayload } : { status: 'running' });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ data: [{ b64_json: 'aW1n' }] }), {
+      status: 200, headers: { 'content-type': 'application/json' },
+    })));
+    await runGenerationAttempt({ generationId: 'task-1', schemaVersion: 1 });
+    expect(mocks.save.mock.calls[0][2]).toMatchObject({ keepMaster: true, width: 1024, height: 1024 });
+    expect(String(vi.mocked(fetch).mock.calls[0][1]?.body)).not.toContain('keepMaster');
+  });
+
   it('使用平台密钥调用上游，记录完成时间并清除任务负载', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ data: [{ b64_json: 'aW1n' }] }), {
       status: 200, headers: { 'content-type': 'application/json' },

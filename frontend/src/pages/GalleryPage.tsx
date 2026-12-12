@@ -25,6 +25,7 @@ import {
 import toast from 'react-hot-toast';
 import { OverlayPortal } from '../components/common/OverlayPortal';
 import { useDialogFocus } from '../hooks/useDialogFocus';
+import { MasterDownload } from '../components/common/MasterDownload';
 import { ImageLightbox } from '../components/common/ImageLightbox';
 import { PageToolbar } from '../components/layout/PageToolbar';
 import { useApplicationProfile } from '../contexts/ApplicationProfile';
@@ -1141,7 +1142,7 @@ export function GalleryPage() {
         title={lightbox?.prompt}
         width={lightbox?.width}
         height={lightbox?.height}
-        actions={lightbox && <button type="button" className="lightbox-btn" aria-label="下载图片" title="下载原图" disabled={downloading} onClick={() => void handleDownload([{ id: lightbox.id, url: lightbox.imageUrl, kind: 'image' }])}><Download size={17} /></button>}
+        actions={lightbox && <button type="button" className="lightbox-btn" aria-label="下载图片" title="下载成品" disabled={downloading} onClick={() => void handleDownload([{ id: lightbox.id, url: lightbox.imageUrl, kind: 'image' }])}><Download size={17} /></button>}
         onClose={() => { setLightbox(null); setStudyOpen(false); setReferencePreview(''); }}
       >
         {lightbox && (
@@ -1175,11 +1176,12 @@ export function GalleryPage() {
               <div><dt>创建时间</dt><dd>{new Date(lightbox.createdAt).toLocaleString()}</dd></div>
               {lightbox.kept && <div><dt>作者已保存</dt><dd>{lightbox.keptAt ? new Date(lightbox.keptAt).toLocaleString() : '是'}</dd></div>}
             </dl>
+            {lightbox.masterAvailable && <MasterDownload id={lightbox.id} />}
             <div className="image-details-actions">
               <button type="button" onClick={event => handleFav(lightbox.id, event)} className={lightbox.isFavorite ? 'btn-ghost text-[var(--status-favorite)]' : 'btn-ghost'} aria-pressed={lightbox.isFavorite}>
                 <Heart size={15} className={lightbox.isFavorite ? 'fill-current' : ''} />{lightbox.isFavorite ? '已收藏' : '收藏'}
               </button>
-              <button type="button" className="btn-primary" aria-label="下载" disabled={downloading} onClick={() => void handleDownload([{ id: lightbox.id, url: lightbox.imageUrl, kind: 'image' }])}><Download size={15} />{downloading ? '下载中…' : '下载原图'}</button>
+              <button type="button" className="btn-primary" aria-label="下载" disabled={downloading} onClick={() => void handleDownload([{ id: lightbox.id, url: lightbox.imageUrl, kind: 'image' }])}><Download size={15} />{downloading ? '下载中…' : lightbox.masterAvailable ? '下载成品' : '下载原图'}</button>
             </div>
           </div>
         )}

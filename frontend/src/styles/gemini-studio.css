@@ -1316,13 +1316,22 @@
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1279px) {
+  .gs-body { position: relative; }
+  .studio-panel-scrim {
+    position: absolute;
+    inset: 0;
+    z-index: 19;
+    border: 0;
+    background: var(--bg-overlay);
+  }
   .gs-sidebar,
   .gs-inspector {
     position: absolute;
     top: 0;
     bottom: 0;
     z-index: 20;
+    max-width: calc(100% - 44px);
     box-shadow: var(--shadow-lg);
   }
   .gs-sidebar {
@@ -1330,5 +1339,39 @@
   }
   .gs-inspector {
     right: 0;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1439px) {
+  .app-topbar:has(.studio-topbar) {
+    display: grid;
+    height: auto;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'title actions' 'slot slot';
+    gap: 0 8px;
+  }
+  .app-topbar:has(.studio-topbar) > .topbar-title { grid-area: title; }
+  .app-topbar:has(.studio-topbar) > .topbar-actions { grid-area: actions; min-height: 44px; }
+  .topbar-slot:has(.studio-topbar) {
+    grid-area: slot;
+    min-height: 44px;
+    padding: 6px 0;
+    border-top: 1px solid var(--line-subtle);
+    overflow-x: auto;
+  }
+}
+
+@media (max-width: 767px) {
+  .studio-topbar .studio-topbar-icon-btn { min-width: 40px; min-height: 40px; }
+}
+@media (max-width: 540px) {
+  .app-topbar:has(.studio-topbar) .topbar-task-btn { width: 36px; padding: 0; justify-content: center; }
+  .app-topbar:has(.studio-topbar) .topbar-task-btn > span,
+  .app-topbar:has(.studio-topbar) .global-image-status > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }

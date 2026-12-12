@@ -34,10 +34,13 @@ export interface GenerateParams {
   aspectRatio?: ImageAspectRatio;
   customAspectRatio?: string;
   limitFileSize?: boolean;
+  keepMaster?: boolean;
   /** img2img mode: base64 data URI of the source image */
   sourceImage?: string;
   /** Up to 16 reference images; native multi-ref models receive all images directly. */
   sourceImages?: string[];
+  /** Owner-scoped IDs of the current temporary uploads, never their bytes. */
+  stagedReferenceIds?: string[];
   /** img2img strength 0.01–1 */
   strength: number;
   /** 并发生成张数 1-8 */
@@ -71,6 +74,7 @@ export interface GenerateResult {
   requestedHeight?: number | null;
   originalWidth?: number | null;
   originalHeight?: number | null;
+  masterAvailable?: boolean;
   upscaled?: boolean;
   cropped?: boolean;
   padded?: boolean;
@@ -87,6 +91,8 @@ export interface GenerateResult {
 export type GenerateTaskStatus = 'draft' | 'generating' | 'completed' | 'partial' | 'failed';
 
 export interface GenerateTask {
+  /** Count only. Reference bytes are never included in persisted tasks. */
+  missingReferenceCount?: number;
   id: string;
   name: string;
   mode: GenerateMode;
@@ -138,6 +144,7 @@ const defaultGenerateParams: GenerateParams = {
   height: 1024,
   quality: 'medium',
   limitFileSize: false,
+  keepMaster: false,
   strength: 0.75,
   count: 1,
 };
@@ -155,6 +162,11 @@ function sanitizeGenerateParams(params: GenerateParams): GenerateParams {
   for (const key of ['outputSeed', 'outputSeedRandom']) {
     delete clean[key];
   }
+  if (!Array.isArray(clean.stagedReferenceIds) || clean.stagedReferenceIds.length > 16
+    || !clean.stagedReferenceIds.every(id => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id))) {
+    delete clean.stagedReferenceIds;
+  }
+  if (typeof clean.keepMaster !== 'boolean') delete clean.keepMaster;
   if (clean.outputBackground !== undefined && !['auto', 'opaque', 'transparent'].includes(String(clean.outputBackground))) {
     delete clean.outputBackground;
   }
@@ -191,7 +203,7 @@ const createTaskRecord = (
     id: createTaskId(),
     name,
     mode: 'txt2img',
-    params: { ...sanitizeGenerateParams(params), productName: undefined, prompt: '', sourceImage: undefined, sourceImages: undefined },
+    params: { ...sanitizeGenerateParams(params), productName: undefined, prompt: '', sourceImage: undefined, sourceImages: undefined, stagedReferenceIds: undefined },
     results: [],
     status: 'draft',
     createdAt: now,
@@ -216,12 +228,18 @@ const statusFromResults = (
 
 type PersistedGenerateState = Pick<GenerateState, 'tasks' | 'activeTaskId'>;
 
+function referenceCount(task: GenerateTask): number | undefined {
+  return task.params.sourceImages?.length || (task.params.sourceImage ? 1 : task.missingReferenceCount);
+}
+
 const stripTaskForPersistence = (task: GenerateTask): GenerateTask => ({
   ...task,
   mode: 'txt2img',
+  missingReferenceCount: referenceCount(task),
   params: { ...sanitizeGenerateParams(task.params), sourceImage: undefined, sourceImages: undefined },
   results: task.results.filter(result => !result.imageUrl.startsWith('data:')).map(result => {
-    const { previewImageUrl: _legacyPreview, ...stored } = result as GenerateResult & { previewImageUrl?: string };
+    // A pending POST belongs to the old page. On reload only look up its existing key.
+    const { previewImageUrl: _legacyPreview, submitting: _inFlight, ...stored } = result as GenerateResult & { previewImageUrl?: string };
     return stored;
   }),
 });
@@ -326,6 +344,7 @@ function compactInactiveTasksInMemory(tasks: GenerateTask[], activeTaskId: strin
         trimmedRev.push({
           ...item,
           mode: 'txt2img',
+          missingReferenceCount: referenceCount(item),
           params: { ...item.params, sourceImage: undefined, sourceImages: undefined },
         });
         continue;
@@ -422,6 +441,9 @@ export const useGenerateStore = create<GenerateState>()(
 
       setParams: (patch) => set(state => {
         const params = sanitizeGenerateParams({ ...state.params, ...patch });
+        if (('sourceImage' in patch || 'sourceImages' in patch) && !patch.stagedReferenceIds) {
+          delete params.stagedReferenceIds;
+        }
         const now = new Date().toISOString();
         return {
           params,
@@ -436,7 +458,7 @@ export const useGenerateStore = create<GenerateState>()(
         return {
           mode,
           tasks: state.tasks.map(task => task.id === state.activeTaskId
-            ? { ...task, mode, updatedAt: now }
+            ? { ...task, mode, missingReferenceCount: undefined, updatedAt: now }
             : task),
         };
       }),

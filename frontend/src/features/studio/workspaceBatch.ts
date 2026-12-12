@@ -12,9 +12,10 @@ export async function stageWorkspaceReferences(
 ): Promise<string[]> {
   const ids = new Map<string, string>();
   for (const image of references) {
-    if (!isCurrent()) throw new Error('任务已切换');
+    if (!isCurrent()) throw new Error('任务或设置已更改，已取消本次提交');
     if (!ids.has(image)) ids.set(image, (await uploadWorkspaceReference(image)).id);
   }
+  if (!isCurrent()) throw new Error('任务或设置已更改，已取消本次提交');
   return references.map((value) => ids.get(value)!);
 }
 
@@ -32,7 +33,7 @@ export async function submitWorkspaceBatch(input: {
   const sameOwner = () => useUserStore.getState().userId === userId;
   if (!sameOwner() || store.activeTaskId !== activeId || store.isGenerating) return;
   const taskId = store.results.length ? store.createTask(label) : activeId;
-  store.setParams(params);
+  store.setParams({ ...params, stagedReferenceIds: payload.referenceIds });
   store.setMode(mode);
   const submittedAt = Date.now();
   const requestedRatio = payload.customAspectRatio || payload.aspectRatio || params.customAspectRatio || params.aspectRatio;

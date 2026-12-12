@@ -1050,3 +1050,14 @@
 .workspace-task-copy strong { overflow: hidden; color: var(--fg); font-size: var(--text-sm); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-task-copy small { color: var(--fg-subtle); font-size: var(--text-xs); }
 @media (max-width: 767px) { .workspace-toolbar { gap: 4px; } .workspace-toolbar-label { display: none; } .workspace-toolbar > .btn-quiet { padding-inline: 8px; } }
+
+.result-meta .master-download {
+  justify-self: start;
+  max-width: 100%;
+  height: auto;
+  min-height: 32px;
+  flex-wrap: wrap;
+  white-space: normal;
+  padding-inline: 6px;
+  color: var(--accent);
+}

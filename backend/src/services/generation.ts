@@ -407,6 +407,6 @@ export async function generateImage(
     throw new HttpError(503, 'Generation queue is temporarily unavailable; please retry');
   }
 
-  logger.info(`Generation queued [${resolved.providerName}] id=${id} mode=${request.sourceImage ? 'img2img' : 'txt2img'}`);
+  logger.info(`Generation queued [${resolved.providerName}] id=${id} mode=${primarySourceImage || request.referenceIds?.length ? 'img2img' : 'txt2img'}`);
   return { id, imageUrl: '', duration: 0, pending: true };
 }

@@ -33,6 +33,7 @@ export interface GeneratePayload {
   aspectRatio?: ImageAspectRatio;
   customAspectRatio?: string;
   limitFileSize?: boolean;
+  keepMaster?: boolean;
   sourceImage?: string;
   sourceImages?: string[];
   referenceIds?: string[];

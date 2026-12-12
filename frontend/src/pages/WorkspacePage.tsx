@@ -4,6 +4,7 @@ import { Link, useInRouterContext } from 'react-router-dom';
 import { useGenerateStore } from '../store';
 import { WorkspaceTaskHistory } from '../components/workspace/WorkspaceTaskHistory';
 import { ProductImagePage } from './ProductImagePage';
+import { useStudioPanels } from '../features/studio/useStudioPanels';
 import { PageToolbar } from '../components/layout/PageToolbar';
 import { OpticalBackdropSwitch, useOpticalBackdrop } from '../components/common/OpticalBackdropSwitch';
 
@@ -21,8 +22,7 @@ function GeminiStudioShortcut() {
 /** GPT 电商工坊：对话式创作台与异步多图批量并发出图。 */
 export function WorkspacePage() {
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [leftOpen, setLeftOpen] = useState(true);
-  const [rightOpen, setRightOpen] = useState(true);
+  const { leftOpen, rightOpen, toggle, onDismissDrawer } = useStudioPanels();
   const [backdrop, setBackdrop] = useOpticalBackdrop();
   const createTask = useGenerateStore(state => state.createTask);
 
@@ -36,7 +36,7 @@ export function WorkspacePage() {
             aria-label="切换批次列表"
             aria-expanded={leftOpen}
             title="切换左侧批次列表"
-            onClick={() => setLeftOpen(prev => !prev)}
+            onClick={() => toggle('left')}
           >
             <PanelLeft size={15} aria-hidden="true" />
           </button>
@@ -48,7 +48,7 @@ export function WorkspacePage() {
             title="最近任务"
             aria-expanded={historyOpen}
             aria-controls="workspace-tasks"
-            onClick={() => setHistoryOpen(true)}
+            onClick={() => { onDismissDrawer?.(); setHistoryOpen(true); }}
           >
             <History size={15} aria-hidden="true" />
             <span className="studio-topbar-btn-label">最近任务</span>
@@ -64,7 +64,7 @@ export function WorkspacePage() {
               className="studio-primary-btn"
               aria-label="新建商品出图任务"
               title="新建批次任务"
-              onClick={() => createTask()}
+              onClick={() => { onDismissDrawer?.(); createTask(); }}
             >
               <Plus size={14} aria-hidden="true" />
               <span>新建批次</span>
@@ -75,7 +75,7 @@ export function WorkspacePage() {
               aria-label="切换参数面板"
               aria-expanded={rightOpen}
               title="切换右侧创作配置面板"
-              onClick={() => setRightOpen(prev => !prev)}
+              onClick={() => toggle('right')}
             >
               <PanelRight size={15} aria-hidden="true" />
             </button>
@@ -84,6 +84,7 @@ export function WorkspacePage() {
       </PageToolbar>
       <WorkspaceTaskHistory open={historyOpen} onClose={() => setHistoryOpen(false)} />
       <ProductImagePage
+        onDismissDrawer={onDismissDrawer}
         leftOpen={leftOpen}
         rightOpen={rightOpen}
         backdrop={backdrop}

@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { promises as fs } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -7,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/utils/logger', () => ({ logger: { warn: vi.fn() } }));
 import { getStoredImageMetadata, LocalImageStorage, setUploadDirectory } from '../src/services/imageStorage';
+import { imageArtifacts } from '../src/services/imageArtifacts';
 import { postProcessGeneratedImage } from '../src/services/imagePostProcessor';
 import { readStoredImageBase64, storedImageBytes } from '../src/services/imageChatHistory';
 
@@ -99,6 +101,51 @@ async function inspectGeometricOutput(buffer: Buffer) {
 }
 
 describe('generation resolution storage', () => {
+  it('retains a private high-resolution master only on request, alongside the exact target, until cleanup', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'drawing-hd-'));
+    try {
+      const storage = new LocalImageStorage(root);
+      const source = await createGeometricTestImage(768, 1024, 'jpeg');
+      const result = { imageUrl: 'data:image/jpeg;base64,' + source.toString('base64'), duration: 0 };
+      const target = { width: 384, height: 512, outputFormat: 'webp' as const };
+      const saved = await storage.save('task-attempt', result, { ...target, keepMaster: true });
+      const artifacts = imageArtifacts({ id: 'task', ...saved });
+      expect(artifacts).toHaveLength(3);
+      expect(imageArtifacts({ id: 'unrelated', ...saved })).toHaveLength(2);
+      const delivered = await readFile(path.join(root, path.basename(saved.imageUrl)));
+      expect(await sharp(delivered).metadata()).toMatchObject({ width: 384, height: 512, format: 'webp' });
+      expect(await readFile(path.join(root, path.basename(artifacts[2])))).toEqual(source);
+      expect((await storage.remove(artifacts)).failedPaths).toEqual([]);
+      expect(await readdir(root)).toEqual(['thumbnails']);
+      expect(await readdir(path.join(root, 'thumbnails'))).toEqual([]);
+
+      const normal = await storage.save('task-normal', result, target);
+      const exact = await storage.save('task-same', result, { width: 768, height: 1024, keepMaster: true });
+      expect(imageArtifacts({ id: 'task', ...normal })).toHaveLength(2);
+      expect(imageArtifacts({ id: 'task', ...exact })).toHaveLength(2);
+      expect((await readdir(root)).sort()).toEqual(['task-normal.webp', 'task-same.jpg', 'thumbnails']);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it('keeps the requested rendition if the optional master cannot be stored', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'drawing-master-fallback-'));
+    try {
+      const input = await createGeometricTestImage(256, 256, 'png');
+      const stat = vi.spyOn(fs, 'statfs').mockRejectedValueOnce(new Error('optional storage unavailable'));
+      const storage = new LocalImageStorage(root);
+      const saved = await storage.save('task-next', {
+        imageUrl: 'data:image/png;base64,' + input.toString('base64'), duration: 1,
+      }, { width: 128, height: 128, keepMaster: true });
+      expect(stat).toHaveBeenCalledOnce();
+      expect(saved.imageUrl).toBe('/uploads/task-next.png');
+      expect((await readdir(root)).sort()).toEqual(['task-next.png', 'thumbnails']);
+      expect(getStoredImageMetadata(saved)).toMatchObject({ outputWidth: 128, outputHeight: 128 });
+    } finally {
+      vi.restoreAllMocks();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('preserves large Gemini originals byte-for-byte for signed history and rejects traversal', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'drawing-chat-original-'));
     setUploadDirectory(root);

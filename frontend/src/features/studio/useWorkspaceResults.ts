@@ -27,44 +27,43 @@ export function useWorkspaceResults(userId: string | null) {
       if (polling) return;
       polling = true;
       clearTimeout(timer);
+      let pendingCount = 0;
       try {
-        const pending = useGenerateStore.getState().tasks.flatMap(task => task.results
-          .filter(result => result.status === 'pending' && !result.submitting && (!result.id.startsWith('pending-') || result.idempotencyKey))
-          .map(result => ({ task, result })));
+        const { tasks, activeTaskId } = useGenerateStore.getState();
+        const pending = [...tasks].sort((a, b) => Number(b.id === activeTaskId) - Number(a.id === activeTaskId))
+          .flatMap(task => task.results
+            .filter(result => result.status === 'pending' && !result.submitting && (!result.id.startsWith('pending-') || result.idempotencyKey))
+            .map(result => ({ task, result })));
+        pendingCount = pending.length;
         const activeIds = new Set(pending.map(({ result }) => result.id));
         for (const trackedId of [...failuresById.keys()]) {
           if (!activeIds.has(trackedId)) failuresById.delete(trackedId);
         }
-        for (const { task, result } of pending) {
-          if (!current()) return;
+        let next = 0;
+        let unauthorized = false;
+        const check = async ({ task, result }: (typeof pending)[number]) => {
           let generationId = result.id;
+          const stillPending = () => current() && useGenerateStore.getState().tasks
+            .find(item => item.id === task.id)?.results.some(item => item.id === generationId && item.status === 'pending');
+          if (!stillPending()) return;
           try {
             if (generationId.startsWith('pending-')) {
               const recovered = await getGenerationByIdempotencyKey(result.idempotencyKey!);
-              if (!current()) return;
+              if (!stillPending()) return;
               updateTaskResult(task.id, generationId, { id: recovered.id, error: undefined });
               failuresById.delete(generationId);
               generationId = recovered.id;
             }
             watchedResultIds.current.add(generationId);
             const st = await getGenerateStatus(generationId);
-            if (!current()) return;
+            if (!stillPending()) return;
             failuresById.delete(generationId);
             if (st.status === 'completed' && st.imageUrl) {
-              if (result.phase !== 'download') {
-                updateTaskResult(task.id, generationId, {
-                  phase: 'download',
-                  attempt: st.attempt,
-                  timings: st.timings,
-                  phaseStartedAt: null,
-                  error: undefined,
-                });
-                await new Promise(resolve => setTimeout(resolve, 450));
-                if (!current()) return;
-              }
+              // The response already contains a completed result. Render it without delaying the next status query.
               updateTaskResult(task.id, generationId, {
                 imageUrl: st.imageUrl,
                 thumbnailUrl: st.thumbnailUrl || undefined,
+                masterAvailable: st.masterAvailable === true,
                 status: 'completed',
                 phase: 'download',
                 attempt: st.attempt,
@@ -109,7 +108,7 @@ export function useWorkspaceResults(userId: string | null) {
               });
             }
           } catch (error: unknown) {
-            if (!current()) return;
+            if (!stillPending()) return;
             failuresById.set(generationId, (failuresById.get(generationId) ?? 0) + 1);
             const status = (error as { response?: { status?: number } })?.response?.status;
             updateTaskResult(task.id, generationId, { error: status === 404
@@ -117,16 +116,21 @@ export function useWorkspaceResults(userId: string | null) {
               : status === 401 || status === 403
                 ? '查询权限不可用，请检查登录状态'
                 : '连接暂时中断，正在恢复查询；后台任务可能仍在执行' });
-            if (status === 401) return;
+            if (status === 401) unauthorized = true;
           }
-        }
+        };
+        // Slow lookups must not block the rest of a batch. Bound the total across all tasks.
+        const consume = async () => {
+          while (current() && !unauthorized && next < pending.length) await check(pending[next++]);
+        };
+        await Promise.all(Array.from({ length: Math.min(4, pending.length) }, consume));
       } finally {
         polling = false;
       }
       if (current()) {
         // Background tabs keep a short interval (browsers throttle it anyway) so a result
         // is ready the moment the user returns; returning also polls at once.
-        const minFailures = failuresById.size > 0 ? Math.min(...failuresById.values()) : 0;
+        const minFailures = failuresById.size > 0 && failuresById.size === pendingCount ? Math.min(...failuresById.values()) : 0;
         const delay = nextPollDelay({ failures: minFailures, visibleMs: 2_000, hiddenMs: 5_000 });
         timer = setTimeout(() => void poll(), delay);
       }

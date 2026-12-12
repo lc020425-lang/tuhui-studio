@@ -20,6 +20,7 @@ export const getGalleryStudy = (id: string) => api.get<GalleryStudy>(`/gallery/$
 
 export interface GalleryImage {
   id: string;
+  masterAvailable?: boolean;
   prompt: string;
   style: string;
   tags?: string;

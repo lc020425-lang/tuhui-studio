@@ -1,8 +1,14 @@
+import express from 'express';
+import { once } from 'node:events';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ queryRaw: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() }));
+const mocks = vi.hoisted(() => ({ queryRaw: vi.fn(), staged: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() }));
 vi.mock('../src/utils/prisma', () => ({ prisma: {
   $queryRaw: mocks.queryRaw,
+  workspaceReference: { findMany: mocks.staged },
   generatedImage: { findUnique: mocks.findUnique, updateMany: mocks.updateMany },
 } }));
 vi.mock('../src/utils/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
@@ -15,6 +21,7 @@ vi.mock('../src/middleware/auth', () => ({
 }));
 
 import { expectedGenerationMs, refreshGenerationEstimates } from '../src/services/generationEstimates';
+import { generateImage } from '../src/services/generation';
 import { generateRouter } from '../src/routes/generate';
 
 const id = '6f1b6d0e-8c1f-4a52-9c55-2f4a7a3c9e10';
@@ -113,6 +120,84 @@ describe('generation status and view timing', () => {
     });
     expect(done.body.provider).toBeUndefined();
     expect(done.body.expectedMs).toBeUndefined();
+  });
+
+  it('accepts a real boolean to retain the master and leaves older requests unchanged', async () => {
+    const payload = { provider: 'openai', model: 'gpt-image-2', prompt: 'Fixture' };
+    vi.mocked(generateImage).mockResolvedValue({ id, imageUrl: '', duration: 0, pending: true, status: 'pending', execution: 'server' });
+    expect((await dispatch('POST', '/', { ...payload, keepMaster: 'true' })).status).toBe(400);
+    expect(generateImage).not.toHaveBeenCalled();
+    expect((await dispatch('POST', '/', { ...payload, keepMaster: true })).status).toBe(200);
+    expect(vi.mocked(generateImage).mock.calls[0][0]).toMatchObject({ keepMaster: true });
+    await dispatch('POST', '/', payload);
+    expect(vi.mocked(generateImage).mock.calls[1][0]).not.toHaveProperty('keepMaster');
+  });
+
+  it('allows the owner to restore only unexpired staged references without extending retention', async () => {
+    const bytes = Buffer.from([137, 80, 78, 71]);
+    mocks.staged.mockResolvedValueOnce([{ id, mime: 'image/png', bytes }]).mockResolvedValueOnce([]);
+    const app = express().use(generateRouter);
+    app.use((error: { statusCode?: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+      res.sendStatus(error.statusCode || 500);
+    });
+    const server = app.listen(0, '127.0.0.1');
+    try {
+      await once(server, 'listening');
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('Missing loopback address');
+      const url = 'http://127.0.0.1:' + address.port + '/references/' + id;
+      const result = await fetch(url);
+      expect(result.status).toBe(200);
+      expect(result.headers.get('cache-control')).toContain('no-store');
+      expect(Buffer.from(await result.arrayBuffer())).toEqual(bytes);
+      expect(mocks.staged).toHaveBeenCalledWith(expect.objectContaining({
+        where: { userId: 'owner-1', id: { in: [id] }, expiresAt: { gt: expect.any(Date) } },
+      }));
+      expect((await fetch(url)).status).toBe(404);
+    } finally {
+      server.close();
+      server.closeAllConnections();
+    }
+  });
+
+  it('exposes the HD download only for an owned completed image, even when the rendition is public', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'tuhui-master-'));
+    const server = express().use(generateRouter).listen(0, '127.0.0.1');
+    try {
+      await once(server, 'listening');
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('Missing loopback address');
+      const url = 'http://127.0.0.1:' + address.port + '/' + id + '/master';
+      const stored = {
+        id, storageDir: root, imageUrl: '/uploads/' + id + '-attempt-hd-jpg.webp',
+        status: 'completed', lifecycle: 'kept', isPublic: true, userId: 'owner-1',
+      };
+      const bytes = Buffer.from([255, 216, 255, 217]);
+      await writeFile(path.join(root, '.' + id + '-attempt.master.jpg'), bytes);
+      mocks.findUnique.mockResolvedValue(stored);
+      const status = await dispatch('GET', '/status/' + id);
+      expect(status.body.masterAvailable).toBe(true);
+      const response = await fetch(url);
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toContain('no-store');
+      expect(response.headers.get('content-disposition')).toContain('master.jpg');
+      expect(response.headers.get('content-type')).toBe('image/jpeg');
+      expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+      expect(mocks.findUnique).toHaveBeenLastCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ id, userId: 'owner-1', status: 'completed', lifecycle: { not: 'discarded' } }),
+      }));
+      mocks.findUnique.mockResolvedValue(null);
+      expect((await fetch(url + '?access_token=public')).status).toBe(404);
+      for (const imageUrl of ['/uploads/legacy.png', '/uploads/other-attempt-hd-jpg.webp',
+        '/uploads/' + id + '-missing-hd-png.png', '/uploads/' + id + '-../bad-hd-jpg.webp']) {
+        mocks.findUnique.mockResolvedValue({ ...stored, imageUrl });
+        expect((await fetch(url)).status).toBe(404);
+      }
+    } finally {
+      server.close();
+      server.closeAllConnections();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('records only the first view report of the owner', async () => {

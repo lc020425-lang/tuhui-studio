@@ -5,7 +5,10 @@ import { AnimatePresence } from 'framer-motion';
 import {
   ArrowUp,
   BookOpen,
+  ChevronDown,
+  ChevronUp,
   ClipboardPaste,
+  CloudUpload,
   Columns2,
   Download,
   Gem,
@@ -24,6 +27,7 @@ import {
 import { BatchSelectionBar, ResultCard } from '../components/workspace/ResultCard';
 import { ParamSelect } from '../components/workspace/ParamSelect';
 import { ImageLightbox } from '../components/common/ImageLightbox';
+import { RestoreReferences } from '../features/studio/RestoreReferences';
 import { useWorkspaceResults } from '../features/studio/useWorkspaceResults';
 import toast from 'react-hot-toast';
 import { useGenerateStore, useUserStore, type GenerateResult } from '../store';
@@ -131,7 +135,7 @@ async function readImageFile(file: File): Promise<string> {
   }
   if (file.size > MAX_IMG2IMG_IMAGE_BYTES) {
     if (file.type === 'image/gif') {
-      throw new Error('GIF 图片不能超过 10MB');
+      throw new Error('GIF 图片不能超过 10 MiB');
     }
     return toReferenceDataUrl(file);
   }
@@ -171,6 +175,7 @@ ${suffix}`;
 }
 
 export interface ProductImagePageProps {
+  onDismissDrawer?: () => void;
   leftOpen?: boolean;
   rightOpen?: boolean;
   backdrop?: OpticalBackdropMode;
@@ -178,6 +183,7 @@ export interface ProductImagePageProps {
 }
 
 export function ProductImagePage({
+  onDismissDrawer,
   leftOpen = true,
   rightOpen = true,
   backdrop: externalBackdrop,
@@ -209,6 +215,9 @@ export function ProductImagePage({
   const [pairCompareOpen, setPairCompareOpen] = useState(false);
   const [previewResult, setPreviewResult] = useState<GenerateResult | null>(null);
   const [promptLibraryOpen, setPromptLibraryOpen] = useState(false);
+  const [pendingReads, setPendingReads] = useState(0);
+  const [staging, setStaging] = useState<'save' | 'submit' | null>(null);
+  const [foldedTaskId, setFoldedTaskId] = useState<string | null>(null);
   const [draggingFile, setDraggingFile] = useState(false);
   const [workspaceSkills, setWorkspaceSkills] = useState<AgentSkillSummary[]>([]);
   const [skillId, setSkillId] = useState('');
@@ -216,8 +225,6 @@ export function ProductImagePage({
   // AI 需求识别：管理员全局开启且多模态通道可用时才展示
   const [understandingAvailable, setUnderstandingAvailable] = useState(false);
   const [understandingOn, setUnderstandingOn] = useState(false);
-  const [understandingLoading, setUnderstandingLoading] = useState(false);
-  const [understandingState, setUnderstandingState] = useState<{ key: string; data: ProductUnderstandingResult } | null>(null);
 
   const quota = useUserStore(state => state.quota);
   const username = useUserStore(state => state.username);
@@ -243,9 +250,11 @@ export function ProductImagePage({
 
   const references = params.sourceImages?.length ? params.sourceImages : params.sourceImage ? [params.sourceImage] : [];
   const understandingKey = useMemo(
-    () => JSON.stringify([userId, activeTaskId, params.prompt, params.sourceImage || '', params.sourceImages || []]),
+    () => ({ userId, activeTaskId, prompt: params.prompt, image: params.sourceImage, images: params.sourceImages }),
     [activeTaskId, params.prompt, params.sourceImage, params.sourceImages, userId],
   );
+  const [understandingState, setUnderstandingState] = useState<{ key: typeof understandingKey; data?: ProductUnderstandingResult } | null>(null);
+  const understandingLoading = understandingState?.key === understandingKey && !understandingState.data;
   const understanding = understandingState?.key === understandingKey ? understandingState.data : null;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const promptTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -286,6 +295,9 @@ export function ProductImagePage({
   const backdrop = externalBackdrop ?? internalBackdrop;
   const setBackdrop = onBackdropChange ?? setInternalBackdrop;
   const activeTask = tasks.find(t => t.id === activeTaskId) || tasks[0];
+  const needsReferences = Boolean(activeTask?.missingReferenceCount && !references.length);
+  const recoverableIds = needsReferences && params.stagedReferenceIds?.length === activeTask?.missingReferenceCount
+    ? params.stagedReferenceIds : undefined;
   const orderedTasks = useMemo(() => [...tasks].reverse(), [tasks]);
 
   useEffect(() => {
@@ -449,6 +461,7 @@ export function ProductImagePage({
   const selectedIsGpt = isOpenAIImageModel(params.model);
   const maxBatchCount = selectedProvider?.maxBatchCount ?? (selectedIsGpt ? 4 : 8);
   const maxReferenceImages = selectedProvider?.maxReferenceImages ?? (selectedIsGpt ? GPT_MAX_REFERENCE_IMAGES : MAX_REFERENCE_IMAGES);
+  const tooManyReferences = references.length > maxReferenceImages;
   const batchCountOptions = useMemo(
     () => Array.from({ length: maxBatchCount }, (_, idx) => idx + 1),
     [maxBatchCount],
@@ -513,17 +526,29 @@ export function ProductImagePage({
   }, [aspectRatios, params.aspectRatio, params.customAspectRatio, params.model, selectedProvider, setParams]);
 
   const applySourceImages = useCallback(
-    (images: string[]) => {
-      const next = images.filter(Boolean).slice(0, maxReferenceImages);
+    (images: string[], stagedReferenceIds?: string[]) => {
+      const next = images.filter(Boolean);
+      setFoldedTaskId(null);
       setParams({
         sourceImages: next.length ? next : undefined,
+        stagedReferenceIds,
         sourceImage: next.length === 1 ? next[0] : undefined,
       });
       setMode(next.length ? 'img2img' : 'txt2img');
       if (next.length && !img2imgAvailable) toast.error('当前没有支持图生图的模型');
     },
-    [img2imgAvailable, maxReferenceImages, setMode, setParams],
+    [img2imgAvailable, setMode, setParams],
   );
+
+  const appendSourceImages = useCallback((images: string[]) => {
+    const current = useGenerateStore.getState();
+    if (useUserStore.getState().userId !== userId || current.activeTaskId !== activeTaskId) return;
+    const { sourceImages, sourceImage } = current.params;
+    const existing = sourceImages?.length ? sourceImages : sourceImage ? [sourceImage] : [];
+    const room = Math.max(0, maxReferenceImages - existing.length);
+    if (images.length > room) toast.error('当前模型最多支持 ' + maxReferenceImages + ' 张参考图，已跳过超出部分');
+    if (room && images.length) applySourceImages([...existing, ...images.slice(0, room)]);
+  }, [userId, activeTaskId, maxReferenceImages, applySourceImages]);
 
   const applyImageFile = useCallback(async (file: File) => {
     try {
@@ -542,11 +567,17 @@ export function ProductImagePage({
         toast.error(`最多添加 ${maxReferenceImages} 张`);
         return;
       }
-      const loaded = await Promise.all(files.slice(0, room).map(applyImageFile));
-      const ok = loaded.filter((x): x is string => !!x);
-      if (ok.length) applySourceImages([...cur, ...ok]);
+      if (files.length > room) toast.error('最多再添加 ' + room + ' 张，已跳过超出部分');
+      setPendingReads(count => count + 1);
+      try {
+        const loaded = await Promise.all(files.slice(0, room).map(applyImageFile));
+        const ok = loaded.filter((x): x is string => !!x);
+        if (ok.length) appendSourceImages(ok);
+      } finally {
+        setPendingReads(count => count - 1);
+      }
     },
-    [applyImageFile, applySourceImages, maxReferenceImages, params.sourceImage, params.sourceImages],
+    [applyImageFile, appendSourceImages, maxReferenceImages, params.sourceImage, params.sourceImages],
   );
 
   useEffect(
@@ -554,14 +585,13 @@ export function ProductImagePage({
       subscribeTrayInject(injected => {
         const imgs = injected.filter(item => item.kind === 'image');
         if (!imgs.length) return;
+        setPendingReads(count => count + 1);
         void Promise.all(imgs.map(item => toReferenceDataUrl(item.url)))
-          .then(dataUrls => {
-            const cur = params.sourceImages?.length ? params.sourceImages : params.sourceImage ? [params.sourceImage] : [];
-            applySourceImages([...cur, ...dataUrls]);
-          })
-          .catch(() => toast.error('托盘参考图读取失败'));
+          .then(appendSourceImages)
+          .catch(() => toast.error('托盘参考图读取失败'))
+          .finally(() => setPendingReads(count => count - 1));
       }),
-    [applySourceImages, params.sourceImage, params.sourceImages],
+    [appendSourceImages],
   );
 
   const handlePaste = useCallback(
@@ -581,6 +611,7 @@ export function ProductImagePage({
       toast.error('当前浏览器不支持读取剪贴板');
       return;
     }
+    setPendingReads(count => count + 1);
     try {
       const items = await navigator.clipboard.read();
       for (const it of items) {
@@ -594,6 +625,8 @@ export function ProductImagePage({
       toast.error('剪贴板中没有图片');
     } catch {
       toast.error('无法读取剪贴板');
+    } finally {
+      setPendingReads(count => count - 1);
     }
   }, [addImageFiles]);
 
@@ -624,19 +657,13 @@ export function ProductImagePage({
   const reportView = useWorkspaceResults(userId);
 
   const submittingRef = useRef(false);
-  const recognitionToken = useRef(0);
-  useEffect(() => {
-    recognitionToken.current += 1;
-  }, [understandingKey]);
-  useEffect(
-    () => () => {
-      recognitionToken.current += 1;
-    },
-    [],
-  );
+  // Invalidate only recognition on edits. A new draft must not inherit a spinner or
+  // unlock an unrelated paid submission still in progress.
+  const recognitionToken = useRef<symbol | null>(null);
+  useEffect(() => () => { recognitionToken.current = null; }, [understandingKey]);
 
   const recognize = async () => {
-    if (submittingRef.current || !understandingOn || !understandingAvailable) return;
+    if (pendingReads || tooManyReferences || submittingRef.current || recognitionToken.current || !understandingOn || !understandingAvailable) return;
     if (!references[0]) {
       toast.error('AI 需求识别需要先上传商品图');
       return;
@@ -645,24 +672,69 @@ export function ProductImagePage({
       toast.error('请先填写商品卖点与画面要求');
       return;
     }
-    const version = ++recognitionToken.current;
-    const keySnapshot = understandingKey;
-    submittingRef.current = true;
-    setUnderstandingState(null);
-    setUnderstandingLoading(true);
+    const version = Symbol();
+    recognitionToken.current = version;
+    setUnderstandingState({ key: understandingKey });
     try {
-      const result = await understandProductRequest({ productImage: references[0], requirement: params.prompt.trim() });
-      if (version === recognitionToken.current) setUnderstandingState({ key: keySnapshot, data: result });
+      // Recognition accepts a still image up to 5 MiB. Only downsample its preview.
+      const first = references[0];
+      const productImage = first.length > 5 * 1024 * 1024 * 4 / 3 || first.startsWith('data:image/gif;')
+        ? await toReferenceDataUrl(first, { maxEdge: 1024, normalizeOrientation: true })
+        : first;
+      if (version !== recognitionToken.current || useUserStore.getState().userId !== userId) return;
+      const result = await understandProductRequest({ productImage, requirement: params.prompt.trim() });
+      if (version === recognitionToken.current) setUnderstandingState({ key: understandingKey, data: result });
     } catch {
-      if (version === recognitionToken.current) toast.error('需求识别失败，可重试或关闭识别后生成');
+      if (version === recognitionToken.current) {
+        setUnderstandingState(null);
+        toast.error('需求识别失败，可重试或关闭识别后生成');
+      }
+    } finally {
+      if (version === recognitionToken.current) recognitionToken.current = null;
+    }
+  };
+
+  const stageCurrentReferences = async (action: 'save' | 'submit') => {
+    const isCurrent = () => {
+      const current = useGenerateStore.getState();
+      if (useUserStore.getState().userId !== userId || current.activeTaskId !== activeTaskId) return false;
+      // A draft save can finish while its owner keeps typing. A paid request must
+      // also match the exact settings and prompt that were submitted.
+      return action === 'save'
+        ? current.params.sourceImage === params.sourceImage && current.params.sourceImages === params.sourceImages
+        : current.params === params && current.mode === mode;
+    };
+    setStaging(action);
+    try {
+      const ids = await stageWorkspaceReferences(references, isCurrent);
+      if (!isCurrent()) return;
+      if (action === 'save') {
+        setParams({ stagedReferenceIds: ids });
+        toast.success('参考图已暂存 24 小时，可在本机刷新后恢复');
+      }
+      return ids;
+    } catch (error) {
+      if (useUserStore.getState().userId === userId && useGenerateStore.getState().activeTaskId === activeTaskId) {
+        toast.error(error instanceof Error ? error.message : '参考图上传失败');
+      }
+    } finally {
+      setStaging(null);
+    }
+  };
+
+  const saveDraftReferences = async () => {
+    if (!userId || !references.length || pendingReads || submittingRef.current || isGenerating) return;
+    submittingRef.current = true;
+    try {
+      await stageCurrentReferences('save');
     } finally {
       submittingRef.current = false;
-      if (version === recognitionToken.current) setUnderstandingLoading(false);
     }
   };
 
   const handleGenerate = async () => {
-    if (submittingRef.current || useGenerateStore.getState().isGenerating) return;
+    if (pendingReads || needsReferences || tooManyReferences) return;
+    if (submittingRef.current || recognitionToken.current || useGenerateStore.getState().isGenerating) return;
     if (understandingOn && understandingAvailable && !understanding) {
       await recognize();
       return;
@@ -674,9 +746,7 @@ export function ProductImagePage({
         await submitGeneration({
           prompt: understanding.prompt,
           negativePrompt: understanding.negativePrompt,
-          sourceImage: references[0],
         });
-        setUnderstandingState(null);
       } else {
         await submitGeneration();
       }
@@ -685,7 +755,7 @@ export function ProductImagePage({
     }
   };
 
-  const submitGeneration = async (override?: { prompt: string; negativePrompt?: string; sourceImage?: string }) => {
+  const submitGeneration = async (override?: { prompt: string; negativePrompt?: string }) => {
     const effectivePrompt = (override?.prompt ?? params.prompt).trim();
     if (!effectivePrompt) {
       toast.error('请输入提示词');
@@ -699,8 +769,7 @@ export function ProductImagePage({
       toast.error(customRatioError);
       return;
     }
-    const overrideImage = override?.sourceImage;
-    if (mode === 'img2img' && !overrideImage && !(params.sourceImages?.length || params.sourceImage)) {
+    if (mode === 'img2img' && !references.length) {
       toast.error('图生图请先上传参考图');
       return;
     }
@@ -718,28 +787,17 @@ export function ProductImagePage({
       toast.error('商品信息与画面要求超过 32000 字，请精简后再生成');
       return;
     }
-    const taskMode = overrideImage ? 'img2img' : mode;
+    const taskMode = mode;
     const skill = workspaceSkills.find(item => item.id === skillId);
     if (skill?.requiresReference && taskMode !== 'img2img') {
       toast.error(`Skill「${skill.name}」需要先上传参考图`);
       return;
     }
-    const refs = (taskParams.sourceImages?.length
-      ? taskParams.sourceImages
-      : taskParams.sourceImage
-        ? [taskParams.sourceImage]
-        : []).slice(0, maxReferenceImages);
     let referenceIds: string[] = [];
     if (taskMode === 'img2img') {
-      try {
-        referenceIds = await stageWorkspaceReferences(
-          overrideImage ? [overrideImage] : refs,
-          () => useUserStore.getState().userId === userId && useGenerateStore.getState().activeTaskId === activeTaskId,
-        );
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : '参考图上传失败');
-        return;
-      }
+      const ids = await stageCurrentReferences('submit');
+      if (!ids) return;
+      referenceIds = ids;
     }
     const payload: GeneratePayload = {
       prompt: productPrompt,
@@ -747,6 +805,7 @@ export function ProductImagePage({
       provider: taskParams.provider,
       model: taskParams.model,
       ...imageOutputChoices(selectedProvider, taskParams.model, taskParams),
+      ...(taskParams.keepMaster && taskParams.outputFormat !== 'gif' ? { keepMaster: true } : {}),
       ...(isCustomRatio ? { customAspectRatio: taskParams.customAspectRatio } : { aspectRatio }),
       ...(referenceIds.length ? { referenceIds } : {}),
     };
@@ -755,6 +814,7 @@ export function ProductImagePage({
     setSelectedResultIds(new Set());
     setCompareResultIds(new Set());
     setPairCompareOpen(false);
+    setUnderstandingState(null);
     await submitWorkspaceBatch({
       userId,
       activeId: activeTaskId,
@@ -910,6 +970,7 @@ export function ProductImagePage({
               status: current.status,
               imageUrl: current.imageUrl || item.imageUrl,
               thumbnailUrl: current.thumbnailUrl || item.thumbnailUrl,
+              masterAvailable: current.masterAvailable === true,
               error: (current.publicError || current.error) || undefined,
               failureCode: current.failureCode ?? null,
               retryable: current.retryable,
@@ -967,6 +1028,7 @@ export function ProductImagePage({
   }, [aspectRatio, aspectRatios, params.outputBackground, params.outputInputFidelity, params.outputModeration, selectedIsGpt]);
 
   const hasTurnContent = results.length > 0 || Boolean(understanding) || understandingLoading;
+  const composerFolded = hasTurnContent && foldedTaskId === activeTaskId;
   const activeParams = activeTask?.params || params;
   const displayModelId = activeParams.model || params.model;
   const displayModelLabel =
@@ -988,6 +1050,7 @@ export function ProductImagePage({
       onDrop={handleDrop}
     >
       <div className="gs-body">
+        {onDismissDrawer && <button type="button" className="studio-panel-scrim" aria-label="收起侧栏" onClick={onDismissDrawer} />}
         {leftOpen && (
           <aside className="gs-sidebar" aria-label="生成批次列表">
             <div className="studio-panel-head">
@@ -1015,6 +1078,7 @@ export function ProductImagePage({
                       aria-current={task.id === activeTaskId ? 'true' : undefined}
                       onClick={() => {
                         switchTask(task.id);
+                        onDismissDrawer?.();
                         setSelectedResultIds(new Set());
                         setCompareResultIds(new Set());
                         setPairCompareOpen(false);
@@ -1182,6 +1246,7 @@ export function ProductImagePage({
                       <div className="understanding-panel" role="status" aria-label="AI 需求识别结果">
                         <div className="understanding-head">
                           <strong>AI 已理解需求</strong>
+                          {references.length > 1 && <span>识别使用首图，生成使用全部 {references.length} 张参考图</span>}
                           <span className="gs-chip is-thought">核对无误后点击下方「按识别结果生成」</span>
                         </div>
                         <dl className="understanding-grid">
@@ -1290,8 +1355,31 @@ export function ProductImagePage({
             )}
           </div>
 
-          <footer className="gs-composer">
+          <footer className={composerFolded ? 'gs-composer is-folded' : 'gs-composer'}>
             <div className="gs-composer-context">
+              {tooManyReferences && (
+                <div className="gpt-reference-notice" role="alert">
+                  当前模型最多支持 {maxReferenceImages} 张参考图，请移除多余图片或切换模型。
+                </div>
+              )}
+              {needsReferences && (
+                <div className="gpt-reference-notice" role="status">
+                  {recoverableIds ? (
+                    <>
+                      <span>此任务有 {recoverableIds.length} 张参考图待恢复，上传后暂存 24 小时。</span>
+                      <RestoreReferences ids={recoverableIds} taskId={activeTaskId} userId={userId} onRestore={applySourceImages} />
+                    </>
+                  ) : (
+                    <span>原有 {activeTask.missingReferenceCount} 张参考图未保留。请重新添加，或改用文生图。</span>
+                  )}
+                  <button type="button" className="btn-quiet btn-sm" onClick={() => fileInputRef.current?.click()}>重新添加</button>
+                  <button type="button" className="btn-quiet btn-sm" onClick={() => {
+                    setParams({ stagedReferenceIds: undefined });
+                    setMode('txt2img');
+                    setUnderstandingOn(false);
+                  }}>改用文生图</button>
+                </div>
+              )}
               <div className="gpt-context-bar">
                 <div className="gpt-context-status">
                   {references.length > 0 ? (
@@ -1300,10 +1388,23 @@ export function ProductImagePage({
                     <Layers size={13} aria-hidden="true" />
                   )}
                   <span className="gpt-context-mode">
-                    {references.length > 0 ? `图生图 · 已附带 ${references.length}/${maxReferenceImages} 张参考图` : '文生图'}
+                    {references.length > 0 ? `图生图 · 已附带 ${references.length}/${maxReferenceImages} 张参考图` : needsReferences ? '待补参考图' : '文生图'}
                   </span>
                   <span className="gpt-context-sep" aria-hidden="true">·</span>
                   <span className="gpt-quota-text">{remainingLabel}</span>
+                  {hasTurnContent && (
+                    <button
+                      type="button"
+                      className="gpt-compose-toggle"
+                      aria-label={composerFolded ? '展开输入区' : '收起输入区'}
+                      aria-expanded={!composerFolded}
+                      aria-controls="gpt-composer-inputs"
+                      onClick={() => setFoldedTaskId(composerFolded ? null : activeTaskId)}
+                    >
+                      {composerFolded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                      <span>{composerFolded ? '展开输入区' : '收起'}</span>
+                    </button>
+                  )}
                 </div>
 
                 <div className="gpt-context-tools">
@@ -1331,6 +1432,19 @@ export function ProductImagePage({
                     <ClipboardPaste size={12} />
                     <span>粘贴</span>
                   </button>
+                  {references.length > 0 && (
+                    <button
+                      type="button"
+                      className="gpt-tool-chip"
+                      aria-label="暂存参考图"
+                      title="上传到当前账号并暂存 24 小时。刷新后可恢复，不会提交生成任务。"
+                      disabled={pendingReads > 0 || !!staging || isGenerating}
+                      onClick={() => void saveDraftReferences()}
+                    >
+                      {staging === 'save' ? <LoaderCircle size={12} className="animate-spin" /> : <CloudUpload size={13} />}
+                      <span>{staging === 'save' ? '暂存中…' : params.stagedReferenceIds?.length ? '已暂存' : '暂存 24h'}</span>
+                    </button>
+                  )}
                   {understandingAvailable && (
                     <>
                       <label className={`gpt-understanding-pill${understandingOn ? ' is-checked' : ''}`}>
@@ -1350,7 +1464,7 @@ export function ProductImagePage({
                         <button
                           type="button"
                           className="gpt-tool-chip"
-                          disabled={understandingLoading || isGenerating}
+                          disabled={pendingReads > 0 || !!staging || tooManyReferences || needsReferences || understandingLoading || isGenerating}
                           onClick={() => void recognize()}
                         >
                           <RefreshCw size={12} className={understandingLoading ? 'animate-spin' : ''} />
@@ -1396,7 +1510,7 @@ export function ProductImagePage({
               </div>
             )}
 
-            <div className="gs-composer-row">
+            <div className="gs-composer-row" id="gpt-composer-inputs">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -1412,7 +1526,7 @@ export function ProductImagePage({
               <button
                 type="button"
                 className="gs-attach-btn"
-                title={`上传商品参考图（最多 ${maxReferenceImages} 张，单张 ≤ 10MB）`}
+                title={`上传商品参考图（最多 ${maxReferenceImages} 张，单张 ≤ 10 MiB）`}
                 aria-label="上传商品参考图"
                 onClick={() => fileInputRef.current?.click()}
               >
@@ -1444,14 +1558,14 @@ export function ProductImagePage({
               <button
                 type="button"
                 onClick={() => void handleGenerate()}
-                disabled={isGenerating || understandingLoading || !modelAvailable || !!customRatioError || !params.prompt.trim()}
+                disabled={pendingReads > 0 || !!staging || needsReferences || tooManyReferences || isGenerating || understandingLoading || !modelAvailable || !!customRatioError || !params.prompt.trim()}
                 aria-label={understandingLoading ? '正在识别需求' : isGenerating ? '任务处理中' : '生成图片'}
                 className="gs-send-btn gpt-send-btn"
               >
-                {understandingLoading ? (
+                {understandingLoading || staging === 'submit' || pendingReads > 0 ? (
                   <>
                     <LoaderCircle size={15} className="animate-spin" />
-                    <span>生成中…</span>
+                    <span>{pendingReads > 0 ? '读取中…' : staging === 'submit' ? '上传中…' : '识别中…'}</span>
                   </>
                 ) : isGenerating ? (
                   <>
@@ -1735,6 +1849,20 @@ export function ProductImagePage({
                 </div>
                 <div className="param-grid gpt-param-grid">
                   <ImageOutputControls provider={selectedProvider} labels />
+                  {params.outputFormat !== 'gif' && (
+                    <div className="param-span-full gpt-master-option">
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={params.keepMaster === true}
+                          onChange={event => setParams({ keepMaster: event.target.checked })}
+                          aria-describedby="master-hint"
+                        />
+                        保留高清原图
+                      </label>
+                      <small id="master-hint">模型返回更多像素时额外保留原图。仅本人可下载，随作品一起清理。成品尺寸不变。</small>
+                    </div>
+                  )}
                 </div>
               </section>
 
@@ -1780,7 +1908,7 @@ export function ProductImagePage({
           <div className="gs-drop-card">
             <ImagePlus size={28} />
             <strong>松开即可添加为商品参考图</strong>
-            <span>支持 PNG / JPG / WebP / GIF，单批最多 {maxReferenceImages} 张（单张 ≤ 10MB）</span>
+            <span>支持 PNG / JPG / WebP / GIF，单批最多 {maxReferenceImages} 张（单张 ≤ 10 MiB）</span>
           </div>
         </div>
       )}

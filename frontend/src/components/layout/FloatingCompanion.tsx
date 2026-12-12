@@ -57,7 +57,7 @@ export function FloatingCompanion({ onOpen, compact = false }: { onOpen?: () => 
         let result = base;
         const left = width - petSize - 26;
         const top = height - petSize - 28 - base;
-        document.querySelectorAll('.composer-dock .composer, .agent-composer .composer, .product-form-footer, .video-config-footer').forEach(element => {
+        document.querySelectorAll('.composer-dock .composer, .agent-composer .composer, .product-form-footer, .gs-composer, .video-config-footer').forEach(element => {
           const box = element.getBoundingClientRect();
           if (box.width > 0 && box.right > left && box.left < width - 26 && box.bottom > top && box.top < height - base) result = Math.max(result, height - box.top + 12);
         });
@@ -71,11 +71,15 @@ export function FloatingCompanion({ onOpen, compact = false }: { onOpen?: () => 
       setReady(true);
       pet.addEventListener('dafeiyu:open', () => setOpened(true));
       pet.addEventListener('dafeiyu:close', () => setOpened(false));
+      // Avoid covering an editor on first use. Users can opt back in via the existing sidebar button.
+      try {
+        const preference = localStorage.getItem(visibilityKey);
+        if (preference === '0' || (preference === null && document.querySelector('.gs-body'))) pet.setVisible(false);
+      } catch { /* Storage can be blocked. */ }
       pet.addEventListener('dafeiyu:visibility', event => {
         const visible = (event as CustomEvent<{ visible: boolean }>).detail.visible;
         try { localStorage.setItem(visibilityKey, visible ? '1' : '0'); } catch { /* Storage can be blocked. */ }
       });
-      try { if (localStorage.getItem(visibilityKey) === '0') pet.setVisible(false); } catch { /* Storage can be blocked. */ }
       pet.setGenerationState(activity.current.busy);
       resize = () => {
         if (!pet || disposed) return;

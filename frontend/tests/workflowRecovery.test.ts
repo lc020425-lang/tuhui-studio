@@ -20,9 +20,10 @@ describe('persisted generation recovery', () => {
     expect(restored.results[0].error).toContain('避免重复生成');
   });
   it('keeps a placeholder idempotency key across persistence and reload', () => {
-    const keyed = { ...task, status: 'generating' as const, results: [{ id: 'pending-reload', imageUrl: '', status: 'pending' as const, idempotencyKey: 'persisted-key' }] };
+    const keyed = { ...task, status: 'generating' as const, results: [{ id: 'pending-reload', imageUrl: '', status: 'pending' as const, idempotencyKey: 'persisted-key', submitting: true }] };
     const persisted = useGenerateStore.persist.getOptions().partialize!({ ...state, tasks: [keyed], activeTaskId: task.id });
     const restored = useGenerateStore.persist.getOptions().merge!(persisted, state);
+    expect(restored.results[0].submitting).toBeFalsy();
     expect(restored.results[0].idempotencyKey).toBe('persisted-key');
     expect(restored.results[0].error).toContain('幂等键');
   });

@@ -3,6 +3,7 @@ import { AlertCircle, Bookmark, BookmarkCheck, CheckCircle2, Columns2, Download,
 import type { GenerateResult } from '../../store';
 import { formatGenerationTimings, GenerationFlow, generationPhaseLabel } from '../common/GenerationFlow';
 import { ImageCompareModal } from '../common/ImageCompareModal';
+import { MasterDownload } from '../common/MasterDownload';
 import { ProgressiveImage } from '../common/ProgressiveImage';
 import { AssetActions } from './AssetActions';
 import { useGenerateStore } from '../../store';
@@ -206,6 +207,9 @@ export function ResultCard({
           {timings && <span className="result-timings" title={timings}>{timings}</span>}
           {result.status === 'pending' && <span className="result-timings">{generationPhaseLabel(result.phase)}…</span>}
         </div>
+        {completed && result.masterAvailable && (
+          <MasterDownload id={result.id} width={result.originalWidth} height={result.originalHeight} />
+        )}
         {result.sceneGoal && <p className="result-goal">{result.sceneGoal}</p>}
         {showPrompt && <p className="result-prompt">{prompt}</p>}
         {completed && (

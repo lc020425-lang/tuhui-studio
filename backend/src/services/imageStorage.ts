@@ -1,4 +1,5 @@
 import path from 'path';
+import { imageMaster } from './imageArtifacts';
 import { removeStoredFile } from './storagePathGuard';
 import { promises as fs } from 'fs';
 import { promises as dns } from 'dns';
@@ -44,6 +45,8 @@ export interface SaveImageOptions {
   resolution?: '1k' | '2k' | '4k';
   limitFileSize?: boolean;
   preserveOriginal?: boolean;
+  /** Preserve a larger upstream raster separately, without changing the requested rendition. */
+  keepMaster?: boolean;
   outputFormat?: 'png' | 'jpeg' | 'webp' | 'gif';
   outputCompression?: number;
   upscale?: boolean;
@@ -422,6 +425,33 @@ export async function readGeneratedImageBuffer(
     : downloadImage(source, environment.maxImageBytes, undefined, options?.proxyUrl);
 }
 
+// Best effort: running out of storage must not lose a successful paid result.
+// Write only a private, attempt-scoped sibling. No DB row points at it until
+// both the rendition and thumbnail have been committed by the worker.
+async function saveMaster(root: string, name: string, data: Buffer): Promise<string | undefined> {
+  let created = false;
+  const file = path.join(root, name);
+  try {
+    const space = await fs.statfs(root);
+    if (space.bavail * space.bsize - data.length < 1024 ** 3) {
+      logger.warn('Skipped high-resolution master: less than 1 GiB would remain');
+      return undefined;
+    }
+    const handle = await fs.open(file, 'wx', 0o600);
+    created = true;
+    try {
+      await handle.writeFile(data);
+    } finally {
+      await handle.close();
+    }
+    return file;
+  } catch {
+    if (created) await fs.rm(file, { force: true }).catch(() => undefined);
+    logger.warn('Unable to store optional high-resolution master');
+    return undefined;
+  }
+}
+
 export class LocalImageStorage implements ImageStorage {
   private readonly root: string;
   private readonly thumbnailRoot: string;
@@ -453,6 +483,9 @@ export class LocalImageStorage implements ImageStorage {
     const initialSwapsAxes = !isGif && typeof metadata.orientation === 'number' && metadata.orientation >= 5 && metadata.orientation <= 8;
     const originalWidth = initialSwapsAxes ? (metadata.height ?? null) : (metadata.width ?? null);
     const originalHeight = initialSwapsAxes ? (metadata.width ?? null) : (metadata.height ?? null);
+    const masterInput = requestedSize?.keepMaster && !isGif && !requestedSize.preserveOriginal
+      ? { data: input, extension: ORIGINAL_EXTENSIONS[metadata.format] }
+      : undefined;
     let upscaled = false;
     let resized = false;
     let cropped = false;
@@ -521,9 +554,10 @@ export class LocalImageStorage implements ImageStorage {
         : requestedSize?.limitFileSize
           ? (transparent ? 'png' : 'jpg')
           : ORIGINAL_EXTENSIONS[fallbackFormat];
-    const originalName = `${id}.${extension}`;
+    let originalName = `${id}.${extension}`;
     const thumbnailName = `${id}.webp`;
-    const originalPath = path.join(this.root, originalName);
+    let originalPath = path.join(this.root, originalName);
+    let masterPath: string | undefined;
     const thumbnailPath = path.join(this.thumbnailRoot, thumbnailName);
     const token = randomUUID();
     const temporaryOriginal = `${originalPath}.${token}.tmp`;
@@ -587,10 +621,21 @@ export class LocalImageStorage implements ImageStorage {
         .resize({ width: 480, height: 480, fit: 'inside', withoutEnlargement: true })
         .webp({ quality: 80 })
         .toFile(temporaryThumbnail);
+      if (masterInput && originalWidth && originalHeight && outputWidth && outputHeight
+        && originalWidth * originalHeight > outputWidth * outputHeight) {
+        const marked = id + '-hd-' + masterInput.extension + '.' + extension;
+        const master = imageMaster(PUBLIC_PREFIX + marked, id);
+        if (master) masterPath = await saveMaster(this.root, master.name, masterInput.data);
+        if (masterPath) {
+          originalName = marked;
+          originalPath = path.join(this.root, marked);
+        }
+      }
       await fs.rename(temporaryOriginal, originalPath);
       await fs.rename(temporaryThumbnail, thumbnailPath);
     } catch (error) {
       await Promise.allSettled([
+        ...(masterPath ? [fs.rm(masterPath, { force: true, maxRetries: 3, retryDelay: 100 })] : []),
         fs.rm(temporaryOriginal, { force: true, maxRetries: 3, retryDelay: 100 }),
         fs.rm(temporaryThumbnail, { force: true, maxRetries: 3, retryDelay: 100 }),
         fs.rm(originalPath, { force: true, maxRetries: 3, retryDelay: 100 }),

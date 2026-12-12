@@ -2,6 +2,7 @@ import { query } from 'express-validator';
 import { Prisma } from '@prisma/client';
 import { isPersonalEdition } from '../../config/applicationEdition';
 import { prisma } from '../../utils/prisma';
+import { imageMaster } from '../../services/imageArtifacts';
 import { imageUrlForAccess, thumbnailUrlForAccess } from '../../services/imageAccess';
 import { IMAGE_LIFECYCLE } from '../../services/imageLifecycle';
 import { readableProviderName } from '../../services/providerLabels';
@@ -85,6 +86,7 @@ export function selectForOwner(userId: string) {
 }
 
 export function withFavoriteState<T extends {
+  id: string;
   favorites: Array<unknown>;
   isPublic: boolean;
   accessToken: string;
@@ -103,6 +105,7 @@ export function withFavoriteState<T extends {
     ...item,
     ownerName: user?.username || '未知用户',
     isMine: image.userId === currentUserId,
+    ...(image.userId === currentUserId && imageMaster(image.imageUrl, image.id) ? { masterAvailable: true } : {}),
     imageUrl: imageUrlForAccess(image),
     thumbnailUrl: thumbnailUrlForAccess(image),
     kept: image.lifecycle === IMAGE_LIFECYCLE.kept,

@@ -1,6 +1,7 @@
 import { publishGenerationState } from '../queue/generationEvents';
 import { prepareGuidedMaskEdit, maskEditResultDataUrl } from './guidedMaskEdit';
 import * as proxyFetch from './aiProviders/proxyFetch';
+import { imageMaster } from './imageArtifacts';
 import { readGeneratedImageBuffer } from './imageStorage';
 import { randomInt, randomUUID } from 'crypto';
 import { prisma } from '../utils/prisma';
@@ -89,6 +90,7 @@ export interface GenerationTaskRequest {
   responseFormat?: 'b64_json' | 'url';
   /** Compress the archived output to strictly less than 5,000,000 bytes. */
   limitFileSize?: boolean;
+  keepMaster?: boolean;
   /** Base64 data URI of the source image (img2img mode) */
   sourceImage?: string;
   /** Multiple reference image data URIs when user provides >1 reference image */
@@ -353,6 +355,7 @@ export function taskRequestFromRecord(record: StoredGenerationRecord): Generatio
     maskMode: payload.maskMode,
     strength: payload.strength,
     seed: payload.seed,
+    ...(payload.keepMaster === true ? { keepMaster: true } : {}),
     ...(payload.limitFileSize === true ? { limitFileSize: true } : {}),
     ...(typeof payload.chatTurnId === 'string' && payload.chatTurnId ? { chatTurnId: payload.chatTurnId } : {}),
     ...(payload.geminiThinkingLevel && ['minimal', 'low', 'medium', 'high'].includes(payload.geminiThinkingLevel)
@@ -741,6 +744,7 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
           upscale: upscaleEnabled,
           ...(request.outputFormat ? { outputFormat: request.outputFormat } : {}),
           ...(typeof request.outputCompression === 'number' ? { outputCompression: request.outputCompression } : {}),
+          ...(request.keepMaster && !request.chatTurnId && !request.mask && request.outputFormat !== 'gif' ? { keepMaster: true } : {}),
           ...(request.limitFileSize ? { limitFileSize: true } : {}),
           ...(request.chatTurnId || request.mask ? { preserveOriginal: true } : {}),
           ...(resolved.proxyUrl ? { proxyUrl: resolved.proxyUrl } : {}),
@@ -916,7 +920,9 @@ export async function runGenerationAttempt(data: GenerationJobData, signal?: Abo
       }).catch(() => undefined);
       if (persisted === undefined) throw failure;
       const referenced = new Set([persisted?.imageUrl, persisted?.thumbnailUrl]);
+      const master = imageMaster(stored.imageUrl, record.id);
       const removal = await storage.remove([
+        ...(master && !referenced.has(stored.imageUrl) ? ['/uploads/' + master.name] : []),
         ...[stored.imageUrl, stored.thumbnailUrl].filter(url => !referenced.has(url)),
         ...(persisted?.imageUrl === stored.imageUrl ? [] : extraImages),
         ...(persisted?.imageUrl === stored.imageUrl || !studyReferenceUrl ? [] : [studyReferenceUrl]),

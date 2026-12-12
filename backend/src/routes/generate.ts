@@ -1,3 +1,6 @@
+import { constants, promises as fs } from 'node:fs';
+import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { Router, Response } from 'express';
 import { body, param } from 'express-validator';
 import { prisma } from '../utils/prisma';
@@ -13,6 +16,8 @@ import {
 import { generateImage, GenerateImageRequest } from '../services/generation';
 import { generationProgressFromDiagnostics } from '../services/generationRunner';
 import { expectedGenerationMs } from '../services/generationEstimates';
+import { imageMaster } from '../services/imageArtifacts';
+import { resolveImageStorageDirectory } from '../services/imageStorage';
 import { imageUrlForAccess, thumbnailUrlForAccess } from '../services/imageAccess';
 import {
   requireAnyUserPermission,
@@ -31,13 +36,12 @@ import {
   resolveImageModelPreset,
 } from '../services/imageModelPresets';
 
-import { stageReference } from '../services/workspaceReferences';
+import { loadStagedReferenceBuffers, stageStudioReference } from '../services/workspaceReferences';
 import { videoImageUploadRateLimit } from '../middleware/rateLimits';
 
 export const generateRouter = Router();
 
-// 注意：/api/generate 的 JSON body 上限(20MB)在 app.ts 里单独挂载，
-// 以容纳图生图的 base64 图片；其余路由仍受全局 64kb 限制。
+// Generation requests have a separate authenticated body policy in the module manifest.
 
 const LEGACY_ALLOWED_SIZES = [
   '256x256', '512x512', '1024x1024', '1024x1280', '768x1024', '1024x1536',
@@ -117,8 +121,25 @@ function publicGenerationDiagnostics(value: string | undefined, attempts = 0) {
 }
 
 generateRouter.post('/references', userAuthMiddleware, requireAnyUserPermission('canUseWorkspace'), videoImageUploadRateLimit, asyncHandler<UserAuthRequest>(async (req,res) => {
-  res.json(await stageReference(req.userId!, req.body.image));
+  res.json(await stageStudioReference(req.userId!, req.body.image));
 }));
+
+// Restore an existing temporary upload only at the owner's request. Reading a
+// draft must neither stage a second copy nor extend the original 24h expiry.
+generateRouter.get(
+  '/references/:id',
+  userAuthMiddleware,
+  requireAnyUserPermission('canUseWorkspace'),
+  param('id').isUUID(),
+  handleValidationErrors,
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const [reference] = await loadStagedReferenceBuffers(req.userId!, [req.params.id]);
+    res.setHeader('Content-Disposition', 'attachment');
+    res.type(reference.mime).send(reference.bytes);
+  }),
+);
 
 generateRouter.post(
   '/',
@@ -143,6 +164,7 @@ generateRouter.post(
     .isString().withMessage('model must be a string')
     .trim()
     .isLength({ min: 1, max: 128 }).withMessage('model must contain 1 to 128 characters'),
+  body('keepMaster').optional().custom(value => typeof value === 'boolean').withMessage('keepMaster must be a boolean'),
   body('limitFileSize').optional().custom(value => typeof value === 'boolean').withMessage('limitFileSize must be a boolean'),
   body('style').optional().isString().trim().isLength({ max: 80 }).withMessage('style is too long'),
   body('productCategory').optional().isString().trim().isLength({ max: 80 }).withMessage('productCategory is too long'),
@@ -294,6 +316,7 @@ generateRouter.post(
       responseFormat: req.body.responseFormat,
       resolution:  req.body.resolution,
       limitFileSize: req.body.limitFileSize,
+      ...(req.body.keepMaster === true ? { keepMaster: true } : {}),
       sourceImage: req.body.sourceImage || (Array.isArray(req.body.sourceImages) && req.body.sourceImages.length > 0 ? String(req.body.sourceImages[0]).replace(/^data:image\/jpg;/i, 'data:image/jpeg;') : undefined),
       ...(Array.isArray(req.body.sourceImages) && req.body.sourceImages.length > 0
         ? { sourceImages: (req.body.sourceImages as string[]).map(item => item.replace(/^data:image\/jpg;/i, 'data:image/jpeg;')) }
@@ -383,11 +406,62 @@ generateRouter.get(
       error: status.error
         ? (('publicError' in publicDiag && publicDiag.publicError) || sanitizePublicStatusError(status.error))
         : status.error,
+      ...(image.status === 'completed' && imageMaster(image.imageUrl, image.id) ? { masterAvailable: true } : {}),
       imageUrl: imageUrlForAccess(image),
       // A small preview the page can show at once while the full-size original loads.
       thumbnailUrl: thumbnailUrlForAccess(image),
       ...(expectedMs !== undefined ? { expectedMs } : {}),
     });
+  }),
+);
+
+// A public rendition or its sharing token never grants access to the larger,
+// potentially uncropped bytes. The path is derived from the owned attempt only.
+generateRouter.get(
+  '/:id/master',
+  param('id').isUUID(),
+  handleValidationErrors,
+  userAuthMiddleware,
+  requireAnyUserPermission('canUseWorkspace', 'canUseProductSuite', 'canUseGallery'),
+  asyncHandler<UserAuthRequest>(async (req, res: Response) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const image = await withDatabaseRetry('Read image master', () => prisma.generatedImage.findUnique({
+      where: { id: req.params.id, userId: req.userId!, status: 'completed', lifecycle: { not: 'discarded' } },
+      select: { id: true, imageUrl: true, storageDir: true },
+    }));
+    const master = image && imageMaster(image.imageUrl, image.id);
+    const unavailable = () => res.status(404).json({ error: '高清原图不存在或已清理' });
+    if (!image || !master) {
+      unavailable();
+      return;
+    }
+    const root = await resolveImageStorageDirectory(image.storageDir, ['/uploads/' + master.name]);
+    const file = path.join(root, master.name);
+    try {
+      const info = await fs.lstat(file);
+      if (!info.isFile()) { unavailable(); return; }
+      const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      try {
+        const opened = await handle.stat();
+        if (!opened.isFile() || opened.ino !== info.ino || opened.dev !== info.dev) {
+          unavailable();
+          return;
+        }
+        res.attachment('tuhui-' + image.id + '-master.' + master.extension);
+        res.setHeader('Content-Length', opened.size);
+        await pipeline(handle.createReadStream(), res);
+      } finally {
+        await handle.close();
+      }
+    } catch (error) {
+      if (res.destroyed) return;
+      if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes((error as NodeJS.ErrnoException).code || '')) {
+        unavailable();
+        return;
+      }
+      throw error;
+    }
   }),
 );
 

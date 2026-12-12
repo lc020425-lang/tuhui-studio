@@ -132,6 +132,7 @@ function normalizedGeneratePayload(data: GeneratePayload): GeneratePayload {
     ...(data.moderation ? { moderation: data.moderation } : {}),
     ...(data.resolution ? { resolution: data.resolution } : {}),
     ...(ratioMode && data.quality !== undefined ? { quality: data.quality } : {}),
+    ...(data.keepMaster === true && data.outputFormat !== 'gif' ? { keepMaster: true } : {}),
     ...(data.limitFileSize === true ? { limitFileSize: true } : {}),
     ...(data.referenceIds?.length ? { referenceIds:data.referenceIds } : {}),
     ...(sourceImage ? { sourceImage } : {}),
@@ -167,6 +168,7 @@ export interface GenerateStatus {
   requestedHeight?: number | null;
   originalWidth?: number | null;
   originalHeight?: number | null;
+  masterAvailable?: boolean;
   upscaled?: boolean;
   cropped?: boolean;
   padded?: boolean;

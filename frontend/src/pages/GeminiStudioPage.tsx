@@ -42,6 +42,7 @@ import {
 } from 'lucide-react';
 import { Link, UNSAFE_LocationContext, UNSAFE_NavigationContext, useInRouterContext } from 'react-router-dom';
 import toast from 'react-hot-toast';
+import { useStudioPanels } from '../features/studio/useStudioPanels';
 import { PageToolbar } from '../components/layout/PageToolbar';
 import { ImageLightbox } from '../components/common/ImageLightbox';
 import { ImageCompareModal } from '../components/common/ImageCompareModal';
@@ -202,8 +203,7 @@ export function GeminiStudioPage() {
   const [backdrop, setBackdrop] = useOpticalBackdrop();
 
   // UI overlays & side panels
-  const [leftOpen, setLeftOpen] = useState(true);
-  const [rightOpen, setRightOpen] = useState(true);
+  const { leftOpen, rightOpen, toggle, onDismissDrawer } = useStudioPanels();
   const [expandedThoughts, setExpandedThoughts] = useState<Record<string, boolean>>({});
   const [lightboxTurn, setLightboxTurn] = useState<GeminiStudioTurnView | null>(null);
   const [compareState, setCompareState] = useState<{
@@ -878,8 +878,9 @@ export function GeminiStudioPage() {
             type="button"
             className={`studio-topbar-icon-btn${leftOpen ? ' is-active' : ''}`}
             aria-label="切换会话列表"
+            aria-expanded={leftOpen}
             title="会话历史与分支"
-            onClick={() => setLeftOpen(value => !value)}
+            onClick={() => toggle('left')}
           >
             <PanelLeft size={15} />
           </button>
@@ -889,7 +890,7 @@ export function GeminiStudioPage() {
               <OpticalBackdropSwitch value={backdrop} onChange={setBackdrop} compact />
             </span>
             <GptStudioShortcut />
-            <button type="button" className="studio-primary-btn" onClick={handleNewSession}>
+            <button type="button" className="studio-primary-btn" onClick={() => { onDismissDrawer?.(); handleNewSession(); }}>
               <Plus size={14} aria-hidden="true" />
               <span>新建会话</span>
             </button>
@@ -897,8 +898,9 @@ export function GeminiStudioPage() {
               type="button"
               className={`studio-topbar-icon-btn${rightOpen ? ' is-active' : ''}`}
               aria-label="切换参数面板"
+            aria-expanded={rightOpen}
               title="Gemini 原生参数面板"
-              onClick={() => setRightOpen(value => !value)}
+              onClick={() => toggle('right')}
             >
               <PanelRight size={15} />
             </button>
@@ -926,6 +928,7 @@ export function GeminiStudioPage() {
       )}
 
       <div className="gs-body">
+        {onDismissDrawer && <button type="button" className="studio-panel-scrim" aria-label="收起侧栏" onClick={onDismissDrawer} />}
         {/* Left Sidebar: Sessions & Branch Timeline */}
         {leftOpen && (
           <aside className="gs-sidebar" aria-label="创作会话列表">
@@ -948,7 +951,7 @@ export function GeminiStudioPage() {
                     <button
                       type="button"
                       className="gs-session-main"
-                      onClick={() => void loadSessionDetail(session.id)}
+                      onClick={() => { onDismissDrawer?.(); void loadSessionDetail(session.id); }}
                     >
                       <div className="gs-session-thumb">
                         {session.coverUrl ? (

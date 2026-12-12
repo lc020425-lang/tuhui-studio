@@ -26,6 +26,13 @@ describe('custom ratio generation request', () => {
     expect(payload).not.toHaveProperty('width');
     expect(payload).not.toHaveProperty('height');
   });
+  it.each([true, false, undefined])('requests a master only when explicitly selected (%s)', async keepMaster => {
+    await api.generate({ ...request, aspectRatio: '3:4', keepMaster });
+    const payload = JSON.parse(adapter.mock.calls[0][0].data);
+    if (keepMaster) expect(payload.keepMaster).toBe(true);
+    else expect(payload).not.toHaveProperty('keepMaster');
+  });
+
   it.each([true, false, undefined])('sends the byte limit only when explicitly selected (%s)', async limitFileSize => {
     await api.generate({ ...request, aspectRatio: '1:1', limitFileSize });
     const payload = JSON.parse(adapter.mock.calls[0][0].data);
